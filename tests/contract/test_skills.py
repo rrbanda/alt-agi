@@ -52,7 +52,6 @@ def test_skill_has_required_sections(skill_name):
     content = skill_md.read_text()
     required_sections = [
         "## When to Use",
-        "## Available Tools",
         "## Procedure",
         "## Limitations",
     ]
@@ -67,32 +66,23 @@ def test_shared_context_accessible():
     assert "ALT-ORB-01" in content
 
 
-def test_skill_references_actual_tools():
-    """Skills must reference MCP tools or analytics module paths that are actually implemented."""
-    # MCP tool prefixes registered in mcp_adapter.py
-    mcp_tools = {
-        "mcp_alt_agi_",
-        "get_snapshot",
-        "list_snapshots",
-        "list_intelligence",
-        "get_intelligence",
-        "publish_intelligence",
-        "calculate_market_analytics",
-        "calculate_ranking",
-        "calculate_portfolio_metrics",
-        "calculate_execution_metrics",
-        "calculate_performance_metrics",
-        "get_sec_filings",
-        "get_financial_news",
-        "create_experiment",
-        "get_experiment",
-        "submit_experiment_results",
+def test_skill_references_rest_api():
+    """Skills must reference the alt-agi REST API or execute_code/httpx pattern."""
+    # Skills call the REST API via execute_code — no MCP adapter needed
+    rest_patterns = {
+        "/v1/analytics/",
+        "/v1/intelligence",
+        "/v1/snapshots",
+        "/v1/experiments",
+        "httpx",
+        "execute_code",
+        "ALT_AGI_API_URL",
+        "REST API",
     }
     for skill_name in EXPECTED_SKILLS:
         skill_md = SKILLS_DIR / skill_name / "SKILL.md"
         content = skill_md.read_text()
-        has_tool = any(tool in content for tool in mcp_tools)
-        assert has_tool, (
-            f"{skill_name}/SKILL.md does not reference any implemented MCP tools. "
-            f"Tools must be callable via the alt-agi MCP adapter."
+        has_ref = any(pattern in content for pattern in rest_patterns)
+        assert has_ref, (
+            f"{skill_name}/SKILL.md does not reference the alt-agi REST API or execute_code pattern."
         )

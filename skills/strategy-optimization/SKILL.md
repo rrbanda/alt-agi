@@ -42,17 +42,17 @@ Skip when:
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_intelligence` | Retrieve performance and execution history |
-| `mcp_alt_agi_calculate_performance_metrics` | Compute aggregate statistics across sessions |
-| `mcp_alt_agi_create_experiment` | Register hypothesis as an ExperimentSpecification |
-| `mcp_alt_agi_publish_intelligence` | Publish the hypothesis intelligence record |
+| `httpx call to /v1/list_intelligence` | Retrieve performance and execution history |
+| `httpx call to /v1/calculate_performance_metrics` | Compute aggregate statistics across sessions |
+| `httpx call to /v1/create_experiment` | Register hypothesis as an ExperimentSpecification |
+| `httpx call to /v1/publish_intelligence` | Publish the hypothesis intelligence record |
 
 ## Procedure
 
-1. **Load performance history** — call `mcp_alt_agi_list_intelligence` with
+1. **Load performance history** — call `httpx call to /v1/list_intelligence` with
    `typed_output_type=PerformanceEvaluation`. Collect records for the analysis period.
 
-2. **Compute aggregate statistics** — call `mcp_alt_agi_calculate_performance_metrics`
+2. **Compute aggregate statistics** — call `httpx call to /v1/calculate_performance_metrics`
    across all sessions. Build a combined trade list.
 
 3. **Identify patterns** warranting a hypothesis (minimum evidence thresholds):
@@ -70,9 +70,9 @@ Skip when:
    - `acceptance_criteria`: predeclared before evaluation (e.g., "variant win_rate > baseline + 5pp AND max_drawdown not worse")
    - `out_of_sample_methodology`: walk-forward or time-series split
 
-5. **Register experiment** — call `mcp_alt_agi_create_experiment` with the spec.
+5. **Register experiment** — call `httpx call to /v1/create_experiment` with the spec.
 
-6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+6. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `strategy-optimization`
    - `typed_output_type`: `ExperimentSpecification`
 

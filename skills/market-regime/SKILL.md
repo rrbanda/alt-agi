@@ -14,89 +14,128 @@ metadata:
 
 # Market Regime Assessment
 
-Characterize the current broad market session along three dimensions: direction
-(BULLISH/BEARISH/NEUTRAL/UNKNOWN), structure (TRENDING/RANGING/UNKNOWN), and
-volatility (LOW/NORMAL/HIGH/UNKNOWN). Publish a typed `MarketRegimeAssessment`
-to the intelligence store. This record is consumed by opportunity-ranking and
-strategy-optimization skills.
+Characterize the current broad market session: direction (BULLISH/BEARISH/NEUTRAL/UNKNOWN),
+structure (TRENDING/RANGING/UNKNOWN), volatility (LOW/NORMAL/HIGH/UNKNOWN).
 
-**This skill does not assert that any regime is profitable for ALT-ORB-01 without
-strategy-specific quantitative evidence from the quantitative-research skill.**
+**All data access goes through the alt-agi REST API. Never write raw SQL or DuckDB queries.**
+See `skills/_shared/context.md` for the standard API call pattern.
 
 ## When to Use
 
-Load this skill when:
-- The session has opened and a MARKET snapshot is available.
-- Asked to characterize today's market before candidate ranking.
-- Running a pre-session intelligence workflow for ALT-ORB-01.
-- The opportunity-ranking skill requests market context.
-
-Skip when:
-- No MARKET snapshot exists or quality is UNAVAILABLE.
-- Already run this session and a valid (non-expired) MarketRegimeAssessment exists.
+Load when: session has opened and market data is available; before candidate ranking;
+running a pre-session ALT-ORB-01 intelligence workflow.
+Skip when: a valid non-expired MarketRegimeAssessment already exists for this session.
 
 ## Prerequisites
 
-- A MARKET snapshot published to the intelligence store for today's session.
-- MCP server `alt-agi` configured and reachable (provides tools below).
-
-## Available Tools
-
-| MCP Tool | Purpose |
-|---|---|
-| `mcp_alt_agi_calculate_market_analytics` | Compute gap, realized vol, breadth, intraday trend |
-| `mcp_alt_agi_get_snapshot` | Retrieve a source snapshot by ID |
-| `mcp_alt_agi_list_snapshots` | Find MARKET snapshot for today's session |
-| `mcp_alt_agi_publish_intelligence` | Store the final typed MarketRegimeAssessment |
-| `mcp_alt_agi_list_intelligence` | Check if assessment already exists for session |
+- alt-agi service running and reachable at `$ALT_AGI_API_URL`
+- A MARKET snapshot published for today's session, or raw market data available
 
 ## Procedure
 
-1. **Check for existing record** — call `mcp_alt_agi_list_intelligence` with
-   `typed_output_type=MarketRegimeAssessment` and `session_date=<today>`. If a
-   valid non-expired record exists, report it and stop.
+### Step 1 — Check for existing assessment
+```python
+import httpx, os, json
+BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}"}
+r = httpx.get(f"{BASE}/v1/intelligence",
+              params={"typed_output_type": "MarketRegimeAssessment",
+                      "strategy_id": "ALT-ORB-01", "exclude_expired": "true"},
+              headers=HEADERS, timeout=15)
+records = r.json().get("items", [])
+print(json.dumps(records[:2], indent=2))
+```
+If a valid record exists, report it and stop.
 
-2. **Load MARKET snapshot** — call `mcp_alt_agi_list_snapshots` with
-   `snapshot_type=MARKET`. Retrieve the most recent one for today's session.
-   If none exists or quality is UNAVAILABLE, publish `status=INSUFFICIENT_DATA`.
+### Step 2 — Run market analytics
+```python
+r = httpx.post(f"{BASE}/v1/analytics/market",
+               json={
+                   "spy_returns": [...],      # list of floats, e.g. [0.012, -0.004, 0.019]
+                   "advance": 1800,           # advancing issues count
+                   "decline": 900,            # declining issues count
+                   "or_open": 522.0,          # SPY opening range open
+                   "prev_close": 520.5,       # SPY prior session close
+                   "bar_opens": [...],        # optional intraday bar opens
+                   "bar_closes": [...]        # optional intraday bar closes
+               },
+               headers=HEADERS, timeout=15)
+analytics = r.json()
+print(json.dumps(analytics, indent=2))
+```
 
-3. **Run market analytics** — call `mcp_alt_agi_calculate_market_analytics`
-   with the snapshot payload fields: `spy_returns`, `advance`, `decline`,
-   `or_open`, `prev_close`, `bar_opens`, `bar_closes`.
+### Step 3 — Classify regime from analytics results
 
-4. **Classify regime dimensions** from the returned metrics:
-   - Volatility: realized_vol < 0.12 → LOW; 0.12–0.25 → NORMAL; > 0.25 → HIGH; missing → UNKNOWN.
-   - Gap signal: gap > +1% → BULLISH; gap < −1% → BEARISH; else NEUTRAL.
-   - Intraday trend: consistency ≥ 0.65 and direction UP → TRENDING BULLISH;
-     consistency ≥ 0.65 and direction DOWN → TRENDING BEARISH; else RANGING.
-   - Breadth: AD ratio > 2.0 → BULLISH; < 0.5 → BEARISH; else NEUTRAL.
-   - **Aggregate**: majority vote over available signals. Tie or < 2 signals → UNKNOWN.
+From `analytics`:
+- `spy_realized_vol_annualized`: < 0.12 → LOW; 0.12–0.25 → NORMAL; > 0.25 → HIGH
+- `opening_gap`: > +0.01 → BULLISH signal; < -0.01 → BEARISH signal
+- `breadth.ad_ratio`: > 2.0 → BULLISH; < 0.5 → BEARISH
+- `intraday_trend.direction` + `consistency_ratio` ≥ 0.65 → TRENDING; else RANGING
+- Majority vote over available signals → direction; tie/< 2 signals → UNKNOWN
 
-5. **Build evidence list** — record each data input as an EvidenceEntry with
-   `observed_at` from the snapshot and `source_reference` = snapshot_id.
+### Step 4 — Publish intelligence record
+```python
+from datetime import datetime, timezone, timedelta
+now = datetime.now(timezone.utc).isoformat()
+future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
 
-6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
-   - `skill_name`: `market-regime`
-   - `typed_output_type`: `MarketRegimeAssessment`
-   - `status`: COMPLETE or INSUFFICIENT_DATA
-   - All quantitative features, evidence IDs, and limitations.
-
-## Evidence Requirements
-
-- Each quantitative input must appear in the evidence list with its `observed_at`.
-- `observed_at` must not be after `as_of`.
-- Synthetic fixture evidence must carry `source_type=SYNTHETIC_FIXTURE`.
+r = httpx.post(f"{BASE}/v1/intelligence",
+               json={
+                   "intelligence_id": f"market-regime-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}",
+                   "producer_run_id": "hermes-market-regime",
+                   "skill_name": "market-regime",
+                   "skill_version": "1.0.0",
+                   "model_id": "publishers/prelude-maas/models/glm-53-flash",
+                   "context": {
+                       "installation_id": "local-strategy-shadow",
+                       "environment": "paper",
+                       "account_ref": "87a55214-83ab-4e4a-8601-3d7ae29d7e7f",
+                       "strategy_id": "ALT-ORB-01",
+                       "strategy_version": "1.0.0",
+                       "config_digest": "...",       # from strategy config
+                       "data_feed": "iex",
+                       "source_type": "PAPER_ACTUAL" # or SYNTHETIC_FIXTURE for tests
+                   },
+                   "input_snapshot_ids": [],         # add MARKET snapshot IDs if imported
+                   "as_of": now,
+                   "valid_until": future,
+                   "status": "COMPLETE",
+                   "evidence": [{
+                       "evidence_id": "ev-market-analytics",
+                       "source": "alt-agi-analytics",
+                       "source_reference": "/v1/analytics/market",
+                       "observed_at": now,
+                       "available_at": now,
+                       "description": "Market analytics computed from market data"
+                   }],
+                   "findings": [{"finding": "...", "evidence_ids": ["ev-market-analytics"]}],
+                   "metrics": analytics,
+                   "typed_output": {
+                       "direction": "BULLISH",       # determined in Step 3
+                       "structure": "TRENDING",
+                       "volatility": "NORMAL",
+                       "methodology_id": "market-regime-v1",
+                       "methodology_version": "1.0.0",
+                       "observation_window_days": 7,
+                       "quantitative_features": analytics,
+                       "evidence_ids": ["ev-market-analytics"]
+                   },
+                   "typed_output_type": "MarketRegimeAssessment",
+                   "summary": "Market regime assessment: BULLISH TRENDING with NORMAL volatility",
+                   "limitations": ["SYNTHETIC_FIXTURE" if testing else "PAPER_ACTUAL observation"]
+               },
+               headers={**HEADERS, "Content-Type": "application/json"},
+               timeout=30)
+print(r.json())
+```
 
 ## Missing-Data Behavior
 
-- Missing SPY returns → volatility=UNKNOWN, structure=UNKNOWN.
-- Missing AD data → breadth signal excluded from vote.
-- Missing gap data → gap signal excluded from vote.
-- Fewer than 2 signals available → direction=UNKNOWN; publish INSUFFICIENT_DATA.
+- Missing SPY returns → volatility=UNKNOWN, structure=UNKNOWN
+- Fewer than 2 signals → direction=UNKNOWN; publish with status=INSUFFICIENT_DATA
+- API unavailable → report error, do not fabricate data
 
 ## Limitations
 
-- Uses public market data only. No real-time SIP entitlement assumed.
-- Does not assert regime profitability for ALT-ORB-01 — that requires experiment evidence.
-- SPY/QQQ data may have publication delay; `available_at` captures this.
-- Synthetic fixture inputs are isolated from operational consumption.
+- Does not assert regime profitability for ALT-ORB-01 without experiment evidence
+- SPY data may have publication delay

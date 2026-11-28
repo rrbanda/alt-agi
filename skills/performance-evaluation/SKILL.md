@@ -39,17 +39,17 @@ Skip when:
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_snapshots` | Find PERFORMANCE snapshot |
-| `mcp_alt_agi_get_snapshot` | Load closed trades and equity curve |
-| `mcp_alt_agi_calculate_performance_metrics` | Compute all statistics |
-| `mcp_alt_agi_publish_intelligence` | Store the performance evaluation record |
+| `httpx call to /v1/list_snapshots` | Find PERFORMANCE snapshot |
+| `httpx call to /v1/get_snapshot` | Load closed trades and equity curve |
+| `httpx call to /v1/calculate_performance_metrics` | Compute all statistics |
+| `httpx call to /v1/publish_intelligence` | Store the performance evaluation record |
 
 ## Procedure
 
-1. **Load PERFORMANCE snapshot** — call `mcp_alt_agi_list_snapshots` with
+1. **Load PERFORMANCE snapshot** — call `httpx call to /v1/list_snapshots` with
    `snapshot_type=PERFORMANCE`. Confirm source_type (PAPER_ACTUAL vs HISTORICAL_REPLAY).
 
-2. **Call `mcp_alt_agi_calculate_performance_metrics`** with:
+2. **Call `httpx call to /v1/calculate_performance_metrics`** with:
    - `trades`: closed trade list with gross_pnl and costs_known per trade
    - `equity_curve`: equity observations for drawdown
    - `equity_start`, `equity_end`, `deposits`, `withdrawals` for modified Dietz
@@ -65,7 +65,7 @@ Skip when:
    - max_drawdown from equity curve; null if < 2 equity observations
    - modified_dietz_return; null if equity_start=0
 
-4. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+4. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `performance-evaluation`
    - `typed_output_type`: `PerformanceEvaluation`
    - source_type must match the PERFORMANCE snapshot

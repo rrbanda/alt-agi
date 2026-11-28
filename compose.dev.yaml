@@ -189,16 +189,13 @@ services:
   # Build first: podman build -f hermes.Dockerfile -t hermes-altoguarda .
   # Then start:  podman compose -f compose.dev.yaml --profile hermes up -d hermes
   hermes:
-    image: hermes-altoguarda:latest
-    build:
-      context: .
-      dockerfile: hermes.Dockerfile
+    image: nousresearch/hermes-agent:stable
     container_name: hermes
     restart: unless-stopped
     network_mode: host          # reaches alt-agi at localhost:8090
     volumes:
       - hermes-data:/opt/data
-      - .:/workspace:ro         # skills/ and alt_agi/ for MCP adapter
+      - ./skills:/workspace/skills:ro    # skills directory for Hermes skill discovery
     environment:
       HERMES_UID: ${HERMES_UID:-1000}
       HERMES_GID: ${HERMES_GID:-1000}

@@ -53,21 +53,21 @@ Skip when:
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_snapshots` | Find today's CANDIDATES snapshot |
-| `mcp_alt_agi_get_snapshot` | Load candidate list with OR data |
-| `mcp_alt_agi_list_intelligence` | Retrieve existing MarketRegimeAssessment and CatalystAssessment |
-| `mcp_alt_agi_calculate_ranking` | Run deterministic weighted scoring |
-| `mcp_alt_agi_publish_intelligence` | Store the final CandidateRanking |
+| `httpx call to /v1/list_snapshots` | Find today's CANDIDATES snapshot |
+| `httpx call to /v1/get_snapshot` | Load candidate list with OR data |
+| `httpx call to /v1/list_intelligence` | Retrieve existing MarketRegimeAssessment and CatalystAssessment |
+| `httpx call to /v1/calculate_ranking` | Run deterministic weighted scoring |
+| `httpx call to /v1/publish_intelligence` | Store the final CandidateRanking |
 
 ## Procedure
 
-1. **Load CANDIDATES snapshot** — call `mcp_alt_agi_list_snapshots` with
+1. **Load CANDIDATES snapshot** — call `httpx call to /v1/list_snapshots` with
    `snapshot_type=CANDIDATES`. Verify `candidate_content_digest` matches any
    previously published ranking to detect stale inputs.
 
 2. **Retrieve contextual intelligence**:
-   - `mcp_alt_agi_list_intelligence` for `typed_output_type=MarketRegimeAssessment`
-   - `mcp_alt_agi_list_intelligence` for `typed_output_type=CatalystAssessment`
+   - `httpx call to /v1/list_intelligence` for `typed_output_type=MarketRegimeAssessment`
+   - `httpx call to /v1/list_intelligence` for `typed_output_type=CatalystAssessment`
 
 3. **Extract features per candidate**:
    - `relative_volume`: from CANDIDATES snapshot OR data.
@@ -79,7 +79,7 @@ Skip when:
      document the evidence_id that supports each non-zero contribution.
      Do not invent catalyst boosts without CatalystAssessment evidence.
 
-4. **Call `mcp_alt_agi_calculate_ranking`** with:
+4. **Call `httpx call to /v1/calculate_ranking`** with:
    - candidates list (all static_eligible=True entries from snapshot)
    - feature values including catalyst_boost
    - weights (fixture defaults unless a validated experiment_result_id exists):
@@ -88,7 +88,7 @@ Skip when:
 5. **Verify completeness** — confirm all static_eligible candidates appear in
    the output, no new symbols were added, rankings are 1..N.
 
-6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+6. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `opportunity-ranking`
    - `typed_output_type`: `CandidateRanking`
    - `candidate_snapshot_id` and `candidate_content_digest` from the snapshot

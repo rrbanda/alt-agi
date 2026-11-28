@@ -41,20 +41,20 @@ Skip when:
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_snapshots` | Find PORTFOLIO snapshot |
-| `mcp_alt_agi_get_snapshot` | Load positions and account metrics |
-| `mcp_alt_agi_calculate_portfolio_metrics` | Compute exposure, weights, concentration |
-| `mcp_alt_agi_publish_intelligence` | Store the final PortfolioContext |
+| `httpx call to /v1/list_snapshots` | Find PORTFOLIO snapshot |
+| `httpx call to /v1/get_snapshot` | Load positions and account metrics |
+| `httpx call to /v1/calculate_portfolio_metrics` | Compute exposure, weights, concentration |
+| `httpx call to /v1/publish_intelligence` | Store the final PortfolioContext |
 
 ## Procedure
 
-1. **Load PORTFOLIO snapshot** — call `mcp_alt_agi_list_snapshots` with
+1. **Load PORTFOLIO snapshot** — call `httpx call to /v1/list_snapshots` with
    `snapshot_type=PORTFOLIO`. Load the most recent for today's session.
 
 2. **Separate strategy from unrelated holdings** — use `strategy_owned=True`
    flag. Never conflate unrelated positions with ALT-ORB-01 exposure.
 
-3. **Call `mcp_alt_agi_calculate_portfolio_metrics`** with:
+3. **Call `httpx call to /v1/calculate_portfolio_metrics`** with:
    - `positions`: only strategy-owned positions
    - `equity`: account_equity (may be null → PortfolioContext.completeness=PARTIAL)
    - `sectors`: optional symbol → sector classification
@@ -67,7 +67,7 @@ Skip when:
 
 6. **Flag concentration** exceeding 20% (ALT-ORB-01 max_symbol_notional_pct).
 
-7. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+7. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `portfolio-analysis`
    - `typed_output_type`: `PortfolioContext`
    - completeness=PARTIAL when any field is null

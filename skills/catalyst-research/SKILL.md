@@ -37,34 +37,34 @@ Skip when:
 ## Prerequisites
 
 - A frozen CANDIDATES snapshot published to the intelligence store.
-- `mcp_alt_agi_get_sec_filings` requires SEC EDGAR to be reachable.
-- `mcp_alt_agi_get_financial_news` is optional (requires MARKETAUX_API_TOKEN).
+- `httpx call to /v1/get_sec_filings` requires SEC EDGAR to be reachable.
+- `httpx call to /v1/get_financial_news` is optional (requires MARKETAUX_API_TOKEN).
 
 ## Available Tools
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_snapshots` | Find today's CANDIDATES snapshot |
-| `mcp_alt_agi_get_snapshot` | Load the candidate list |
-| `mcp_alt_agi_get_sec_filings` | Retrieve 8-K, earnings filings from SEC EDGAR |
-| `mcp_alt_agi_get_financial_news` | Retrieve financial news via Marketaux (optional) |
-| `mcp_alt_agi_publish_intelligence` | Publish the CatalystAssessment record |
-| `mcp_alt_agi_list_intelligence` | Check for existing catalyst assessment |
+| `httpx call to /v1/list_snapshots` | Find today's CANDIDATES snapshot |
+| `httpx call to /v1/get_snapshot` | Load the candidate list |
+| `httpx call to /v1/get_sec_filings` | Retrieve 8-K, earnings filings from SEC EDGAR |
+| `httpx call to /v1/get_financial_news` | Retrieve financial news via Marketaux (optional) |
+| `httpx call to /v1/publish_intelligence` | Publish the CatalystAssessment record |
+| `httpx call to /v1/list_intelligence` | Check for existing catalyst assessment |
 
 ## Procedure
 
-1. **Check for existing record** — call `mcp_alt_agi_list_intelligence` with
+1. **Check for existing record** — call `httpx call to /v1/list_intelligence` with
    `typed_output_type=CatalystAssessment` and `session_date=<today>`.
    If valid, report it and stop.
 
-2. **Load CANDIDATES snapshot** — call `mcp_alt_agi_list_snapshots` with
+2. **Load CANDIDATES snapshot** — call `httpx call to /v1/list_snapshots` with
    `snapshot_type=CANDIDATES`. Extract the list of candidate symbols.
 
-3. **For each symbol** (use `web_search` and `mcp_alt_agi_get_sec_filings`):
+3. **For each symbol** (use `web_search` and `httpx call to /v1/get_sec_filings`):
    a. Look up the company's CIK via SEC EDGAR.
    b. Retrieve 8-K, 10-Q, earnings, and guidance filings from the past 5 trading days.
    c. Apply temporal filter: only filings with `filed_at` ≤ session date.
-   d. Optionally retrieve news via `mcp_alt_agi_get_financial_news` with
+   d. Optionally retrieve news via `httpx call to /v1/get_financial_news` with
       `published_after` = 5 trading days ago.
    e. Classify catalyst category:
       - 8-K earnings → EARNINGS
@@ -85,7 +85,7 @@ Skip when:
 5. **Build evidence list** — record each filing with accession_no, filed_at,
    and each news article with uuid and published_at as `source_reference`.
 
-6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+6. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `catalyst-research`
    - `typed_output_type`: `CatalystAssessment`
    - All catalyst items with evidence IDs and limitations.

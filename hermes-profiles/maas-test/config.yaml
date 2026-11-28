@@ -1,7 +1,6 @@
 # Hermes maas-test profile — Altoguarda intelligence stack
-# Credentials are injected at runtime via environment variables.
-# MAAS_API_KEY must be set in the container environment.
-# ALT_AGI_API_TOKEN must be set in the container environment.
+# Credentials injected at runtime via environment variables.
+# MAAS_API_KEY in profile .env, ALT_AGI_API_TOKEN in environment.
 _config_version: 51
 
 model:
@@ -26,15 +25,9 @@ skills:
   external_dirs:
     - /workspace/skills
 
-mcp_servers:
-  alt-agi:
-    command: python
-    args: ["-m", "alt_agi.tools.mcp_adapter"]
-    cwd: /workspace
-    env:
-      ALT_AGI_API_URL: "${ALT_AGI_API_URL:-http://alt-agi:8090}"
-      ALT_AGI_API_TOKEN: "${ALT_AGI_API_TOKEN}"
-    timeout: 60
+# No MCP server needed — Hermes calls the alt-agi REST API directly
+# via execute_code using httpx. Skills define exact endpoint patterns.
+# ALT_AGI_API_URL and ALT_AGI_API_TOKEN are available as environment variables.
 
 compression:
   enabled: true

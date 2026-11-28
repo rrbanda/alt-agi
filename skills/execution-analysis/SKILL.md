@@ -42,20 +42,20 @@ Skip when:
 
 | MCP Tool | Purpose |
 |---|---|
-| `mcp_alt_agi_list_snapshots` | Find EXECUTIONS and CANDIDATES snapshots |
-| `mcp_alt_agi_get_snapshot` | Load order records and reference prices |
-| `mcp_alt_agi_calculate_execution_metrics` | Compute fill ratios, slippage, latency |
-| `mcp_alt_agi_publish_intelligence` | Store the execution analysis record |
+| `httpx call to /v1/list_snapshots` | Find EXECUTIONS and CANDIDATES snapshots |
+| `httpx call to /v1/get_snapshot` | Load order records and reference prices |
+| `httpx call to /v1/calculate_execution_metrics` | Compute fill ratios, slippage, latency |
+| `httpx call to /v1/publish_intelligence` | Store the execution analysis record |
 
 ## Procedure
 
-1. **Load EXECUTIONS snapshot** — call `mcp_alt_agi_list_snapshots` with
+1. **Load EXECUTIONS snapshot** — call `httpx call to /v1/list_snapshots` with
    `snapshot_type=EXECUTIONS`. Note completeness flag.
 
 2. **Load reference prices** — optionally load CANDIDATES snapshot to get OR
    high per symbol (used as buy reference price).
 
-3. **Call `mcp_alt_agi_calculate_execution_metrics`** with order records.
+3. **Call `httpx call to /v1/calculate_execution_metrics`** with order records.
    Use **cumulative** `filled_qty` from each order — never sum incremental fills
    independently.
 
@@ -70,7 +70,7 @@ Skip when:
 6. **No-trade session** — if no orders exist, report zero metrics. Distinguish
    "no orders" from "orders placed but all rejected/cancelled."
 
-7. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+7. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
    - `skill_name`: `execution-analysis`
    - Aggregate and per-order metrics
    - Completeness flags from EXECUTIONS snapshot
