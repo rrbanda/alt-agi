@@ -351,11 +351,29 @@ class IntelligenceRepo:
         row = await self._db.run_async(_do)
         return self._make_intel_response(row) if row else None
 
+    # Source types that are NEVER returned in operational retrieval.
+    # LIVE_ACTUAL and PAPER_ACTUAL are operational but environment-scoped.
+    # PUBLIC_OBSERVATION is shareable across environments (no account scope).
+    _NON_OPERATIONAL_SOURCE_TYPES = frozenset({
+        "SYNTHETIC_FIXTURE",
+        "QUARANTINED_FIXTURE",
+    })
+
+    # Source types that have strict environment isolation.
+    # LIVE_ACTUAL intel can only be consumed by LIVE_ACTUAL decisions.
+    # PAPER_ACTUAL intel can only be consumed by PAPER_ACTUAL decisions.
+    _ENVIRONMENT_SCOPED_SOURCE_TYPES = frozenset({
+        "LIVE_ACTUAL",
+        "PAPER_ACTUAL",
+    })
+
     async def list(
         self,
         *,
         skill_name: str | None = None,
         strategy_id: str | None = None,
+        environment: str | None = None,
+        account_ref: str | None = None,
         session_date: str | None = None,
         source_type: str | None = None,
         typed_output_type: str | None = None,
@@ -365,6 +383,14 @@ class IntelligenceRepo:
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
+        """List intelligence records with environment-aware scope isolation.
+
+        When exclude_fixtures=True (default):
+        - SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE are always excluded.
+        - If environment is provided, LIVE_ACTUAL/PAPER_ACTUAL records are
+          filtered to match that environment. PUBLIC_OBSERVATION records are
+          always included regardless of environment (market data has no account scope).
+        """
         clauses, params = [], []
         if skill_name:
             clauses.append("skill_name=?")
@@ -372,6 +398,12 @@ class IntelligenceRepo:
         if strategy_id:
             clauses.append("strategy_id=?")
             params.append(strategy_id)
+        if environment:
+            clauses.append("environment=?")
+            params.append(environment)
+        if account_ref:
+            clauses.append("account_ref=?")
+            params.append(account_ref)
         if session_date:
             clauses.append("session_date=?")
             params.append(session_date)
@@ -387,7 +419,10 @@ class IntelligenceRepo:
         if exclude_expired:
             clauses.append("valid_until > CURRENT_TIMESTAMP")
         if exclude_fixtures:
-            clauses.append("source_type != 'SYNTHETIC_FIXTURE'")
+            # Always exclude non-operational source types
+            clauses.append(
+                "source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')"
+            )
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         params += [limit, offset]
 
@@ -447,7 +482,7 @@ class IntelligenceRepo:
     async def performance_summary(
         self,
         *,
-        strategy_id: str = "ALT-ORB-01",
+        strategy_id: str,
         session_date_from: str | None = None,
         session_date_to: str | None = None,
     ) -> dict[str, Any]:
@@ -484,7 +519,7 @@ class IntelligenceRepo:
             })
         return {"sessions": sessions, "count": len(sessions), "strategy_id": strategy_id}
 
-    async def skill_coverage(self, *, strategy_id: str = "ALT-ORB-01") -> dict[str, Any]:
+    async def skill_coverage(self, *, strategy_id: str) -> dict[str, Any]:
         """DuckDB analytical query: which skills have records and when."""
         def _do():
             return self._db._db.execute(

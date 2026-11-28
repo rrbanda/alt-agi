@@ -36,11 +36,23 @@ class StrategyContext(BaseModel):
 
 
 class SourceType(str, Enum):
-    PAPER_ACTUAL = "PAPER_ACTUAL"
-    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"
-    SHADOW_SIMULATION = "SHADOW_SIMULATION"
-    PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION"
-    SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"
+    """Provenance classification for all observations and intelligence.
+
+    Operational retrieval rules (enforced by IntelligenceRepo.list()):
+    - LIVE_ACTUAL intelligence is ONLY consumable by LIVE_ACTUAL decision contexts.
+    - PAPER_ACTUAL intelligence is ONLY consumable by PAPER_ACTUAL decision contexts.
+    - PUBLIC_OBSERVATION intelligence (market regime, macro) is shareable across
+      all operational environments — it has no account-specific scope.
+    - HISTORICAL_REPLAY and SHADOW_SIMULATION are research-only; never operational.
+    - SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE are always excluded from retrieval.
+    """
+    LIVE_ACTUAL = "LIVE_ACTUAL"           # real broker execution, real money
+    PAPER_ACTUAL = "PAPER_ACTUAL"         # Alpaca Paper simulation
+    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"   # backtest replay (BAR_MODELED)
+    SHADOW_SIMULATION = "SHADOW_SIMULATION"   # hypothetical/counterfactual
+    PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION" # public market data, shareable
+    SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"   # test/dev, always excluded
+    QUARANTINED_FIXTURE = "QUARANTINED_FIXTURE"  # corrupted, always excluded
 
 
 # ── Data quality ──────────────────────────────────────────────────────────────

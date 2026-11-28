@@ -66,10 +66,10 @@ async def history_query(
 
 @router.get("/skill-coverage")
 async def skill_coverage(
-    strategy_id: str = Query("ALT-ORB-01"),
+    strategy_id: str = Query(..., description="Strategy identifier, e.g. ALT-ORB-01"),
     _auth=Depends(require_token),
 ) -> dict:
-    """DuckDB analytical: skill record counts and first/last run times."""
+    """DuckDB analytical: skill record counts and first/last run times for a strategy."""
     repo = _intel_repo()
     return await repo.skill_coverage(strategy_id=strategy_id)
 
@@ -246,6 +246,8 @@ async def create_intelligence(
 async def list_intelligence(
     skill_name: str | None = Query(None),
     strategy_id: str | None = Query(None),
+    environment: str | None = Query(None),
+    account_ref: str | None = Query(None),
     session_date: str | None = Query(None),
     source_type: str | None = Query(None),
     typed_output_type: str | None = Query(None),
@@ -260,6 +262,8 @@ async def list_intelligence(
     rows = await repo.list(
         skill_name=skill_name,
         strategy_id=strategy_id,
+        environment=environment,
+        account_ref=account_ref,
         session_date=session_date,
         source_type=source_type,
         typed_output_type=typed_output_type,

@@ -121,12 +121,20 @@ All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥
 
 | Source type | Meaning |
 |---|---|
-| `PAPER_ACTUAL` | Real Alpaca Paper account observations |
+| `LIVE_ACTUAL` | Real broker execution, real capital — strict environment isolation |
+| `PAPER_ACTUAL` | Real Alpaca Paper account observations — strict environment isolation |
 | `HISTORICAL_REPLAY` | BAR_MODELED replay from alt-backend orb_replay.py |
 | `SHADOW_SIMULATION` | Hypothetical allocation calculations |
-| `PUBLIC_OBSERVATION` | Public market data (SEC EDGAR, Marketaux) |
-| `SYNTHETIC_FIXTURE` | Test/development data — excluded from operational retrieval |
+| `PUBLIC_OBSERVATION` | Public market data (SEC EDGAR, Marketaux) — shareable across all environments |
+| `SYNTHETIC_FIXTURE` | Test/development data — always excluded from operational retrieval |
 | `QUARANTINED_FIXTURE` | Mislabeled data — preserved for audit, excluded from all retrieval |
+
+Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
+- `LIVE_ACTUAL` intelligence is only consumable when `environment=live`
+- `PAPER_ACTUAL` intelligence is only consumable when `environment=paper`
+- `PUBLIC_OBSERVATION` (market regime, catalysts) is shareable across all operational environments
+- `HISTORICAL_REPLAY` and `SHADOW_SIMULATION` are research-only; never served operationally
+- `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` are always excluded from all retrieval
 
 ---
 

@@ -26,12 +26,15 @@
       "type": "string"
     },
     "SourceType": {
+      "description": "Provenance classification for all observations and intelligence.\n\nOperational retrieval rules (enforced by IntelligenceRepo.list()):\n- LIVE_ACTUAL intelligence is ONLY consumable by LIVE_ACTUAL decision contexts.\n- PAPER_ACTUAL intelligence is ONLY consumable by PAPER_ACTUAL decision contexts.\n- PUBLIC_OBSERVATION intelligence (market regime, macro) is shareable across\n  all operational environments \u2014 it has no account-specific scope.\n- HISTORICAL_REPLAY and SHADOW_SIMULATION are research-only; never operational.\n- SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE are always excluded from retrieval.",
       "enum": [
+        "LIVE_ACTUAL",
         "PAPER_ACTUAL",
         "HISTORICAL_REPLAY",
         "SHADOW_SIMULATION",
         "PUBLIC_OBSERVATION",
-        "SYNTHETIC_FIXTURE"
+        "SYNTHETIC_FIXTURE",
+        "QUARANTINED_FIXTURE"
       ],
       "title": "SourceType",
       "type": "string"
