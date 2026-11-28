@@ -257,19 +257,102 @@ GET    /v1/quarantine/log
 
 ---
 
-## How Hermes uses this service
+## How Hermes uses this service — decoupling model
 
-Hermes loads a skill from `skills/` based on the task. Each skill uses `execute_code` with httpx to call the REST API. No MCP adapter. No custom tool wrappers in Hermes.
+Hermes is fully decoupled from alt-agi's internals. The only integration point is the REST API.
 
-Standard pattern — every skill uses this:
-```python
-import httpx, os, json
-BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
-HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
-           "Content-Type": "application/json"}
+```
+Hermes agent (nousresearch/hermes-agent:stable)
+    │
+    │  execute_code(Python) → httpx → REST API (:8090)
+    │
+    ▼
+alt-agi FastAPI service
+    │
+    ├── /v1/analytics/*      deterministic math (no LLM)
+    ├── /v1/market-data/*    Yahoo Finance, SEC EDGAR, Marketaux proxy
+    ├── /v1/intelligence/*   read + write typed intelligence records
+    ├── /v1/snapshots/*      read observation snapshots
+    └── /v1/experiments/*    experiment specification + results
 ```
 
-Hermes profile config (`~/.hermes/profiles/maas-test/config.yaml`) sets `skills.external_dirs` to the `skills/` directory. Skills are loaded by description match. See `skills/_shared/context.md` for all endpoints with example payloads.
+**No MCP adapter. No custom tool wrappers. No subprocess in Hermes. No Python imports from alt-agi.**
+
+### Hermes profile setup
+
+The Hermes profile config is checked in at `hermes-profiles/maas-test/config.yaml`. Copy it to the Hermes profiles directory:
+
+```bash
+# On the machine running Hermes
+mkdir -p ~/.hermes/profiles/maas-test
+cp hermes-profiles/maas-test/config.yaml ~/.hermes/profiles/maas-test/config.yaml
+
+# Create a .env in the profile directory for credentials
+cat > ~/.hermes/profiles/maas-test/.env << 'EOF'
+MAAS_API_KEY=<your-maas-api-key>
+ALT_AGI_API_URL=http://127.0.0.1:8090
+ALT_AGI_API_TOKEN=<your-alt-agi-token>
+ALT_AGI_STRATEGY_ID=ALT-ORB-01
+EOF
+
+# Mount the skills directory into Hermes workspace
+# The profile sets skills.external_dirs: [/workspace/skills]
+# Bind-mount this repo's skills/ directory to /workspace/skills in the Hermes container
+```
+
+In compose.dev.yaml this is handled via volume mount — the `hermes` service bind-mounts `./skills:/workspace/skills`.
+
+### Standard skill pattern — every skill uses exactly this
+
+```python
+import httpx, os, json
+
+BASE    = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+TOKEN   = os.environ.get("ALT_AGI_API_TOKEN", "")
+STRAT   = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+
+# Read intelligence
+r = httpx.get(f"{BASE}/v1/intelligence",
+              params={"typed_output_type": "MarketRegimeAssessment",
+                      "strategy_id": STRAT, "exclude_expired": "true"},
+              headers=HEADERS, timeout=15)
+
+# Run analytics
+analytics = httpx.post(f"{BASE}/v1/analytics/market",
+                        json={"spy_returns": [...], "advance": 1800, "decline": 900},
+                        headers=HEADERS, timeout=15).json()
+
+# Publish intelligence (typed_output validated against Pydantic schema at write time)
+result = httpx.post(f"{BASE}/v1/intelligence",
+                    json={"typed_output_type": "MarketRegimeAssessment",
+                          "typed_output": {"direction": "BULLISH", ...}, ...},
+                    headers=HEADERS, timeout=30).json()
+```
+
+Skills are loaded by Hermes based on description match to the task prompt. See `skills/_shared/context.md` for all endpoints, the structured output schema requirements for each typed_output_type, and the parallel call pattern for multi-symbol research.
+
+### How to run Hermes manually against a session
+
+```bash
+# Start Hermes with the maas-test profile
+hermes --profile maas-test
+
+# Prompt examples:
+# "Assess today's market regime for ALT-ORB-01 and publish the intelligence record"
+# "Research catalysts for today's ORB candidates: NVDA, AAPL, TSLA, AMD, MSFT"
+# "Rank today's candidates using available market regime and catalyst intelligence"
+# "Evaluate performance for the past 20 sessions and generate any improvement hypotheses"
+```
+
+### Autonomous pipeline vs Hermes — which runs when
+
+| Mode | What runs | When |
+|---|---|---|
+| `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
+| `PIPELINE_ENABLED=true` | Deterministic pipeline only | Gate fires in ~30s, `model_id=deterministic` |
+| `PIPELINE_HERMES_URL=<url>` set | Pipeline + Hermes (async) | Gate fires in 30s; Hermes supersedes with LLM analysis |
+| Hermes prompted manually | Hermes only | Gate gets LLM intelligence; timing unpredictable |
 
 ---
 

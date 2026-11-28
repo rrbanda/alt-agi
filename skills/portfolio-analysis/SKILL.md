@@ -134,7 +134,7 @@ r = httpx.post(f"{BASE}/v1/intelligence",
 
 ## Reasoning Discipline
 
-**Inference labelling:** "ALT-ORB-01 gross exposure is $45,230 (observation from PORTFOLIO
+**Inference labelling:** "Strategy gross exposure is $45,230 (observation from PORTFOLIO
 snapshot). This represents 45.2% of reported account equity (calculation). Whether this
 concentration level is appropriate for current market conditions is a strategy parameter
 judgment, not a data observation."
@@ -145,7 +145,7 @@ coverage: null — not reported in PORTFOLIO snapshot. This field cannot be infe
 **Missing data naming:** "account_equity null in snapshot — strategy_exposure_pct cannot be
 computed. max_concentration computed from position notional only, not as percentage of equity."
 
-**Report structure:** "ALT-ORB-01 holds 3 positions totaling $45,230 gross exposure. Cash
+**Report structure:** "Strategy holds 3 positions totaling $45,230 gross exposure. Cash
 available $12,500 (after pending commitments of $2,500). Max concentration: NVDA at 28% —
 above 20% threshold (classification: concentration flag). Sector weights: Technology 100%.
 Protection coverage: null."
