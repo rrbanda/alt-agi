@@ -1,22 +1,23 @@
 """Backend HTTP adapter — read-only intelligence export interface.
 
-Backend endpoints now implemented in alt-backend (commit 10867c5):
+Backend endpoints implemented in alt-backend (commit pending rebuild):
   GET /api/v1/intelligence-export/capabilities
   GET /api/v1/intelligence-export/sessions/current
   GET /api/v1/intelligence-export/snapshots
   GET /api/v1/intelligence-export/snapshots/{id}
 
-Integration status: IMPLEMENTED in alt-backend.
-Deployment pending: requires the backend reader container to be rebuilt with
-the updated image (commit 10867c5) and deployed on the alpharadar-basic-observe
-Podman network with POSTGRES_* credentials from the reader container.
+Authentication: X-API-Key or Authorization: Bearer header with AGENT_API_KEY.
 
-Configure via:
-  ALT_AGI_BACKEND_BASE_URL=http://alt-paper-reader:8000  (within Podman network)
-  ALT_AGI_BACKEND_READ_TOKEN=<paper-service-key>
+Configuration:
+  ALT_AGI_BACKEND_BASE_URL=http://alt-paper-reader:8000
+  ALT_AGI_BACKEND_READ_TOKEN=<AGENT_API_KEY value>
+
+The adapter always retrieves full snapshot detail via /snapshots/{id} after
+listing — it does not attempt to construct snapshots from listing metadata alone.
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -39,7 +40,12 @@ class BackendUnavailableError(Exception):
 
 
 class BackendAdapter:
-    """HTTP adapter for the read-only backend intelligence export interface."""
+    """HTTP adapter for the read-only backend intelligence export interface.
+
+    Uses the corrected parameter names and two-step retrieval:
+    1. List snapshots (lightweight metadata)
+    2. Fetch each full snapshot by ID via /snapshots/{id}
+    """
 
     def __init__(
         self,
@@ -54,7 +60,8 @@ class BackendAdapter:
     def _headers(self) -> dict[str, str]:
         h: dict[str, str] = {"Accept": "application/json"}
         if self._token:
-            h["Authorization"] = f"Bearer {self._token}"
+            # Backend accepts X-API-Key or Authorization: Bearer
+            h["X-API-Key"] = self._token
         return h
 
     async def _get(self, path: str, params: dict | None = None) -> Any:
@@ -67,7 +74,7 @@ class BackendAdapter:
             raise BackendUnavailableError(f"Backend rate-limited: {resp.status_code}")
         if resp.status_code >= 500:
             raise BackendUnavailableError(f"Backend server error: {resp.status_code}")
-        if resp.status_code == 401:
+        if resp.status_code in (401, 403):
             raise BackendUnavailableError("Backend authentication failed")
         resp.raise_for_status()
         return resp.json()
@@ -79,19 +86,51 @@ class BackendAdapter:
         return await self._get(_PATHS["sessions_current"])
 
     async def list_snapshots(
-        self, *, snapshot_type: str | None = None, session_date: str | None = None
+        self,
+        *,
+        snapshot_type: str | None = None,
+        session_date: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
-        params: dict = {}
+        """Return lightweight listing items. Callers must fetch full detail via get_snapshot()."""
+        params: dict = {"limit": limit, "offset": offset}
         if snapshot_type:
-            params["type"] = snapshot_type
+            params["snapshot_type"] = snapshot_type  # corrected param name
         if session_date:
             params["session_date"] = session_date
         result = await self._get(_PATHS["snapshots"], params)
         return result.get("items", [])
 
     async def get_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        """Retrieve full canonical snapshot payload by deterministic ID."""
         path = _PATHS["snapshot_by_id"].format(id=snapshot_id)
         return await self._get(path)
+
+    async def import_snapshots(
+        self,
+        *,
+        snapshot_type: str | None = None,
+        session_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List snapshots then fetch each full payload. Returns complete snapshot dicts.
+
+        Each returned dict is suitable for direct ingestion into alt-agi.
+        """
+        listing = await self.list_snapshots(
+            snapshot_type=snapshot_type, session_date=session_date
+        )
+        full_snapshots = []
+        for item in listing:
+            snap_id = item.get("snapshot_id")
+            if not snap_id:
+                continue
+            try:
+                full = await self.get_snapshot(snap_id)
+                full_snapshots.append(full)
+            except Exception as exc:
+                logger.warning("Failed to fetch snapshot %s: %s", snap_id, exc)
+        return full_snapshots
 
     async def is_available(self) -> bool:
         try:

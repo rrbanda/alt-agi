@@ -42,11 +42,19 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     session_date = body.get("session_date")
 
     try:
-        snapshots = await adapter.list_snapshots(
+        # Use import_snapshots() which fetches full payload via /snapshots/{id}
+        # (listing returns only metadata; full detail requires individual retrieval)
+        snapshots = await adapter.import_snapshots(
             snapshot_type=snapshot_type, session_date=session_date
         )
     except BackendUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+    if not snapshots:
+        raise HTTPException(
+            status_code=503,
+            detail="Backend returned no snapshots — no data was imported",
+        )
 
     repo = _snap_repo()
     imported = 0
