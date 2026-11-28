@@ -945,3 +945,186 @@ async def test_events_stats(api_client):
     assert "max_subscribers" in body
     assert body["max_subscribers"] == 100
     assert "history_size" in body
+
+
+async def test_session_today_with_real_record(api_client):
+    """session_today correctly reflects a published intelligence record."""
+    from datetime import datetime, timezone, timedelta
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now = datetime.now(timezone.utc).isoformat()
+    future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+
+    intel = {
+        "intelligence_id": f"session-today-test-{today}-unique",
+        "producer_run_id": "test-session-today",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": {
+            "installation_id": "test-install",
+            "environment": "paper",
+            "account_ref": "test-acct-st",
+            "strategy_id": "SESSION-TODAY-UNIT-TEST",
+            "strategy_version": "1.0.0",
+            "config_digest": "test-digest-st",
+            "data_feed": "iex",
+            "source_type": "PAPER_ACTUAL",
+            "session_date": today,
+        },
+        "input_snapshot_ids": [],
+        "as_of": now,
+        "valid_until": future,
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {"spy_vol": "0.18"},
+        "typed_output": {
+            "direction": "BULLISH",
+            "structure": "TRENDING",
+            "volatility": "NORMAL",
+            "methodology_id": "test",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 10,
+            "quantitative_features": {},
+            "evidence_ids": [],
+        },
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "BULLISH TRENDING NORMAL — test",
+    }
+    r = await api_client.post(
+        "/v1/intelligence",
+        json=intel,
+        headers={"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+    )
+    assert r.status_code == 201
+
+    r = await api_client.get(
+        "/v1/session/today?strategy_id=SESSION-TODAY-UNIT-TEST&environment=paper",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["readiness"]["skills_complete"] >= 1
+    assert "market-regime" in body["readiness"]["complete_skills"]
+    mr = body["skills"]["market-regime"]
+    assert mr["has_record"] is True
+    assert mr["status"] == "COMPLETE"
+    assert mr["typed_output"]["direction"] == "BULLISH"
+
+
+async def test_purge_actually_deletes(api_client):
+    """Purge dry_run=false with fixture_retention_days=0 actually deletes fixture records."""
+    snap = {
+        "snapshot_id": "purge-deletion-test-snap-002",
+        "snapshot_type": "MARKET",
+        "context": {
+            "installation_id": "test",
+            "environment": "test",
+            "account_ref": "test",
+            "strategy_id": "PURGE-TEST",
+            "strategy_version": "1.0.0",
+            "config_digest": "test",
+            "data_feed": "iex",
+            "source_type": "SYNTHETIC_FIXTURE",
+        },
+        "source_ref": "test",
+        "content_digest": "purge-deletion-digest-002",
+        "observed_at": "2026-01-01T10:00:00+00:00",
+        "available_at": "2026-01-01T10:00:00+00:00",
+        "quality": "COMPLETE",
+        "payload": {},
+    }
+    r = await api_client.post(
+        "/v1/snapshots",
+        json=snap,
+        headers={"Authorization": "Bearer test-token", "Content-Type": "application/json"},
+    )
+    assert r.status_code == 201
+
+    # Confirm it exists
+    r = await api_client.get(
+        "/v1/snapshots?limit=100",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    snap_ids = [s["snapshot_id"] for s in r.json()["items"]]
+    assert "purge-deletion-test-snap-002" in snap_ids
+
+    # Commit purge with zero fixture retention
+    r = await api_client.post(
+        "/v1/db/purge?dry_run=false&fixture_retention_days=0",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert r.status_code == 200
+    assert r.json()["dry_run"] is False
+
+    # Confirm it's gone — use exclude_fixtures=false to see fixtures if any remain
+    r = await api_client.get(
+        "/v1/snapshots?limit=100",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    snap_ids_after = [s["snapshot_id"] for s in r.json()["items"]]
+    assert "purge-deletion-test-snap-002" not in snap_ids_after
+
+
+async def test_exclude_superseded_filters_list(api_client):
+    """exclude_superseded=true (default) hides superseded records; =false shows them."""
+    from datetime import datetime, timezone, timedelta
+
+    now = datetime.now(timezone.utc).isoformat()
+    future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+
+    base_ctx = {
+        "installation_id": "test",
+        "environment": "test",
+        "account_ref": "test",
+        "strategy_id": "SUPERSEDE-TEST",
+        "strategy_version": "1.0.0",
+        "config_digest": "test",
+        "data_feed": "iex",
+        "source_type": "SYNTHETIC_FIXTURE",
+    }
+    typed_out = {
+        "direction": "BULLISH", "structure": "TRENDING", "volatility": "NORMAL",
+        "methodology_id": "test", "methodology_version": "1.0.0",
+        "observation_window_days": 5, "quantitative_features": {}, "evidence_ids": [],
+    }
+
+    # Publish original record
+    r = await api_client.post("/v1/intelligence", headers={"Authorization": "Bearer test-token", "Content-Type": "application/json"}, json={
+        "intelligence_id": "supersede-orig-001", "producer_run_id": "test",
+        "skill_name": "market-regime", "skill_version": "1.0.0", "model_id": "deterministic",
+        "context": base_ctx, "input_snapshot_ids": [], "as_of": now, "valid_until": future,
+        "status": "COMPLETE", "evidence": [], "findings": [], "metrics": {},
+        "typed_output": typed_out, "typed_output_type": "MarketRegimeAssessment", "summary": "orig",
+    })
+    assert r.status_code == 201
+
+    # Publish superseding record
+    r = await api_client.post("/v1/intelligence", headers={"Authorization": "Bearer test-token", "Content-Type": "application/json"}, json={
+        "intelligence_id": "supersede-new-001", "producer_run_id": "test",
+        "skill_name": "market-regime", "skill_version": "1.0.0", "model_id": "hermes",
+        "context": base_ctx, "input_snapshot_ids": [], "as_of": now, "valid_until": future,
+        "status": "COMPLETE", "evidence": [], "findings": [], "metrics": {},
+        "typed_output": typed_out, "typed_output_type": "MarketRegimeAssessment", "summary": "upgraded",
+        "supersedes_id": "supersede-orig-001",
+    })
+    assert r.status_code == 201
+
+    # With exclude_superseded=true (default), only new record visible
+    r = await api_client.get(
+        "/v1/intelligence?strategy_id=SUPERSEDE-TEST&exclude_expired=false&exclude_fixtures=false&exclude_superseded=true",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    ids = [i["intelligence_id"] for i in r.json()["items"]]
+    assert "supersede-new-001" in ids
+    assert "supersede-orig-001" not in ids  # hidden — it was superseded
+
+    # With exclude_superseded=false, both records visible
+    r = await api_client.get(
+        "/v1/intelligence?strategy_id=SUPERSEDE-TEST&exclude_expired=false&exclude_fixtures=false&exclude_superseded=false",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    ids_all = [i["intelligence_id"] for i in r.json()["items"]]
+    assert "supersede-new-001" in ids_all
+    assert "supersede-orig-001" in ids_all

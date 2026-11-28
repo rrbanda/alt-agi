@@ -199,7 +199,7 @@ async def _run_pipeline_for_snapshot(
             )
 
     try:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         # Steps 1+2: register generation then run in parallel
         register_generation(strategy_id, session_date, "MarketRegimeAssessment",

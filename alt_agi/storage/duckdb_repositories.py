@@ -406,6 +406,7 @@ class IntelligenceRepo:
         as_of_before: str | None = None,
         exclude_expired: bool = True,
         exclude_fixtures: bool = True,
+        exclude_superseded: bool = True,
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -448,6 +449,13 @@ class IntelligenceRepo:
             # Always exclude non-operational source types
             clauses.append(
                 "source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')"
+            )
+        if exclude_superseded:
+            # Exclude records that have been superseded by a newer Hermes-enhanced record.
+            # A superseded record's intelligence_id appears as supersedes_id in another record.
+            clauses.append(
+                "intelligence_id NOT IN "
+                "(SELECT supersedes_id FROM intelligence WHERE supersedes_id IS NOT NULL)"
             )
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         params += [limit, offset]

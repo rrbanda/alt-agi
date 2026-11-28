@@ -61,6 +61,7 @@ alt_agi/
 │   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
 │   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, Hermes enhancement trigger
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
+├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
 ├── main.py       # FastAPI lifespan — DuckDatabase, CORS, X-Request-ID middleware, pipeline task
 └── cli.py        # `alt-agi serve` CLI entry point
@@ -70,9 +71,11 @@ skills/              # 8 Hermes skill definitions (SKILL.md files)
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
-├── integration/     # 43 tests — full API lifecycle with in-memory DuckDB, typed_output validation,
+├── integration/     # 46 tests — full API lifecycle with in-memory DuckDB, typed_output validation,
+│                    #            superseded record filtering, purge deletion, session dashboard,
 │                    #            db-admin, pipeline, market-data, FTD, GARCH, SSE, CORS, X-Request-ID
-├── unit/            # 67 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, FTD, dist-day, technical
+├── unit/            # 88 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, GARCH,
+│                    #            FTD, dist-day, sector uptrend, event bus (publish/filter/unsubscribe)
 └── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
 
@@ -105,7 +108,10 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
 | `ALT_AGI_PIPELINE_HERMES_URL` | `""` | No (optional LLM enhancement) |
+| `ALT_AGI_PIPELINE_HERMES_API_KEY` | `""` | No |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
+| `ALT_AGI_CORS_ORIGINS` | `"*"` | **Yes in production** (restrict to UI origins; never leave `*` with browser token storage) |
+| `ALT_AGI_STRATEGY_ID` | `"ALT-ORB-01"` | No (used by Hermes skills and pipeline) |
 
 Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
 
@@ -403,7 +409,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 167 passed: 57 contract, 67 unit, 43 integration
+# 191 passed: 57 contract, 88 unit, 46 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

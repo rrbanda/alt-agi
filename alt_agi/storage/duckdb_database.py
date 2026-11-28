@@ -190,8 +190,8 @@ class DuckDatabase:
         with self._lock:
             try:
                 return fn()
-            except duckdb.IOException as exc:
-                logger.warning("duckdb transient I/O error, reconnecting: %s", exc)
+            except (duckdb.IOException, duckdb.ConnectionException) as exc:
+                logger.warning("duckdb transient connection error, reconnecting: %s", exc)
                 try:
                     self._reconnect()
                     return fn()
@@ -204,7 +204,7 @@ class DuckDatabase:
 
     async def run_async(self, fn: Callable[[], T]) -> T:
         """Submit fn to the DuckDB executor and await the result."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, lambda: self._run(fn))
 
     async def ready(self) -> bool:

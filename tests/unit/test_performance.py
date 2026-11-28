@@ -310,3 +310,35 @@ def test_information_ratio_scales_with_periods_per_year():
     assert ir_52 is not None
     # Both positive; 252 annualizes more → larger magnitude
     assert ir_252 > ir_52
+
+
+# ── GARCH unit tests ─────────────────────────────────────────────────────────
+
+from alt_agi.analytics.performance import garch_vol_forecast
+
+
+def test_garch_insufficient_data():
+    """Fewer than 60 returns → available=False with limitation."""
+    returns = [Decimal("0.01")] * 30
+    result = garch_vol_forecast(returns, horizon=5)
+    assert result["available"] is False
+    assert result["garch_vol_ann"] is None
+    assert isinstance(result["limitations"], list)
+    assert len(result["limitations"]) > 0
+
+
+def test_garch_sufficient_data_structure():
+    """70 returns → returns valid structure regardless of arch availability."""
+    import random
+    random.seed(42)
+    returns = [Decimal(str(round(random.gauss(0.001, 0.015), 6))) for _ in range(70)]
+    result = garch_vol_forecast(returns, horizon=5)
+    # arch may or may not be installed — check structure is always valid
+    assert "available" in result
+    assert "garch_vol_ann" in result
+    assert "limitations" in result
+    assert isinstance(result["limitations"], list)
+    if result["available"]:
+        assert result["garch_vol_pct"] is not None
+        assert result["converged"] in (True, False)
+        assert result["horizon_days"] == 5

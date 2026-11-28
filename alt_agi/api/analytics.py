@@ -208,9 +208,14 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
         else:
             stats["information_ratio"] = None
 
-        # GARCH forward vol forecast — optional, requires forecast_horizon or defaults to 5
+        # GARCH is CPU-bound (~200-800ms) — run in executor to avoid blocking the event loop
+        import asyncio as _asyncio  # noqa: PLC0415
+        import functools as _functools  # noqa: PLC0415
         forecast_horizon = int(body.get("forecast_horizon", 5))
-        stats["garch_forecast"] = perf.garch_vol_forecast(returns, horizon=forecast_horizon, periods_per_year=ppy)
+        stats["garch_forecast"] = await _asyncio.get_running_loop().run_in_executor(
+            None,
+            _functools.partial(perf.garch_vol_forecast, returns, horizon=forecast_horizon, periods_per_year=ppy),
+        )
 
     # Serialize Decimal/None — bool values must pass through unchanged
     # garch_forecast is already a dict of serializable values, skip it in the flat serialization

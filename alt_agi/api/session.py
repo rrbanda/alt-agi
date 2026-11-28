@@ -88,9 +88,8 @@ async def session_today(
     intel_repo = IntelligenceRepo(db)
     snap_repo = SnapshotRepo(db)
 
-    # ── 1. Latest intelligence per skill ──────────────────────────────────────
-    skills: dict[str, Any] = {}
-    for skill in _SKILL_ORDER:
+    # ── 1. Latest intelligence per skill — all 8 fetched concurrently ───────────
+    async def _fetch_skill(skill: str) -> tuple[str, dict[str, Any]]:
         rows = await intel_repo.list(
             skill_name=skill,
             strategy_id=strategy_id,
@@ -98,6 +97,7 @@ async def session_today(
             session_date=today,
             exclude_expired=True,
             exclude_fixtures=True,
+            exclude_superseded=True,
             limit=1,
         )
         if rows:
@@ -123,8 +123,10 @@ async def session_today(
                 entry["limitations"] = rec["limitations"]
         else:
             entry = {"has_record": False, "status": None}
+        return skill, entry
 
-        skills[skill] = entry
+    skill_results = await asyncio.gather(*[_fetch_skill(s) for s in _SKILL_ORDER])
+    skills: dict[str, Any] = dict(skill_results)
 
     # ── 2. Today's candidate snapshot summary ─────────────────────────────────
     candidate_snaps = await snap_repo.list(
@@ -303,7 +305,7 @@ async def session_stream(
                     # Heartbeat keeps proxies and load balancers from closing the connection
                     hb = {
                         "type": "heartbeat",
-                        "ts": _today_utc(),
+                        "ts": datetime.now(timezone.utc).isoformat(),
                         "subscribers": event_bus.subscriber_count(),
                     }
                     yield f"event: heartbeat\ndata: {json.dumps(hb)}\n\n"

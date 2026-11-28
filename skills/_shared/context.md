@@ -58,12 +58,14 @@ print(json.dumps(results, indent=2))
 
 ### Analytics (deterministic, no LLM)
 - `POST /v1/analytics/market` — SPY returns, breadth, gap, intraday trend
+  - Optional: `bar_highs[]`, `bar_lows[]`, `bar_volumes[]` (same length as bar_closes) → adds `follow_through_day` (O'Neil FTD) and `distribution_day_count` (last 25 sessions) to response
 - `POST /v1/analytics/ranking` — Rank candidates by features with weights
 - `POST /v1/analytics/portfolio` — Exposure, concentration, sector weights
 - `POST /v1/analytics/execution` — Fill ratios, slippage, latency
 - `POST /v1/analytics/performance` — Win rate, expectancy, drawdown, Sortino, Calmar, VaR, IR
   - Optional: `returns[]`, `benchmark_returns[]`, `risk_free_rate`, `periods_per_year`
-  - Returns: `sortino_ratio`, `calmar_ratio`, `historical_var_95`, `information_ratio` when returns provided
+  - Optional: `forecast_horizon` (int, default 5) → adds `garch_forecast` (GARCH(1,1) forward vol, requires ≥60 returns and `arch` package)
+  - Returns: `sortino_ratio`, `calmar_ratio`, `historical_var_95`, `information_ratio`, `garch_forecast` when returns provided
 
 ### Market data (public, source_type=PUBLIC_OBSERVATION, cached 5 minutes)
 - `GET /v1/market-data/daily` — Yahoo Finance daily OHLCV bars (params: symbols, days)

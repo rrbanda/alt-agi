@@ -88,6 +88,17 @@ services:
       ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000
       ALT_AGI_BACKEND_READ_TOKEN: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
       ALT_AGI_LOG_LEVEL: INFO
+      ALT_AGI_CORS_ORIGINS: ${ALT_AGI_CORS_ORIGINS:-*}
+      ALT_AGI_PIPELINE_ENABLED: ${ALT_AGI_PIPELINE_ENABLED:-false}
+      ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS: ${ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS:-30}
+      ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS: ${ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS:-90}
+      ALT_AGI_PIPELINE_HERMES_URL: ${ALT_AGI_PIPELINE_HERMES_URL:-}
+      ALT_AGI_PIPELINE_HERMES_API_KEY: ${ALT_AGI_PIPELINE_HERMES_API_KEY:-}
+      ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}
+      ALT_AGI_INTEL_RETENTION_DAYS: ${ALT_AGI_INTEL_RETENTION_DAYS:-90}
+      ALT_AGI_SNAPSHOT_RETENTION_DAYS: ${ALT_AGI_SNAPSHOT_RETENTION_DAYS:-90}
+      ALT_AGI_FIXTURE_RETENTION_DAYS: ${ALT_AGI_FIXTURE_RETENTION_DAYS:-7}
+      ALT_AGI_DB_ALERT_ROW_THRESHOLD: ${ALT_AGI_DB_ALERT_ROW_THRESHOLD:-100000}
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
@@ -202,6 +213,7 @@ services:
       MAAS_API_KEY: ${MAAS_API_KEY}
       ALT_AGI_API_URL: http://127.0.0.1:8090
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
+      ALT_AGI_STRATEGY_ID: ${ALT_AGI_STRATEGY_ID:-ALT-ORB-01}
     entrypoint: ["/usr/local/bin/hermes-entrypoint.sh"]
     command: ["gateway", "run"]
     profiles: ["hermes"]        # opt-in: podman compose --profile hermes up -d hermes

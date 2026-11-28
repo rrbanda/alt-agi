@@ -166,13 +166,13 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**167 tests pass, 0 failures:**
+**191 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift, skill structure |
-| `tests/unit/` | 67 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, ranking |
-| `tests/integration/` | 43 | Full API lifecycle, typed_output validation, db-admin, pipeline, market-data, FTD, GARCH, SSE, CORS |
+| `tests/unit/` | 88 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, GARCH, FTD, distribution day, sector uptrend, event bus |
+| `tests/integration/` | 46 | Full API lifecycle, typed_output validation, superseded record filtering, purge deletion, session dashboard, db-admin, pipeline, market-data, SSE, CORS |
 
 Tests use in-memory DuckDB — no external services required.
 
@@ -432,11 +432,16 @@ ALT_AGI_BACKEND_READ_TOKEN=
 SEC_EDGAR_USER_AGENT=yourapp/1.0 contact@example.com
 MARKETAUX_API_TOKEN=
 
+# UI / consumers
+ALT_AGI_CORS_ORIGINS=*                     # restrict to specific origins in production — IMPORTANT
+ALT_AGI_STRATEGY_ID=ALT-ORB-01            # used by Hermes skills and pipeline runner
+
 # Autonomous pipeline (opt-in)
 ALT_AGI_PIPELINE_ENABLED=false
 ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS=30
 ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90
 ALT_AGI_PIPELINE_HERMES_URL=
+ALT_AGI_PIPELINE_HERMES_API_KEY=
 ALT_AGI_PIPELINE_INSTALLATION_ID=pipeline-runner-01
 
 # Data retention

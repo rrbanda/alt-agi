@@ -84,7 +84,7 @@ async def publish(
     event = _make_event(event_type, data, strategy_id)
     dead: set = set()
 
-    for sub in _subscribers:
+    for sub in list(_subscribers):
         q, fsid, fetypes = sub
         if not _matches(event, fsid, fetypes):
             continue

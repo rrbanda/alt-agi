@@ -354,6 +354,7 @@ async def list_intelligence(
     as_of_before: str | None = Query(None),
     exclude_expired: bool = Query(True),
     exclude_fixtures: bool = Query(True),
+    exclude_superseded: bool = Query(True, description="Exclude records superseded by a newer Hermes-enhanced record"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     _auth=Depends(require_token),
@@ -370,6 +371,7 @@ async def list_intelligence(
         as_of_before=as_of_before,
         exclude_expired=exclude_expired,
         exclude_fixtures=exclude_fixtures,
+        exclude_superseded=exclude_superseded,
         limit=limit,
         offset=offset,
     )

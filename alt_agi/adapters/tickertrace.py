@@ -53,7 +53,13 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
                 _CACHE[cache_key] = (now, result)
                 return result
             resp.raise_for_status()
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError as parse_exc:
+                logger.warning("TickerTrace %s returned non-JSON: %s", path, parse_exc)
+                result = {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]}
+                _CACHE[cache_key] = (now, result)
+                return result
     except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
         logger.debug("TickerTrace %s failed: %s", path, exc)
         return {
