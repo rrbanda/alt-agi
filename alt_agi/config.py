@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     FIXTURE_RETENTION_DAYS: int = 7      # SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE purge window
     DB_ALERT_ROW_THRESHOLD: int = 100000 # log WARNING when any single table exceeds this count
 
+    # Autonomous pre-session pipeline
+    PIPELINE_ENABLED: bool = False             # must explicitly opt in
+    PIPELINE_POLL_INTERVAL_SECONDS: int = 30   # how often to check for unprocessed snapshots
+    PIPELINE_MAX_RUNTIME_SECONDS: int = 90     # circuit breaker — abort if skill chain exceeds this
+    PIPELINE_HERMES_URL: str = ""              # optional LLM enhancement (Hermes endpoint)
+    PIPELINE_HERMES_API_KEY: str = ""          # Hermes API key for LLM enhancement
+    PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
+
     @property
     def require_auth(self) -> bool:
         return self.ENVIRONMENT not in ("test", "fixture")

@@ -619,3 +619,45 @@ async def test_db_checkpoint(api_client):
     body = resp.json()
     assert body["status"] == "ok"
     assert "Checkpoint" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_status_shape(api_client):
+    """Pipeline status endpoint returns expected structure."""
+    r = await api_client.get("/v1/pipeline/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert "enabled" in body
+    assert "running" in body
+    assert "total_runs" in body
+    assert "total_errors" in body
+    assert "config" in body
+    cfg = body["config"]
+    assert "poll_interval_seconds" in cfg
+    assert "max_runtime_seconds" in cfg
+    assert "hermes_enhancement" in cfg
+    assert cfg["pipeline_enabled"] is False  # disabled by default in test env
+
+
+@pytest.mark.asyncio
+async def test_pipeline_trigger_no_snapshots(api_client):
+    """Pipeline trigger returns triggered=False when no CANDIDATES snapshots exist."""
+    r = await api_client.post("/v1/pipeline/trigger?session_date=2000-01-01")
+    assert r.status_code == 200
+    body = r.json()
+    assert "triggered" in body
+    # 2000-01-01 has no snapshots in the test DB
+    assert body["triggered"] is False
+    assert "reason" in body
+
+
+@pytest.mark.asyncio
+async def test_pipeline_runs_shape(api_client):
+    """Pipeline runs endpoint returns expected list structure."""
+    r = await api_client.get("/v1/pipeline/runs")
+    assert r.status_code == 200
+    body = r.json()
+    assert "runs" in body
+    assert "total_recorded" in body
+    assert "showing" in body
+    assert isinstance(body["runs"], list)

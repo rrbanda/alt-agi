@@ -1,6 +1,7 @@
 """FastAPI application entrypoint — DuckDB persistence."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -18,6 +19,8 @@ from alt_agi.api.imports import router as imports_router
 from alt_agi.api.quarantine import router as quarantine_router
 from alt_agi.api.market_data import router as market_data_router
 from alt_agi.api.db_admin import router as db_admin_router
+from alt_agi.api.pipeline import router as pipeline_router
+from alt_agi.pipeline import runner as pipeline_runner
 
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
 logger = logging.getLogger(__name__)
@@ -26,12 +29,31 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db = DuckDatabase(settings.db_url)
-    # DuckDB connect runs in thread pool (not async)
-    import asyncio
     await asyncio.get_event_loop().run_in_executor(None, db.connect)
     set_duck(db)
-    logger.info("Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url)
+    logger.info(
+        "Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url
+    )
+
+    pipeline_task = None
+    if settings.PIPELINE_ENABLED:
+        pipeline_task = asyncio.create_task(pipeline_runner.run_forever())
+        logger.info(
+            "Intelligence pipeline started poll_interval=%ds max_runtime=%ds",
+            settings.PIPELINE_POLL_INTERVAL_SECONDS,
+            settings.PIPELINE_MAX_RUNTIME_SECONDS,
+        )
+
     yield
+
+    if pipeline_task is not None:
+        pipeline_task.cancel()
+        try:
+            await pipeline_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("Intelligence pipeline stopped")
+
     db.close()
     logger.info("Intelligence API stopped")
 
@@ -53,3 +75,4 @@ app.include_router(imports_router)
 app.include_router(quarantine_router)
 app.include_router(market_data_router)
 app.include_router(db_admin_router)
+app.include_router(pipeline_router)

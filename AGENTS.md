@@ -28,6 +28,7 @@ alt_agi/
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
+│   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
 │   ├── skills.py         # GET /v1/skills — repository metadata only, NOT runtime discovery
 │   └── snapshots.py      # POST/GET /v1/snapshots, /{id}
@@ -54,8 +55,12 @@ alt_agi/
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo — idempotent, ConflictError→409
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
+├── pipeline/
+│   ├── __init__.py
+│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
+│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, Hermes enhancement trigger
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
-├── main.py       # FastAPI lifespan — DuckDatabase.connect() in thread pool, single process
+├── main.py       # FastAPI lifespan — DuckDatabase, pipeline background task, single process
 └── cli.py        # `alt-agi serve` CLI entry point
 
 contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
@@ -63,7 +68,7 @@ skills/              # 8 Hermes skill definitions (SKILL.md files)
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
-├── integration/     # 26 tests — full API lifecycle with in-memory DuckDB, market-data, db-admin
+├── integration/     # 29 tests — full API lifecycle with in-memory DuckDB, market-data, db-admin, pipeline
 ├── unit/            # 67 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, technical indicators
 └── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
@@ -93,6 +98,11 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
 | `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | `100000` | No (WARNING logged when any table exceeds this count) |
 | `yfinance` | Python dependency | No (market-data/daily degrades gracefully if absent) |
+| `ALT_AGI_PIPELINE_ENABLED` | `false` | No (must explicitly opt in) |
+| `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
+| `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
+| `ALT_AGI_PIPELINE_HERMES_URL` | `""` | No (optional LLM enhancement) |
+| `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
 
 Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
 
@@ -207,7 +217,7 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 30 endpoints:**
+**All 33 endpoints:**
 ```
 GET    /health
 GET    /v1/skills
@@ -232,6 +242,9 @@ GET    /v1/market-data/news               ← Marketaux proxy, 5-min cache
 GET    /v1/db/stats                       ← row counts, file size, alert status, retention config
 POST   /v1/db/purge                       ← data lifecycle purge (dry_run=true default)
 POST   /v1/db/checkpoint                  ← flush WAL, write clean checkpoint file
+GET    /v1/pipeline/status                ← pipeline enabled/running state, recent runs, config
+POST   /v1/pipeline/trigger               ← manually trigger skill chain for a session date
+GET    /v1/pipeline/runs                  ← full run history (last 100, in-memory)
 POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results
@@ -297,7 +310,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 150 passed: 57 contract, 67 unit, 26 integration
+# 153 passed: 57 contract, 67 unit, 29 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.
@@ -331,4 +344,6 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 - Do not submit broker orders or modify the trading strategy
 - Do not run more than one alt-agi process against the same DuckDB file
 - Do not call yfinance, SEC EDGAR, or Marketaux directly from outside alt-agi — use `/v1/market-data/` proxy endpoints
+- Do not set PIPELINE_ENABLED=true in active_paper mode until shadow mode has validated the deterministic pipeline output
+- Do not DELETE from DuckDB tables directly — use `POST /v1/db/purge?dry_run=true` first
 - Do not DELETE from DuckDB tables directly — use `POST /v1/db/purge?dry_run=true` to preview, then `dry_run=false` to commit

@@ -104,13 +104,13 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**150 tests pass, 0 failures:**
+**153 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift detection, skill structure |
 | `tests/unit/` | 67 | Analytics math: Wilder ATR, RSI, MACD, Bollinger Bands, ranking, Sortino, Calmar, VaR, IR |
-| `tests/integration/` | 26 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, market-data, db-admin |
+| `tests/integration/` | 29 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, market-data, db-admin, pipeline |
 
 Tests use in-memory DuckDB — no external services required. yfinance is optional; market-data endpoints degrade gracefully when unavailable.
 
@@ -334,6 +334,55 @@ Retention defaults (all configurable via env vars):
 - `ALT_AGI_DB_ALERT_ROW_THRESHOLD=100000` — log WARNING when any table exceeds this
 
 Experiment records and quarantine_log are **never** purged (permanent audit trail).
+
+---
+
+### Autonomous pre-session pipeline
+
+alt-agi includes an autonomous pipeline that runs the full skill chain (market-regime → catalyst-research → opportunity-ranking) automatically when a CANDIDATES snapshot appears — no Hermes prompt required. The pipeline is **deterministic** (no LLM in the critical path), guaranteeing a `CandidateRanking` within ~30 seconds of OR freeze. If `PIPELINE_HERMES_URL` is set, Hermes runs afterwards and supersedes the deterministic records with LLM-enhanced analysis.
+
+```bash
+# Check pipeline status
+curl -s http://127.0.0.1:8090/v1/pipeline/status \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"enabled":false,"running":false,"total_runs":0,"config":{"poll_interval_seconds":30,...}}
+
+# Manually trigger for today (safe to call multiple times — idempotent per candidate_content_digest)
+curl -s -X POST http://127.0.0.1:8090/v1/pipeline/trigger \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"triggered":true,"session_date":"2026-11-28","snapshots_found":1,...}
+
+# View recent pipeline runs
+curl -s "http://127.0.0.1:8090/v1/pipeline/runs?limit=10" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"runs":[{"session_date":"2026-11-28","elapsed_seconds":23.4,"status":"complete",
+#             "steps":{"market_regime":{"status":"ok"},"catalyst_research":{"status":"ok"},
+#                      "opportunity_ranking":{"status":"ok","completeness":"COMPLETE"}}}],...}
+```
+
+Enable in production (all via env vars):
+```bash
+ALT_AGI_PIPELINE_ENABLED=true              # explicit opt-in required
+ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS=30  # check every 30s
+ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90    # circuit breaker
+ALT_AGI_PIPELINE_HERMES_URL=              # optional — Hermes LLM enhancement endpoint
+ALT_AGI_PIPELINE_INSTALLATION_ID=pipeline-runner-01
+```
+
+Pipeline flow:
+```
+CANDIDATES snapshot published
+      ↓ (detected within POLL_INTERVAL_SECONDS)
+PARALLEL: market-regime (Yahoo Finance → analytics/market → MarketRegimeAssessment)
+          catalyst-research (SEC EDGAR per symbol → CatalystAssessment)
+                             ↳ Earnings proximity rule: 8-K within 2 days → CONFLICTING
+      ↓ (~15-20s)
+opportunity-ranking (analytics/ranking + catalyst boosts → CandidateRanking)
+      ↓ (~25-30s total)
+✅ CandidateRanking stored — intelligence gate can activate
+      ↓ (optional, non-blocking)
+Hermes LLM enhancement (supersedes deterministic records if PIPELINE_HERMES_URL set)
+```
 
 ---
 
