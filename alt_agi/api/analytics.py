@@ -126,7 +126,19 @@ async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)
 
 @router.post("/performance")
 async def performance_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
-    """Compute performance statistics from closed trade records."""
+    """Compute performance statistics from closed trade records and optional return series.
+
+    Required inputs:
+        trades: list of {gross_pnl, net_pnl?, costs_known}
+
+    Optional inputs for extended risk metrics:
+        equity_curve: list of equity observations for drawdown
+        equity_start, equity_end, deposits, withdrawals: for Modified Dietz
+        returns: list of period returns (floats) for Sortino, VaR, Calmar
+        benchmark_returns: list matching returns length for Information Ratio
+        risk_free_rate: annualized risk-free rate as float string (default "0")
+        periods_per_year: int (default 252 trading days)
+    """
     trades = body.get("trades", [])
     for t in trades:
         t.setdefault("gross_pnl", "0")
@@ -136,7 +148,8 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
 
     equity_curve = [_d(e) for e in body.get("equity_curve", [])]
     if equity_curve:
-        stats["max_drawdown"] = perf.maximum_drawdown(equity_curve)
+        mdd = perf.maximum_drawdown(equity_curve)
+        stats["max_drawdown"] = mdd
 
     if body.get("equity_start") and body.get("equity_end"):
         mdr = perf.cash_flow_aware_return(
@@ -147,7 +160,38 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
         )
         stats["modified_dietz_return"] = mdr
 
-    # Serialize Decimal/None
+    # Extended risk metrics — only computed when return series is provided
+    raw_returns = body.get("returns", [])
+    if raw_returns:
+        returns = [_d(r) for r in raw_returns]
+        risk_free = _d(body.get("risk_free_rate", "0"))
+        ppy = int(body.get("periods_per_year", 252))
+
+        stats["sortino_ratio"] = perf.sortino_ratio(returns, risk_free, ppy)
+        stats["historical_var_95"] = perf.historical_var(returns, Decimal("0.95"))
+
+        # Calmar: annualized mean period return / max drawdown
+        if len(returns) >= 2:
+            mean_r = sum(returns) / _d(len(returns))
+            annualized_r = mean_r * _d(ppy)
+            # Use drawdown already computed above, or recompute from equity curve
+            mdd_for_calmar = stats.get("max_drawdown")
+            if mdd_for_calmar is None and equity_curve:
+                mdd_for_calmar = perf.maximum_drawdown(equity_curve)
+            if mdd_for_calmar is not None:
+                calmar_mdd = mdd_for_calmar if isinstance(mdd_for_calmar, Decimal) else _d(str(mdd_for_calmar))
+                stats["calmar_ratio"] = perf.calmar_ratio(annualized_r, calmar_mdd)
+            else:
+                stats["calmar_ratio"] = None
+
+        raw_bench = body.get("benchmark_returns", [])
+        if raw_bench and len(raw_bench) == len(raw_returns):
+            bench = [_d(r) for r in raw_bench]
+            stats["information_ratio"] = perf.information_ratio(returns, bench, ppy)
+        else:
+            stats["information_ratio"] = None
+
+    # Serialize Decimal/None — bool values must pass through unchanged
     return {
         k: str(v) if isinstance(v, Decimal) else v
         for k, v in stats.items()

@@ -1,29 +1,30 @@
 ---
 name: portfolio-analysis
-description: "Analyze ALT-ORB-01 account exposure, position concentration, sector weights, and available capital. Load when asked to assess portfolio risk, check concentration, or publish portfolio context for the current session."
-version: 1.0.0
+description: "Analyze account exposure, position concentration, sector weights, and available capital for the active trading strategy. Load when asked to assess portfolio risk, check concentration, or publish portfolio context for the current session."
+version: 1.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
   hermes:
-    tags: [trading, portfolio, exposure, concentration, ALT-ORB-01, risk]
+    tags: [trading, portfolio, exposure, concentration, risk]
     category: finance
     related_skills: [execution-analysis, performance-evaluation]
 ---
 
 # Portfolio Analysis
 
-Analyze the ALT-ORB-01 strategy's current account exposure, position
-concentration, sector weights, and available capital commitments. Publish a
-typed `PortfolioContext` to the intelligence store.
+Analyze the strategy's current account exposure, position concentration, sector weights, and
+available capital commitments. Publish a typed `PortfolioContext` to the intelligence store.
 
-**Unknown protection coverage remains unknown — it is never classified as zero
-risk. The entire broker account is not assumed to belong to ALT-ORB-01.**
+**Unknown protection coverage remains unknown — it is never classified as zero risk.
+The entire broker account is not assumed to belong to the strategy.**
+
+**All data access goes through the alt-agi REST API. Never write raw SQL or DuckDB queries.**
 
 ## When to Use
 
-Load this skill when:
+Load when:
 - A PORTFOLIO snapshot is available and execution decisions require context.
 - Asked to assess current portfolio risk, concentration, or available capital.
 - Running post-session intelligence workflow alongside execution-analysis.
@@ -37,46 +38,117 @@ Skip when:
 - A PORTFOLIO snapshot in the intelligence store with strategy_owned flags set.
 - Optional: sector classification data (may be absent; unknown sector → 'UNKNOWN').
 
-## Available Tools
+## Available REST Endpoints
 
-| MCP Tool | Purpose |
+| REST Endpoint | Purpose |
 |---|---|
-| `httpx call to /v1/list_snapshots` | Find PORTFOLIO snapshot |
-| `httpx call to /v1/get_snapshot` | Load positions and account metrics |
-| `httpx call to /v1/calculate_portfolio_metrics` | Compute exposure, weights, concentration |
-| `httpx call to /v1/publish_intelligence` | Store the final PortfolioContext |
+| `GET /v1/snapshots` | Find PORTFOLIO snapshot |
+| `GET /v1/snapshots/{id}` | Load positions and account metrics |
+| `POST /v1/analytics/portfolio` | Compute exposure, weights, concentration |
+| `POST /v1/intelligence` | Store the final PortfolioContext |
 
 ## Procedure
 
-1. **Load PORTFOLIO snapshot** — call `httpx call to /v1/list_snapshots` with
-   `snapshot_type=PORTFOLIO`. Load the most recent for today's session.
+### 1. Load PORTFOLIO snapshot
+```python
+import httpx, os, json
+BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
+           "Content-Type": "application/json"}
+strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
-2. **Separate strategy from unrelated holdings** — use `strategy_owned=True`
-   flag. Never conflate unrelated positions with ALT-ORB-01 exposure.
+r = httpx.get(f"{BASE}/v1/snapshots",
+              params={"snapshot_type": "PORTFOLIO", "strategy_id": strategy_id},
+              headers=HEADERS, timeout=15)
+snapshot = r.json().get("items", [{}])[0]
+payload = snapshot.get("payload", {})
+```
 
-3. **Call `httpx call to /v1/calculate_portfolio_metrics`** with:
-   - `positions`: only strategy-owned positions
-   - `equity`: account_equity (may be null → PortfolioContext.completeness=PARTIAL)
-   - `sectors`: optional symbol → sector classification
+### 2. Separate strategy from unrelated holdings
+Use `strategy_owned=True` flag on each position. Never conflate unrelated positions with
+strategy exposure. The broker account may hold positions from other strategies or personal
+trades — these must not be counted.
 
-4. **Compute available cash** = cash − pending_commitments. Never double-count
-   pending commitments.
+### 3. Compute portfolio metrics
+```python
+strategy_positions = [p for p in payload.get("positions", []) if p.get("strategy_owned")]
+equity = payload.get("account_equity")
 
-5. **Document protection coverage as null** if the snapshot field is null —
-   do not impute zero.
+r = httpx.post(f"{BASE}/v1/analytics/portfolio",
+               json={
+                   "positions": strategy_positions,
+                   "equity": str(equity) if equity is not None else "0",
+                   "sectors": {},  # optional symbol→sector classification
+               },
+               headers=HEADERS, timeout=15)
+metrics = r.json()
+```
 
-6. **Flag concentration** exceeding 20% (ALT-ORB-01 max_symbol_notional_pct).
+### 4. Compute available cash
+```python
+cash = payload.get("cash") or 0
+pending = payload.get("pending_commitments") or 0
+cash_available = float(cash) - float(pending)
+# Never double-count pending commitments
+```
 
-7. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
-   - `skill_name`: `portfolio-analysis`
-   - `typed_output_type`: `PortfolioContext`
-   - completeness=PARTIAL when any field is null
+### 5. Flag concentration
+If `max_concentration` > 0.20, note in findings: "Max concentration exceeds 20% threshold
+for single-symbol notional." This is a classification based on strategy parameters; whether
+it represents excessive risk is a strategy-level judgment.
+
+### 6. Publish intelligence
+```python
+from datetime import datetime, timezone, timedelta
+now = datetime.now(timezone.utc).isoformat()
+future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+completeness = "PARTIAL" if equity is None else "COMPLETE"
+
+r = httpx.post(f"{BASE}/v1/intelligence",
+               json={
+                   "intelligence_id": f"portfolio-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}",
+                   "skill_name": "portfolio-analysis",
+                   "skill_version": "1.1.0",
+                   "typed_output": {
+                       "account_equity": str(equity) if equity is not None else None,
+                       "strategy_exposure": metrics.get("gross_exposure"),
+                       "strategy_exposure_pct": None,  # compute if equity known
+                       "cash_available": str(cash_available),
+                       "pending_commitments": str(pending),
+                       "position_count": len(strategy_positions),
+                       "max_concentration_pct": metrics.get("max_concentration"),
+                       "sector_weights": metrics.get("sector_weights", {}),
+                       "completeness": completeness,
+                   },
+                   "typed_output_type": "PortfolioContext",
+                   # ... full record fields
+               },
+               headers=HEADERS, timeout=30)
+```
 
 ## Missing-Data Behavior
 
 - Null account_equity → strategy_exposure_pct=null; note limitation.
-- Unknown protection → protection_coverage remains null in output.
+- Unknown protection → protection_coverage remains null in output — never imputed as zero.
 - Missing sector map → sector labeled 'UNKNOWN'.
+
+## Reasoning Discipline
+
+**Inference labelling:** "ALT-ORB-01 gross exposure is $45,230 (observation from PORTFOLIO
+snapshot). This represents 45.2% of reported account equity (calculation). Whether this
+concentration level is appropriate for current market conditions is a strategy parameter
+judgment, not a data observation."
+
+**Null discipline:** Null protection_coverage is stated as null, not zero. "Protection
+coverage: null — not reported in PORTFOLIO snapshot. This field cannot be inferred."
+
+**Missing data naming:** "account_equity null in snapshot — strategy_exposure_pct cannot be
+computed. max_concentration computed from position notional only, not as percentage of equity."
+
+**Report structure:** "ALT-ORB-01 holds 3 positions totaling $45,230 gross exposure. Cash
+available $12,500 (after pending commitments of $2,500). Max concentration: NVDA at 28% —
+above 20% threshold (classification: concentration flag). Sector weights: Technology 100%.
+Protection coverage: null."
 
 ## Pitfalls
 
@@ -86,5 +158,5 @@ Skip when:
 
 ## Limitations
 
-- Does not assume entire broker account belongs to ALT-ORB-01.
+- Does not assume entire broker account belongs to the strategy.
 - Sector classification accuracy depends on externally supplied sector_map.

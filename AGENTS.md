@@ -190,6 +190,43 @@ GET /v1/intelligence/history?strategy_id=ALT-ORB-01&limit=50
 
 # Experiments and results
 GET /v1/experiments
+
+# Public market data (Yahoo Finance, cached 5 minutes)
+GET /v1/market-data/daily?symbols=SPY,QQQ,IWM,VIX&days=10
+GET /v1/market-data/regime-inputs?days=10
+GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
+GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
+```
+
+**All 26 endpoints:**
+```
+GET    /health
+GET    /v1/skills
+GET    /v1/skills/{name}
+POST   /v1/snapshots
+GET    /v1/snapshots
+GET    /v1/snapshots/{id}
+POST   /v1/intelligence
+GET    /v1/intelligence
+GET    /v1/intelligence/{id}
+GET    /v1/intelligence/history
+GET    /v1/intelligence/skill-coverage
+POST   /v1/analytics/market
+POST   /v1/analytics/ranking
+POST   /v1/analytics/portfolio
+POST   /v1/analytics/execution
+POST   /v1/analytics/performance          ← Sortino, Calmar, VaR, IR when returns[] provided
+GET    /v1/market-data/daily              ← Yahoo Finance OHLCV bars, PUBLIC_OBSERVATION
+GET    /v1/market-data/regime-inputs      ← SPY+QQQ+VIX pre-formatted for market-regime skill
+GET    /v1/market-data/sec-filings        ← SEC EDGAR proxy
+GET    /v1/market-data/news               ← Marketaux proxy
+POST   /v1/experiments
+GET    /v1/experiments
+POST   /v1/experiments/{id}/results
+GET    /v1/experiments/{id}
+POST   /v1/import/backend
+POST   /v1/quarantine/snapshots/{id}
+GET    /v1/quarantine/log
 ```
 
 ---
@@ -281,3 +318,4 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 - Do not import from alt-backend Python modules — only HTTP API calls
 - Do not submit broker orders or modify the trading strategy
 - Do not run more than one alt-agi process against the same DuckDB file
+- Do not call yfinance, SEC EDGAR, or Marketaux directly from outside alt-agi — use `/v1/market-data/` proxy endpoints

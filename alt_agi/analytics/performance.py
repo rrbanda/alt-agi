@@ -132,3 +132,98 @@ def cash_flow_aware_return(
     if denominator == 0:
         return None
     return (equity_end - equity_start - net_flows) / denominator
+
+
+def sortino_ratio(
+    returns: Sequence[Decimal],
+    risk_free_rate: Decimal = Decimal("0"),
+    periods_per_year: int = 252,
+) -> Decimal | None:
+    """Sortino ratio: annualized mean excess return / annualized downside deviation.
+
+    More appropriate than Sharpe for ORB's asymmetric profile — only penalizes
+    downside volatility (returns below risk_free_rate), not upside.
+
+    Returns None when fewer than 2 returns or when downside deviation is zero
+    (all returns are non-negative — ratio would be infinite, which is uninformative).
+    """
+    if len(returns) < 2:
+        return None
+    n = _d(len(returns))
+    excess = [_d(r) - risk_free_rate for r in returns]
+    mean_excess = sum(excess) / n
+    # Only returns below the threshold count as downside
+    downside_sq = [min(_d(r) - risk_free_rate, Decimal("0")) ** 2 for r in returns]
+    downside_variance_period = sum(downside_sq) / n
+    if downside_variance_period == 0:
+        return None
+    downside_deviation_annualized = (downside_variance_period * _d(periods_per_year)).sqrt()
+    annualized_mean_excess = mean_excess * _d(periods_per_year)
+    return annualized_mean_excess / downside_deviation_annualized
+
+
+def calmar_ratio(
+    annualized_return: Decimal,
+    max_drawdown: Decimal,
+) -> Decimal | None:
+    """Calmar ratio: annualized return / maximum drawdown depth.
+
+    Measures return per unit of peak-to-trough risk. Higher is better.
+    Returns None when max_drawdown is zero (no drawdown over the period —
+    ratio is infinite or undefined, not meaningful to report).
+    """
+    if max_drawdown == 0:
+        return None
+    return annualized_return / max_drawdown
+
+
+def historical_var(
+    returns: Sequence[Decimal],
+    confidence_level: Decimal = Decimal("0.95"),
+) -> Decimal | None:
+    """Historical Value at Risk at given confidence level (1-day, expressed as positive loss).
+
+    Returns the loss threshold exceeded only (1 - confidence_level) of the time.
+    Example: 95% VaR of 0.021 means losses exceeded 2.1% only 5% of observed sessions.
+
+    Returns None when fewer than 20 observations — insufficient for a reliable percentile.
+    VaR is returned as a positive number (loss magnitude). If the tail return is positive
+    (all returns non-negative), the negation yields a negative number; callers should treat
+    negative VaR as indicating no meaningful loss tail was observed.
+    """
+    if len(returns) < 20:
+        return None
+    sorted_returns = sorted(_d(r) for r in returns)
+    # Index of the (1 - confidence_level) quantile: floor of tail fraction
+    tail_index = int(float((Decimal("1") - confidence_level) * _d(len(sorted_returns))))
+    tail_index = max(0, min(tail_index, len(sorted_returns) - 1))
+    # Negate: loss expressed as positive loss magnitude
+    return -sorted_returns[tail_index]
+
+
+def information_ratio(
+    strategy_returns: Sequence[Decimal],
+    benchmark_returns: Sequence[Decimal],
+    periods_per_year: int = 252,
+) -> Decimal | None:
+    """Information ratio: annualized active return / annualized tracking error.
+
+    Active return = strategy return − benchmark return per period.
+    Use to compare intelligence-adjusted ORB mode against baseline ORB.
+
+    Returns None when fewer than 2 observations, mismatched lengths, or when
+    tracking error is zero (strategy and benchmark move identically — ratio undefined).
+    """
+    n = len(strategy_returns)
+    if n < 2 or n != len(benchmark_returns):
+        return None
+    active = [_d(s) - _d(b) for s, b in zip(strategy_returns, benchmark_returns)]
+    nd = _d(n)
+    mean_active = sum(active) / nd
+    # Sample variance (denominator n-1)
+    variance = sum((r - mean_active) ** 2 for r in active) / (nd - 1)
+    if variance == 0:
+        return None
+    tracking_error_annualized = (variance * _d(periods_per_year)).sqrt()
+    annualized_active = mean_active * _d(periods_per_year)
+    return annualized_active / tracking_error_annualized

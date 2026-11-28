@@ -1,33 +1,36 @@
 ---
 name: catalyst-research
-description: "Research company-specific catalysts (earnings, SEC filings, guidance, regulatory events) for ALT-ORB-01 strategy candidates. Load when asked to find catalysts, research company news, or identify material events for today's candidate symbols."
-version: 1.0.0
+description: "Research company-specific catalysts (earnings, SEC filings, guidance, regulatory events) for strategy candidates. Load when asked to find catalysts, research company news, or identify material events for today's candidate symbols."
+version: 1.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
   hermes:
-    tags: [trading, catalysts, SEC-EDGAR, news, earnings, ALT-ORB-01]
+    tags: [trading, catalysts, SEC-EDGAR, news, earnings]
     category: finance
     related_skills: [market-regime, opportunity-ranking]
 ---
 
 # Catalyst Research
 
-Identify and classify company-specific catalysts for the frozen ALT-ORB-01
-strategy candidate set. Output is factual and sourced — it does not claim that
-any catalyst caused a price movement without evidence. Publish a typed
-`CatalystAssessment` per symbol.
+Identify and classify company-specific catalysts for the frozen strategy candidate set.
+Output is factual and sourced — it does not claim that any catalyst caused a price movement
+without evidence. Publish a typed `CatalystAssessment`.
 
-**Catalyst status must be distinguished: CONFIRMED (SEC filing), UNVERIFIED
-(news-only), CONFLICTING (contradictory sources), NONE_FOUND, or UNKNOWN.**
+**Catalyst status must be distinguished: CONFIRMED (SEC filing with accession number),
+UNVERIFIED (news-only, no SEC corroboration), CONFLICTING (earnings within 2 days OR
+contradictory sources), NONE_FOUND, or UNKNOWN (sources unreachable).**
+
+**All data access goes through the alt-agi REST API. Never call SEC EDGAR or Marketaux
+directly — use `/v1/market-data/sec-filings` and `/v1/market-data/news`.**
 
 ## When to Use
 
-Load this skill when:
+Load when:
 - A CANDIDATES snapshot is frozen and opportunity-ranking is about to run.
-- Asked to research company news or catalysts for ORB candidate symbols.
-- Running a pre-session intelligence workflow for ALT-ORB-01.
+- Asked to research company news or catalysts for strategy candidate symbols.
+- Running a pre-session intelligence workflow.
 - The opportunity-ranking skill requests catalyst context for ranking adjustments.
 
 Skip when:
@@ -37,72 +40,177 @@ Skip when:
 ## Prerequisites
 
 - A frozen CANDIDATES snapshot published to the intelligence store.
-- `httpx call to /v1/get_sec_filings` requires SEC EDGAR to be reachable.
-- `httpx call to /v1/get_financial_news` is optional (requires MARKETAUX_API_TOKEN).
+- SEC EDGAR reachable (required for CONFIRMED status; UNKNOWN otherwise).
+- MARKETAUX_API_TOKEN configured (optional — news absent if not configured).
 
-## Available Tools
+## Available REST Endpoints
 
-| MCP Tool | Purpose |
+| REST Endpoint | Purpose |
 |---|---|
-| `httpx call to /v1/list_snapshots` | Find today's CANDIDATES snapshot |
-| `httpx call to /v1/get_snapshot` | Load the candidate list |
-| `httpx call to /v1/get_sec_filings` | Retrieve 8-K, earnings filings from SEC EDGAR |
-| `httpx call to /v1/get_financial_news` | Retrieve financial news via Marketaux (optional) |
-| `httpx call to /v1/publish_intelligence` | Publish the CatalystAssessment record |
-| `httpx call to /v1/list_intelligence` | Check for existing catalyst assessment |
+| `GET /v1/snapshots` | Find today's CANDIDATES snapshot |
+| `GET /v1/snapshots/{id}` | Load the candidate list |
+| `GET /v1/market-data/sec-filings` | Retrieve 8-K, earnings filings from SEC EDGAR |
+| `GET /v1/market-data/news` | Retrieve financial news via Marketaux (optional) |
+| `POST /v1/intelligence` | Publish the CatalystAssessment record |
+| `GET /v1/intelligence` | Check for existing catalyst assessment |
 
 ## Procedure
 
-1. **Check for existing record** — call `httpx call to /v1/list_intelligence` with
-   `typed_output_type=CatalystAssessment` and `session_date=<today>`.
-   If valid, report it and stop.
+### 1. Check for existing record
+```python
+import httpx, os, json
+BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
+           "Content-Type": "application/json"}
+strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
-2. **Load CANDIDATES snapshot** — call `httpx call to /v1/list_snapshots` with
-   `snapshot_type=CANDIDATES`. Extract the list of candidate symbols.
+r = httpx.get(f"{BASE}/v1/intelligence",
+              params={"typed_output_type": "CatalystAssessment",
+                      "strategy_id": strategy_id, "exclude_expired": "true"},
+              headers=HEADERS, timeout=15)
+existing = r.json().get("items", [])
+```
+If a valid record exists for today's session, report it and stop.
 
-3. **For each symbol** (use `web_search` and `httpx call to /v1/get_sec_filings`):
-   a. Look up the company's CIK via SEC EDGAR.
-   b. Retrieve 8-K, 10-Q, earnings, and guidance filings from the past 5 trading days.
-   c. Apply temporal filter: only filings with `filed_at` ≤ session date.
-   d. Optionally retrieve news via `httpx call to /v1/get_financial_news` with
-      `published_after` = 5 trading days ago.
-   e. Classify catalyst category:
-      - 8-K earnings → EARNINGS
-      - Guidance change in 8-K → GUIDANCE
-      - Material agreement, acquisition → SEC_FILING
-      - Regulatory action → REGULATORY
-      - Macro/industry context → MACRO
-   f. Assign status:
-      - CONFIRMED: SEC filing found with accession number.
-      - UNVERIFIED: News only, no SEC corroboration.
-      - CONFLICTING: SEC and news contradict each other (describe both).
-      - NONE_FOUND: No items after filtering.
-      - UNKNOWN: Sources unreachable.
+### 2. Load CANDIDATES snapshot
+```python
+r = httpx.get(f"{BASE}/v1/snapshots",
+              params={"snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
+              headers=HEADERS, timeout=15)
+candidates = r.json().get("items", [])
+# Extract the most recent snapshot and its candidate list
+snapshot = candidates[0] if candidates else None
+candidate_symbols = [c["symbol"] for c in snapshot["payload"].get("candidates", [])] if snapshot else []
+```
 
-4. **Deduplicate** — group by symbol + filing accession_no. Keep one entry per
-   underlying event; attach all corroborating sources.
+### 3. Research each symbol — use parallel execution when >3 symbols
+```python
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-5. **Build evidence list** — record each filing with accession_no, filed_at,
-   and each news article with uuid and published_at as `source_reference`.
+def research_symbol(sym):
+    """Fetch SEC filings and news for one symbol via alt-agi API."""
+    filings_r = httpx.get(f"{BASE}/v1/market-data/sec-filings",
+                          params={"symbol": sym, "forms": "8-K,10-Q", "max_results": "5"},
+                          headers=HEADERS, timeout=30)
+    news_r = httpx.get(f"{BASE}/v1/market-data/news",
+                       params={"symbols": sym, "max_articles": "5"},
+                       headers=HEADERS, timeout=15)
+    return sym, {"filings": filings_r.json(), "news": news_r.json()}
 
-6. **Publish intelligence** — call `httpx call to /v1/publish_intelligence` with:
-   - `skill_name`: `catalyst-research`
-   - `typed_output_type`: `CatalystAssessment`
-   - All catalyst items with evidence IDs and limitations.
+symbol_data = {}
+with ThreadPoolExecutor(max_workers=5) as executor:
+    futures = {executor.submit(research_symbol, sym): sym for sym in candidate_symbols}
+    for future in as_completed(futures):
+        sym, data = future.result()
+        symbol_data[sym] = data
+```
+
+For each symbol, apply in order:
+
+**a. Earnings proximity rule (hard filter — applies first):**
+Scan 8-K filings for dates indicating earnings within 2 trading days of today's session.
+If found: `catalyst_status = CONFLICTING` regardless of news sentiment.
+Earnings proximity invalidates the OR pattern signal — the gap/range is likely driven by
+earnings volatility, not genuine momentum. Document the earnings date in the evidence.
+
+Inference label: "Earnings within 2 trading days (inference: OR signal pattern invalidated)"
+is distinct from "8-K filed on {date} with accession {no} referencing earnings (observation)."
+
+**b. Classify catalyst category** (after earnings check):
+- 8-K earnings/results → EARNINGS
+- Guidance change in 8-K → GUIDANCE
+- Material agreement, acquisition → SEC_FILING
+- Regulatory action → REGULATORY
+- Macro/industry context → MACRO
+
+**c. Assign status:**
+- CONFIRMED: SEC 8-K found with accession number, filed_at ≤ session date.
+- UNVERIFIED: News only, no SEC 8-K corroboration.
+- CONFLICTING: Earnings within 2 trading days, OR SEC and news contradict each other.
+- NONE_FOUND: No items found after filtering (not an error — a clean signal).
+- UNKNOWN: Sources unreachable (state which: SEC, news, or both).
+
+### 4. Deduplicate
+Group by symbol + filing accession_no. Keep one entry per underlying corporate event;
+attach all corroborating sources as evidence. Distinct news articles about the same 8-K
+filing are one event, not multiple catalysts.
+
+### 5. Build evidence list
+Record each filing with accession_no and filed_at, and each news article with uuid and
+published_at as `source_reference`. Every evidence entry must have `observed_at` ≤ `as_of`.
+
+### 6. Publish intelligence
+```python
+from datetime import datetime, timezone, timedelta
+now = datetime.now(timezone.utc).isoformat()
+future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+
+r = httpx.post(f"{BASE}/v1/intelligence",
+               json={
+                   "intelligence_id": f"catalyst-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}",
+                   "producer_run_id": "hermes-catalyst-research",
+                   "skill_name": "catalyst-research",
+                   "skill_version": "1.1.0",
+                   "model_id": os.environ.get("ALT_AGI_MODEL_ID", "hermes"),
+                   "context": {
+                       "installation_id": os.environ.get("ALT_AGI_INSTALLATION_ID", ""),
+                       "environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                       "account_ref": os.environ.get("ALT_AGI_ACCOUNT_REF", ""),
+                       "strategy_id": strategy_id,
+                       "strategy_version": os.environ.get("ALT_AGI_STRATEGY_VERSION", "1.0.0"),
+                       "config_digest": os.environ.get("ALT_AGI_CONFIG_DIGEST", ""),
+                       "data_feed": os.environ.get("ALT_AGI_DATA_FEED", "iex"),
+                       "source_type": "PUBLIC_OBSERVATION",
+                   },
+                   "input_snapshot_ids": [snapshot["snapshot_id"]] if snapshot else [],
+                   "as_of": now,
+                   "valid_until": future,
+                   "status": "COMPLETE",
+                   "evidence": [...],  # built in Step 5
+                   "findings": [...],  # one finding per catalyst with evidence_ids
+                   "metrics": {"symbols_researched": len(candidate_symbols)},
+                   "typed_output": {
+                       "catalysts": [...]  # CatalystItem per symbol
+                   },
+                   "typed_output_type": "CatalystAssessment",
+                   "summary": "3 of 5 candidates have material catalysts; NVDA CONFLICTING (earnings in 2 days)",
+                   "limitations": [],
+               },
+               headers=HEADERS,
+               timeout=30)
+print(r.json())
+```
 
 ## Evidence Requirements
 
 - Each CatalystItem must list `evidence_ids`.
-- Filing evidence must include accession_no and filed_at.
-- News evidence must include article uuid and published_at.
+- Filing evidence must include accession_no and filed_at as source_reference.
+- News evidence must include article uuid and published_at as source_reference.
 - Temporal constraint: evidence `observed_at` ≤ `as_of`.
 
 ## Missing-Data Behavior
 
 - Marketaux unavailable → news-only catalysts omitted; limitation documented.
-- SEC EDGAR unavailable → all statuses set to UNKNOWN; limitation documented.
-- CIK not found for symbol → status=UNKNOWN for that symbol.
+- SEC EDGAR unavailable → all statuses set to UNKNOWN; limitation names the source.
+- CIK not found for symbol → status=UNKNOWN for that symbol; name the symbol.
 - No items after filtering → status=NONE_FOUND (not an error).
+
+## Reasoning Discipline
+
+**Inference labelling:** "8-K filed 2026-11-27 with accession 0001234567-26-123456 (observation).
+The accession confirms an EARNINGS event (classification). Whether this catalyst caused the
+pre-market gap is an inference — do not state causation without price-movement evidence."
+
+**Earnings proximity rule:** State explicitly: "NVDA has confirmed earnings on 2026-11-29
+(2 trading days from session date). Catalyst status set to CONFLICTING per earnings proximity
+rule — OR signal invalidated. This is an inference about signal validity, not a measured fact."
+
+**Missing data naming:** "CIK not found for ACME (source: SEC EDGAR /submissions/).
+Status set to UNKNOWN for ACME. Marketaux news unavailable: MARKETAUX_API_TOKEN not configured."
+
+**Report structure:** Conclusion first ("3 of 5 candidates have material catalysts: NVDA
+CONFLICTING, AAPL CONFIRMED EARNINGS, TSLA NONE_FOUND"). Each finding with its accession_no
+or article uuid as evidence_id. Uncertainties (UNVERIFIED status items). Missing data last.
 
 ## Pitfalls
 
@@ -116,3 +224,4 @@ Skip when:
 - SEC EDGAR data may lag actual filing by minutes to hours.
 - Marketaux free tier is capped at 100 requests/day, 3 results per request.
 - Does not assert causal relationship between catalyst and intraday price move.
+- Earnings dates from 8-K filings may refer to past earnings, not upcoming — verify filing context.

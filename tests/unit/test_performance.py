@@ -6,6 +6,10 @@ from alt_agi.analytics.performance import (
     trade_statistics,
     maximum_drawdown,
     cash_flow_aware_return,
+    sortino_ratio,
+    calmar_ratio,
+    historical_var,
+    information_ratio,
 )
 from alt_agi.analytics.execution import slippage_bps, fill_ratio, cumulative_fill
 
@@ -145,3 +149,164 @@ def test_modified_dietz_no_flows():
 def test_modified_dietz_zero_start():
     r = cash_flow_aware_return(_d("0"), _d("100"), _d("0"), _d("0"))
     assert r is None
+
+
+# ── Sortino ratio ─────────────────────────────────────────────────────────────
+
+def test_sortino_ratio_basic():
+    """Mixed positive and negative returns → positive Sortino ratio."""
+    returns = [_d("0.01"), _d("0.02"), _d("-0.005"), _d("0.015"), _d("-0.01")]
+    result = sortino_ratio(returns)
+    assert result is not None
+    assert result > 0
+
+
+def test_sortino_ratio_all_positive_returns():
+    """All non-negative returns → downside deviation = 0 → None."""
+    returns = [_d("0.01"), _d("0.02"), _d("0.00"), _d("0.015")]
+    assert sortino_ratio(returns) is None
+
+
+def test_sortino_ratio_fewer_than_2():
+    """Fewer than 2 returns → None."""
+    assert sortino_ratio([_d("0.01")]) is None
+    assert sortino_ratio([]) is None
+
+
+def test_sortino_ratio_uses_risk_free_rate():
+    """With risk-free rate above all returns, all returns count as downside → negative Sortino."""
+    returns = [_d("0.005"), _d("0.003"), _d("0.004"), _d("0.006")]
+    # risk_free_rate=0.01 means every return is below threshold → negative mean excess
+    result = sortino_ratio(returns, risk_free_rate=_d("0.01"))
+    assert result is not None
+    assert result < 0  # mean excess is negative when all returns below rfr
+
+
+def test_sortino_ratio_penalizes_only_downside():
+    """Sortino is not symmetric: adding an upside outlier should not reduce it."""
+    base_returns = [_d("0.01"), _d("-0.02"), _d("0.015"), _d("-0.005")]
+    result_base = sortino_ratio(base_returns)
+    # Adding a large positive return increases mean excess and leaves downside unchanged → Sortino increases
+    with_upside = base_returns + [_d("0.10")]
+    result_with_upside = sortino_ratio(with_upside)
+    assert result_with_upside is not None
+    assert result_base is not None
+    assert result_with_upside > result_base
+
+
+# ── Calmar ratio ──────────────────────────────────────────────────────────────
+
+def test_calmar_ratio_basic():
+    """Standard case: positive return and positive drawdown."""
+    result = calmar_ratio(_d("0.25"), _d("0.08"))
+    assert result is not None
+    assert result == _d("0.25") / _d("0.08")
+
+
+def test_calmar_ratio_zero_drawdown():
+    """Zero drawdown → None (undefined, not infinite)."""
+    assert calmar_ratio(_d("0.25"), _d("0")) is None
+
+
+def test_calmar_ratio_negative_return():
+    """Negative annual return and positive drawdown → negative Calmar."""
+    result = calmar_ratio(_d("-0.10"), _d("0.15"))
+    assert result is not None
+    assert result < 0
+
+
+def test_calmar_ratio_values():
+    """Calmar = annualized_return / max_drawdown — verify arithmetic."""
+    result = calmar_ratio(_d("0.30"), _d("0.10"))
+    assert result is not None
+    assert float(result) == pytest.approx(3.0, rel=1e-9)
+
+
+# ── Historical VaR ────────────────────────────────────────────────────────────
+
+def test_historical_var_basic():
+    """VaR at 95% should be a positive loss from the left tail."""
+    import random
+    random.seed(42)
+    returns = [_d(str(round(random.gauss(0.001, 0.015), 6))) for _ in range(50)]
+    var = historical_var(returns)
+    assert var is not None
+    # VaR = negation of 5th percentile return; for a loss distribution this is positive
+    # For a Gaussian with mean>0, the 5th pct is likely negative, so negation is positive
+    # (not guaranteed, but very likely with seed 42 and 50 observations)
+
+
+def test_historical_var_fewer_than_20():
+    """Fewer than 20 observations → None (insufficient for reliable percentile)."""
+    returns = [_d("0.01")] * 19
+    assert historical_var(returns) is None
+
+
+def test_historical_var_exactly_20():
+    """Exactly 20 observations → not None."""
+    returns = [_d(str(round(i * 0.001 - 0.01, 6))) for i in range(20)]
+    result = historical_var(returns)
+    assert result is not None
+
+
+def test_historical_var_confidence_level():
+    """Higher confidence level → larger VaR (further into tail)."""
+    import random
+    random.seed(99)
+    returns = [_d(str(round(random.gauss(0.0, 0.02), 6))) for _ in range(100)]
+    var_95 = historical_var(returns, confidence_level=_d("0.95"))
+    var_99 = historical_var(returns, confidence_level=_d("0.99"))
+    assert var_95 is not None
+    assert var_99 is not None
+    # 99% VaR should be >= 95% VaR (further in the left tail)
+    assert var_99 >= var_95
+
+
+# ── Information ratio ─────────────────────────────────────────────────────────
+
+def test_information_ratio_basic():
+    """IR is positive when strategy consistently outperforms benchmark."""
+    strat = [_d("0.012"), _d("0.008"), _d("0.015"), _d("0.010"), _d("0.011")]
+    bench = [_d("0.005"), _d("0.004"), _d("0.006"), _d("0.005"), _d("0.005")]
+    ir = information_ratio(strat, bench)
+    assert ir is not None
+    assert ir > 0
+
+
+def test_information_ratio_negative_when_underperforms():
+    """IR is negative when strategy consistently underperforms benchmark."""
+    strat = [_d("0.001"), _d("0.002"), _d("0.001"), _d("0.003"), _d("0.001")]
+    bench = [_d("0.010"), _d("0.012"), _d("0.009"), _d("0.011"), _d("0.010")]
+    ir = information_ratio(strat, bench)
+    assert ir is not None
+    assert ir < 0
+
+
+def test_information_ratio_length_mismatch():
+    """Mismatched lengths → None."""
+    strat = [_d("0.01"), _d("0.02")]
+    bench = [_d("0.005")]
+    assert information_ratio(strat, bench) is None
+
+
+def test_information_ratio_fewer_than_2():
+    """Single observation → None."""
+    assert information_ratio([_d("0.01")], [_d("0.005")]) is None
+
+
+def test_information_ratio_identical_returns():
+    """When strategy equals benchmark exactly, active returns are zero → tracking error = 0 → None."""
+    returns = [_d("0.01"), _d("0.02"), _d("0.015")]
+    assert information_ratio(returns, list(returns)) is None
+
+
+def test_information_ratio_scales_with_periods_per_year():
+    """IR magnitude scales with periods_per_year (annualization factor)."""
+    strat = [_d("0.012"), _d("0.008"), _d("0.015"), _d("0.010"), _d("0.013")]
+    bench = [_d("0.005"), _d("0.005"), _d("0.005"), _d("0.005"), _d("0.005")]
+    ir_252 = information_ratio(strat, bench, periods_per_year=252)
+    ir_52 = information_ratio(strat, bench, periods_per_year=52)
+    assert ir_252 is not None
+    assert ir_52 is not None
+    # Both positive; 252 annualizes more → larger magnitude
+    assert ir_252 > ir_52

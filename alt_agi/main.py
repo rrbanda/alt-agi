@@ -16,6 +16,7 @@ from alt_agi.api.analytics import router as analytics_router
 from alt_agi.api.experiments import router as experiments_router
 from alt_agi.api.imports import router as imports_router
 from alt_agi.api.quarantine import router as quarantine_router
+from alt_agi.api.market_data import router as market_data_router
 
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
 logger = logging.getLogger(__name__)
@@ -49,3 +50,4 @@ app.include_router(analytics_router)
 app.include_router(experiments_router)
 app.include_router(imports_router)
 app.include_router(quarantine_router)
+app.include_router(market_data_router)

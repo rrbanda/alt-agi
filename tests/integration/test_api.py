@@ -409,3 +409,124 @@ async def test_execution_analytics_endpoint(api_client):
     data = resp.json()
     assert data["total_orders"] == 1
     assert data["filled"] == 1
+
+
+@pytest.mark.asyncio
+async def test_performance_analytics_extended_metrics(api_client):
+    """Extended risk metrics (Sortino, Calmar, VaR, IR) are computed when returns provided."""
+    payload = {
+        "trades": [
+            {"gross_pnl": "100", "costs_known": False},
+            {"gross_pnl": "-50", "costs_known": False},
+            {"gross_pnl": "75", "costs_known": False},
+            {"gross_pnl": "-25", "costs_known": False},
+        ],
+        "equity_curve": [100000, 100100, 100050, 100125, 100100],
+        # 25 returns for VaR (needs ≥20)
+        "returns": [
+            "0.010", "-0.005", "0.008", "-0.003", "0.012",
+            "0.007", "-0.008", "0.015", "-0.002", "0.009",
+            "0.011", "-0.006", "0.004", "-0.009", "0.013",
+            "0.006", "-0.007", "0.010", "-0.004", "0.014",
+            "0.008", "-0.003", "0.009", "-0.001", "0.011",
+        ],
+        "benchmark_returns": [
+            "0.005", "0.005", "0.005", "0.005", "0.005",
+            "0.005", "0.005", "0.005", "0.005", "0.005",
+            "0.005", "0.005", "0.005", "0.005", "0.005",
+            "0.005", "0.005", "0.005", "0.005", "0.005",
+            "0.005", "0.005", "0.005", "0.005", "0.005",
+        ],
+        "risk_free_rate": "0",
+        "periods_per_year": 252,
+    }
+    resp = await api_client.post("/v1/analytics/performance", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    # Base metrics still present
+    assert data["closed_trade_count"] == 4
+    assert data["win_rate"] == "0.5"
+    # Extended metrics present
+    assert "sortino_ratio" in data
+    assert "historical_var_95" in data
+    assert "calmar_ratio" in data
+    assert "information_ratio" in data
+    # Sortino should be positive (mean > rfr, downside exists)
+    assert data["sortino_ratio"] is not None
+    assert float(data["sortino_ratio"]) > 0
+    # VaR present (25 returns >= 20 minimum)
+    assert data["historical_var_95"] is not None
+    # IR present (benchmark provided, same length)
+    assert data["information_ratio"] is not None
+
+
+@pytest.mark.asyncio
+async def test_market_data_daily_endpoint_shape(api_client):
+    """market-data/daily returns expected structure — available=False gracefully if yfinance absent."""
+    resp = await api_client.get(
+        "/v1/market-data/daily",
+        params={"symbols": "SPY", "days": "5"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "symbols" in body
+    assert "source_type" in body
+    assert body["source_type"] == "PUBLIC_OBSERVATION"
+    assert "retrieved_at" in body
+    assert "limitations" in body
+    assert "SPY" in body["symbols"]
+    spy = body["symbols"]["SPY"]
+    # Must have available flag regardless of whether yfinance succeeded
+    assert "available" in spy
+
+
+@pytest.mark.asyncio
+async def test_market_data_regime_inputs_shape(api_client):
+    """regime-inputs returns expected keys and source_type regardless of yfinance availability."""
+    resp = await api_client.get("/v1/market-data/regime-inputs")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "source_type" in body
+    assert body["source_type"] == "PUBLIC_OBSERVATION"
+    assert "retrieved_at" in body
+    assert "limitations" in body
+    assert "spy_available" in body
+    assert "qqq_available" in body
+    assert "vix_available" in body
+
+
+@pytest.mark.asyncio
+async def test_market_data_sec_filings_nonsense_symbol(api_client):
+    """SEC filings for a nonsense symbol returns available=False gracefully."""
+    resp = await api_client.get(
+        "/v1/market-data/sec-filings",
+        params={"symbol": "ZZZZ999XYZ", "forms": "8-K"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "source_type" in body
+    assert body["source_type"] == "PUBLIC_OBSERVATION"
+    assert "available" in body
+    assert "filings" in body
+    assert "limitations" in body
+    # CIK lookup will fail for a nonsense symbol
+    if not body["available"]:
+        assert len(body["limitations"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_market_data_news_no_token(api_client):
+    """News endpoint returns available=False gracefully when MARKETAUX_API_TOKEN absent."""
+    resp = await api_client.get(
+        "/v1/market-data/news",
+        params={"symbols": "NVDA", "max_articles": "5"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    # In test env, MARKETAUX_API_TOKEN is empty → available=False
+    assert "articles" in body
+    assert isinstance(body["articles"], list)
+    assert "limitations" in body
+    # If not available, limitations must explain why
+    if not body.get("available"):
+        assert len(body["limitations"]) > 0
