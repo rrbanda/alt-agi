@@ -1,4 +1,4 @@
-"""Integration tests — full API lifecycle using real in-memory SQLite."""
+"""Integration tests — full API lifecycle using real in-memory DuckDB."""
 from __future__ import annotations
 
 import os
@@ -12,7 +12,8 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.storage.database import Database, set_db
+import asyncio
+from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.main import app
 
 
@@ -44,14 +45,15 @@ FIXTURE_CONTEXT = {
 
 @pytest_asyncio.fixture
 async def api_client():
-    """API client with fresh in-memory database per test."""
-    db = Database(":memory:")
-    await db.connect()
-    set_db(db)
+    """API client with fresh in-memory DuckDB per test."""
+    db = DuckDatabase(":memory:")
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, db.connect)
+    set_duck(db)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
-    await db.close()
+    db.close()
 
 
 @pytest.mark.asyncio

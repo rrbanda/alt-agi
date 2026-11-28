@@ -1,4 +1,4 @@
-"""Experiment specification and result API."""
+"""Experiment specification and result API — DuckDB backed."""
 from __future__ import annotations
 
 import json
@@ -7,15 +7,15 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import require_token
-from alt_agi.storage.database import get_db
-from alt_agi.storage.repositories import ExperimentRepo
+from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.duckdb_repositories import ExperimentRepo
 from alt_agi.analytics.research import compare_experiments, assess_limitations
 
 router = APIRouter(prefix="/v1/experiments", tags=["experiments"])
 
 
 def _repo() -> ExperimentRepo:
-    return ExperimentRepo(get_db())
+    return ExperimentRepo(get_duck())
 
 
 @router.post("", status_code=201)
@@ -31,7 +31,7 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)) 
     row = {
         "experiment_id": experiment_id,
         "hypothesis": body["hypothesis"],
-        "spec_json": json.dumps(body, default=str),
+        "spec": body,
         "created_at": body["created_at"],
     }
     result = await repo.insert_spec(row)
@@ -81,7 +81,7 @@ async def add_experiment_result(
         "result_id": result_id,
         "experiment_id": experiment_id,
         "source_type": source_type,
-        "result_json": json.dumps(result, default=str),
+        "result": result,
     }
     status = await repo.insert_result(row)
     return {"created": status == "created", "result_id": result_id, "comparison": comparison}

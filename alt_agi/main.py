@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint."""
+"""FastAPI application entrypoint — DuckDB persistence."""
 from __future__ import annotations
 
 import logging
@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from alt_agi.config import settings
-from alt_agi.storage.database import Database, set_db
+from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.api.health import router as health_router
 from alt_agi.api.skills import router as skills_router
 from alt_agi.api.snapshots import router as snapshots_router
@@ -22,19 +22,21 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db = Database(settings.db_url)
-    await db.connect()
-    set_db(db)
-    logger.info("Intelligence API started env=%s db=%s", settings.ENVIRONMENT, settings.db_url)
+    db = DuckDatabase(settings.db_url)
+    # DuckDB connect runs in thread pool (not async)
+    import asyncio
+    await asyncio.get_event_loop().run_in_executor(None, db.connect)
+    set_duck(db)
+    logger.info("Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url)
     yield
-    await db.close()
+    db.close()
     logger.info("Intelligence API stopped")
 
 
 app = FastAPI(
     title="Altoguarda Intelligence API",
-    version="0.1.0",
-    description="Agentic Intelligence Engine — read-only intelligence publication and retrieval",
+    version="0.2.0",
+    description="Agentic Intelligence Engine — DuckDB persistence, Hermes-native skills",
     lifespan=lifespan,
 )
 

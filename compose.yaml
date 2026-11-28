@@ -10,7 +10,7 @@ services:
       - alt-agi-data:/data
     environment:
       ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
-      ALT_AGI_DB_PATH: /data/intelligence.db
+      ALT_AGI_DB_PATH: /data/intelligence.duckdb
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-}
       ALT_AGI_BACKEND_BASE_URL: ${ALT_AGI_BACKEND_BASE_URL:-}
       ALT_AGI_BACKEND_READ_TOKEN: ${ALT_AGI_BACKEND_READ_TOKEN:-}

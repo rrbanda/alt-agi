@@ -20,7 +20,8 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.storage.database import Database, set_db
+import asyncio
+from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.main import app
 
 
@@ -55,13 +56,14 @@ INCOMPATIBLE_CONTEXT = {**CONTEXT, "strategy_id": "DIFFERENT-STRATEGY", "install
 
 @pytest_asyncio.fixture
 async def api_client():
-    db = Database(":memory:")
-    await db.connect()
-    set_db(db)
+    db = DuckDatabase(":memory:")
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, db.connect)
+    set_duck(db)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
-    await db.close()
+    db.close()
 
 
 # ── Helper: post/get using only public API ─────────────────────────────────────
@@ -99,8 +101,8 @@ class HTTPOnlyConsumer:
         })
         for item in result["items"]:
             try:
-                raw = item["typed_output_json"]
-                typed = raw if isinstance(raw, dict) else json.loads(raw)
+                raw = item.get("typed_output") or item.get("typed_output_json")
+                typed = raw if isinstance(raw, dict) else (json.loads(raw) if raw else None)
                 if typed and typed.get("candidate_snapshot_id") == candidate_snapshot_id:
                     return typed
             except Exception:
@@ -115,8 +117,8 @@ class HTTPOnlyConsumer:
         })
         for item in result["items"]:
             try:
-                raw = item["typed_output_json"]
-                typed = raw if isinstance(raw, dict) else json.loads(raw)
+                raw = item.get("typed_output") or item.get("typed_output_json")
+                typed = raw if isinstance(raw, dict) else (json.loads(raw) if raw else None)
                 if typed:
                     return typed
             except Exception:
@@ -358,8 +360,11 @@ async def test_reference_consumer_full_acceptance(api_client):
         "exclude_fixtures": "true",
     })
     # No operational intelligence for different strategy
-    assert all(item["strategy_id"] == "DIFFERENT-STRATEGY" for item in all_intel["items"]), \
-        "Operational retrieval must filter by strategy"
+    # DuckDB repos return context as nested dict
+    for item in all_intel["items"]:
+        strat = item.get("strategy_id") or (item.get("context") or {}).get("strategy_id", "")
+        assert strat == "DIFFERENT-STRATEGY", \
+            f"Operational retrieval must filter by strategy, got {strat!r}"
 
     # ── 8. IntelligenceConsumptionEvent ──────────────────────────────────────
     consumption_event = {

@@ -17,6 +17,7 @@ dependencies = [
     "click>=8.1.0",
     "python-dotenv>=1.0.0",
     "mcp>=1.0.0",
+    "duckdb>=0.10.0",
 ]
 
 [project.optional-dependencies]

@@ -1,4 +1,4 @@
-"""Snapshot publication and retrieval — enforces v1 contract fields."""
+"""Snapshot publication and retrieval — DuckDB backed, canonical response."""
 from __future__ import annotations
 
 import json
@@ -8,8 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 
 from alt_agi.api.auth import require_token
-from alt_agi.storage.database import get_db
-from alt_agi.storage.repositories import SnapshotRepo
+from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.duckdb_repositories import SnapshotRepo, ConflictError
 
 router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
 
@@ -68,21 +68,8 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _row_to_response(row: dict) -> dict:
-    """Convert DB row to public API response (no raw JSON strings leaked)."""
-    result = dict(row)
-    for field in ("payload_json", "limitations_json", "input_snapshot_ids_json",
-                  "evidence_json", "findings_json", "metrics_json", "typed_output_json"):
-        if field in result:
-            try:
-                result[field] = json.loads(result[field])
-            except (json.JSONDecodeError, TypeError):
-                pass
-    return result
-
-
 def _repo() -> SnapshotRepo:
-    return SnapshotRepo(get_db())
+    return SnapshotRepo(get_duck())
 
 
 @router.post("", status_code=201)
@@ -97,10 +84,9 @@ async def create_snapshot(
     if "payload" not in body:
         raise HTTPException(status_code=422, detail={"errors": ["payload required"]})
 
-    context = body.get("context", {})
-    source_type = context.get("source_type", "")
-
     snapshot_id = body["snapshot_id"]
+    context = body.get("context", {})
+
     row = {
         "snapshot_id": snapshot_id,
         "snapshot_type": body["snapshot_type"],
@@ -113,21 +99,25 @@ async def create_snapshot(
         "session_id": context.get("session_id"),
         "session_date": context.get("session_date"),
         "data_feed": context.get("data_feed", ""),
-        "source_type": source_type,
+        "source_type": context.get("source_type", ""),
         "quality": body["quality"],
-        "content_digest": body["content_digest"],
+        "content_digest": body.get("content_digest", ""),
         "observed_at": body["observed_at"],
         "available_at": body["available_at"],
-        "payload_json": json.dumps(body["payload"], default=str),
-        "limitations_json": json.dumps(body.get("limitations", [])),
+        "payload": body["payload"],
+        "limitations": body.get("limitations", []),
         "source_ref": body.get("source_ref", ""),
     }
 
     repo = _repo()
-    result = await repo.insert(row)
+    try:
+        result = await repo.insert(row)
+    except ConflictError:
+        raise HTTPException(status_code=409, detail=f"Snapshot {snapshot_id!r} exists with different content")
+
     if result == "exists":
         existing = await repo.get_by_id(snapshot_id)
-        return {"created": False, "snapshot_id": snapshot_id, "snapshot": _row_to_response(existing) if existing else None}
+        return {"created": False, "snapshot_id": snapshot_id, "snapshot": existing}
     return {"created": True, "snapshot_id": snapshot_id}
 
 
@@ -150,7 +140,7 @@ async def list_snapshots(
         limit=limit,
         offset=offset,
     )
-    return {"items": [_row_to_response(r) for r in rows], "count": len(rows), "offset": offset, "limit": limit}
+    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
 
 
 @router.get("/{snapshot_id}")
@@ -159,4 +149,4 @@ async def get_snapshot(snapshot_id: str, _auth=Depends(require_token)) -> dict:
     row = await repo.get_by_id(snapshot_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
-    return _row_to_response(row)
+    return row

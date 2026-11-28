@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     HOST: str = "0.0.0.0"
     PORT: int = 8090
-    DB_PATH: str = "/data/intelligence.db"
+    DB_PATH: str = "/data/intelligence.duckdb"
     API_TOKEN: str = ""
     API_URL: str = "http://localhost:8090"
     BACKEND_BASE_URL: str = ""
@@ -30,6 +30,10 @@ class Settings(BaseSettings):
         if path == ":memory:" or path.startswith("/"):
             return path
         return os.path.abspath(path)
+
+    @property
+    def is_test(self) -> bool:
+        return self.ENVIRONMENT in ("test", "fixture")
 
 
 settings = Settings()

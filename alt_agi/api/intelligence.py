@@ -1,4 +1,4 @@
-"""Intelligence record publication and retrieval."""
+"""Intelligence record publication and retrieval — DuckDB backed, canonical response."""
 from __future__ import annotations
 
 import json
@@ -8,26 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from alt_agi.api.auth import require_token
-from alt_agi.storage.database import get_db
-from alt_agi.storage.repositories import IntelligenceRepo, SnapshotRepo
-
-
-def _parse_ts(v: str) -> datetime:
-    """Parse ISO 8601 timestamp, handling both +00:00 and Z suffix."""
-    return datetime.fromisoformat(v.replace("Z", "+00:00"))
-
-
-def _row_to_response(row: dict) -> dict:
-    """Convert DB row to public API response (no raw JSON strings leaked)."""
-    result = dict(row)
-    for field in ("input_snapshot_ids_json", "evidence_json", "findings_json",
-                  "metrics_json", "typed_output_json", "limitations_json"):
-        if field in result:
-            try:
-                result[field] = json.loads(result[field])
-            except (json.JSONDecodeError, TypeError):
-                pass
-    return result
+from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo, ConflictError
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
@@ -44,12 +26,16 @@ _VALID_TYPED_OUTPUT_TYPES = {
 }
 
 
+def _parse_ts(v: str) -> datetime:
+    return datetime.fromisoformat(v.replace("Z", "+00:00"))
+
+
 def _intel_repo() -> IntelligenceRepo:
-    return IntelligenceRepo(get_db())
+    return IntelligenceRepo(get_duck())
 
 
 def _snap_repo() -> SnapshotRepo:
-    return SnapshotRepo(get_db())
+    return SnapshotRepo(get_duck())
 
 
 def _validate_record(body: dict[str, Any]) -> list[str]:
@@ -142,10 +128,13 @@ async def create_intelligence(
             scope_errors = []
             for sid in snap_ids:
                 snap = await snap_repo.get_by_id(sid)
-                if snap and snap.get("strategy_id") and snap["strategy_id"] != intel_strategy_id:
-                    scope_errors.append(
-                        f"Snapshot {sid!r} strategy_id {snap['strategy_id']!r} does not match intelligence strategy_id {intel_strategy_id!r}"
-                    )
+                if snap:
+                    snap_ctx = snap.get("context", {})
+                    snap_strat = snap_ctx.get("strategy_id", "")
+                    if snap_strat and snap_strat != intel_strategy_id:
+                        scope_errors.append(
+                            f"Snapshot {sid!r} strategy_id {snap_strat!r} does not match intelligence strategy_id {intel_strategy_id!r}"
+                        )
             if scope_errors:
                 raise HTTPException(status_code=422, detail={"errors": scope_errors})
 
@@ -168,24 +157,28 @@ async def create_intelligence(
         "session_date": context.get("session_date"),
         "data_feed": context.get("data_feed", ""),
         "source_type": context.get("source_type", ""),
-        "input_snapshot_ids_json": json.dumps(snap_ids),
+        "input_snapshot_ids": snap_ids,
         "as_of": body["as_of"],
         "valid_until": body["valid_until"],
         "status": body["status"],
-        "evidence_json": json.dumps(body.get("evidence", []), default=str),
-        "findings_json": json.dumps(body.get("findings", []), default=str),
-        "metrics_json": json.dumps(body.get("metrics", {}), default=str),
-        "typed_output_json": json.dumps(body.get("typed_output"), default=str),
+        "evidence": body.get("evidence", []),
+        "findings": body.get("findings", []),
+        "metrics": body.get("metrics", {}),
+        "typed_output": body.get("typed_output"),
         "typed_output_type": body.get("typed_output_type", ""),
         "summary": body.get("summary", ""),
-        "limitations_json": json.dumps(body.get("limitations", [])),
+        "limitations": body.get("limitations", []),
         "supersedes_id": body.get("supersedes_id"),
     }
 
-    result = await intel_repo.insert(row)
+    try:
+        result = await intel_repo.insert(row)
+    except ConflictError:
+        raise HTTPException(status_code=409, detail=f"Intelligence record {body['intelligence_id']!r} exists with different producer_run_id")
+
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
-        return {"created": False, "intelligence_id": body["intelligence_id"], "record": _row_to_response(existing) if existing else None}
+        return {"created": False, "intelligence_id": body["intelligence_id"], "record": existing}
     return {"created": True, "intelligence_id": body["intelligence_id"]}
 
 
@@ -216,7 +209,7 @@ async def list_intelligence(
         limit=limit,
         offset=offset,
     )
-    return {"items": [_row_to_response(r) for r in rows], "count": len(rows), "offset": offset, "limit": limit}
+    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
 
 
 @router.get("/{intelligence_id}")
@@ -225,4 +218,4 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     row = await repo.get_by_id(intelligence_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
-    return _row_to_response(row)
+    return row

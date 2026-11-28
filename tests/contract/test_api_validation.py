@@ -17,7 +17,8 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.storage.database import Database, set_db
+import asyncio
+from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.main import app
 
 
@@ -27,6 +28,10 @@ def _now() -> str:
 
 def _future(h: int = 2) -> str:
     return (datetime.now(timezone.utc) + timedelta(hours=h)).isoformat()
+
+
+def _past(h: int = 1) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=h)).isoformat()
 
 
 VALID_CONTEXT = {
@@ -43,13 +48,13 @@ VALID_CONTEXT = {
 
 @pytest_asyncio.fixture
 async def client():
-    db = Database(":memory:")
-    await db.connect()
-    set_db(db)
+    db = DuckDatabase(":memory:")
+    await asyncio.get_event_loop().run_in_executor(None, db.connect)
+    set_duck(db)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
-    await db.close()
+    db.close()
 
 
 # ── Snapshot validation tests ─────────────────────────────────────────────────

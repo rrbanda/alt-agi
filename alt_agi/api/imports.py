@@ -1,16 +1,18 @@
-"""Backend import endpoint — contacts only explicitly configured backend locations."""
+"""Backend import endpoint — contacts only explicitly configured backend locations.
+
+Uses the same canonical validation path as normal snapshot publication.
+"""
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from alt_agi.api.auth import require_token
+from alt_agi.api.snapshots import _validate_snapshot, _repo as _snap_repo
 from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError
 from alt_agi.config import settings
-from alt_agi.storage.database import get_db
-from alt_agi.storage.repositories import SnapshotRepo
+from alt_agi.storage.duckdb_repositories import ConflictError
 
 router = APIRouter(prefix="/v1/import", tags=["import"])
 
@@ -20,6 +22,7 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     """Import snapshots from the configured backend intelligence export interface.
 
     Backend integration is PENDING — endpoints do not yet exist in alt-backend.
+    Uses the same validation path as normal snapshot publication.
     """
     if not settings.BACKEND_BASE_URL:
         raise HTTPException(
@@ -45,42 +48,62 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     except BackendUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
-    repo = SnapshotRepo(get_db())
+    repo = _snap_repo()
     imported = 0
     skipped = 0
+    rejected: list[dict] = []
+
     for snap in snapshots:
         snap_id = snap.get("snapshot_id")
         if not snap_id:
+            skipped += 1
             continue
+
+        # Run the same validation as normal snapshot publication
+        errors = _validate_snapshot(snap)
+        if errors:
+            rejected.append({"snapshot_id": snap_id, "errors": errors})
+            skipped += 1
+            continue
+
+        context = snap.get("context", {})
+        row = {
+            "snapshot_id": snap_id,
+            "snapshot_type": snap.get("snapshot_type", ""),
+            "installation_id": context.get("installation_id", ""),
+            "environment": context.get("environment", ""),
+            "account_ref": context.get("account_ref", ""),
+            "strategy_id": context.get("strategy_id", ""),
+            "strategy_version": context.get("strategy_version", ""),
+            "config_digest": context.get("config_digest", ""),
+            "session_id": context.get("session_id"),
+            "session_date": context.get("session_date"),
+            "data_feed": context.get("data_feed", ""),
+            "source_type": context.get("source_type", ""),
+            "quality": snap.get("quality", "PARTIAL"),
+            "content_digest": snap.get("content_digest", ""),
+            "observed_at": snap.get("observed_at", ""),
+            "available_at": snap.get("available_at", ""),
+            "payload": snap.get("payload", {}),
+            "limitations": snap.get("limitations", []),
+            "source_ref": snap.get("source_ref", "backend"),
+        }
         try:
-            context = snap.get("context", {})
-            row = {
-                "snapshot_id": snap_id,
-                "snapshot_type": snap.get("snapshot_type", ""),
-                "installation_id": context.get("installation_id", ""),
-                "environment": context.get("environment", ""),
-                "account_ref": context.get("account_ref", ""),
-                "strategy_id": context.get("strategy_id", ""),
-                "strategy_version": context.get("strategy_version", ""),
-                "config_digest": context.get("config_digest", ""),
-                "session_id": context.get("session_id"),
-                "session_date": context.get("session_date"),
-                "data_feed": context.get("data_feed", ""),
-                "source_type": context.get("source_type", ""),
-                "quality": snap.get("quality", "PARTIAL"),
-                "content_digest": snap.get("content_digest", ""),
-                "observed_at": snap.get("observed_at", ""),
-                "available_at": snap.get("available_at", ""),
-                "payload_json": json.dumps(snap.get("payload", {}), default=str),
-                "limitations_json": json.dumps(snap.get("limitations", [])),
-                "source_ref": snap.get("source_ref", "backend"),
-            }
             result = await repo.insert(row)
             if result == "created":
                 imported += 1
             else:
                 skipped += 1
-        except Exception:
+        except ConflictError:
+            rejected.append({"snapshot_id": snap_id, "errors": ["Conflicting content for existing ID"]})
+            skipped += 1
+        except Exception as exc:
+            rejected.append({"snapshot_id": snap_id, "errors": [str(exc)]})
             skipped += 1
 
-    return {"imported": imported, "skipped": skipped, "total": len(snapshots)}
+    return {
+        "imported": imported,
+        "skipped": skipped,
+        "rejected": rejected,
+        "total": len(snapshots),
+    }

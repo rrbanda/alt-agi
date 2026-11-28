@@ -1,0 +1,586 @@
+"""DuckDB repository layer with canonical contract enforcement.
+
+Key behaviors:
+- Idempotent creation: same content_digest + same id → returns 'exists'
+- Conflicting creation: same id but different content → raises ConflictError (HTTP 409)
+- Server-assigned recorded_at timestamps (UTC, native TIMESTAMPTZ)
+- Operational queries exclude expired, synthetic, and INSUFFICIENT_DATA records
+- Historical audit queries preserve all records
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from alt_agi.storage.duckdb_database import DuckDatabase
+
+
+class ConflictError(Exception):
+    """Raised when a record with the same ID but different content already exists."""
+    def __init__(self, record_id: str):
+        self.record_id = record_id
+        super().__init__(f"Conflicting record identity: {record_id}")
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _ts(dt_or_str: Any) -> datetime:
+    """Parse timestamp to UTC datetime. Accepts datetime or ISO string."""
+    if isinstance(dt_or_str, datetime):
+        return dt_or_str.astimezone(timezone.utc)
+    if isinstance(dt_or_str, str):
+        s = dt_or_str.replace("Z", "+00:00")
+        return datetime.fromisoformat(s).astimezone(timezone.utc)
+    raise ValueError(f"Cannot parse timestamp: {dt_or_str!r}")
+
+
+def _row_to_dict(row: Any, columns: list[str]) -> dict[str, Any]:
+    """Convert DuckDB row tuple to dict, serializing datetime to ISO."""
+    result = {}
+    for col, val in zip(columns, row):
+        if isinstance(val, datetime):
+            result[col] = val.isoformat()
+        elif isinstance(val, str):
+            # Try to parse JSON strings back to objects for JSON columns
+            result[col] = val
+        else:
+            result[col] = val
+    return result
+
+
+_SNAP_COLS = [
+    "snapshot_id", "snapshot_type", "installation_id", "environment",
+    "account_ref", "strategy_id", "strategy_version", "config_digest",
+    "session_id", "session_date", "data_feed", "source_type", "quality",
+    "content_digest", "observed_at", "available_at", "recorded_at",
+    "payload", "limitations", "source_ref",
+]
+
+_INTEL_COLS = [
+    "intelligence_id", "producer_run_id", "skill_name", "skill_version",
+    "model_id", "installation_id", "environment", "account_ref",
+    "strategy_id", "strategy_version", "config_digest", "session_id",
+    "session_date", "data_feed", "source_type", "input_snapshot_ids",
+    "as_of", "valid_until", "status", "evidence", "findings", "metrics",
+    "typed_output", "typed_output_type", "summary", "limitations",
+    "supersedes_id", "recorded_at",
+]
+
+
+class SnapshotRepo:
+    def __init__(self, db: DuckDatabase) -> None:
+        self._db = db
+
+    async def insert(self, row: dict[str, Any]) -> str:
+        """Insert snapshot. Returns 'created', 'exists' (idempotent), or raises ConflictError."""
+        snap_id = row["snapshot_id"]
+
+        def _do():
+            existing = self._db._db.execute(
+                "SELECT content_digest FROM snapshots WHERE snapshot_id=?", [snap_id]
+            ).fetchone()
+            if existing:
+                if existing[0] == row.get("content_digest"):
+                    return "exists"
+                raise ConflictError(snap_id)
+            recorded = _now_utc()
+            self._db._db.execute(
+                """INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [
+                    snap_id,
+                    row["snapshot_type"],
+                    row["installation_id"],
+                    row["environment"],
+                    row["account_ref"],
+                    row["strategy_id"],
+                    row["strategy_version"],
+                    row["config_digest"],
+                    row.get("session_id"),
+                    row.get("session_date"),
+                    row["data_feed"],
+                    row["source_type"],
+                    row["quality"],
+                    row["content_digest"],
+                    _ts(row["observed_at"]),
+                    _ts(row["available_at"]),
+                    recorded,
+                    json.dumps(row["payload"], default=str) if not isinstance(row["payload"], str) else row["payload"],
+                    json.dumps(row.get("limitations", []), default=str),
+                    row.get("source_ref", ""),
+                ],
+            )
+            return "created"
+
+        return await self._db.run_async(_do)
+
+    async def get_by_id(self, snapshot_id: str) -> dict[str, Any] | None:
+        def _do():
+            row = self._db._db.execute(
+                f"SELECT {','.join(_SNAP_COLS)} FROM snapshots WHERE snapshot_id=?",
+                [snapshot_id],
+            ).fetchone()
+            return row
+
+        row = await self._db.run_async(_do)
+        if row is None:
+            return None
+        return self._make_snap_response(row)
+
+    def _make_snap_response(self, row: tuple) -> dict[str, Any]:
+        d = _row_to_dict(row, _SNAP_COLS)
+        # Parse JSON fields
+        for f in ("payload", "limitations"):
+            if isinstance(d.get(f), str):
+                try:
+                    d[f] = json.loads(d[f])
+                except Exception:
+                    pass
+        # Build canonical context
+        d["context"] = {
+            "installation_id": d.pop("installation_id"),
+            "environment": d.pop("environment"),
+            "account_ref": d.pop("account_ref"),
+            "strategy_id": d.pop("strategy_id"),
+            "strategy_version": d.pop("strategy_version"),
+            "config_digest": d.pop("config_digest"),
+            "session_id": d.pop("session_id"),
+            "session_date": d.pop("session_date"),
+            "data_feed": d.pop("data_feed"),
+            "source_type": d.pop("source_type"),
+        }
+        return d
+
+    async def list(
+        self,
+        *,
+        snapshot_type: str | None = None,
+        source_type: str | None = None,
+        strategy_id: str | None = None,
+        session_date: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        clauses, params = [], []
+        if snapshot_type:
+            clauses.append("snapshot_type=?")
+            params.append(snapshot_type)
+        if source_type:
+            clauses.append("source_type=?")
+            params.append(source_type)
+        if strategy_id:
+            clauses.append("strategy_id=?")
+            params.append(strategy_id)
+        if session_date:
+            clauses.append("session_date=?")
+            params.append(session_date)
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params += [limit, offset]
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {','.join(_SNAP_COLS)} FROM snapshots {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                params,
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        return [self._make_snap_response(r) for r in rows]
+
+    async def verify_ids_exist(self, ids: list[str]) -> list[str]:
+        if not ids:
+            return []
+
+        def _do():
+            placeholders = ",".join("?" * len(ids))
+            found = {
+                r[0] for r in self._db._db.execute(
+                    f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({placeholders})",
+                    ids,
+                ).fetchall()
+            }
+            return [i for i in ids if i not in found]
+
+        return await self._db.run_async(_do)
+
+    async def get_strategy_id(self, snapshot_id: str) -> str | None:
+        def _do():
+            row = self._db._db.execute(
+                "SELECT strategy_id FROM snapshots WHERE snapshot_id=?", [snapshot_id]
+            ).fetchone()
+            return row[0] if row else None
+
+        return await self._db.run_async(_do)
+
+
+class IntelligenceRepo:
+    def __init__(self, db: DuckDatabase) -> None:
+        self._db = db
+
+    async def insert(self, row: dict[str, Any]) -> str:
+        """Insert intelligence. Returns 'created', 'exists', or raises ConflictError."""
+        intel_id = row["intelligence_id"]
+
+        def _do():
+            existing = self._db._db.execute(
+                "SELECT producer_run_id FROM intelligence WHERE intelligence_id=?", [intel_id]
+            ).fetchone()
+            if existing:
+                # Idempotent: same id and same producer_run = exists
+                if existing[0] == row.get("producer_run_id"):
+                    return "exists"
+                raise ConflictError(intel_id)
+            recorded = _now_utc()
+
+            def _j(v):
+                if v is None:
+                    return None
+                return json.dumps(v, default=str) if not isinstance(v, str) else v
+
+            self._db._db.execute(
+                f"INSERT INTO intelligence VALUES ({','.join(['?']*len(_INTEL_COLS))})",
+                [
+                    intel_id,
+                    row.get("producer_run_id", ""),
+                    row["skill_name"],
+                    row.get("skill_version", ""),
+                    row.get("model_id", "deterministic"),
+                    row["installation_id"],
+                    row["environment"],
+                    row["account_ref"],
+                    row["strategy_id"],
+                    row.get("strategy_version", ""),
+                    row.get("config_digest", ""),
+                    row.get("session_id"),
+                    row.get("session_date"),
+                    row["data_feed"],
+                    row["source_type"],
+                    _j(row.get("input_snapshot_ids", [])),
+                    _ts(row["as_of"]),
+                    _ts(row["valid_until"]),
+                    row["status"],
+                    _j(row.get("evidence", [])),
+                    _j(row.get("findings", [])),
+                    _j(row.get("metrics", {})),
+                    _j(row.get("typed_output")),
+                    row.get("typed_output_type", ""),
+                    row.get("summary", ""),
+                    _j(row.get("limitations", [])),
+                    row.get("supersedes_id"),
+                    recorded,
+                ],
+            )
+            return "created"
+
+        return await self._db.run_async(_do)
+
+    def _make_intel_response(self, row: tuple) -> dict[str, Any]:
+        d = _row_to_dict(row, _INTEL_COLS)
+        for f in ("input_snapshot_ids", "evidence", "findings", "metrics", "typed_output", "limitations"):
+            if isinstance(d.get(f), str):
+                try:
+                    d[f] = json.loads(d[f])
+                except Exception:
+                    pass
+        d["context"] = {
+            "installation_id": d.pop("installation_id"),
+            "environment": d.pop("environment"),
+            "account_ref": d.pop("account_ref"),
+            "strategy_id": d.pop("strategy_id"),
+            "strategy_version": d.pop("strategy_version"),
+            "config_digest": d.pop("config_digest"),
+            "session_id": d.pop("session_id"),
+            "session_date": d.pop("session_date"),
+            "data_feed": d.pop("data_feed"),
+            "source_type": d.pop("source_type"),
+        }
+        return d
+
+    async def get_by_id(self, intelligence_id: str) -> dict[str, Any] | None:
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {','.join(_INTEL_COLS)} FROM intelligence WHERE intelligence_id=?",
+                [intelligence_id],
+            ).fetchone()
+
+        row = await self._db.run_async(_do)
+        return self._make_intel_response(row) if row else None
+
+    async def list(
+        self,
+        *,
+        skill_name: str | None = None,
+        strategy_id: str | None = None,
+        session_date: str | None = None,
+        source_type: str | None = None,
+        typed_output_type: str | None = None,
+        as_of_before: str | None = None,
+        exclude_expired: bool = True,
+        exclude_fixtures: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        clauses, params = [], []
+        if skill_name:
+            clauses.append("skill_name=?")
+            params.append(skill_name)
+        if strategy_id:
+            clauses.append("strategy_id=?")
+            params.append(strategy_id)
+        if session_date:
+            clauses.append("session_date=?")
+            params.append(session_date)
+        if source_type:
+            clauses.append("source_type=?")
+            params.append(source_type)
+        if typed_output_type:
+            clauses.append("typed_output_type=?")
+            params.append(typed_output_type)
+        if as_of_before:
+            clauses.append("as_of <= ?")
+            params.append(_ts(as_of_before))
+        if exclude_expired:
+            clauses.append("valid_until > CURRENT_TIMESTAMP")
+        if exclude_fixtures:
+            clauses.append("source_type != 'SYNTHETIC_FIXTURE'")
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params += [limit, offset]
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {','.join(_INTEL_COLS)} FROM intelligence {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                params,
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        return [self._make_intel_response(r) for r in rows]
+
+    async def historical_query(
+        self,
+        *,
+        strategy_id: str | None = None,
+        skill_name: str | None = None,
+        typed_output_type: str | None = None,
+        recorded_after: str | None = None,
+        recorded_before: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Historical query — includes all records regardless of expiry or source_type."""
+        clauses, params = [], []
+        if strategy_id:
+            clauses.append("strategy_id=?")
+            params.append(strategy_id)
+        if skill_name:
+            clauses.append("skill_name=?")
+            params.append(skill_name)
+        if typed_output_type:
+            clauses.append("typed_output_type=?")
+            params.append(typed_output_type)
+        if recorded_after:
+            clauses.append("recorded_at >= ?")
+            params.append(_ts(recorded_after))
+        if recorded_before:
+            clauses.append("recorded_at <= ?")
+            params.append(_ts(recorded_before))
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(limit)
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {','.join(_INTEL_COLS)} FROM intelligence {where} ORDER BY recorded_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        return [self._make_intel_response(r) for r in rows]
+
+    async def performance_summary(
+        self,
+        *,
+        strategy_id: str = "ALT-ORB-01",
+        session_date_from: str | None = None,
+        session_date_to: str | None = None,
+    ) -> dict[str, Any]:
+        """DuckDB analytical query: performance statistics across sessions."""
+        clauses = ["strategy_id=?", "typed_output_type='PerformanceEvaluation'", "status='COMPLETE'"]
+        params: list[Any] = [strategy_id]
+        if session_date_from:
+            clauses.append("session_date >= ?")
+            params.append(session_date_from)
+        if session_date_to:
+            clauses.append("session_date <= ?")
+            params.append(session_date_to)
+        where = "WHERE " + " AND ".join(clauses)
+
+        def _do():
+            rows = self._db._db.execute(
+                f"SELECT session_date, skill_name, metrics, recorded_at FROM intelligence {where} ORDER BY session_date",
+                params,
+            ).fetchall()
+            return rows
+
+        rows = await self._db.run_async(_do)
+        sessions = []
+        for r in rows:
+            try:
+                metrics = json.loads(r[2]) if isinstance(r[2], str) else (r[2] or {})
+            except Exception:
+                metrics = {}
+            sessions.append({
+                "session_date": r[0],
+                "skill_name": r[1],
+                "metrics": metrics,
+                "recorded_at": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
+            })
+        return {"sessions": sessions, "count": len(sessions), "strategy_id": strategy_id}
+
+    async def skill_coverage(self, *, strategy_id: str = "ALT-ORB-01") -> dict[str, Any]:
+        """DuckDB analytical query: which skills have records and when."""
+        def _do():
+            return self._db._db.execute(
+                """SELECT skill_name, COUNT(*) as cnt,
+                          MIN(recorded_at) as first_run,
+                          MAX(recorded_at) as last_run
+                   FROM intelligence
+                   WHERE strategy_id=?
+                   GROUP BY skill_name
+                   ORDER BY last_run DESC""",
+                [strategy_id],
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        return {
+            "skills": [
+                {
+                    "skill_name": r[0],
+                    "record_count": r[1],
+                    "first_run": r[2].isoformat() if isinstance(r[2], datetime) else str(r[2]),
+                    "last_run": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
+                }
+                for r in rows
+            ],
+            "strategy_id": strategy_id,
+        }
+
+
+class ExperimentRepo:
+    def __init__(self, db: DuckDatabase) -> None:
+        self._db = db
+
+    async def insert_spec(self, row: dict[str, Any]) -> str:
+        def _do():
+            existing = self._db._db.execute(
+                "SELECT experiment_id FROM experiments WHERE experiment_id=?", [row["experiment_id"]]
+            ).fetchone()
+            if existing:
+                return "exists"
+            recorded = _now_utc()
+            self._db._db.execute(
+                "INSERT INTO experiments VALUES (?,?,?,?,?)",
+                [
+                    row["experiment_id"],
+                    row["hypothesis"],
+                    json.dumps(row["spec"], default=str) if not isinstance(row["spec"], str) else row["spec"],
+                    _ts(row["created_at"]),
+                    recorded,
+                ],
+            )
+            return "created"
+
+        return await self._db.run_async(_do)
+
+    async def get_spec(self, experiment_id: str) -> dict[str, Any] | None:
+        def _do():
+            return self._db._db.execute(
+                "SELECT experiment_id, hypothesis, spec, created_at, recorded_at FROM experiments WHERE experiment_id=?",
+                [experiment_id],
+            ).fetchone()
+
+        row = await self._db.run_async(_do)
+        if row is None:
+            return None
+        d = {"experiment_id": row[0], "hypothesis": row[1], "recorded_at": row[4].isoformat() if isinstance(row[4], datetime) else str(row[4])}
+        try:
+            d["spec"] = json.loads(row[2]) if isinstance(row[2], str) else row[2]
+        except Exception:
+            d["spec"] = {}
+        d["created_at"] = row[3].isoformat() if isinstance(row[3], datetime) else str(row[3])
+        return d
+
+    async def insert_result(self, row: dict[str, Any]) -> str:
+        def _do():
+            existing = self._db._db.execute(
+                "SELECT result_id FROM experiment_results WHERE result_id=?", [row["result_id"]]
+            ).fetchone()
+            if existing:
+                return "exists"
+            recorded = _now_utc()
+            self._db._db.execute(
+                "INSERT INTO experiment_results VALUES (?,?,?,?,?)",
+                [
+                    row["result_id"],
+                    row["experiment_id"],
+                    row["source_type"],
+                    json.dumps(row["result"], default=str) if not isinstance(row["result"], str) else row["result"],
+                    recorded,
+                ],
+            )
+            return "created"
+
+        return await self._db.run_async(_do)
+
+    async def get_result(self, result_id: str) -> dict[str, Any] | None:
+        def _do():
+            return self._db._db.execute(
+                "SELECT result_id, experiment_id, source_type, result, recorded_at FROM experiment_results WHERE result_id=?",
+                [result_id],
+            ).fetchone()
+
+        row = await self._db.run_async(_do)
+        if row is None:
+            return None
+        d = {"result_id": row[0], "experiment_id": row[1], "source_type": row[2], "recorded_at": str(row[4])}
+        try:
+            d["result"] = json.loads(row[3]) if isinstance(row[3], str) else row[3]
+        except Exception:
+            d["result"] = {}
+        return d
+
+    async def list_results(self, experiment_id: str) -> list[dict[str, Any]]:
+        def _do():
+            return self._db._db.execute(
+                "SELECT result_id, experiment_id, source_type, result, recorded_at FROM experiment_results WHERE experiment_id=? ORDER BY recorded_at",
+                [experiment_id],
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        results = []
+        for row in rows:
+            d = {"result_id": row[0], "experiment_id": row[1], "source_type": row[2], "recorded_at": str(row[4])}
+            try:
+                d["result"] = json.loads(row[3]) if isinstance(row[3], str) else row[3]
+            except Exception:
+                d["result"] = {}
+            results.append(d)
+        return results
+
+    async def list_specs(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+        def _do():
+            return self._db._db.execute(
+                "SELECT experiment_id, hypothesis, spec, created_at, recorded_at FROM experiments ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                [limit, offset],
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        result = []
+        for row in rows:
+            d = {"experiment_id": row[0], "hypothesis": row[1]}
+            try:
+                d["spec"] = json.loads(row[2]) if isinstance(row[2], str) else row[2]
+            except Exception:
+                d["spec"] = {}
+            d["created_at"] = str(row[3])
+            d["recorded_at"] = str(row[4])
+            result.append(d)
+        return result

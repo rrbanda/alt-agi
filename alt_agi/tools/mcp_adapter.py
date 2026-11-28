@@ -372,6 +372,29 @@ _TOOLS = [
             "required": ["result"],
         },
     },
+    # ── DuckDB analytical queries ──────────────────────────────────────────────
+    {
+        "name": "query_performance_history",
+        "description": "Query historical performance evaluation records from DuckDB for a strategy. Returns session-level performance metrics across all recorded sessions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy_id": {"type": "string", "default": "ALT-ORB-01"},
+                "session_date_from": {"type": "string", "description": "YYYY-MM-DD start date"},
+                "session_date_to": {"type": "string", "description": "YYYY-MM-DD end date"},
+            },
+        },
+    },
+    {
+        "name": "query_skill_coverage",
+        "description": "Query which skills have intelligence records in DuckDB, their record counts, and first/last run times. Use to audit which skills have been executed for a strategy.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy_id": {"type": "string", "default": "ALT-ORB-01"},
+            },
+        },
+    },
 ]
 
 
@@ -564,6 +587,23 @@ async def _dispatch(tool_name: str, arguments: dict[str, Any]) -> Any:
         if not experiment_id:
             return {"error": "result.experiment_id is required"}
         return await _api_post(f"/v1/experiments/{experiment_id}/results", result)
+
+    # ── DuckDB analytical queries (direct — no HTTP hop) ──────────────────────
+    if tool_name == "query_performance_history":
+        from alt_agi.storage.duckdb_repositories import IntelligenceRepo as _IR
+        from alt_agi.storage.duckdb_database import get_duck as _gd
+        repo = _IR(_gd())
+        return await repo.performance_summary(
+            strategy_id=arguments.get("strategy_id", "ALT-ORB-01"),
+            session_date_from=arguments.get("session_date_from"),
+            session_date_to=arguments.get("session_date_to"),
+        )
+
+    if tool_name == "query_skill_coverage":
+        from alt_agi.storage.duckdb_repositories import IntelligenceRepo as _IR
+        from alt_agi.storage.duckdb_database import get_duck as _gd
+        repo = _IR(_gd())
+        return await repo.skill_coverage(strategy_id=arguments.get("strategy_id", "ALT-ORB-01"))
 
     return {"error": f"Unknown tool: {tool_name}"}
 
