@@ -19,6 +19,7 @@ Configuration (in ~/.hermes/config.yaml):
 """
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from decimal import Decimal
@@ -625,19 +626,39 @@ def run_mcp_server():
         tool_name = tool_def["name"]
         tool_desc = tool_def["description"]
 
-        # Build a closure that captures tool_name
-        def _make_handler(name: str):
+        # Build a handler whose signature mirrors the tool's declared inputSchema.
+        # MCPServer 2.x (func_metadata) derives its argument-validation model from
+        # the handler signature — a bare **kwargs handler becomes a required field
+        # literally named "kwargs", so every tool call fails validation. Explicit
+        # per-property parameters keep advertised schemas and validation correct.
+        def _make_handler(name: str, tool_def: dict[str, Any]):
+            schema = tool_def.get("inputSchema", {})
+            properties: dict[str, Any] = schema.get("properties", {})
+            required: set[str] = set(schema.get("required", []))
+
+            parameters = [
+                inspect.Parameter(
+                    prop,
+                    inspect.Parameter.KEYWORD_ONLY,
+                    default=(inspect.Parameter.empty if prop in required else None),
+                    annotation=Any,
+                )
+                for prop in sorted(properties)
+            ]
+
             async def _handler(**kwargs: Any) -> str:
                 try:
                     result = await _dispatch(name, kwargs)
                 except Exception as exc:
                     result = {"error": str(exc), "tool": name}
                 return json.dumps(result, default=str, indent=2)
+
+            _handler.__signature__ = inspect.Signature(parameters, return_annotation=str)
             _handler.__name__ = name
-            _handler.__doc__ = tool_desc
+            _handler.__doc__ = tool_def["description"]
             return _handler
 
-        server.add_tool(_make_handler(tool_name), name=tool_name, description=tool_desc)
+        server.add_tool(_make_handler(tool_name, tool_def), name=tool_name, description=tool_desc)
 
     asyncio.run(server.run_stdio_async())
 

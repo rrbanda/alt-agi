@@ -1,13 +1,19 @@
 """Backend HTTP adapter — read-only intelligence export interface.
 
-Proposed backend endpoints (to be implemented separately in alt-backend):
+Backend endpoints now implemented in alt-backend (commit 10867c5):
   GET /api/v1/intelligence-export/capabilities
   GET /api/v1/intelligence-export/sessions/current
   GET /api/v1/intelligence-export/snapshots
   GET /api/v1/intelligence-export/snapshots/{id}
 
-Integration status: PENDING — endpoints do not yet exist in alt-backend.
-Do not modify alt-backend.
+Integration status: IMPLEMENTED in alt-backend.
+Deployment pending: requires the backend reader container to be rebuilt with
+the updated image (commit 10867c5) and deployed on the alpharadar-basic-observe
+Podman network with POSTGRES_* credentials from the reader container.
+
+Configure via:
+  ALT_AGI_BACKEND_BASE_URL=http://alt-paper-reader:8000  (within Podman network)
+  ALT_AGI_BACKEND_READ_TOKEN=<paper-service-key>
 """
 from __future__ import annotations
 
