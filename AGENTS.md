@@ -217,7 +217,7 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 33 endpoints:**
+**All 34 endpoints:**
 ```
 GET    /health
 GET    /v1/skills
@@ -225,11 +225,12 @@ GET    /v1/skills/{name}
 POST   /v1/snapshots
 GET    /v1/snapshots
 GET    /v1/snapshots/{snapshot_id}
-POST   /v1/intelligence
+POST   /v1/intelligence                   ← typed_output Pydantic-validated at write time
 GET    /v1/intelligence
 GET    /v1/intelligence/{intelligence_id}
 GET    /v1/intelligence/history
 GET    /v1/intelligence/skill-coverage
+GET    /v1/intelligence/generating        ← active generation entries, TTL=120s
 POST   /v1/analytics/market
 POST   /v1/analytics/ranking
 POST   /v1/analytics/portfolio
@@ -310,7 +311,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 153 passed: 57 contract, 67 unit, 29 integration
+# 156 passed: 57 contract, 67 unit, 32 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

@@ -74,6 +74,81 @@ async def skill_coverage(
     return await repo.skill_coverage(strategy_id=strategy_id)
 
 
+@router.get("/generating")
+async def generating_records(_auth=Depends(require_token)) -> dict:
+    """Active intelligence generation entries — records currently being produced.
+
+    Returns entries from the in-memory generation registry (TTL=120s).
+    An empty list means no intelligence is currently being generated.
+
+    Use this to distinguish 'being generated' from 'never ran' when checking
+    whether a CandidateRanking is available for a session.
+
+    Example:
+        GET /v1/intelligence/generating
+        → {"generating":[{"strategy_id":"ALT-ORB-01","session_date":"2026-11-28",
+                           "typed_output_type":"CandidateRanking",
+                           "producer":"pipeline-runner-01",
+                           "started_at":"2026-11-28T09:35:32+00:00"}],"count":1}
+    """
+    from alt_agi.storage.duckdb_database import get_generation_registry
+    entries = get_generation_registry()
+    return {"generating": entries, "count": len(entries)}
+
+
+_TYPED_OUTPUT_VALIDATORS: dict[str, type] = {}
+
+
+def _build_validators() -> None:
+    """Lazily populate typed_output validator map from contracts.core Pydantic models."""
+    from alt_agi.contracts.core import (
+        MarketRegimeAssessment, CatalystAssessment, CandidateRanking,
+        PortfolioContext, StrategyProfileRecommendation,
+        ExecutionProfileRecommendation, ExperimentSpecification,
+        ExperimentResult,
+    )
+    _TYPED_OUTPUT_VALIDATORS.update({
+        "MarketRegimeAssessment": MarketRegimeAssessment,
+        "CatalystAssessment": CatalystAssessment,
+        "CandidateRanking": CandidateRanking,
+        "PortfolioContext": PortfolioContext,
+        "StrategyProfileRecommendation": StrategyProfileRecommendation,
+        "ExecutionProfileRecommendation": ExecutionProfileRecommendation,
+        "ExperimentSpecification": ExperimentSpecification,
+        "ExperimentResult": ExperimentResult,
+    })
+
+
+def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: list[str]) -> None:
+    """Validate typed_output against the declared Pydantic model (COMPLETE records only).
+
+    Uses contracts/core.py models — the same schemas exported to contracts/v1/*.json.
+    Pydantic v2 model_validate handles string→datetime coercion automatically.
+    """
+    if not _TYPED_OUTPUT_VALIDATORS:
+        _build_validators()
+
+    model_cls = _TYPED_OUTPUT_VALIDATORS.get(typed_output_type)
+    if model_cls is None:
+        return  # unknown or empty type — outer validation already flagged it
+
+    if not isinstance(typed_output, dict):
+        errors.append(
+            f"typed_output must be a JSON object for typed_output_type={typed_output_type!r}"
+        )
+        return
+
+    try:
+        model_cls.model_validate(typed_output)
+    except Exception as exc:
+        msg = str(exc)
+        if len(msg) > 300:
+            msg = msg[:300] + "..."
+        errors.append(
+            f"typed_output does not conform to {typed_output_type} schema: {msg}"
+        )
+
+
 def _validate_record(body: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     for f in ["intelligence_id", "skill_name", "as_of", "valid_until", "status"]:
@@ -159,6 +234,10 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
                     cr = r.get("contextual_rank")
                     if cr is not None and (not isinstance(cr, int) or cr < 1):
                         errors.append(f"CandidateRanking.rankings[{r.get('symbol')}].contextual_rank must be a positive integer")
+
+    # Validate typed_output against the Pydantic model for all COMPLETE records
+    if status == "COMPLETE" and tot and tot != "" and body.get("typed_output") is not None:
+        _validate_typed_output(tot, body.get("typed_output"), errors)
 
     return errors
 

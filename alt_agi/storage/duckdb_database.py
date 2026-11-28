@@ -271,3 +271,57 @@ def get_duck() -> DuckDatabase:
 def set_duck(db: DuckDatabase) -> None:
     global _duck
     _duck = db
+
+
+# ── In-memory generation registry ────────────────────────────────────────────
+# Tracks intelligence records currently being produced by the pipeline or Hermes.
+# Not persisted — restarts clear it (in-flight work is lost on restart; this is intentional).
+# Key: (strategy_id, session_date, typed_output_type)
+# Value: metadata dict with TTL anchor for stale detection.
+
+import time as _time
+
+_GENERATION_REGISTRY: dict[tuple[str, str, str], dict] = {}
+_GENERATION_TTL_SECONDS = 120  # entries older than 2 minutes are considered stale
+
+
+def register_generation(
+    strategy_id: str,
+    session_date: str,
+    typed_output_type: str,
+    producer: str,
+    snapshot_id: str | None = None,
+) -> None:
+    """Mark that a typed intelligence output is currently being generated."""
+    key = (strategy_id, session_date, typed_output_type)
+    _GENERATION_REGISTRY[key] = {
+        "strategy_id": strategy_id,
+        "session_date": session_date,
+        "typed_output_type": typed_output_type,
+        "producer": producer,
+        "snapshot_id": snapshot_id,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_monotonic": _time.monotonic(),
+    }
+
+
+def complete_generation(
+    strategy_id: str,
+    session_date: str,
+    typed_output_type: str,
+) -> None:
+    """Remove a generation entry after the record is successfully published or on error."""
+    key = (strategy_id, session_date, typed_output_type)
+    _GENERATION_REGISTRY.pop(key, None)
+
+
+def get_generation_registry() -> list[dict]:
+    """Return active (non-stale) generation entries, purging expired ones."""
+    now = _time.monotonic()
+    stale = [
+        k for k, v in _GENERATION_REGISTRY.items()
+        if now - v["started_monotonic"] > _GENERATION_TTL_SECONDS
+    ]
+    for k in stale:
+        _GENERATION_REGISTRY.pop(k, None)
+    return list(_GENERATION_REGISTRY.values())

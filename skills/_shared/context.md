@@ -79,13 +79,14 @@ print(json.dumps(results, indent=2))
 - `POST /v1/snapshots` — Publish a snapshot
 - `GET  /v1/snapshots` — List snapshots (params: snapshot_type, session_date, source_type, strategy_id)
 - `GET  /v1/snapshots/{id}` — Get snapshot by ID
-- `POST /v1/intelligence` — Publish a typed intelligence record
+- `POST /v1/intelligence` — Publish a typed intelligence record (**typed_output Pydantic-validated**)
 - `GET  /v1/intelligence` — List records
   - params: skill_name, typed_output_type, strategy_id, environment, session_date,
              exclude_expired (default true), exclude_fixtures (default true)
 - `GET  /v1/intelligence/{id}` — Get record by ID
 - `GET  /v1/intelligence/history` — Historical audit (all records, no expiry filter)
 - `GET  /v1/intelligence/skill-coverage` — Record counts per skill (params: strategy_id required)
+- `GET  /v1/intelligence/generating` — Active generation entries (TTL=120s); distinguish 'in-progress' from 'never ran'
 
 ### Experiments
 - `POST /v1/experiments` — Register experiment specification
@@ -120,6 +121,83 @@ not "realized vol 0.18".
 
 **Timing qualification:** State whether market data is from confirmed daily closes or pre-market /
 intraday quotes. "Opening gap figure is pre-market; it may revise before the OR completes at 09:35 ET."
+
+## Structured output discipline
+
+Every `POST /v1/intelligence` call must include `typed_output` that exactly matches the declared
+`typed_output_type` schema. The API validates incoming typed_output against the Pydantic model —
+invalid structure returns HTTP 422 with the specific validation error. Fix the field and retry.
+
+**Required fields per typed_output_type:**
+
+`MarketRegimeAssessment`:
+```json
+{
+  "direction": "BULLISH|BEARISH|NEUTRAL|UNKNOWN",
+  "structure": "TRENDING|RANGING|UNKNOWN",
+  "volatility": "LOW|NORMAL|HIGH|UNKNOWN",
+  "methodology_id": "market-regime-v1",
+  "methodology_version": "1.0.0",
+  "observation_window_days": 10,
+  "quantitative_features": {},
+  "evidence_ids": ["ev-id-1"]
+}
+```
+
+`CatalystAssessment`:
+```json
+{
+  "catalysts": [{
+    "symbol": "NVDA",
+    "status": "CONFIRMED|UNVERIFIED|CONFLICTING|NONE_FOUND|UNKNOWN",
+    "category": "EARNINGS|GUIDANCE|SEC_FILING|REGULATORY|MACRO|INDUSTRY|OTHER|null",
+    "publication_time": "2026-11-28T14:30:00+00:00 or null",
+    "availability_time": "2026-11-28T14:30:00+00:00 or null",
+    "source_reference": "accession:0001045810-26-000090",
+    "factual_summary": "Factual description (required)",
+    "evidence_ids": ["ev-edgar-nvda"]
+  }]
+}
+```
+
+`CandidateRanking`:
+```json
+{
+  "candidate_snapshot_id": "snap-id (required)",
+  "candidate_content_digest": "sha256-... (required)",
+  "ranking_method_id": "deterministic-weighted-v1",
+  "ranking_method_version": "1.0.0",
+  "feature_definition_version": "1.0.0",
+  "completeness": "COMPLETE|PARTIAL|INSUFFICIENT",
+  "rankings": [{
+    "symbol": "NVDA",
+    "baseline_rank": 1,
+    "contextual_rank": 1,
+    "feature_contributions": {"relative_volume": 0.8},
+    "evidence_ids": []
+  }]
+}
+```
+
+`PortfolioContext`:
+```json
+{
+  "account_equity": "12345.67",
+  "strategy_exposure": "5000.00",
+  "strategy_exposure_pct": "0.41",
+  "cash_available": "7000.00",
+  "pending_commitments": "0.00",
+  "position_count": 2,
+  "max_concentration_pct": "0.28",
+  "sector_weights": {"Technology": "1.0"},
+  "completeness": "COMPLETE|PARTIAL|UNAVAILABLE"
+}
+```
+
+**model_id convention:**
+- Deterministic pipeline records: `"deterministic"`
+- Hermes LLM records: the full model identifier from MAAS, e.g. `"publishers/prelude-maas/models/glm-53-flash"`
+- Do not use `"unknown"`, `"hermes"`, or vague strings — model_id is used for attribution and audit
 
 ## Replay limitations (backend orb_replay.py, commit d3c53dd)
 

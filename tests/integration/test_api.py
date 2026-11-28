@@ -661,3 +661,121 @@ async def test_pipeline_runs_shape(api_client):
     assert "total_recorded" in body
     assert "showing" in body
     assert isinstance(body["runs"], list)
+
+
+@pytest.mark.asyncio
+async def test_typed_output_validated_against_schema(api_client):
+    """MarketRegimeAssessment typed_output is Pydantic-validated on write."""
+    snap = {
+        "snapshot_id": "typed-output-validation-snap-001",
+        "snapshot_type": "MARKET",
+        "context": {
+            "installation_id": "test-install",
+            "environment": "test",
+            "account_ref": "test-acct",
+            "strategy_id": "TYPED-OUTPUT-TEST",
+            "strategy_version": "1.0.0",
+            "config_digest": "test-digest",
+            "data_feed": "iex",
+            "source_type": "SYNTHETIC_FIXTURE",
+        },
+        "source_ref": "test",
+        "content_digest": "typed-output-snap-digest",
+        "observed_at": "2026-01-01T10:00:00+00:00",
+        "available_at": "2026-01-01T10:00:00+00:00",
+        "quality": "COMPLETE",
+        "payload": {},
+    }
+    r = await api_client.post("/v1/snapshots", json=snap,
+                              headers={"Content-Type": "application/json"})
+    assert r.status_code == 201
+
+    bad_intel = {
+        "intelligence_id": "typed-output-bad-regime-001",
+        "producer_run_id": "test-runner",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": snap["context"],
+        "input_snapshot_ids": [],
+        "as_of": "2026-01-01T10:00:00+00:00",
+        "valid_until": "2026-01-01T14:00:00+00:00",
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": {
+            "direction": "NOT_A_VALID_DIRECTION",  # invalid enum value
+            "structure": "TRENDING",
+            "volatility": "NORMAL",
+            "methodology_id": "test",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 5,
+            "quantitative_features": {},
+            "evidence_ids": [],
+        },
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    }
+    r = await api_client.post("/v1/intelligence", json=bad_intel,
+                              headers={"Content-Type": "application/json"})
+    assert r.status_code == 422
+    body = r.json()
+    assert "errors" in body["detail"]
+    assert any("MarketRegimeAssessment" in e for e in body["detail"]["errors"])
+
+
+@pytest.mark.asyncio
+async def test_typed_output_valid_market_regime_accepted(api_client):
+    """Valid MarketRegimeAssessment typed_output is accepted without error."""
+    intel = {
+        "intelligence_id": "typed-output-valid-regime-001",
+        "producer_run_id": "test-runner",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": {
+            "installation_id": "test-install",
+            "environment": "test",
+            "account_ref": "test-acct",
+            "strategy_id": "TYPED-OUTPUT-TEST",
+            "strategy_version": "1.0.0",
+            "config_digest": "test-digest",
+            "data_feed": "iex",
+            "source_type": "SYNTHETIC_FIXTURE",
+        },
+        "input_snapshot_ids": [],
+        "as_of": "2026-01-01T10:00:00+00:00",
+        "valid_until": "2026-01-01T14:00:00+00:00",
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": {
+            "direction": "BULLISH",
+            "structure": "TRENDING",
+            "volatility": "NORMAL",
+            "methodology_id": "market-regime-deterministic-v1",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 10,
+            "quantitative_features": {},
+            "evidence_ids": [],
+        },
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "BULLISH TRENDING NORMAL — deterministic",
+    }
+    r = await api_client.post("/v1/intelligence", json=intel,
+                              headers={"Content-Type": "application/json"})
+    assert r.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_generating_endpoint_shape(api_client):
+    """Generating endpoint returns expected structure with no active entries."""
+    r = await api_client.get("/v1/intelligence/generating")
+    assert r.status_code == 200
+    body = r.json()
+    assert "generating" in body
+    assert "count" in body
+    assert isinstance(body["generating"], list)
+    assert body["count"] == 0  # nothing generating in test environment

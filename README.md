@@ -104,7 +104,7 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**153 tests pass, 0 failures:**
+**156 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|

@@ -25,6 +25,7 @@ import httpx
 
 from alt_agi.config import settings
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
+from alt_agi.storage.duckdb_database import register_generation, complete_generation
 
 logger = logging.getLogger(__name__)
 
@@ -199,12 +200,20 @@ async def _run_pipeline_for_snapshot(
     try:
         loop = asyncio.get_event_loop()
 
-        # Steps 1+2: parallel
+        # Steps 1+2: register generation then run in parallel
+        register_generation(strategy_id, session_date, "MarketRegimeAssessment",
+                            producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
+        register_generation(strategy_id, session_date, "CatalystAssessment",
+                            producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
+
         regime_fut = loop.run_in_executor(None, runner.run_market_regime)
         catalyst_fut = loop.run_in_executor(None, runner.run_catalyst_research, symbols)
         regime_result, catalyst_result = await asyncio.gather(
             regime_fut, catalyst_fut, return_exceptions=True
         )
+
+        complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
+        complete_generation(strategy_id, session_date, "CatalystAssessment")
 
         _check_circuit_breaker()
 
@@ -240,9 +249,12 @@ async def _run_pipeline_for_snapshot(
 
         # Step 3: ranking
         _check_circuit_breaker()
+        register_generation(strategy_id, session_date, "CandidateRanking",
+                            producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
         ranking_result = await loop.run_in_executor(
             None, runner.run_opportunity_ranking, snap, regime_record, catalyst_record
         )
+        complete_generation(strategy_id, session_date, "CandidateRanking")
 
         if isinstance(ranking_result, Exception):
             raise ranking_result
@@ -281,21 +293,25 @@ async def _run_pipeline_for_snapshot(
                 _trigger_hermes_enhancement(snap_id, session_date, strategy_id)
             )
 
-    except TimeoutError as exc:
+    except (TimeoutError, Exception) as exc:
+        # Always clear generation registry on any failure path
+        complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
+        complete_generation(strategy_id, session_date, "CatalystAssessment")
+        complete_generation(strategy_id, session_date, "CandidateRanking")
         elapsed = time.monotonic() - start
-        run_entry.update({"status": "timeout", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
-        _pipeline_status["last_run_result"] = "timeout"
-        _pipeline_status["total_errors"] += 1
-        logger.error(
-            "pipeline: CIRCUIT BREAKER triggered snap=%s elapsed=%.1fs", snap_id, elapsed
-        )
-    except Exception as exc:
-        elapsed = time.monotonic() - start
-        run_entry.update({"status": "error", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
-        _pipeline_status["last_run_result"] = "error"
-        _pipeline_status["last_error"] = str(exc)
-        _pipeline_status["total_errors"] += 1
-        logger.error("pipeline: skill chain error snap=%s: %s", snap_id, exc, exc_info=True)
+        if isinstance(exc, TimeoutError):
+            run_entry.update({"status": "timeout", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
+            _pipeline_status["last_run_result"] = "timeout"
+            _pipeline_status["total_errors"] += 1
+            logger.error(
+                "pipeline: CIRCUIT BREAKER triggered snap=%s elapsed=%.1fs", snap_id, elapsed
+            )
+        else:
+            run_entry.update({"status": "error", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
+            _pipeline_status["last_run_result"] = "error"
+            _pipeline_status["last_error"] = str(exc)
+            _pipeline_status["total_errors"] += 1
+            logger.error("pipeline: skill chain error snap=%s: %s", snap_id, exc, exc_info=True)
     finally:
         _pipeline_status["running"] = False
 
