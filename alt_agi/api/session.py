@@ -197,7 +197,43 @@ async def session_today(
     }
 
 
-@router.get("/stream")
+_SSE_OPENAPI_EXTRA = {
+    "responses": {
+        "200": {
+            "description": "Server-Sent Events stream — text/event-stream",
+            "content": {
+                "text/event-stream": {
+                    "schema": {
+                        "type": "string",
+                        "description": (
+                            "SSE stream. Each event has the format:\n\n"
+                            "```\nid: <integer>\nevent: <type>\ndata: <json>\n\n```\n\n"
+                            "**Event types and their data shapes:**\n\n"
+                            "- `intelligence_published`: `{intelligence_id, skill_name, typed_output_type, status, model_id, summary, session_date, strategy_id, ts}`\n"
+                            "- `pipeline_started`: `{snapshot_id, symbols, symbol_count, strategy_id, ts}`\n"
+                            "- `pipeline_step_started`: `{step, snapshot_id, strategy_id, ts}`\n"
+                            "- `pipeline_step_complete`: `{step, status, snapshot_id, strategy_id, ts}` — step is market-regime|catalyst-research|opportunity-ranking\n"
+                            "- `pipeline_complete`: `{snapshot_id, session_date, elapsed_seconds, steps, strategy_id, ts}`\n"
+                            "- `pipeline_error`: `{snapshot_id, error, elapsed_seconds, strategy_id, ts}`\n"
+                            "- `generation_started`: `{typed_output_type, producer, snapshot_id, started_at, strategy_id, ts}`\n"
+                            "- `generation_complete`: `{typed_output_type, strategy_id, ts}`\n"
+                            "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history"
+                        ),
+                        "example": (
+                            "id: 42\nevent: pipeline_complete\n"
+                            'data: {"id":42,"type":"pipeline_complete","strategy_id":"ALT-ORB-01",'
+                            '"ts":"2026-11-28T09:36:04Z","data":{"snapshot_id":"candidates-20261128",'
+                            '"elapsed_seconds":23.4,"session_date":"2026-11-28"}}\n\n'
+                        ),
+                    }
+                }
+            },
+        }
+    }
+}
+
+
+@router.get("/stream", openapi_extra=_SSE_OPENAPI_EXTRA)
 async def session_stream(
     strategy_id: str = Query(..., description="Strategy identifier to subscribe to"),
     event_types: str | None = Query(
