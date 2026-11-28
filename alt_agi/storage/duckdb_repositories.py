@@ -9,6 +9,7 @@ Key behaviors:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -214,6 +215,36 @@ class SnapshotRepo:
         return await self._db.run_async(_do)
 
 
+def _norm_ts(v: Any) -> str:
+    """Normalize any timestamp representation to ISO 8601 UTC string for digest."""
+    if isinstance(v, datetime):
+        return v.astimezone(timezone.utc).isoformat()
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+        except (ValueError, TypeError):
+            return str(v)
+    return str(v)
+
+
+def _canonical_intel_digest(row: dict[str, Any]) -> str:
+    """Canonical digest over immutable intelligence fields (excludes recorded_at, producer_run_id).
+
+    Timestamps are normalized to UTC ISO 8601 so string vs datetime representations match.
+    """
+    key = {
+        "intelligence_id": str(row.get("intelligence_id", "")),
+        "skill_name": str(row.get("skill_name", "")),
+        "as_of": _norm_ts(row.get("as_of", "")),
+        "valid_until": _norm_ts(row.get("valid_until", "")),
+        "status": str(row.get("status", "")),
+        "typed_output_type": str(row.get("typed_output_type", "")),
+        "strategy_id": str(row.get("strategy_id", "")),
+        "installation_id": str(row.get("installation_id", "")),
+    }
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+
+
 class IntelligenceRepo:
     def __init__(self, db: DuckDatabase) -> None:
         self._db = db
@@ -222,13 +253,26 @@ class IntelligenceRepo:
         """Insert intelligence. Returns 'created', 'exists', or raises ConflictError."""
         intel_id = row["intelligence_id"]
 
+        content_digest = _canonical_intel_digest(row)
+
         def _do():
             existing = self._db._db.execute(
-                "SELECT producer_run_id FROM intelligence WHERE intelligence_id=?", [intel_id]
+                "SELECT skill_name, as_of, valid_until, status, typed_output_type, strategy_id, installation_id "
+                "FROM intelligence WHERE intelligence_id=?",
+                [intel_id],
             ).fetchone()
             if existing:
-                # Idempotent: same id and same producer_run = exists
-                if existing[0] == row.get("producer_run_id"):
+                stored_digest = _canonical_intel_digest({
+                    "intelligence_id": intel_id,
+                    "skill_name": existing[0],
+                    "as_of": str(existing[1]),
+                    "valid_until": str(existing[2]),
+                    "status": existing[3],
+                    "typed_output_type": existing[4],
+                    "strategy_id": existing[5],
+                    "installation_id": existing[6],
+                })
+                if stored_digest == content_digest:
                     return "exists"
                 raise ConflictError(intel_id)
             recorded = _now_utc()
@@ -362,11 +406,13 @@ class IntelligenceRepo:
         strategy_id: str | None = None,
         skill_name: str | None = None,
         typed_output_type: str | None = None,
+        source_type: str | None = None,
         recorded_after: str | None = None,
         recorded_before: str | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
-        """Historical query — includes all records regardless of expiry or source_type."""
+        """Historical query — includes all records regardless of expiry. Use source_type to scope."""
+        limit = min(limit, 500)
         clauses, params = [], []
         if strategy_id:
             clauses.append("strategy_id=?")
@@ -377,6 +423,9 @@ class IntelligenceRepo:
         if typed_output_type:
             clauses.append("typed_output_type=?")
             params.append(typed_output_type)
+        if source_type:
+            clauses.append("source_type=?")
+            params.append(source_type)
         if recorded_after:
             clauses.append("recorded_at >= ?")
             params.append(_ts(recorded_after))
@@ -415,7 +464,7 @@ class IntelligenceRepo:
 
         def _do():
             rows = self._db._db.execute(
-                f"SELECT session_date, skill_name, metrics, recorded_at FROM intelligence {where} ORDER BY session_date",
+                f"SELECT session_date, skill_name, metrics, recorded_at FROM intelligence {where} ORDER BY session_date LIMIT 100",
                 params,
             ).fetchall()
             return rows
@@ -445,7 +494,8 @@ class IntelligenceRepo:
                    FROM intelligence
                    WHERE strategy_id=?
                    GROUP BY skill_name
-                   ORDER BY last_run DESC""",
+                   ORDER BY last_run DESC
+                   LIMIT 50""",
                 [strategy_id],
             ).fetchall()
 

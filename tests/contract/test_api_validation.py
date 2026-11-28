@@ -476,3 +476,186 @@ async def test_intelligence_insufficient_data_no_recommendations(client):
     errors = resp.json().get("detail", {}).get("errors", [])
     assert any("INSUFFICIENT_DATA" in str(e) or "recommendation" in str(e).lower() for e in errors), \
         f"Error must mention INSUFFICIENT_DATA restriction: {errors}"
+
+
+# ── Task 1 & 4: History and skill-coverage endpoint behavioral tests ───────────
+
+@pytest.mark.asyncio
+async def test_history_endpoint_returns_all_records(client):
+    """GET /v1/intelligence/history returns records regardless of expiry or source_type."""
+    # Publish a fixture-tagged record
+    snap_id = f"hist-snap-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"hist-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    intel_id = f"intel-hist-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/intelligence", json={
+        "intelligence_id": intel_id,
+        "producer_run_id": f"run-hist-{uuid.uuid4().hex[:6]}",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _now(),
+        "valid_until": _future(1),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "history test",
+    })
+    # history endpoint should include SYNTHETIC_FIXTURE records
+    resp = await client.get("/v1/intelligence/history", params={
+        "skill_name": "market-regime",
+        "limit": 50,
+    })
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    ids = [i["intelligence_id"] for i in items]
+    assert intel_id in ids, f"History must include fixture-tagged records; got: {ids}"
+
+
+@pytest.mark.asyncio
+async def test_skill_coverage_endpoint(client):
+    """GET /v1/intelligence/skill-coverage returns record counts per skill."""
+    snap_id = f"cov-snap-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"cov-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {},
+    })
+    await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-cov-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": f"run-cov-{uuid.uuid4().hex[:6]}",
+        "skill_name": "execution-analysis",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _now(),
+        "valid_until": _future(2),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "coverage test",
+    })
+    resp = await client.get("/v1/intelligence/skill-coverage", params={"strategy_id": "ALT-ORB-01"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "skills" in data
+    skill_names = {s["skill_name"] for s in data["skills"]}
+    assert "execution-analysis" in skill_names
+
+
+@pytest.mark.asyncio
+async def test_conflict_409_different_content(client):
+    """Same intelligence_id with different content (different as_of) must return 409."""
+    snap_id = f"conf-snap-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"conf-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    intel_id = f"intel-409-{uuid.uuid4().hex[:8]}"
+    base = {
+        "intelligence_id": intel_id,
+        "producer_run_id": f"run-409-first",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _past(),
+        "valid_until": _future(2),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "first",
+    }
+    r1 = await client.post("/v1/intelligence", json=base)
+    assert r1.status_code == 201
+
+    # Same id, different producer_run_id AND different as_of → 409
+    conflict = dict(base)
+    conflict["producer_run_id"] = "run-409-second-different"
+    conflict["as_of"] = _now()  # different as_of makes it a different record
+    r2 = await client.post("/v1/intelligence", json=conflict)
+    assert r2.status_code == 409, f"Conflicting content must return 409, got {r2.status_code}: {r2.text}"
+
+
+@pytest.mark.asyncio
+async def test_history_excludes_later_recorded_from_earlier_as_of(client):
+    """Point-in-time: records recorded after a cutoff don't appear in earlier windows."""
+    snap_id = f"pit-snap-{uuid.uuid4().hex[:8]}"
+    cutoff_before = _past(2)  # 2 hours ago
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"pit-{uuid.uuid4().hex[:8]}",
+        "observed_at": _past(3),
+        "available_at": _past(3),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-pit-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": f"run-pit-{uuid.uuid4().hex[:6]}",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _past(3),
+        "valid_until": _future(24),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "point in time test",
+    })
+    # history with recorded_before=2 hours ago should not include records just created
+    resp = await client.get("/v1/intelligence/history", params={
+        "recorded_before": cutoff_before,
+        "limit": 50,
+    })
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    # Records just published now should NOT appear in a window from 2 hours ago
+    # (recorded_at is server-assigned and will be NOW, not 2 hours ago)
+    for item in items:
+        recorded = item.get("recorded_at", "")
+        if recorded and recorded > cutoff_before:
+            assert False, f"Record {item['intelligence_id']} recorded at {recorded} appears in window before {cutoff_before}"

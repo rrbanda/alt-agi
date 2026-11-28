@@ -25,9 +25,7 @@ from decimal import Decimal
 from typing import Any
 
 try:
-    from mcp.server import Server
-    from mcp.server.stdio import stdio_server
-    from mcp.types import Tool, TextContent
+    from mcp.server.mcpserver import MCPServer as _MCPServer
     _MCP_AVAILABLE = True
 except ImportError:
     _MCP_AVAILABLE = False
@@ -588,22 +586,24 @@ async def _dispatch(tool_name: str, arguments: dict[str, Any]) -> Any:
             return {"error": "result.experiment_id is required"}
         return await _api_post(f"/v1/experiments/{experiment_id}/results", result)
 
-    # ── DuckDB analytical queries (direct — no HTTP hop) ──────────────────────
+    # ── DuckDB historical queries — routed through HTTP API (MCP runs in separate process) ──
     if tool_name == "query_performance_history":
-        from alt_agi.storage.duckdb_repositories import IntelligenceRepo as _IR
-        from alt_agi.storage.duckdb_database import get_duck as _gd
-        repo = _IR(_gd())
-        return await repo.performance_summary(
-            strategy_id=arguments.get("strategy_id", "ALT-ORB-01"),
-            session_date_from=arguments.get("session_date_from"),
-            session_date_to=arguments.get("session_date_to"),
-        )
+        params: dict = {
+            "strategy_id": arguments.get("strategy_id", "ALT-ORB-01"),
+            "skill_name": "performance-evaluation",
+            "typed_output_type": "PerformanceEvaluation",
+            "limit": 200,
+        }
+        if arguments.get("session_date_from"):
+            params["recorded_after"] = arguments["session_date_from"]
+        if arguments.get("session_date_to"):
+            params["recorded_before"] = arguments["session_date_to"]
+        return await _api_get("/v1/intelligence/history", params)
 
     if tool_name == "query_skill_coverage":
-        from alt_agi.storage.duckdb_repositories import IntelligenceRepo as _IR
-        from alt_agi.storage.duckdb_database import get_duck as _gd
-        repo = _IR(_gd())
-        return await repo.skill_coverage(strategy_id=arguments.get("strategy_id", "ALT-ORB-01"))
+        return await _api_get("/v1/intelligence/skill-coverage", {
+            "strategy_id": arguments.get("strategy_id", "ALT-ORB-01"),
+        })
 
     return {"error": f"Unknown tool: {tool_name}"}
 
@@ -611,38 +611,35 @@ async def _dispatch(tool_name: str, arguments: dict[str, Any]) -> Any:
 # ── MCP server entry ──────────────────────────────────────────────────────────
 
 def run_mcp_server():
+    """Start the MCP stdio server using the MCPServer 2.x API."""
     if not _MCP_AVAILABLE:
-        print("ERROR: mcp package not installed. Run: pip install mcp", file=sys.stderr)
+        print("ERROR: mcp package not installed. Run: pip install mcp>=2.0.0", file=sys.stderr)
         sys.exit(1)
 
     import asyncio
 
-    server = Server("alt-agi-intelligence")
+    server = _MCPServer("alt-agi-intelligence")
 
-    @server.list_tools()
-    async def list_tools() -> list[Tool]:
-        return [
-            Tool(
-                name=t["name"],
-                description=t["description"],
-                inputSchema=t["inputSchema"],
-            )
-            for t in _TOOLS
-        ]
+    # Register each tool as an async callable with its description
+    for tool_def in _TOOLS:
+        tool_name = tool_def["name"]
+        tool_desc = tool_def["description"]
 
-    @server.call_tool()
-    async def call_tool(name: str, arguments: dict[str, Any] | None) -> list[TextContent]:
-        try:
-            result = await _dispatch(name, arguments or {})
-        except Exception as exc:
-            result = {"error": str(exc), "tool": name}
-        return [TextContent(type="text", text=json.dumps(result, default=str, indent=2))]
+        # Build a closure that captures tool_name
+        def _make_handler(name: str):
+            async def _handler(**kwargs: Any) -> str:
+                try:
+                    result = await _dispatch(name, kwargs)
+                except Exception as exc:
+                    result = {"error": str(exc), "tool": name}
+                return json.dumps(result, default=str, indent=2)
+            _handler.__name__ = name
+            _handler.__doc__ = tool_desc
+            return _handler
 
-    async def _serve():
-        async with stdio_server() as (read_stream, write_stream):
-            await server.run(read_stream, write_stream, server.create_initialization_options())
+        server.add_tool(_make_handler(tool_name), name=tool_name, description=tool_desc)
 
-    asyncio.run(_serve())
+    asyncio.run(server.run_stdio_async())
 
 
 if __name__ == "__main__":

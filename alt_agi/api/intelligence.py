@@ -38,6 +38,41 @@ def _snap_repo() -> SnapshotRepo:
     return SnapshotRepo(get_duck())
 
 
+@router.get("/history")
+async def history_query(
+    strategy_id: str | None = Query(None),
+    skill_name: str | None = Query(None),
+    typed_output_type: str | None = Query(None),
+    source_type: str | None = Query(None),
+    recorded_after: str | None = Query(None),
+    recorded_before: str | None = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    _auth=Depends(require_token),
+) -> dict:
+    """Historical audit retrieval — all records regardless of expiry or source_type."""
+    repo = _intel_repo()
+    rows = await repo.historical_query(
+        strategy_id=strategy_id,
+        skill_name=skill_name,
+        typed_output_type=typed_output_type,
+        source_type=source_type,
+        recorded_after=recorded_after,
+        recorded_before=recorded_before,
+        limit=limit,
+    )
+    return {"items": rows, "count": len(rows)}
+
+
+@router.get("/skill-coverage")
+async def skill_coverage(
+    strategy_id: str = Query("ALT-ORB-01"),
+    _auth=Depends(require_token),
+) -> dict:
+    """DuckDB analytical: skill record counts and first/last run times."""
+    repo = _intel_repo()
+    return await repo.skill_coverage(strategy_id=strategy_id)
+
+
 def _validate_record(body: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     for f in ["intelligence_id", "skill_name", "as_of", "valid_until", "status"]:
