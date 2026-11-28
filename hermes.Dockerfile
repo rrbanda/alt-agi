@@ -26,6 +26,13 @@
 
 FROM nousresearch/hermes-agent:stable
 
+# Install alt_agi so the MCP adapter can run inside the container
+# The skills/ directory is mounted read-only at /workspace at runtime
+COPY pyproject.toml /tmp/alt-agi-build/
+COPY alt_agi/ /tmp/alt-agi-build/alt_agi/
+RUN pip install --no-cache-dir /tmp/alt-agi-build && \
+    rm -rf /tmp/alt-agi-build
+
 # ── Inject Altoguarda profile configuration ───────────────────────────────────
 
 # Copy the maas-test profile config (no secrets — those come from env vars)
