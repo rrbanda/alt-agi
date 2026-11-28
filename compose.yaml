@@ -43,6 +43,28 @@ services:
       alt-backend:
         condition: service_healthy
 
+  # ── Hermes agent ───────────────────────────────────────────────────────────
+  hermes:
+    image: ghcr.io/rrbanda/hermes-agent:latest
+    build:
+      context: .
+      dockerfile: hermes.Dockerfile
+    restart: unless-stopped
+    network_mode: host          # host network so Hermes CLI tools can reach all services
+    volumes:
+      - hermes-data:/opt/data   # persists Hermes state, sessions, cron jobs
+      - .:/workspace:ro         # skills/ and alt_agi/ accessible to MCP adapter
+    environment:
+      HERMES_UID: ${HERMES_UID:-1000}
+      HERMES_GID: ${HERMES_GID:-1000}
+      MAAS_API_KEY: ${MAAS_API_KEY}
+      ALT_AGI_API_URL: http://127.0.0.1:8090
+      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN}
+    depends_on:
+      alt-agi:
+        condition: service_healthy
+    profiles: ["hermes"]        # opt-in: podman-compose --profile hermes up
+
   # ── Backend read-only export ────────────────────────────────────────────────
   alt-backend:
     image: ghcr.io/rrbanda/alt-backend-reader:latest
@@ -101,6 +123,8 @@ volumes:
   alt-agi-data:
     driver: local
   postgres-data:
+    driver: local
+  hermes-data:
     driver: local
 
 networks:
