@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
@@ -20,6 +21,7 @@ from alt_agi.api.quarantine import router as quarantine_router
 from alt_agi.api.market_data import router as market_data_router
 from alt_agi.api.db_admin import router as db_admin_router
 from alt_agi.api.pipeline import router as pipeline_router
+from alt_agi.api.session import router as session_router
 from alt_agi.pipeline import runner as pipeline_runner
 
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
@@ -65,6 +67,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# CORS — allow browser-based UIs to call the API
+# Configure ALT_AGI_CORS_ORIGINS to restrict to specific origins in production
+_cors_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 app.include_router(health_router)
 app.include_router(skills_router)
 app.include_router(snapshots_router)
@@ -76,3 +89,4 @@ app.include_router(quarantine_router)
 app.include_router(market_data_router)
 app.include_router(db_admin_router)
 app.include_router(pipeline_router)
+app.include_router(session_router)

@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     PIPELINE_HERMES_API_KEY: str = ""          # Hermes API key for LLM enhancement
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
 
+    # CORS — origins allowed to call the API from a browser
+    # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"
+    # "*" permits any origin (acceptable for read-only dashboards, not for mutation endpoints)
+    CORS_ORIGINS: str = "*"
+
     @property
     def require_auth(self) -> bool:
         return self.ENVIRONMENT not in ("test", "fixture")
