@@ -12,15 +12,19 @@ All Decimal values are rounded to 4 significant figures for display.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 
 from alt_agi.api.auth import require_token
 from alt_agi.storage.duckdb_database import get_duck, get_generation_registry
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
 from alt_agi.pipeline import runner as pipeline_runner
+from alt_agi import events as event_bus
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
 
@@ -190,4 +194,106 @@ async def session_today(
         "pipeline": pipeline_summary,
         "generating": generating,
         "db": db_health,
+    }
+
+
+@router.get("/stream")
+async def session_stream(
+    strategy_id: str = Query(..., description="Strategy identifier to subscribe to"),
+    event_types: str | None = Query(
+        None,
+        description="Comma-separated event types to filter (default: all). "
+                    "Options: intelligence_published, pipeline_started, pipeline_step_started, "
+                    "pipeline_step_complete, pipeline_complete, pipeline_error, "
+                    "generation_started, generation_complete",
+    ),
+    last_event_id: int | None = Query(None, alias="Last-Event-ID", description="Resume from event ID"),
+    _auth=Depends(require_token),
+) -> StreamingResponse:
+    """Server-Sent Events stream for real-time session updates.
+
+    Browser-compatible SSE endpoint. Connect once and receive push events
+    when intelligence is published, pipeline steps complete, or generation
+    state changes — no polling required.
+
+    Reconnect: pass ?Last-Event-ID=<id> to replay missed events from the
+    in-memory ring buffer (last 50 events).
+
+    Event types:
+    - intelligence_published: new typed intelligence record stored
+    - pipeline_step_started / pipeline_step_complete: skill chain progress
+    - pipeline_complete: CandidateRanking ready, gate can activate
+    - pipeline_error: pipeline failed or hit circuit breaker
+    - heartbeat: 15s keep-alive (not in event history)
+
+    Browser example:
+        const es = new EventSource(
+            '/v1/session/stream?strategy_id=ALT-ORB-01',
+            {headers: {Authorization: 'Bearer token'}}
+        )
+        es.addEventListener('pipeline_complete', e => updateDashboard(JSON.parse(e.data)))
+        es.addEventListener('intelligence_published', e => console.log(JSON.parse(e.data)))
+    """
+    etypes_list = [t.strip() for t in event_types.split(",")] if event_types else None
+
+    async def generate():
+        q = event_bus.subscribe(strategy_id=strategy_id, event_types=etypes_list)
+        if q is None:
+            yield 'event: error\ndata: {"message": "Connection limit reached (100 max)"}\n\n'
+            return
+
+        try:
+            # Replay missed events on reconnect
+            etypes_frozen = frozenset(etypes_list) if etypes_list else None
+            for missed in event_bus.history_since(last_event_id, strategy_id, etypes_frozen):
+                yield (
+                    f"id: {missed['id']}\n"
+                    f"event: {missed['type']}\n"
+                    f"data: {json.dumps(missed)}\n\n"
+                )
+
+            # Browser reconnect delay hint
+            yield "retry: 3000\n\n"
+
+            while True:
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=15.0)
+                    yield (
+                        f"id: {event['id']}\n"
+                        f"event: {event['type']}\n"
+                        f"data: {json.dumps(event)}\n\n"
+                    )
+                except asyncio.TimeoutError:
+                    # Heartbeat keeps proxies and load balancers from closing the connection
+                    hb = {
+                        "type": "heartbeat",
+                        "ts": _today_utc(),
+                        "subscribers": event_bus.subscriber_count(),
+                    }
+                    yield f"event: heartbeat\ndata: {json.dumps(hb)}\n\n"
+
+        except asyncio.CancelledError:
+            pass
+        finally:
+            event_bus.unsubscribe(q)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # nginx: disable response buffering for SSE
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@router.get("/events/stats")
+async def events_stats(_auth=Depends(require_token)) -> dict:
+    """SSE event bus statistics — active subscriber connections and ring buffer state."""
+    return {
+        "active_subscribers": event_bus.subscriber_count(),
+        "max_subscribers": 100,
+        "history_size": len(event_bus._EVENT_HISTORY),
+        "history_max": 50,
     }

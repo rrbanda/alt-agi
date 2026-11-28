@@ -876,3 +876,72 @@ async def test_performance_garch(api_client):
     assert "available" in gf
     assert "garch_vol_ann" in gf
     assert "limitations" in gf
+
+
+@pytest.mark.asyncio
+async def test_session_today_shape(api_client):
+    """Session today returns expected composite structure."""
+    r = await api_client.get(
+        "/v1/session/today?strategy_id=ALT-ORB-01&environment=paper",
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert "session_date" in body
+    assert "readiness" in body
+    assert "skills" in body
+    assert "pipeline" in body
+    assert "generating" in body
+    assert "db" in body
+    assert "ranking_ready" in body["readiness"]
+    assert "skills_complete" in body["readiness"]
+    for skill in ["market-regime", "opportunity-ranking", "performance-evaluation"]:
+        assert skill in body["skills"]
+
+
+@pytest.mark.asyncio
+async def test_intelligence_list_has_more(api_client):
+    """Intelligence list includes has_more field."""
+    r = await api_client.get("/v1/intelligence?limit=50")
+    assert r.status_code == 200
+    body = r.json()
+    assert "has_more" in body
+    assert isinstance(body["has_more"], bool)
+
+
+@pytest.mark.asyncio
+async def test_snapshots_list_has_more(api_client):
+    """Snapshots list includes has_more field."""
+    r = await api_client.get("/v1/snapshots?limit=50")
+    assert r.status_code == 200
+    body = r.json()
+    assert "has_more" in body
+    assert isinstance(body["has_more"], bool)
+
+
+@pytest.mark.asyncio
+async def test_x_request_id_header(api_client):
+    """Every response includes X-Request-ID header."""
+    r = await api_client.get("/health")
+    assert r.status_code == 200
+    assert "x-request-id" in {k.lower() for k in r.headers.keys()}
+
+
+@pytest.mark.asyncio
+async def test_x_request_id_passthrough(api_client):
+    """X-Request-ID from request is echoed back in response."""
+    custom_id = "test-correlation-abc123"
+    r = await api_client.get("/health", headers={"X-Request-ID": custom_id})
+    assert r.status_code == 200
+    assert r.headers.get("x-request-id") == custom_id
+
+
+@pytest.mark.asyncio
+async def test_events_stats(api_client):
+    """Events stats endpoint returns expected structure."""
+    r = await api_client.get("/v1/session/events/stats")
+    assert r.status_code == 200
+    body = r.json()
+    assert "active_subscribers" in body
+    assert "max_subscribers" in body
+    assert body["max_subscribers"] == 100
+    assert "history_size" in body

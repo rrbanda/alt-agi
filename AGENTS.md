@@ -29,6 +29,7 @@ alt_agi/
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
+│   └── session.py        # GET /v1/session/{today,stream,events/stats} — UI dashboard + SSE
 │   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
 │   ├── skills.py         # GET /v1/skills — repository metadata only, NOT runtime discovery
 │   └── snapshots.py      # POST/GET /v1/snapshots, /{id}
@@ -59,8 +60,9 @@ alt_agi/
 │   ├── __init__.py
 │   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
 │   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, Hermes enhancement trigger
+├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
-├── main.py       # FastAPI lifespan — DuckDatabase, pipeline background task, single process
+├── main.py       # FastAPI lifespan — DuckDatabase, CORS, X-Request-ID middleware, pipeline task
 └── cli.py        # `alt-agi serve` CLI entry point
 
 contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
@@ -246,6 +248,9 @@ POST   /v1/db/checkpoint                  ← flush WAL, write clean checkpoint 
 GET    /v1/pipeline/status                ← pipeline enabled/running state, recent runs, config
 POST   /v1/pipeline/trigger               ← manually trigger skill chain for a session date
 GET    /v1/pipeline/runs                  ← full run history (last 100, in-memory)
+GET    /v1/session/today                  ← single-call session dashboard (all skills + pipeline + db)
+GET    /v1/session/stream                 ← SSE push stream (intelligence_published, pipeline_complete, ...)
+GET    /v1/session/events/stats           ← active SSE subscribers, ring buffer state
 POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results
@@ -394,7 +399,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 156 passed: 57 contract, 67 unit, 32 integration
+# 167 passed: 57 contract, 67 unit, 43 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

@@ -5,8 +5,11 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+import uuid as _uuid
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request as _Request
 
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
@@ -77,6 +80,18 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+class _RequestIDMiddleware(BaseHTTPMiddleware):
+    """Attach X-Request-ID to every response for client-side correlation and log tracing."""
+    async def dispatch(self, request: _Request, call_next):
+        request_id = request.headers.get("X-Request-ID", str(_uuid.uuid4()))
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+
+app.add_middleware(_RequestIDMiddleware)
 
 app.include_router(health_router)
 app.include_router(skills_router)

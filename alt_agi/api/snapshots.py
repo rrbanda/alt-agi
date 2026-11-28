@@ -141,7 +141,13 @@ async def list_snapshots(
         limit=limit,
         offset=offset,
     )
-    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
+    return {
+        "items": rows,
+        "count": len(rows),
+        "offset": offset,
+        "limit": limit,
+        "has_more": len(rows) == limit,
+    }
 
 
 @router.get("/{snapshot_id}")

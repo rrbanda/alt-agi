@@ -318,6 +318,27 @@ async def create_intelligence(
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
         return {"created": False, "intelligence_id": body["intelligence_id"], "record": existing}
+
+    # Publish SSE event — fire-and-forget, never blocks or rolls back the insert
+    try:
+        import asyncio as _asyncio  # noqa: PLC0415
+        from alt_agi import events as _events  # noqa: PLC0415
+        _asyncio.create_task(_events.publish(
+            "intelligence_published",
+            {
+                "intelligence_id": body["intelligence_id"],
+                "skill_name": body["skill_name"],
+                "typed_output_type": body.get("typed_output_type", ""),
+                "status": body["status"],
+                "model_id": body.get("model_id", ""),
+                "summary": body.get("summary", ""),
+                "session_date": (body.get("context") or {}).get("session_date"),
+            },
+            strategy_id=(body.get("context") or {}).get("strategy_id"),
+        ))
+    except Exception:
+        pass  # event publish failure must never affect the response
+
     return {"created": True, "intelligence_id": body["intelligence_id"]}
 
 
@@ -352,7 +373,13 @@ async def list_intelligence(
         limit=limit,
         offset=offset,
     )
-    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
+    return {
+        "items": rows,
+        "count": len(rows),
+        "offset": offset,
+        "limit": limit,
+        "has_more": len(rows) == limit,
+    }
 
 
 @router.get("/{intelligence_id}")

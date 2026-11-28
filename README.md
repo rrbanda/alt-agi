@@ -153,7 +153,7 @@ curl http://127.0.0.1:8090/health
 ```
 
 Interactive API explorer (live when running):
-- **http://127.0.0.1:8090/redoc** — clean reference docs, all 40 endpoints
+- **http://127.0.0.1:8090/redoc** — clean reference docs, all 42 endpoints
 - **http://127.0.0.1:8090/docs** — Swagger UI, call endpoints from the browser
 - **http://127.0.0.1:8090/openapi.json** — OpenAPI 3.1.0 spec for code generation
 
@@ -166,13 +166,13 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**161 tests pass, 0 failures:**
+**167 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift, skill structure |
 | `tests/unit/` | 67 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, ranking |
-| `tests/integration/` | 37 | Full API lifecycle, typed_output validation, db-admin, pipeline, market-data, FTD, GARCH |
+| `tests/integration/` | 43 | Full API lifecycle, typed_output validation, db-admin, pipeline, market-data, FTD, GARCH, SSE, CORS |
 
 Tests use in-memory DuckDB — no external services required.
 
@@ -302,6 +302,38 @@ curl -s "http://127.0.0.1:8090/v1/intelligence/generating" \
 curl -s "http://127.0.0.1:8090/v1/intelligence/skill-coverage?strategy_id=ALT-ORB-01" \
   -H "Authorization: Bearer altagi-dev-token"
 # → {"skills":[{"skill_name":"market-regime","record_count":23,"last_run":"..."}],...}
+```
+
+### Session dashboard (single call)
+
+```bash
+# Full session dashboard — one call replaces 6 separate calls for a UI
+curl -s "http://127.0.0.1:8090/v1/session/today?strategy_id=ALT-ORB-01&environment=paper" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"session_date":"2026-11-28","readiness":{"ranking_ready":false,"skills_complete":0},
+#    "candidates":{"available":false},"skills":{"market-regime":{"has_record":false},...},
+#    "pipeline":{"enabled":false,"total_runs":0},"db":{"intelligence_records":4}}
+
+# SSE stream — real-time push events, no polling
+# Browser JavaScript:
+#   const es = new EventSource('/v1/session/stream?strategy_id=ALT-ORB-01',
+#                              {headers: {Authorization: 'Bearer token'}})
+#   es.addEventListener('pipeline_complete', e => updateDashboard(JSON.parse(e.data)))
+#   es.addEventListener('intelligence_published', e => refreshSkillCard(JSON.parse(e.data)))
+
+# Event types: intelligence_published, pipeline_started, pipeline_step_started,
+#              pipeline_step_complete, pipeline_complete, pipeline_error, heartbeat (15s)
+# Reconnect: pass Last-Event-ID to replay up to 50 buffered events
+# Active connections: GET /v1/session/events/stats
+curl -s "http://127.0.0.1:8090/v1/session/events/stats" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"active_subscribers":2,"max_subscribers":100,"history_size":12,"history_max":50}
+```
+
+Every response includes `X-Request-ID` for log correlation. Pass your own ID:
+```bash
+curl -H "X-Request-ID: my-trace-id-001" http://127.0.0.1:8090/health
+# Response header: X-Request-ID: my-trace-id-001
 ```
 
 ### Autonomous pipeline

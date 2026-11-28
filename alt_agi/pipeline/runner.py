@@ -26,6 +26,7 @@ import httpx
 from alt_agi.config import settings
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
+from alt_agi import events as event_bus
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +207,25 @@ async def _run_pipeline_for_snapshot(
         register_generation(strategy_id, session_date, "CatalystAssessment",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
 
+        try:
+            asyncio.create_task(event_bus.publish(
+                "pipeline_started",
+                {"snapshot_id": snap_id, "symbol_count": len(symbols)},
+                strategy_id=strategy_id,
+            ))
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_started",
+                {"step": "market-regime", "snapshot_id": snap_id},
+                strategy_id=strategy_id,
+            ))
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_started",
+                {"step": "catalyst-research", "snapshot_id": snap_id, "symbol_count": len(symbols)},
+                strategy_id=strategy_id,
+            ))
+        except Exception:
+            pass  # event publish failure must never affect the pipeline
+
         regime_fut = loop.run_in_executor(None, runner.run_market_regime)
         catalyst_fut = loop.run_in_executor(None, runner.run_catalyst_research, symbols)
         regime_result, catalyst_result = await asyncio.gather(
@@ -216,6 +236,28 @@ async def _run_pipeline_for_snapshot(
         complete_generation(strategy_id, session_date, "CatalystAssessment")
 
         _check_circuit_breaker()
+
+        # Notify UI of parallel step completions
+        try:
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_complete",
+                {"step": "market-regime", "snapshot_id": snap_id,
+                 "status": "error" if isinstance(regime_result, Exception) else "ok"},
+                strategy_id=strategy_id,
+            ))
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_complete",
+                {"step": "catalyst-research", "snapshot_id": snap_id,
+                 "status": "error" if isinstance(catalyst_result, Exception) else "ok"},
+                strategy_id=strategy_id,
+            ))
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_started",
+                {"step": "opportunity-ranking", "snapshot_id": snap_id},
+                strategy_id=strategy_id,
+            ))
+        except Exception:
+            pass
 
         # Unpack regime
         regime_record: dict[str, Any] | None = None
@@ -287,6 +329,23 @@ async def _run_pipeline_for_snapshot(
             run_entry["steps"].get("opportunity_ranking", {}).get("status"),
         )
 
+        try:
+            asyncio.create_task(event_bus.publish(
+                "pipeline_step_complete",
+                {"step": "opportunity-ranking", "snapshot_id": snap_id,
+                 "status": run_entry["steps"].get("opportunity_ranking", {}).get("status"),
+                 "completeness": run_entry["steps"].get("opportunity_ranking", {}).get("completeness")},
+                strategy_id=strategy_id,
+            ))
+            asyncio.create_task(event_bus.publish(
+                "pipeline_complete",
+                {"snapshot_id": snap_id, "session_date": session_date,
+                 "elapsed_seconds": round(elapsed, 1), "steps": run_entry["steps"]},
+                strategy_id=strategy_id,
+            ))
+        except Exception:
+            pass
+
         # Optional: fire Hermes LLM enhancement — non-blocking, best-effort
         if settings.PIPELINE_HERMES_URL:
             asyncio.create_task(
@@ -299,6 +358,14 @@ async def _run_pipeline_for_snapshot(
         complete_generation(strategy_id, session_date, "CatalystAssessment")
         complete_generation(strategy_id, session_date, "CandidateRanking")
         elapsed = time.monotonic() - start
+        try:
+            asyncio.create_task(event_bus.publish(
+                "pipeline_error",
+                {"snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
+                strategy_id=strategy_id,
+            ))
+        except Exception:
+            pass
         if isinstance(exc, TimeoutError):
             run_entry.update({"status": "timeout", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
             _pipeline_status["last_run_result"] = "timeout"

@@ -1,0 +1,135 @@
+"""In-memory async event bus for Server-Sent Events.
+
+Design:
+- Each SSE client gets its own asyncio.Queue (bounded, 100 events max).
+- Events are published to all matching subscribers.
+- Dead subscribers (full queues) are pruned on each publish.
+- Last 50 events are kept in a ring buffer for reconnect replay (Last-Event-ID).
+- No external broker needed — single-process DuckDB model matches single-process event bus.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_EVENT_HISTORY: deque[dict[str, Any]] = deque(maxlen=50)
+_event_counter = itertools.count(1)
+
+_subscribers: set[tuple[asyncio.Queue, str | None, frozenset[str] | None]] = set()
+_MAX_SUBSCRIBERS = 100
+_QUEUE_SIZE = 100
+
+_EVENT_TYPES = frozenset({
+    "intelligence_published",
+    "pipeline_started",
+    "pipeline_step_started",
+    "pipeline_step_complete",
+    "pipeline_complete",
+    "pipeline_error",
+    "generation_started",
+    "generation_complete",
+    "heartbeat",
+})
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _make_event(
+    event_type: str,
+    data: dict[str, Any],
+    strategy_id: str | None = None,
+) -> dict[str, Any]:
+    event_id = next(_event_counter)
+    event = {
+        "id": event_id,
+        "type": event_type,
+        "strategy_id": strategy_id,
+        "ts": _now_iso(),
+        "data": data,
+    }
+    _EVENT_HISTORY.append(event)
+    return event
+
+
+def _matches(
+    event: dict[str, Any],
+    filter_strategy_id: str | None,
+    filter_event_types: frozenset[str] | None,
+) -> bool:
+    if filter_strategy_id and event.get("strategy_id") not in (filter_strategy_id, None):
+        return False
+    if filter_event_types and event["type"] not in filter_event_types:
+        return False
+    return True
+
+
+async def publish(
+    event_type: str,
+    data: dict[str, Any],
+    strategy_id: str | None = None,
+) -> None:
+    """Publish an event to all matching subscribers."""
+    if event_type not in _EVENT_TYPES:
+        logger.warning("Unknown event type: %s", event_type)
+        return
+
+    event = _make_event(event_type, data, strategy_id)
+    dead: set = set()
+
+    for sub in _subscribers:
+        q, fsid, fetypes = sub
+        if not _matches(event, fsid, fetypes):
+            continue
+        try:
+            q.put_nowait(event)
+        except asyncio.QueueFull:
+            dead.add(sub)
+            logger.debug("SSE subscriber queue full — dropping")
+
+    _subscribers.difference_update(dead)
+
+
+def subscribe(
+    strategy_id: str | None = None,
+    event_types: list[str] | None = None,
+) -> asyncio.Queue | None:
+    """Register a new SSE subscriber. Returns None if at connection limit."""
+    if len(_subscribers) >= _MAX_SUBSCRIBERS:
+        logger.warning("SSE subscriber limit (%d) reached", _MAX_SUBSCRIBERS)
+        return None
+    q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_SIZE)
+    etypes = frozenset(event_types) if event_types else None
+    _subscribers.add((q, strategy_id, etypes))
+    return q
+
+
+def unsubscribe(q: asyncio.Queue) -> None:
+    """Remove a subscriber."""
+    to_remove = {sub for sub in _subscribers if sub[0] is q}
+    _subscribers.difference_update(to_remove)
+
+
+def history_since(
+    last_event_id: int | None,
+    strategy_id: str | None,
+    event_types: frozenset | None,
+) -> list[dict]:
+    """Return buffered events since last_event_id for reconnect replay."""
+    if last_event_id is None:
+        return []
+    return [
+        e for e in _EVENT_HISTORY
+        if e["id"] > last_event_id and _matches(e, strategy_id, event_types)
+    ]
+
+
+def subscriber_count() -> int:
+    return len(_subscribers)
