@@ -32,6 +32,10 @@ _PATHS = {
     "sessions_current": "/api/v1/intelligence-export/sessions/current",
     "snapshots": "/api/v1/intelligence-export/snapshots",
     "snapshot_by_id": "/api/v1/intelligence-export/snapshots/{id}",
+    # Additional observation endpoints (session_id query param required)
+    "executions": "/api/v1/intelligence-export/executions",
+    "performance": "/api/v1/intelligence-export/performance",
+    "decisions": "/api/v1/intelligence-export/decisions",
 }
 
 
@@ -131,6 +135,18 @@ class BackendAdapter:
             except Exception as exc:
                 logger.warning("Failed to fetch snapshot %s: %s", snap_id, exc)
         return full_snapshots
+
+    async def get_executions(self, session_id: str) -> dict[str, Any]:
+        """Retrieve EXECUTIONS snapshot for a session."""
+        return await self._get(_PATHS["executions"], {"session_id": session_id})
+
+    async def get_performance(self, session_id: str) -> dict[str, Any]:
+        """Retrieve PERFORMANCE snapshot for a session."""
+        return await self._get(_PATHS["performance"], {"session_id": session_id})
+
+    async def get_decisions(self, session_id: str) -> dict[str, Any]:
+        """Retrieve DECISION snapshot from decision attribution for a session."""
+        return await self._get(_PATHS["decisions"], {"session_id": session_id})
 
     async def is_available(self) -> bool:
         try:
