@@ -80,40 +80,53 @@ class SnapshotRepo:
         snap_id = row["snapshot_id"]
 
         def _do():
-            existing = self._db._db.execute(
-                "SELECT content_digest FROM snapshots WHERE snapshot_id=?", [snap_id]
-            ).fetchone()
-            if existing:
-                if existing[0] == row.get("content_digest"):
-                    return "exists"
-                raise ConflictError(snap_id)
-            recorded = _now_utc()
-            self._db._db.execute(
-                """INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                [
-                    snap_id,
-                    row["snapshot_type"],
-                    row["installation_id"],
-                    row["environment"],
-                    row["account_ref"],
-                    row["strategy_id"],
-                    row["strategy_version"],
-                    row["config_digest"],
-                    row.get("session_id"),
-                    row.get("session_date"),
-                    row["data_feed"],
-                    row["source_type"],
-                    row["quality"],
-                    row["content_digest"],
-                    _ts(row["observed_at"]),
-                    _ts(row["available_at"]),
-                    recorded,
-                    json.dumps(row["payload"], default=str) if not isinstance(row["payload"], str) else row["payload"],
-                    json.dumps(row.get("limitations", []), default=str),
-                    row.get("source_ref", ""),
-                ],
-            )
-            return "created"
+            db = self._db._db
+            db.execute("BEGIN")
+            try:
+                existing = db.execute(
+                    "SELECT content_digest FROM snapshots WHERE snapshot_id=?", [snap_id]
+                ).fetchone()
+                if existing:
+                    db.execute("ROLLBACK")
+                    if existing[0] == row.get("content_digest"):
+                        return "exists"
+                    raise ConflictError(snap_id)
+                recorded = _now_utc()
+                db.execute(
+                    """INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    [
+                        snap_id,
+                        row["snapshot_type"],
+                        row["installation_id"],
+                        row["environment"],
+                        row["account_ref"],
+                        row["strategy_id"],
+                        row["strategy_version"],
+                        row["config_digest"],
+                        row.get("session_id"),
+                        row.get("session_date"),
+                        row["data_feed"],
+                        row["source_type"],
+                        row["quality"],
+                        row["content_digest"],
+                        _ts(row["observed_at"]),
+                        _ts(row["available_at"]),
+                        recorded,
+                        json.dumps(row["payload"], default=str) if not isinstance(row["payload"], str) else row["payload"],
+                        json.dumps(row.get("limitations", []), default=str),
+                        row.get("source_ref", ""),
+                    ],
+                )
+                db.execute("COMMIT")
+                return "created"
+            except ConflictError:
+                raise
+            except Exception:
+                try:
+                    db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
 
         return await self._db.run_async(_do)
 
@@ -256,66 +269,79 @@ class IntelligenceRepo:
         content_digest = _canonical_intel_digest(row)
 
         def _do():
-            existing = self._db._db.execute(
-                "SELECT skill_name, as_of, valid_until, status, typed_output_type, strategy_id, installation_id "
-                "FROM intelligence WHERE intelligence_id=?",
-                [intel_id],
-            ).fetchone()
-            if existing:
-                stored_digest = _canonical_intel_digest({
-                    "intelligence_id": intel_id,
-                    "skill_name": existing[0],
-                    "as_of": str(existing[1]),
-                    "valid_until": str(existing[2]),
-                    "status": existing[3],
-                    "typed_output_type": existing[4],
-                    "strategy_id": existing[5],
-                    "installation_id": existing[6],
-                })
-                if stored_digest == content_digest:
-                    return "exists"
-                raise ConflictError(intel_id)
-            recorded = _now_utc()
+            db = self._db._db
+            db.execute("BEGIN")
+            try:
+                existing = db.execute(
+                    "SELECT skill_name, as_of, valid_until, status, typed_output_type, strategy_id, installation_id "
+                    "FROM intelligence WHERE intelligence_id=?",
+                    [intel_id],
+                ).fetchone()
+                if existing:
+                    stored_digest = _canonical_intel_digest({
+                        "intelligence_id": intel_id,
+                        "skill_name": existing[0],
+                        "as_of": str(existing[1]),
+                        "valid_until": str(existing[2]),
+                        "status": existing[3],
+                        "typed_output_type": existing[4],
+                        "strategy_id": existing[5],
+                        "installation_id": existing[6],
+                    })
+                    db.execute("ROLLBACK")
+                    if stored_digest == content_digest:
+                        return "exists"
+                    raise ConflictError(intel_id)
+                recorded = _now_utc()
 
-            def _j(v):
-                if v is None:
-                    return None
-                return json.dumps(v, default=str) if not isinstance(v, str) else v
+                def _j(v):
+                    if v is None:
+                        return None
+                    return json.dumps(v, default=str) if not isinstance(v, str) else v
 
-            self._db._db.execute(
-                f"INSERT INTO intelligence VALUES ({','.join(['?']*len(_INTEL_COLS))})",
-                [
-                    intel_id,
-                    row.get("producer_run_id", ""),
-                    row["skill_name"],
-                    row.get("skill_version", ""),
-                    row.get("model_id", "deterministic"),
-                    row["installation_id"],
-                    row["environment"],
-                    row["account_ref"],
-                    row["strategy_id"],
-                    row.get("strategy_version", ""),
-                    row.get("config_digest", ""),
-                    row.get("session_id"),
-                    row.get("session_date"),
-                    row["data_feed"],
-                    row["source_type"],
-                    _j(row.get("input_snapshot_ids", [])),
-                    _ts(row["as_of"]),
-                    _ts(row["valid_until"]),
-                    row["status"],
-                    _j(row.get("evidence", [])),
-                    _j(row.get("findings", [])),
-                    _j(row.get("metrics", {})),
-                    _j(row.get("typed_output")),
-                    row.get("typed_output_type", ""),
-                    row.get("summary", ""),
-                    _j(row.get("limitations", [])),
-                    row.get("supersedes_id"),
-                    recorded,
-                ],
-            )
-            return "created"
+                db.execute(
+                    f"INSERT INTO intelligence VALUES ({','.join(['?']*len(_INTEL_COLS))})",
+                    [
+                        intel_id,
+                        row.get("producer_run_id", ""),
+                        row["skill_name"],
+                        row.get("skill_version", ""),
+                        row.get("model_id", "deterministic"),
+                        row["installation_id"],
+                        row["environment"],
+                        row["account_ref"],
+                        row["strategy_id"],
+                        row.get("strategy_version", ""),
+                        row.get("config_digest", ""),
+                        row.get("session_id"),
+                        row.get("session_date"),
+                        row["data_feed"],
+                        row["source_type"],
+                        _j(row.get("input_snapshot_ids", [])),
+                        _ts(row["as_of"]),
+                        _ts(row["valid_until"]),
+                        row["status"],
+                        _j(row.get("evidence", [])),
+                        _j(row.get("findings", [])),
+                        _j(row.get("metrics", {})),
+                        _j(row.get("typed_output")),
+                        row.get("typed_output_type", ""),
+                        row.get("summary", ""),
+                        _j(row.get("limitations", [])),
+                        row.get("supersedes_id"),
+                        recorded,
+                    ],
+                )
+                db.execute("COMMIT")
+                return "created"
+            except ConflictError:
+                raise
+            except Exception:
+                try:
+                    db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
 
         return await self._db.run_async(_do)
 
@@ -669,3 +695,195 @@ class ExperimentRepo:
             d["recorded_at"] = str(row[4])
             result.append(d)
         return result
+
+
+class PurgeRepo:
+    """Data lifecycle management — purge expired and fixture records.
+
+    Experiment records and quarantine_log are never purged (permanent audit trail).
+    All destructive operations require explicit dry_run=False.
+    """
+
+    def __init__(self, db: DuckDatabase) -> None:
+        self._db = db
+
+    async def purge_expired_intelligence(
+        self,
+        *,
+        intel_retention_days: int = 90,
+        fixture_retention_days: int = 7,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Purge intelligence records past their retention window.
+
+        Eligibility:
+        - SYNTHETIC_FIXTURE or QUARANTINED_FIXTURE with recorded_at older than fixture_retention_days
+        - Operational records where valid_until is older than intel_retention_days
+          (expired AND stale — not just expired, which would remove today's records at session end)
+
+        dry_run=True (default): count eligible rows only, delete nothing.
+        """
+        from datetime import timedelta
+        now = _now_utc()
+        fixture_cutoff = now - timedelta(days=fixture_retention_days)
+        intel_cutoff = now - timedelta(days=intel_retention_days)
+
+        def _do():
+            fixture_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM intelligence
+                   WHERE source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                     AND recorded_at < ?""",
+                [fixture_cutoff],
+            ).fetchone()[0]
+
+            stale_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM intelligence
+                   WHERE source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                     AND valid_until < ?""",
+                [intel_cutoff],
+            ).fetchone()[0]
+
+            if dry_run:
+                return {
+                    "dry_run": True,
+                    "fixture_records_eligible": fixture_count,
+                    "stale_operational_records_eligible": stale_count,
+                    "total_eligible": fixture_count + stale_count,
+                    "deleted": 0,
+                }
+
+            self._db._db.execute("BEGIN")
+            try:
+                self._db._db.execute(
+                    """DELETE FROM intelligence
+                       WHERE source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                         AND recorded_at < ?""",
+                    [fixture_cutoff],
+                )
+                self._db._db.execute(
+                    """DELETE FROM intelligence
+                       WHERE source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                         AND valid_until < ?""",
+                    [intel_cutoff],
+                )
+                self._db._db.execute("COMMIT")
+            except Exception:
+                try:
+                    self._db._db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+            return {
+                "dry_run": False,
+                "fixture_records_deleted": fixture_count,
+                "stale_operational_records_deleted": stale_count,
+                "total_deleted": fixture_count + stale_count,
+            }
+
+        return await self._db.run_async(_do)
+
+    async def purge_old_snapshots(
+        self,
+        *,
+        snapshot_retention_days: int = 90,
+        fixture_retention_days: int = 7,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Purge snapshot records past their retention window.
+
+        Eligibility:
+        - SYNTHETIC_FIXTURE or QUARANTINED_FIXTURE with recorded_at older than fixture_retention_days
+        - Operational snapshots with recorded_at older than snapshot_retention_days
+
+        dry_run=True (default): count eligible rows only, delete nothing.
+        """
+        from datetime import timedelta
+        now = _now_utc()
+        fixture_cutoff = now - timedelta(days=fixture_retention_days)
+        snap_cutoff = now - timedelta(days=snapshot_retention_days)
+
+        def _do():
+            fixture_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM snapshots
+                   WHERE source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                     AND recorded_at < ?""",
+                [fixture_cutoff],
+            ).fetchone()[0]
+
+            old_snap_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM snapshots
+                   WHERE source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                     AND recorded_at < ?""",
+                [snap_cutoff],
+            ).fetchone()[0]
+
+            if dry_run:
+                return {
+                    "dry_run": True,
+                    "fixture_snapshots_eligible": fixture_count,
+                    "old_operational_snapshots_eligible": old_snap_count,
+                    "total_eligible": fixture_count + old_snap_count,
+                    "deleted": 0,
+                }
+
+            self._db._db.execute("BEGIN")
+            try:
+                self._db._db.execute(
+                    """DELETE FROM snapshots
+                       WHERE source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                         AND recorded_at < ?""",
+                    [fixture_cutoff],
+                )
+                self._db._db.execute(
+                    """DELETE FROM snapshots
+                       WHERE source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')
+                         AND recorded_at < ?""",
+                    [snap_cutoff],
+                )
+                self._db._db.execute("COMMIT")
+            except Exception:
+                try:
+                    self._db._db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+            return {
+                "dry_run": False,
+                "fixture_snapshots_deleted": fixture_count,
+                "old_operational_snapshots_deleted": old_snap_count,
+                "total_deleted": fixture_count + old_snap_count,
+            }
+
+        return await self._db.run_async(_do)
+
+    async def row_count_alert_check(self, threshold: int = 100000) -> dict[str, Any]:
+        """Check if any table exceeds the alert threshold. Log WARNING if so."""
+        import logging as _logging
+        _logger = _logging.getLogger(__name__)
+
+        tables = ["snapshots", "intelligence", "experiments",
+                  "experiment_results", "quarantine_log"]
+
+        def _do():
+            counts: dict[str, int] = {}
+            for t in tables:
+                row = self._db._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()
+                counts[t] = row[0] if row else 0
+            return counts
+
+        counts = await self._db.run_async(_do)
+        alerts = {t: c for t, c in counts.items() if c > threshold}
+        if alerts:
+            for t, c in alerts.items():
+                _logger.warning(
+                    "duckdb table %s has %d rows (threshold %d) — consider running POST /v1/db/purge",
+                    t, c, threshold,
+                )
+        return {
+            "counts": counts,
+            "alerts": alerts,
+            "threshold": threshold,
+            "has_alerts": bool(alerts),
+        }

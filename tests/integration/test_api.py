@@ -530,3 +530,92 @@ async def test_market_data_news_no_token(api_client):
     # If not available, limitations must explain why
     if not body.get("available"):
         assert len(body["limitations"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_db_stats_shape(api_client):
+    """DB stats endpoint returns expected structure with all tables."""
+    resp = await api_client.get("/v1/db/stats")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "tables" in body
+    assert "intelligence" in body["tables"]
+    assert "snapshots" in body["tables"]
+    assert "quarantine_log" in body["tables"]
+    assert "experiments" in body["tables"]
+    assert "experiment_results" in body["tables"]
+    assert "total_rows" in body
+    assert "file_size_bytes" in body  # None for :memory:, int for file
+    assert "retention_config" in body
+    assert body["retention_config"]["intel_retention_days"] > 0
+    assert body["retention_config"]["snapshot_retention_days"] > 0
+    assert body["retention_config"]["fixture_retention_days"] > 0
+    assert "has_alerts" in body
+
+
+@pytest.mark.asyncio
+async def test_db_purge_dry_run(api_client):
+    """Purge dry_run=true returns eligible counts without deleting anything."""
+    resp = await api_client.post("/v1/db/purge?dry_run=true")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["dry_run"] is True
+    assert "intelligence" in body
+    assert "snapshots" in body
+    assert "total_eligible" in body
+    assert body["intelligence"]["dry_run"] is True
+    assert body["snapshots"]["dry_run"] is True
+    assert isinstance(body["total_eligible"], int)
+
+
+@pytest.mark.asyncio
+async def test_db_purge_fixture_retention_zero(api_client):
+    """With fixture_retention_days=0, all fixture snapshots are eligible for purge."""
+    # Publish a SYNTHETIC_FIXTURE snapshot
+    snap = {
+        "snapshot_id": "purge-test-fixture-snap-001",
+        "snapshot_type": "MARKET",
+        "context": {
+            "installation_id": "purge-test",
+            "environment": "test",
+            "account_ref": "purge-acct",
+            "strategy_id": "PURGE-TEST",
+            "strategy_version": "1.0.0",
+            "config_digest": "purge-digest",
+            "data_feed": "iex",
+            "source_type": "SYNTHETIC_FIXTURE",
+        },
+        "source_ref": "purge-test",
+        "content_digest": "purge-snap-digest-001",
+        "observed_at": "2026-01-01T10:00:00+00:00",
+        "available_at": "2026-01-01T10:00:00+00:00",
+        "quality": "COMPLETE",
+        "payload": {"test": True},
+    }
+    r = await api_client.post("/v1/snapshots", json=snap)
+    assert r.status_code == 201
+
+    # Dry run with fixture_retention_days=0 must find this record eligible
+    resp = await api_client.post("/v1/db/purge?dry_run=true&fixture_retention_days=0")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["dry_run"] is True
+    assert body["snapshots"]["fixture_snapshots_eligible"] >= 1
+
+    # Commit the purge and confirm it reports deletions
+    resp2 = await api_client.post("/v1/db/purge?dry_run=false&fixture_retention_days=0")
+    assert resp2.status_code == 200
+    body2 = resp2.json()
+    assert body2["dry_run"] is False
+    assert "total_deleted" in body2
+    assert body2["snapshots"]["fixture_snapshots_deleted"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_db_checkpoint(api_client):
+    """Checkpoint endpoint completes without error."""
+    resp = await api_client.post("/v1/db/checkpoint")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert "Checkpoint" in body["message"]

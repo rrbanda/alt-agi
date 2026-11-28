@@ -104,13 +104,13 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**146 tests pass, 0 failures:**
+**150 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift detection, skill structure |
 | `tests/unit/` | 67 | Analytics math: Wilder ATR, RSI, MACD, Bollinger Bands, ranking, Sortino, Calmar, VaR, IR |
-| `tests/integration/` | 22 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, market-data endpoints |
+| `tests/integration/` | 26 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, market-data, db-admin |
 
 Tests use in-memory DuckDB — no external services required. yfinance is optional; market-data endpoints degrade gracefully when unavailable.
 
@@ -299,6 +299,41 @@ curl -s -X POST "http://127.0.0.1:8090/v1/quarantine/snapshots/snap-id-here" \
 curl -s http://127.0.0.1:8090/v1/quarantine/log \
   -H "Authorization: Bearer altagi-dev-token"
 ```
+
+### Database administration
+
+```bash
+# Database health — row counts per table, file size, alert status, retention config
+curl -s http://127.0.0.1:8090/v1/db/stats \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"tables":{"intelligence":1240,"snapshots":980,"quarantine_log":3,...},
+#    "total_rows":2300,"file_size_mb":4.2,"has_alerts":false,
+#    "retention_config":{"intel_retention_days":90,"snapshot_retention_days":90,"fixture_retention_days":7}}
+
+# Preview what would be purged — dry_run=true is the default (safe)
+curl -s -X POST "http://127.0.0.1:8090/v1/db/purge?dry_run=true" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"dry_run":true,"total_eligible":142,"intelligence":{...},"snapshots":{...}}
+
+# Commit the purge (always preview first with dry_run=true)
+curl -s -X POST "http://127.0.0.1:8090/v1/db/purge?dry_run=false" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"dry_run":false,"total_deleted":142,...}
+# Note: checkpoint runs automatically after a real purge
+
+# Force checkpoint (after bulk imports or manual maintenance)
+curl -s -X POST http://127.0.0.1:8090/v1/db/checkpoint \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"status":"ok","message":"Checkpoint completed"}
+```
+
+Retention defaults (all configurable via env vars):
+- `ALT_AGI_INTEL_RETENTION_DAYS=90` — operational intelligence records
+- `ALT_AGI_SNAPSHOT_RETENTION_DAYS=90` — operational snapshots
+- `ALT_AGI_FIXTURE_RETENTION_DAYS=7` — SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE
+- `ALT_AGI_DB_ALERT_ROW_THRESHOLD=100000` — log WARNING when any table exceeds this
+
+Experiment records and quarantine_log are **never** purged (permanent audit trail).
 
 ---
 

@@ -12,6 +12,7 @@ from alt_agi.api.auth import require_token
 from alt_agi.api.snapshots import _validate_snapshot, _repo as _snap_repo
 from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError
 from alt_agi.config import settings
+from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError
 
 router = APIRouter(prefix="/v1/import", tags=["import"])
@@ -135,6 +136,9 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
         except Exception as exc:
             rejected.append({"snapshot_id": snap_id, "errors": [str(exc)]})
             skipped += 1
+
+    if imported > 0:
+        await get_duck().checkpoint()
 
     return {
         "imported": imported,

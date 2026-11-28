@@ -34,40 +34,37 @@ async def _quarantine_record(
     db = get_duck()
 
     def _do():
-        # Create quarantine_log if not exists
-        db._db.execute("""
-            CREATE TABLE IF NOT EXISTS quarantine_log (
-                record_id        VARCHAR NOT NULL,
-                record_type      VARCHAR NOT NULL,
-                quarantine_reason VARCHAR NOT NULL,
-                quarantined_at   TIMESTAMPTZ NOT NULL,
-                original_source_type VARCHAR,
-                quarantine_note  VARCHAR
-            )
-        """)
-        # Check already quarantined
-        existing = db._db.execute(
-            "SELECT record_id FROM quarantine_log WHERE record_id=?", [record_id]
-        ).fetchone()
-        if existing:
-            return "already_quarantined"
+        db._db.execute("BEGIN")
+        try:
+            existing = db._db.execute(
+                "SELECT record_id FROM quarantine_log WHERE record_id=?", [record_id]
+            ).fetchone()
+            if existing:
+                db._db.execute("ROLLBACK")
+                return "already_quarantined"
 
-        db._db.execute(
-            "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
-            [record_id, record_type, reason, _now_utc(), original_source_type, note],
-        )
-        # Update source_type to QUARANTINED_FIXTURE
-        if record_type == "snapshot":
             db._db.execute(
-                "UPDATE snapshots SET source_type='QUARANTINED_FIXTURE' WHERE snapshot_id=?",
-                [record_id],
+                "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
+                [record_id, record_type, reason, _now_utc(), original_source_type, note],
             )
-        elif record_type == "intelligence":
-            db._db.execute(
-                "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
-                [record_id],
-            )
-        return "quarantined"
+            if record_type == "snapshot":
+                db._db.execute(
+                    "UPDATE snapshots SET source_type='QUARANTINED_FIXTURE' WHERE snapshot_id=?",
+                    [record_id],
+                )
+            elif record_type == "intelligence":
+                db._db.execute(
+                    "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
+                    [record_id],
+                )
+            db._db.execute("COMMIT")
+            return "quarantined"
+        except Exception:
+            try:
+                db._db.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
 
     return await db.run_async(_do)
 
@@ -123,7 +120,9 @@ async def list_quarantine_log(
                 "SELECT record_id, record_type, quarantine_reason, quarantined_at, original_source_type, quarantine_note FROM quarantine_log ORDER BY quarantined_at DESC"
             ).fetchall()
             return rows
-        except Exception:
+        except Exception as exc:
+            import logging as _logging
+            _logging.getLogger(__name__).error("quarantine_log query failed: %s", exc)
             return []
 
     rows = await db.run_async(_do)
