@@ -7,7 +7,7 @@
 
 ## What this system is and is not
 
-**alt-agi** is a FastAPI REST service that provides typed, evidence-backed intelligence to the ALT-ORB-01 Paper trading strategy. It persists all intelligence in an embedded DuckDB database on a named Podman volume.
+**alt-agi** is a FastAPI REST service that provides typed, evidence-backed intelligence to any algorithmic trading strategy across Paper and Live environments. It persists all intelligence in an embedded DuckDB database on a named Podman volume. Strategy and environment are runtime scope parameters — the system is not tied to any specific strategy or execution mode.
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
@@ -152,6 +152,45 @@ Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
 10. INSUFFICIENT_DATA records cannot publish StrategyProfileRecommendation or ExecutionProfileRecommendation
 11. COMPLETE CandidateRanking requires valid typed_output dict with candidate_snapshot_id
 12. Backend import with `is_production_deployment: false` → 422 PROVENANCE_REJECTED
+
+---
+
+## API access — consumers and documentation
+
+There is one REST API. Any authorized consumer uses it with a Bearer token.
+
+**Interactive docs (live when the service is running):**
+
+| URL | Purpose |
+|---|---|
+| `GET /docs` | Swagger UI — explore and call every endpoint in the browser |
+| `GET /redoc` | ReDoc — clean reference documentation |
+| `GET /openapi.json` | OpenAPI 3.1.0 machine-readable spec — use for code generation or client SDKs |
+
+**Who calls this API:**
+
+| Consumer | Pattern |
+|---|---|
+| Hermes agent | Publishes intelligence via `POST /v1/intelligence` using `execute_code` + httpx |
+| ORB worker / trading backend | Reads `GET /v1/intelligence` to adjust decisions (never waits in hot path) |
+| Dashboard / UI | Reads intelligence, skill coverage, experiments for display |
+| Backend services | Calls `POST /v1/analytics/*` for deterministic math without LLM |
+| Import job | Calls `POST /v1/import/backend` to pull observations from alt-backend reader |
+
+**Key read endpoints for UI/backend consumers:**
+```bash
+# Current intelligence for a strategy/environment (excludes expired and fixtures by default)
+GET /v1/intelligence?strategy_id=ALT-ORB-01&environment=paper&skill_name=market-regime
+
+# Skill run history — how often each skill has fired
+GET /v1/intelligence/skill-coverage?strategy_id=ALT-ORB-01
+
+# Full audit trail
+GET /v1/intelligence/history?strategy_id=ALT-ORB-01&limit=50
+
+# Experiments and results
+GET /v1/experiments
+```
 
 ---
 

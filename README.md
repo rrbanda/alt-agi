@@ -1,25 +1,53 @@
 # alt-agi — Altoguarda Agentic Intelligence Engine
 
-> Autonomous AI-driven intelligence for the ALT-ORB-01 Opening Range Breakout Paper trading strategy.
+> Typed, evidence-backed intelligence for any algorithmic trading strategy across Paper and Live environments.
 > The Hermes agent reasons over trading observations and publishes structured intelligence.
-> The ORB worker consumes it without ever waiting for inference.
+> Any backend, UI, or worker consumes it via the same REST API.
 
 ---
 
 ## Purpose
 
-The ALT-ORB-01 strategy runs autonomously. alt-agi adds a layer of contextual intelligence:
+alt-agi is a **generic intelligence layer** — not tied to any single strategy or execution environment. Any strategy (ALT-ORB-01, ALT-TREND-01, …) in any environment (paper, live) can publish observations and consume intelligence through the same API.
 
 ```
-Paper trading (alt-backend)
+Trading backend (any strategy, paper or live)
   → observation snapshots (sessions, candidates, executions)
     → Hermes agent reasoning (market regime, catalyst analysis, candidate ranking)
-      → typed intelligence records (DuckDB)
-        → ORB worker cache (shadow/active_paper mode)
-          → unchanged baseline execution OR intelligence-adjusted Paper order
+      → typed intelligence records (DuckDB, scoped by strategy + environment)
+        → REST API consumers: ORB worker, dashboard UI, backend services
+          → intelligence-adjusted decisions (shadow, active_paper, or live modes)
 ```
 
 alt-agi **never** submits orders, reads secrets, or touches the trading database directly.
+
+---
+
+## API explorer (live when running)
+
+FastAPI generates interactive documentation automatically:
+
+| URL | What it is |
+|---|---|
+| `http://127.0.0.1:8090/docs` | Swagger UI — explore and call every endpoint in the browser |
+| `http://127.0.0.1:8090/redoc` | ReDoc — clean reference documentation |
+| `http://127.0.0.1:8090/openapi.json` | OpenAPI 3.1.0 machine-readable spec |
+
+Any UI, backend service, or code generator can consume the OpenAPI spec directly.
+
+---
+
+## Who can call this API
+
+There is **one API** — any authorized consumer uses it identically with a Bearer token:
+
+| Consumer | How it uses alt-agi |
+|---|---|
+| **Hermes agent** | Publishes intelligence via `POST /v1/intelligence` after reasoning over snapshots |
+| **ORB worker / trading backend** | Reads current intelligence via `GET /v1/intelligence` to adjust decisions |
+| **Dashboard / UI** | Reads intelligence, skill coverage, experiment results for display |
+| **Backend services** | Calls `POST /v1/analytics/*` for deterministic math (no LLM required) |
+| **Import job** | Calls `POST /v1/import/backend` to pull observations from alt-backend reader |
 
 ---
 
