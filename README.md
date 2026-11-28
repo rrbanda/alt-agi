@@ -1,78 +1,71 @@
-# alt-agi — Altoguarda Intelligence Engine
+# alt-agi — Altoguarda Agentic Intelligence Engine
 
-> Autonomous agentic intelligence for the ALT-ORB-01 Opening Range Breakout Paper trading strategy.
-> Runs alongside the trading backend, never touching orders or positions.
-
----
-
-## What it does
-
-alt-agi is a FastAPI service that lets a Hermes AI agent (GLM-53-flash) reason over trading observations and publish structured intelligence that the ORB strategy worker can consume in shadow or active-paper mode.
-
-**The agent uses `execute_code` to call this service's REST API directly — no MCP adapter, no custom tool wrappers.**
-
-```
-Hermes agent
-  → execute_code(httpx.post("http://alt-agi:8090/v1/analytics/market", ...))
-  → alt-agi REST API (FastAPI)
-  → DuckDB (embedded, file on named volume)
-
-alt-backend reader
-  → reads PostgreSQL (Paper trading DB, read-only role)
-  → exposes /api/v1/intelligence-export/* for alt-agi to import
-```
+> Autonomous AI-driven intelligence for the ALT-ORB-01 Opening Range Breakout Paper trading strategy.
+> The Hermes agent reasons over trading observations and publishes structured intelligence.
+> The ORB worker consumes it without ever waiting for inference.
 
 ---
 
-## Repository layout
+## Purpose
+
+The ALT-ORB-01 strategy runs autonomously. alt-agi adds a layer of contextual intelligence:
 
 ```
-alt-agi/
-├── alt_agi/
-│   ├── api/              # FastAPI routes (snapshots, intelligence, analytics, experiments)
-│   ├── analytics/        # Deterministic math: market, ranking, portfolio, execution, performance
-│   ├── adapters/         # Backend HTTP adapter, SEC EDGAR, Marketaux
-│   ├── contracts/        # Pydantic v2 models + JSON Schema export
-│   ├── storage/          # DuckDB persistence layer (thread-pool, single-writer)
-│   └── config.py         # All settings (ALT_AGI_* env vars)
-├── skills/               # Hermes agent skill definitions (SKILL.md files)
-│   ├── _shared/context.md        ← read this first — explains all REST endpoints
-│   ├── market-regime/
-│   ├── catalyst-research/
-│   ├── opportunity-ranking/
-│   ├── portfolio-analysis/
-│   ├── execution-analysis/
-│   ├── performance-evaluation/
-│   ├── strategy-optimization/
-│   └── quantitative-research/
-├── contracts/v1/         # Published JSON Schemas (12 types)
-├── postgres-init/        # PostgreSQL role init scripts for fresh start
-├── compose.dev.yaml      # Full local stack (postgres + migrate + alt-agi + alt-backend + hermes)
-├── compose.yaml          # Production stack (connects to existing postgres)
-├── Containerfile         # alt-agi image (Python 3.11 + DuckDB)
-└── tests/                # 122 tests (unit, integration, contract)
+Paper trading (alt-backend)
+  → observation snapshots (sessions, candidates, executions)
+    → Hermes agent reasoning (market regime, catalyst analysis, candidate ranking)
+      → typed intelligence records (DuckDB)
+        → ORB worker cache (shadow/active_paper mode)
+          → unchanged baseline execution OR intelligence-adjusted Paper order
 ```
+
+alt-agi **never** submits orders, reads secrets, or touches the trading database directly.
 
 ---
 
-## Running locally (fresh start — no existing credentials needed)
+## How the agent calls this service
+
+Hermes uses `execute_code` with httpx — no MCP adapter, no custom tool wrappers:
+
+```python
+import httpx, os, json
+BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}"}
+
+# Run market analytics
+analytics = httpx.post(f"{BASE}/v1/analytics/market",
+    json={"spy_returns": [0.012, -0.004, 0.019], "advance": 1800, "decline": 900,
+          "or_open": 522.0, "prev_close": 520.5},
+    headers=HEADERS, timeout=15).json()
+
+# Publish intelligence
+result = httpx.post(f"{BASE}/v1/intelligence",
+    json={"intelligence_id": "regime-20261128-0935", "skill_name": "market-regime", ...},
+    headers={**HEADERS, "Content-Type": "application/json"}, timeout=30).json()
+```
+
+Skills define exactly which endpoints to call. See `skills/_shared/context.md`.
+
+---
+
+## Quick start (fresh machine, no existing credentials)
 
 ```bash
 git clone https://github.com/rrbanda/alt-agi.git
 cd alt-agi
 
-# Start the full stack: postgres → migrations → alt-agi + alt-backend
 podman compose -f compose.dev.yaml up -d
+# PostgreSQL initialises, 67 migrations run, alt-agi + alt-backend reader start
 
-# Wait ~30s for migrations, then verify:
+# Verify (~30s):
 curl http://127.0.0.1:8090/health
-# → {"status":"ok","database":"ready","db_engine":"duckdb"}
 ```
 
-Default credentials (set in compose.dev.yaml, no .env needed):
+Expected: `{"status":"ok","database":"ready","schema_version":"v1","db_engine":"duckdb"}`
+
+Default dev credentials (no `.env` needed):
 - alt-agi API token: `altagi-dev-token`
-- PostgreSQL reader: `altagi-reader-dev`
-- PostgreSQL executor: `altagi-executor-dev`
+- PostgreSQL roles created automatically with known dev passwords
 
 ---
 
@@ -80,182 +73,237 @@ Default credentials (set in compose.dev.yaml, no .env needed):
 
 ```bash
 uv pip install -e ".[dev]"
-uv run pytest tests/ -v        # 122 tests
+uv run pytest tests/ -v
 ```
+
+**122 tests pass, 0 failures:**
+
+| Category | Count | What they test |
+|---|---|---|
+| `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift detection, skill structure |
+| `tests/unit/` | 48 | Analytics math: Wilder ATR, RSI, MACD, Bollinger Bands, ranking, performance metrics, slippage |
+| `tests/integration/` | 17 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, reference consumer |
+
+Tests use in-memory DuckDB — no external services required.
 
 ---
 
-## REST API
+## API reference
 
-All calls require `Authorization: Bearer <ALT_AGI_API_TOKEN>`.
+All endpoints require `Authorization: Bearer <ALT_AGI_API_TOKEN>` (except in test/development mode).
 
 ### Health
-```
-GET /health
-→ {"status":"ok","database":"ready","schema_version":"v1","db_engine":"duckdb"}
-```
 
-### Deterministic analytics (no LLM — always returns numbers)
-```
-POST /v1/analytics/market        # SPY returns, breadth, gap, intraday trend
-POST /v1/analytics/ranking       # Rank candidates by RVOL, volume, ATR, catalyst_boost
-POST /v1/analytics/portfolio     # Exposure, concentration, sector weights
-POST /v1/analytics/execution     # Fill ratios, slippage bps, latency
-POST /v1/analytics/performance   # Win rate, expectancy, drawdown, Dietz return
+```bash
+curl http://127.0.0.1:8090/health
+# {"status":"ok","database":"ready","schema_version":"v1","db_engine":"duckdb"}
 ```
 
-### Intelligence store (DuckDB backed)
+### Deterministic analytics (pure math — no LLM, always returns numbers)
+
+```bash
+# Market analytics: volatility, breadth, opening gap, intraday trend
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/market \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"spy_returns":[0.012,-0.004,0.019,0.009,-0.001],
+       "advance":1800,"decline":900,
+       "or_open":522.0,"prev_close":520.5}'
+# → {"spy_realized_vol_annualized":"0.1340...","opening_gap":"0.00288...","breadth":{...}}
+
+# Candidate ranking
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/ranking \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"candidates":[{"symbol":"AAPL","baseline_rank":1,"relative_volume":3.2,
+                       "or_volume":450000,"atr":2.1,"catalyst_boost":0.15}],
+       "weights":{"relative_volume":"1.0","or_volume":"0.5","catalyst_boost":"0.2"}}'
+# → {"rankings":[{"symbol":"AAPL","contextual_rank":1,"feature_contributions":{...}}],...}
+
+# Performance statistics
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"trades":[{"gross_pnl":"100","costs_known":false},
+                  {"gross_pnl":"-50","costs_known":false},
+                  {"gross_pnl":"75","costs_known":false},
+                  {"gross_pnl":"-25","costs_known":false}]}'
+# → {"closed_trade_count":4,"win_rate":"0.5","expectancy_gross":"25",
+#    "profit_factor":"2.333...","net_realized_pnl":null}
+# Note: net_realized_pnl is null when costs_known=false — never coerced to zero
 ```
-POST /v1/snapshots               # Publish a typed observation snapshot
-GET  /v1/snapshots               # List (params: snapshot_type, session_date, source_type)
-GET  /v1/snapshots/{id}
 
-POST /v1/intelligence            # Publish a typed intelligence record
-GET  /v1/intelligence            # List (params: skill_name, typed_output_type, exclude_expired)
-GET  /v1/intelligence/{id}
-GET  /v1/intelligence/history    # Audit: all records, no expiry filter
-GET  /v1/intelligence/skill-coverage  # DuckDB analytical: record counts per skill
+### Intelligence store
 
-POST /v1/experiments             # Register experiment specification
-POST /v1/experiments/{id}/results
-GET  /v1/experiments/{id}
+```bash
+# Publish a snapshot (observation from Paper trading)
+curl -s -X POST http://127.0.0.1:8090/v1/snapshots \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"snapshot_id":"mkt-20261128-0935",
+       "snapshot_type":"MARKET",
+       "context":{"installation_id":"local-strategy-shadow",
+                  "environment":"paper","account_ref":"87a55214-...",
+                  "strategy_id":"ALT-ORB-01","strategy_version":"1.0.0",
+                  "config_digest":"abc123","data_feed":"iex",
+                  "source_type":"PAPER_ACTUAL"},
+       "source_ref":"orb_sessions/session-id",
+       "content_digest":"sha256-of-content",
+       "observed_at":"2026-11-28T14:30:00+00:00",
+       "available_at":"2026-11-28T14:30:00+00:00",
+       "quality":"COMPLETE",
+       "payload":{"spy_gap_pct":"0.003"}}'
+# → {"created":true,"snapshot_id":"mkt-20261128-0935"}
+
+# List snapshots
+curl -s "http://127.0.0.1:8090/v1/snapshots?snapshot_type=MARKET&limit=5" \
+  -H "Authorization: Bearer altagi-dev-token"
+
+# Publish intelligence record
+curl -s -X POST http://127.0.0.1:8090/v1/intelligence \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"intelligence_id":"regime-20261128-0935",
+       "producer_run_id":"hermes-run-001",
+       "skill_name":"market-regime","skill_version":"1.0.0",
+       "model_id":"publishers/prelude-maas/models/glm-53-flash",
+       "context":{...same as snapshot context...},
+       "input_snapshot_ids":["mkt-20261128-0935"],
+       "as_of":"2026-11-28T09:35:00+00:00",
+       "valid_until":"2026-11-28T13:35:00+00:00",
+       "status":"COMPLETE",
+       "evidence":[{"evidence_id":"ev-01","source":"alt-agi-analytics",
+                    "source_reference":"/v1/analytics/market",
+                    "observed_at":"2026-11-28T09:35:00+00:00",
+                    "available_at":"2026-11-28T09:35:00+00:00",
+                    "description":"Market analytics"}],
+       "findings":[],"metrics":{"opening_gap":"0.003"},
+       "typed_output":{"direction":"BULLISH","structure":"TRENDING",
+                       "volatility":"NORMAL","methodology_id":"market-regime-v1",
+                       "methodology_version":"1.0.0","observation_window_days":5,
+                       "quantitative_features":{},"evidence_ids":["ev-01"]},
+       "typed_output_type":"MarketRegimeAssessment",
+       "summary":"BULLISH TRENDING market, NORMAL volatility"}'
+# → {"created":true,"intelligence_id":"regime-20261128-0935"}
+
+# List intelligence (operational — excludes fixtures and expired)
+curl -s "http://127.0.0.1:8090/v1/intelligence?skill_name=market-regime&limit=5" \
+  -H "Authorization: Bearer altagi-dev-token"
+
+# Historical audit (all records, no filters)
+curl -s "http://127.0.0.1:8090/v1/intelligence/history?limit=20" \
+  -H "Authorization: Bearer altagi-dev-token"
+
+# DuckDB analytical: skill coverage
+curl -s "http://127.0.0.1:8090/v1/intelligence/skill-coverage?strategy_id=ALT-ORB-01" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"skills":[{"skill_name":"market-regime","record_count":23,...}],...}
 ```
 
-### Backend import (Paper trading observations)
+### Backend import
+
+```bash
+# Import Paper trading observations from alt-backend reader
+# Requires ALT_AGI_BACKEND_BASE_URL and ALT_AGI_BACKEND_READ_TOKEN to be set
+# Rejects test deployments (is_production_deployment must be true)
+curl -s -X POST http://127.0.0.1:8090/v1/import/backend \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" -d '{}'
+# → {"imported":3,"skipped":0,"rejected":[],"total":3}
 ```
-POST /v1/import/backend          # Import from alt-backend reader (provenance-verified)
-```
 
-### Quarantine (mislabeled data correction)
-```
-POST /v1/quarantine/snapshots/{id}
-GET  /v1/quarantine/log
-```
+### Quarantine
 
----
+```bash
+# Reclassify mislabeled data as QUARANTINED_FIXTURE (audit preserved)
+curl -s -X POST "http://127.0.0.1:8090/v1/quarantine/snapshots/snap-id-here" \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"SEEDED_TEST_DATA: source_database=orb_test not production",
+       "note":"Imported from test database, not from production"}'
 
-## How the Hermes agent calls this API
-
-Skills use `execute_code` with httpx — no MCP adapter, no custom tool wrappers.
-The agent calls pre-defined REST endpoints; it never writes SQL or invents queries.
-
-Standard pattern (from `skills/_shared/context.md`):
-
-```python
-import httpx, os, json
-
-BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
-TOKEN = os.environ.get("ALT_AGI_API_TOKEN", "")
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-
-# Run analytics
-r = httpx.post(f"{BASE}/v1/analytics/market",
-               json={"spy_returns": [0.012, -0.004, 0.019],
-                     "advance": 1800, "decline": 900},
-               headers=HEADERS, timeout=15)
-analytics = r.json()
-
-# Publish intelligence
-r = httpx.post(f"{BASE}/v1/intelligence", json={...}, headers=HEADERS, timeout=30)
-print(r.json())  # {"created": true, "intelligence_id": "..."}
+# View quarantine audit log
+curl -s http://127.0.0.1:8090/v1/quarantine/log \
+  -H "Authorization: Bearer altagi-dev-token"
 ```
 
 ---
 
 ## Eight agent skills
 
-Hermes loads the relevant skill from `skills/` based on its task. Each SKILL.md defines:
-- When to load it
-- Exact REST endpoints to call (with example payloads)
-- How to classify and reason over the results
+Skills are in `skills/` and loaded by Hermes based on task description. Each SKILL.md defines:
+- Exact REST endpoints to call (copy-paste Python snippets)
+- How to interpret and reason over results
 - How to publish a typed intelligence record
+- Missing-data behavior (what to do when data is unavailable)
 
-| Skill | Output type | Trigger |
+| Skill | Typed output | When Hermes loads it |
 |---|---|---|
-| `market-regime` | MarketRegimeAssessment | Pre-session market context |
-| `catalyst-research` | CatalystAssessment | Company catalysts for candidates |
-| `opportunity-ranking` | CandidateRanking | After candidate freeze |
-| `portfolio-analysis` | PortfolioContext | Session exposure check |
-| `execution-analysis` | ExecutionAnalysis | Post-session fill quality |
-| `performance-evaluation` | PerformanceEvaluation | P&L and trade statistics |
-| `strategy-optimization` | ExperimentSpecification | Hypothesis generation |
-| `quantitative-research` | ExperimentResult | Baseline vs variant comparison |
+| `market-regime` | `MarketRegimeAssessment` | Pre-session, before candidate ranking |
+| `catalyst-research` | `CatalystAssessment` | After candidates frozen, SEC + news |
+| `opportunity-ranking` | `CandidateRanking` | After market-regime and catalyst research |
+| `portfolio-analysis` | `PortfolioContext` | Session exposure and concentration |
+| `execution-analysis` | `ExecutionAnalysis` | Post-session fill quality, slippage |
+| `performance-evaluation` | `PerformanceEvaluation` | P&L, win rate, drawdown |
+| `strategy-optimization` | `ExperimentSpecification` | Hypothesis from performance history |
+| `quantitative-research` | `ExperimentResult` | Baseline vs variant comparison |
 
 ---
 
 ## Intelligence contracts (versioned JSON Schemas)
 
-Schemas are in `contracts/v1/`. Key types:
+12 schemas exported to `contracts/v1/index.json` with SHA-256 content hashes.
+Schema drift is detected by `tests/contract/test_schema_drift.py`.
 
-- **SourceSnapshot** — immutable observation (SESSION, CANDIDATES, MARKET, PORTFOLIO, EXECUTIONS, PERFORMANCE)
-- **IntelligenceRecord** — typed intelligence with evidence, findings, and applicable scope
-- **CandidateRanking** — contextual rank order for frozen ORB candidates
-- **MarketRegimeAssessment** — BULLISH/BEARISH/NEUTRAL + TRENDING/RANGING + LOW/NORMAL/HIGH volatility
-
-Source types: `PAPER_ACTUAL` | `HISTORICAL_REPLAY` | `SHADOW_SIMULATION` | `PUBLIC_OBSERVATION` | `SYNTHETIC_FIXTURE`
-
-Quarantined records: `QUARANTINED_FIXTURE` — preserved for audit, excluded from operational retrieval.
-
----
-
-## Connecting to the Paper trading backend
-
-The `alt-backend` reader exposes Paper trading observations:
-
-```
-GET /api/v1/intelligence-export/capabilities
-GET /api/v1/intelligence-export/sessions/current
-GET /api/v1/intelligence-export/snapshots
-GET /api/v1/intelligence-export/snapshots/{id}
-GET /api/v1/intelligence-export/executions?session_id=
-GET /api/v1/intelligence-export/performance?session_id=
-GET /api/v1/intelligence-export/decisions?session_id=
-```
-
-Configure in `.env`:
-```
-ALT_AGI_BACKEND_BASE_URL=http://alt-backend:8000
-ALT_AGI_BACKEND_READ_TOKEN=<AGENT_API_KEY>
-```
-
-Import requires `is_production_deployment: true`. Test deployments are rejected with 422.
+Key types:
+- `SourceSnapshot` — immutable observation with provenance
+- `IntelligenceRecord` — typed intelligence with evidence chain
+- `CandidateRanking` — contextual rank order with feature contributions
+- `MarketRegimeAssessment` — BULLISH/BEARISH/NEUTRAL + TRENDING/RANGING + LOW/NORMAL/HIGH
+- `CatalystAssessment` — CONFIRMED/UNVERIFIED/CONFLICTING/NONE_FOUND per symbol
 
 ---
 
-## ORB worker intelligence integration
+## Production deployment
 
-The `altoguarda-orb-worker` supports three intelligence modes (set via env):
-
+```bash
+# Production (connects to existing alpharadar-basic-observe-db Podman network)
+cp .env.example .env
+# Fill in: ALT_AGI_API_TOKEN, POSTGRES_PASSWORD, ALT_BACKEND_AGENT_API_KEY, ALTOGUARDA_PAPER_ACCOUNT_ID
+podman compose up -d alt-agi alt-backend
 ```
-ALT_AGI_CONSUMER_MODE=disabled      # no intelligence (default)
-ALT_AGI_CONSUMER_MODE=shadow        # intelligence evaluated, baseline order submitted
-ALT_AGI_CONSUMER_MODE=active_paper  # intelligence-adjusted quantity submitted (Paper only)
-```
 
-In all modes: baseline order is preserved when intelligence is unavailable, expired, or malformed.
-The worker never waits for Hermes in the order-critical path — it reads from an already-populated local cache.
+GHCR images (built on every push to main):
+- `ghcr.io/rrbanda/alt-agi:latest`
+- `ghcr.io/rrbanda/alt-backend-reader:latest`
 
-**`LIVE_EXECUTION_ENABLED = FALSE`** — always.
+Hermes: `nousresearch/hermes-agent:stable` — official image, no custom build.
+Hermes profile: `~/.hermes/profiles/maas-test/` — MAAS_API_KEY in profile .env.
 
 ---
 
-## Configuration
+## Related repository
 
-```
-ALT_AGI_ENVIRONMENT=production      # production | test
-ALT_AGI_API_TOKEN=                  # required; generate: python3 -c "import secrets; print('altagi-' + secrets.token_urlsafe(32))"
+**alt-backend** (`github.com/rrbanda/alt-backend`) — the ALT-ORB-01 trading engine.
+Provides read-only Paper observation export via `app/routers/intelligence_export.py`.
+Consumes intelligence via `app/services/intelligence_consumer.py` (shadow/active_paper modes).
+Never modified by alt-agi.
+
+---
+
+## Configuration reference
+
+```bash
+# Required in production
+ALT_AGI_API_TOKEN=altagi-...    # generate: python3 -c "import secrets; print('altagi-'+secrets.token_urlsafe(32))"
+
+# Optional (all have safe defaults)
+ALT_AGI_ENVIRONMENT=production  # production|test|development
+ALT_AGI_PORT=8090
 ALT_AGI_DB_PATH=/data/intelligence.duckdb
-ALT_AGI_BACKEND_BASE_URL=           # optional: alt-backend reader URL
-ALT_AGI_BACKEND_READ_TOKEN=         # optional: matches AGENT_API_KEY in reader
+ALT_AGI_BACKEND_BASE_URL=http://alt-backend:8000   # connect to Paper observation reader
+ALT_AGI_BACKEND_READ_TOKEN=                        # = AGENT_API_KEY in alt-backend
 ALT_AGI_LOG_LEVEL=INFO
+SEC_EDGAR_USER_AGENT=yourapp/1.0 your@email.com    # required for SEC EDGAR adapter
+MARKETAUX_API_TOKEN=                               # optional financial news
 ```
-
----
-
-## CI/CD
-
-GitHub Actions builds and pushes to GHCR on every push to `main`:
-- `ghcr.io/rrbanda/alt-agi:latest` — intelligence service image
-- `ghcr.io/rrbanda/alt-backend-reader:latest` — Paper observation reader image
-
-Hermes uses the official `nousresearch/hermes-agent:stable` image — no custom build needed.

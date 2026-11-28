@@ -1,99 +1,236 @@
 # AGENTS.md — Altoguarda Intelligence Engine
 
-## Repository identity
+> Read this file before making any changes to alt-agi.
+> It describes the system accurately enough for a coding agent to regenerate it from scratch.
 
-- Repository: alt-agi
-- Remote: https://github.com/rrbanda/alt-agi.git
-- Purpose: Agentic Intelligence Engine for ALT-ORB-01 strategy
+---
 
-## Architecture
+## What this system is and is not
+
+**alt-agi** is a FastAPI REST service that provides typed, evidence-backed intelligence to the ALT-ORB-01 Paper trading strategy. It persists all intelligence in an embedded DuckDB database on a named Podman volume.
+
+It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
+
+The only agent that uses this system is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`). Hermes calls the REST API directly via `execute_code` with httpx — there is no MCP adapter, no custom tool wrappers, no subprocess in Hermes.
+
+---
+
+## Repository structure (what each directory actually contains)
 
 ```
-alt-backend (PostgreSQL, Alpaca)       alt-agi (SQLite, Intelligence API)
-  ├── Trading strategies           ←→     ├── Agent skill definitions
-  ├── Position sizing                      ├── Intelligence snapshots
-  ├── Broker execution                     ├── Deterministic analytics
-  └── Authoritative records               └── Typed intelligence output
+alt_agi/
+├── api/
+│   ├── analytics.py      # POST /v1/analytics/{market,ranking,portfolio,execution,performance}
+│   ├── auth.py           # Bearer token enforcement (requires ALT_AGI_API_TOKEN in production)
+│   ├── experiments.py    # POST/GET /v1/experiments and /{id}/results
+│   ├── health.py         # GET /health → {status, database, schema_version, db_engine}
+│   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
+│   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
+│   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
+│   ├── skills.py         # GET /v1/skills — repository metadata only, NOT runtime discovery
+│   └── snapshots.py      # POST/GET /v1/snapshots, /{id}
+├── analytics/
+│   ├── execution.py      # slippage_bps(), fill_ratio(), cumulative_fill(), order_outcome_summary()
+│   ├── market.py         # realized_volatility_annualized(), relative_strength(), opening_gap(), market_breadth(), intraday_trend()
+│   ├── performance.py    # trade_statistics(), maximum_drawdown(), cash_flow_aware_return()
+│   ├── portfolio.py      # gross_exposure(), net_exposure(), position_weights(), sector_weights(), max_concentration()
+│   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
+│   ├── research.py       # validate_evaluation_period(), compare_experiments(), assess_limitations()
+│   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
+├── adapters/
+│   ├── backend.py        # BackendAdapter — HTTP client for alt-backend intelligence-export API
+│   ├── fixture.py        # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
+│   ├── marketaux.py      # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
+│   └── sec_edgar.py      # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
+├── contracts/
+│   ├── core.py           # All Pydantic v2 models (see Models section below)
+│   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
+├── storage/
+│   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, WAL mode
+│   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo — idempotent, ConflictError→409
+│   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
+│   └── verify_migration.py   # Field-by-field migration verification
+├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
+├── main.py       # FastAPI lifespan — DuckDatabase.connect() in thread pool, single process
+└── cli.py        # `alt-agi serve` CLI entry point
 
-                 External Hermes Agent (future phase)
-                   ├── LLM inference
-                   ├── Skill invocation
-                   └── Tool calling
+contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
+skills/              # 8 Hermes skill definitions (SKILL.md files)
+postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
+tests/
+├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
+├── integration/     # 17 tests — full API lifecycle with in-memory DuckDB
+├── unit/            # 48 tests — analytics math, ranking, market, technical indicators
+└── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
 
-## Key boundaries
+---
 
-- alt-agi NEVER submits broker orders or manages positions
-- alt-agi NEVER imports from alt-backend private modules
-- alt-agi NEVER shares the trading PostgreSQL database
-- alt-backend NEVER depends on alt-agi being available
+## Configuration — every field with exact defaults
 
-## Eight agent skills
+All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 
-| Skill | Output Type | Skill ID |
+| Variable | Default | Required in production |
 |---|---|---|
-| market-regime | MarketRegimeAssessment | ALT-AGI-SKILL-01 |
-| catalyst-research | CatalystAssessment | ALT-AGI-SKILL-02 |
-| opportunity-ranking | CandidateRanking | ALT-AGI-SKILL-03 |
-| portfolio-analysis | PortfolioContext | ALT-AGI-SKILL-04 |
-| execution-analysis | ExecutionAnalysis | ALT-AGI-SKILL-05 |
-| performance-evaluation | PerformanceEvaluation | ALT-AGI-SKILL-06 |
-| strategy-optimization | ExperimentSpecification | ALT-AGI-SKILL-07 |
-| quantitative-research | ExperimentResult | ALT-AGI-SKILL-08 |
+| `ALT_AGI_ENVIRONMENT` | `development` | No (`production` enforces auth) |
+| `ALT_AGI_HOST` | `0.0.0.0` | No |
+| `ALT_AGI_PORT` | `8090` | No |
+| `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | No |
+| `ALT_AGI_API_TOKEN` | `""` | **Yes** (empty skips auth in test/development) |
+| `ALT_AGI_API_URL` | `http://localhost:8090` | No |
+| `ALT_AGI_BACKEND_BASE_URL` | `""` | No (import endpoint returns 503 if unset) |
+| `ALT_AGI_BACKEND_READ_TOKEN` | `""` | No |
+| `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `15.0` | No |
+| `ALT_AGI_LOG_LEVEL` | `INFO` | No |
+| `MARKETAUX_API_TOKEN` | `""` | No |
+| `SEC_EDGAR_USER_AGENT` | `""` | No |
 
-## Intelligence protocol version
+Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
 
-Schema version: v1
-Contracts: `contracts/v1/`
+---
 
-## Intelligence consumption flow (future)
+## DuckDB schema (6 tables)
+
+DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. Only one process can open it at a time (single-writer model enforced by ThreadPoolExecutor).
+
+Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
+
+Key invariants enforced by `duckdb_repositories.py`:
+- Same ID + same content → idempotent ("exists")
+- Same ID + different content → HTTP 409 ConflictError
+- `recorded_at` is always server-assigned (never from client)
+- Timestamps stored as TIMESTAMPTZ (native UTC)
+
+---
+
+## Pydantic models (contracts/core.py)
+
+**Enums:** `SourceType`, `DataQuality`, `SnapshotType`, `IntelligenceStatus`, `MarketDirection`, `MarketStructure`, `VolatilityLevel`, `CatalystStatus`, `CatalystCategory`, `RankingCompleteness`, `ConsumptionResult`
+
+**Core models:** `StrategyContext`, `SourceSnapshot`, `IntelligenceRecord`, `EvidenceEntry`
+
+**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s), `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
+
+**Payload models:** `CandidateEntry`, `CandidatesPayload`, `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
+
+All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥ `observed_at`. `IntelligenceRecord.valid_until` must be > `as_of`.
+
+---
+
+## Source types and their meaning
+
+| Source type | Meaning |
+|---|---|
+| `PAPER_ACTUAL` | Real Alpaca Paper account observations |
+| `HISTORICAL_REPLAY` | BAR_MODELED replay from alt-backend orb_replay.py |
+| `SHADOW_SIMULATION` | Hypothetical allocation calculations |
+| `PUBLIC_OBSERVATION` | Public market data (SEC EDGAR, Marketaux) |
+| `SYNTHETIC_FIXTURE` | Test/development data — excluded from operational retrieval |
+| `QUARANTINED_FIXTURE` | Mislabeled data — preserved for audit, excluded from all retrieval |
+
+---
+
+## Validation rules enforced at API boundaries
+
+1. `snapshot_type` must be one of 10 valid values
+2. `quality` must be COMPLETE, PARTIAL, or UNAVAILABLE
+3. `available_at` ≥ `observed_at` (time cannot flow backwards)
+4. `valid_until` > `as_of`
+5. All timestamps must be timezone-aware (Z suffix or +00:00 accepted)
+6. Duplicate evidence_id in a record → rejected
+7. Future evidence (observed_at > as_of) → rejected
+8. Unknown snapshot IDs in `input_snapshot_ids` → rejected
+9. Cross-scope: snapshot strategy_id must match intelligence strategy_id
+10. INSUFFICIENT_DATA records cannot publish StrategyProfileRecommendation or ExecutionProfileRecommendation
+11. COMPLETE CandidateRanking requires valid typed_output dict with candidate_snapshot_id
+12. Backend import with `is_production_deployment: false` → 422 PROVENANCE_REJECTED
+
+---
+
+## How Hermes uses this service
+
+Hermes loads a skill from `skills/` based on the task. Each skill uses `execute_code` with httpx to call the REST API. No MCP adapter. No custom tool wrappers in Hermes.
+
+Standard pattern — every skill uses this:
+```python
+import httpx, os, json
+BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
+HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
+           "Content-Type": "application/json"}
+```
+
+Hermes profile config (`~/.hermes/profiles/maas-test/config.yaml`) sets `skills.external_dirs` to the `skills/` directory. Skills are loaded by description match. See `skills/_shared/context.md` for all endpoints with example payloads.
+
+---
+
+## Backend relationship
+
+alt-agi consumes Paper trading observations from `alt-backend` via its read-only export API:
 
 ```
-Backend observations
-  → POST /v1/snapshots
-  → External agent skill invocation (Hermes, future)
-  → Deterministic analytical tools (implemented)
-  → POST /v1/intelligence
-  → Backend async intelligence consumer (future)
-  → Local deterministic strategy policy (future)
-  → Broker execution (alt-backend)
-  → POST /v1/import/backend (outcome feedback, future)
-```
-
-## Backend integration status
-
-The proposed backend read-only endpoints are PENDING:
-  GET /api/v1/intelligence-export/capabilities
+alt-backend reader (:8000)                    alt-agi (:8090)
+  GET /api/v1/intelligence-export/capabilities  ←→  POST /v1/import/backend
   GET /api/v1/intelligence-export/sessions/current
   GET /api/v1/intelligence-export/snapshots
   GET /api/v1/intelligence-export/snapshots/{id}
-
-The alt-agi backend adapter is implemented but marks integration as pending
-until alt-backend implements these endpoints.
-
-## Running the service
-
-```bash
-# Install dependencies
-pip install -e ".[dev]"
-
-# Configure
-cp .env.example .env
-# Set ALT_AGI_API_TOKEN and optional MARKETAUX_API_TOKEN
-
-# Run
-alt-agi serve
-
-# Test
-pytest tests/
-
-# Container (Podman)
-podman build -f Containerfile -t alt-agi:latest .
-podman run -p 127.0.0.1:8090:8090 -v alt-agi-data:/data alt-agi:latest
+  GET /api/v1/intelligence-export/executions?session_id=
+  GET /api/v1/intelligence-export/performance?session_id=
+  GET /api/v1/intelligence-export/decisions?session_id=
 ```
 
-## Hermes integration (future phase)
+The import endpoint verifies `is_production_deployment: true` before importing — rejects test databases.
+The backend reader uses PostgreSQL role `alt_paper_reader` (read-only).
+The ORB worker uses PostgreSQL role `alt_paper_executor` (write).
 
-Do NOT implement Hermes functionality in this repository.
-Use Hermes out-of-the-box when integration occurs.
-The MCP adapter (`alt_agi/tools/mcp_adapter.py`) provides the tool interface.
+---
+
+## ORB worker intelligence integration
+
+The `altoguarda-orb-worker` container reads from a local validated cache (populated by a background refresh task). It never waits for Hermes in the order-critical path.
+
+Modes (set via `ALT_AGI_CONSUMER_MODE` on the worker):
+- `disabled` — no intelligence (default)
+- `shadow` — intelligence evaluated; baseline order submitted; counterfactual recorded
+- `active_paper` — intelligence-adjusted quantity submitted (Paper only; never live)
+
+Attribution is persisted to `orb_decision_attribution` table (migration 0067) after the trading transaction commits, in a separate DB session. Attribution failures cannot abort order execution.
+
+---
+
+## Running tests
+
+```bash
+uv run pytest tests/ -v
+# 122 passed: 57 contract, 48 unit, 17 integration
+```
+
+Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.
+
+---
+
+## Deployment (Podman)
+
+```bash
+# Fresh start (creates postgres, runs migrations, starts all services)
+podman compose -f compose.dev.yaml up -d
+
+# Production (connects to existing alpharadar-basic-observe-db network)
+podman compose up -d alt-agi alt-backend
+```
+
+Images on GHCR:
+- `ghcr.io/rrbanda/alt-agi:latest` — built on every push to main
+- `ghcr.io/rrbanda/alt-backend-reader:latest` — built on every push to main
+
+Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
+
+---
+
+## What NOT to do
+
+- Do not give the agent direct DuckDB access or write raw SQL — use the REST API
+- Do not add an MCP adapter — Hermes calls REST directly via execute_code
+- Do not share the trading PostgreSQL database — alt-agi uses DuckDB only
+- Do not import from alt-backend Python modules — only HTTP API calls
+- Do not submit broker orders or modify the trading strategy
+- Do not run more than one alt-agi process against the same DuckDB file
