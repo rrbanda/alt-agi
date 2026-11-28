@@ -20,6 +20,7 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "PortfolioContext",
     "StrategyProfileRecommendation",
     "ExecutionProfileRecommendation",
+    "ExperimentSpecification",
     "ExperimentResult",
     "PerformanceEvaluation",
     "",

@@ -191,3 +191,28 @@ def get_duck() -> DuckDatabase:
 def set_duck(db: DuckDatabase) -> None:
     global _duck
     _duck = db
+
+_QUARANTINE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS quarantine_log (
+    record_id        VARCHAR NOT NULL,
+    record_type      VARCHAR NOT NULL,
+    quarantine_reason VARCHAR NOT NULL,
+    quarantined_at   TIMESTAMPTZ NOT NULL,
+    original_source_type VARCHAR,
+    quarantine_note  VARCHAR
+);
+CREATE INDEX IF NOT EXISTS idx_quarantine_id ON quarantine_log (record_id);
+"""
+
+
+async def add_quarantine_schema(db: "DuckDatabase") -> None:
+    """Add quarantine log table if not present."""
+    def _do():
+        for stmt in _QUARANTINE_SCHEMA.strip().split(";\n"):
+            stmt = stmt.strip()
+            if stmt:
+                try:
+                    db._db.execute(stmt)
+                except Exception:
+                    pass
+    await db.run_async(_do)

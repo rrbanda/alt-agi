@@ -38,6 +38,28 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
             detail="Backend intelligence export interface unavailable — integration pending",
         )
 
+    # Verify backend is a production deployment before importing as PAPER_ACTUAL
+    try:
+        cap = await adapter.capabilities()
+        if not cap.get("is_production_deployment", True):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "PROVENANCE_REJECTED",
+                    "detail": "Backend exporter is a test deployment (installation_id in test set). "
+                              "Data cannot be imported as PAPER_ACTUAL. Deploy the reader against the "
+                              "authoritative production database.",
+                    "provenance_warning": cap.get("provenance_warning"),
+                    "installation_id": cap.get("installation_id"),
+                },
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Cannot verify provenance — proceed with caution but log
+        import logging
+        logging.getLogger(__name__).warning("Could not verify backend provenance: %s", exc)
+
     snapshot_type = body.get("snapshot_type")
     session_date = body.get("session_date")
 
