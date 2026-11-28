@@ -20,6 +20,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _past(seconds: int = 60) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+
+
 def _future(hours: int = 24) -> str:
     return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
 
@@ -181,8 +185,8 @@ async def test_full_intelligence_lifecycle(api_client):
                 "evidence_id": "ev-001",
                 "source": "SYNTHETIC_FIXTURE",
                 "source_reference": "intel-snap-001",
-                "observed_at": _now(),
-                "available_at": _now(),
+                "observed_at": _past(),
+                "available_at": _past(),
                 "description": "Market snapshot",
             }
         ],

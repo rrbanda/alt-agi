@@ -378,3 +378,96 @@ async def test_catalyst_boost_changes_ranking(client):
         f"NVDA with high-weight CONFIRMED catalyst should rank #1, got {with_cat_rankings}. "
         f"This proves AI-derived contextual intelligence changes ranking outcomes."
     )
+
+
+@pytest.mark.asyncio
+async def test_snapshot_z_suffix_timestamp_accepted(client):
+    """Z-suffix timestamps (2026-01-01T14:30:00Z) must be accepted as timezone-aware."""
+    snap = {
+        "snapshot_id": f"snap-z-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"z-{uuid.uuid4().hex[:8]}",
+        "observed_at": "2026-01-01T14:30:00Z",
+        "available_at": "2026-01-01T14:31:00Z",
+        "quality": "PARTIAL",
+        "payload": {"source": "test"},
+    }
+    resp = await client.post("/v1/snapshots", json=snap)
+    assert resp.status_code == 201, f"Z-suffix timestamp must be accepted: {resp.text}"
+
+
+@pytest.mark.asyncio
+async def test_intelligence_future_evidence_rejected(client):
+    """Evidence with observed_at after as_of must be rejected."""
+    snap_id = f"snap-futev-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"futev-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    as_of = _now()
+    future_obs = _future(1)  # 1 hour after as_of
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-futev-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-futev",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": as_of,
+        "valid_until": _future(4),
+        "status": "COMPLETE",
+        "evidence": [{
+            "evidence_id": "ev-future-001",
+            "source": "test",
+            "source_reference": snap_id,
+            "observed_at": future_obs,  # after as_of — must be rejected
+            "available_at": future_obs,
+            "description": "future evidence",
+        }],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    })
+    assert resp.status_code == 422, f"Future evidence must be rejected: {resp.text}"
+    errors = resp.json().get("detail", {}).get("errors", [])
+    assert any("future" in str(e).lower() or "after as_of" in str(e).lower() for e in errors), \
+        f"Error must mention future evidence: {errors}"
+
+
+@pytest.mark.asyncio
+async def test_intelligence_insufficient_data_no_recommendations(client):
+    """INSUFFICIENT_DATA records must not publish StrategyProfileRecommendation."""
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-insuf-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-insuf",
+        "skill_name": "strategy-optimization",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [],
+        "as_of": _now(),
+        "valid_until": _future(4),
+        "status": "INSUFFICIENT_DATA",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "StrategyProfileRecommendation",
+        "summary": "insufficient data",
+    })
+    assert resp.status_code == 422, f"INSUFFICIENT_DATA + StrategyProfileRecommendation must be rejected: {resp.text}"
+    errors = resp.json().get("detail", {}).get("errors", [])
+    assert any("INSUFFICIENT_DATA" in str(e) or "recommendation" in str(e).lower() for e in errors), \
+        f"Error must mention INSUFFICIENT_DATA restriction: {errors}"

@@ -11,6 +11,24 @@ from alt_agi.api.auth import require_token
 from alt_agi.storage.database import get_db
 from alt_agi.storage.repositories import IntelligenceRepo, SnapshotRepo
 
+
+def _parse_ts(v: str) -> datetime:
+    """Parse ISO 8601 timestamp, handling both +00:00 and Z suffix."""
+    return datetime.fromisoformat(v.replace("Z", "+00:00"))
+
+
+def _row_to_response(row: dict) -> dict:
+    """Convert DB row to public API response (no raw JSON strings leaked)."""
+    result = dict(row)
+    for field in ("input_snapshot_ids_json", "evidence_json", "findings_json",
+                  "metrics_json", "typed_output_json", "limitations_json"):
+        if field in result:
+            try:
+                result[field] = json.loads(result[field])
+            except (json.JSONDecodeError, TypeError):
+                pass
+    return result
+
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
 _VALID_TYPED_OUTPUT_TYPES = {
@@ -40,16 +58,19 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
         if not body.get(f):
             errors.append(f"Missing required field: {f}")
 
+    as_of_dt: datetime | None = None
     as_of = body.get("as_of", "")
     valid_until = body.get("valid_until", "")
     if as_of and valid_until:
         try:
-            ao = datetime.fromisoformat(as_of)
-            vu = datetime.fromisoformat(valid_until)
+            ao = _parse_ts(as_of)
+            vu = _parse_ts(valid_until)
             if ao.tzinfo is None or vu.tzinfo is None:
                 errors.append("as_of and valid_until must be timezone-aware")
             elif vu <= ao:
                 errors.append("valid_until must be after as_of")
+            else:
+                as_of_dt = ao
         except ValueError:
             errors.append("as_of and valid_until must be ISO 8601 timestamps")
 
@@ -57,20 +78,41 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
     if status not in ("COMPLETE", "INSUFFICIENT_DATA"):
         errors.append(f"status must be COMPLETE or INSUFFICIENT_DATA, got {status!r}")
 
-    if status == "COMPLETE" and body.get("typed_output_type") in (
-        "StrategyProfileRecommendation", "ExecutionProfileRecommendation"
-    ):
-        pass  # recommendations allowed from COMPLETE records
-
     tot = body.get("typed_output_type", "")
     if tot not in _VALID_TYPED_OUTPUT_TYPES:
         errors.append(f"Unsupported typed_output_type: {tot!r}")
 
-    # Validate evidence IDs are unique
+    # Reject recommendations from INSUFFICIENT_DATA records
+    if status == "INSUFFICIENT_DATA" and tot in (
+        "StrategyProfileRecommendation", "ExecutionProfileRecommendation"
+    ):
+        errors.append(
+            f"typed_output_type {tot!r} cannot be published from an INSUFFICIENT_DATA record"
+        )
+
+    # Validate evidence IDs are unique and no future evidence
     evidence = body.get("evidence", [])
     ev_ids = [e.get("evidence_id") for e in evidence if isinstance(e, dict)]
     if len(ev_ids) != len(set(ev_ids)):
         errors.append("Duplicate evidence_id in evidence list")
+
+    if as_of_dt is not None:
+        for ev in evidence:
+            if not isinstance(ev, dict):
+                continue
+            ev_obs = ev.get("observed_at", "")
+            if not ev_obs:
+                continue
+            try:
+                ev_ts = _parse_ts(ev_obs)
+                if ev_ts.tzinfo is None:
+                    errors.append(f"evidence {ev.get('evidence_id')!r}: observed_at must be timezone-aware")
+                elif ev_ts > as_of_dt:
+                    errors.append(
+                        f"evidence {ev.get('evidence_id')!r}: observed_at ({ev_obs}) is after as_of — future evidence rejected"
+                    )
+            except (ValueError, TypeError):
+                errors.append(f"evidence {ev.get('evidence_id')!r}: observed_at must be ISO 8601 timestamp")
 
     return errors
 
@@ -85,7 +127,7 @@ async def create_intelligence(
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
-    # Verify referenced snapshots exist
+    # Verify referenced snapshots exist and check cross-scope strategy_id
     snap_ids = body.get("input_snapshot_ids", [])
     if snap_ids:
         snap_repo = _snap_repo()
@@ -95,6 +137,17 @@ async def create_intelligence(
                 status_code=422,
                 detail={"errors": [f"Unknown snapshot IDs: {missing}"]},
             )
+        intel_strategy_id = (body.get("context") or {}).get("strategy_id", "")
+        if intel_strategy_id:
+            scope_errors = []
+            for sid in snap_ids:
+                snap = await snap_repo.get_by_id(sid)
+                if snap and snap.get("strategy_id") and snap["strategy_id"] != intel_strategy_id:
+                    scope_errors.append(
+                        f"Snapshot {sid!r} strategy_id {snap['strategy_id']!r} does not match intelligence strategy_id {intel_strategy_id!r}"
+                    )
+            if scope_errors:
+                raise HTTPException(status_code=422, detail={"errors": scope_errors})
 
     context = body.get("context", {})
     intel_repo = _intel_repo()
@@ -132,7 +185,7 @@ async def create_intelligence(
     result = await intel_repo.insert(row)
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
-        return {"created": False, "intelligence_id": body["intelligence_id"], "record": existing}
+        return {"created": False, "intelligence_id": body["intelligence_id"], "record": _row_to_response(existing) if existing else None}
     return {"created": True, "intelligence_id": body["intelligence_id"]}
 
 
@@ -163,7 +216,7 @@ async def list_intelligence(
         limit=limit,
         offset=offset,
     )
-    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
+    return {"items": [_row_to_response(r) for r in rows], "count": len(rows), "offset": offset, "limit": limit}
 
 
 @router.get("/{intelligence_id}")
@@ -172,4 +225,4 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     row = await repo.get_by_id(intelligence_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
-    return row
+    return _row_to_response(row)

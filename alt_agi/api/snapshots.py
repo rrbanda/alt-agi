@@ -25,6 +25,11 @@ _VALID_SOURCE_TYPES = {
 }
 
 
+def _parse_ts(v: str) -> datetime:
+    """Parse ISO 8601 timestamp, handling both +00:00 and Z suffix."""
+    return datetime.fromisoformat(v.replace("Z", "+00:00"))
+
+
 def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not body.get("snapshot_id"):
@@ -39,7 +44,7 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
             errors.append(f"{ts_field} required")
             continue
         try:
-            ts = datetime.fromisoformat(v)
+            ts = _parse_ts(v)
             if ts.tzinfo is None:
                 errors.append(f"{ts_field} must be timezone-aware")
         except (ValueError, TypeError):
@@ -49,7 +54,7 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     avail = body.get("available_at")
     if obs and avail:
         try:
-            if datetime.fromisoformat(avail) < datetime.fromisoformat(obs):
+            if _parse_ts(avail) < _parse_ts(obs):
                 errors.append("available_at cannot be before observed_at")
         except (ValueError, TypeError):
             pass
@@ -61,6 +66,19 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     if ctx.get("source_type") not in _VALID_SOURCE_TYPES and ctx.get("source_type"):
         errors.append(f"context.source_type must be one of {sorted(_VALID_SOURCE_TYPES)}")
     return errors
+
+
+def _row_to_response(row: dict) -> dict:
+    """Convert DB row to public API response (no raw JSON strings leaked)."""
+    result = dict(row)
+    for field in ("payload_json", "limitations_json", "input_snapshot_ids_json",
+                  "evidence_json", "findings_json", "metrics_json", "typed_output_json"):
+        if field in result:
+            try:
+                result[field] = json.loads(result[field])
+            except (json.JSONDecodeError, TypeError):
+                pass
+    return result
 
 
 def _repo() -> SnapshotRepo:
@@ -109,7 +127,7 @@ async def create_snapshot(
     result = await repo.insert(row)
     if result == "exists":
         existing = await repo.get_by_id(snapshot_id)
-        return {"created": False, "snapshot_id": snapshot_id, "snapshot": existing}
+        return {"created": False, "snapshot_id": snapshot_id, "snapshot": _row_to_response(existing) if existing else None}
     return {"created": True, "snapshot_id": snapshot_id}
 
 
@@ -132,7 +150,7 @@ async def list_snapshots(
         limit=limit,
         offset=offset,
     )
-    return {"items": rows, "count": len(rows), "offset": offset, "limit": limit}
+    return {"items": [_row_to_response(r) for r in rows], "count": len(rows), "offset": offset, "limit": limit}
 
 
 @router.get("/{snapshot_id}")
@@ -141,4 +159,4 @@ async def get_snapshot(snapshot_id: str, _auth=Depends(require_token)) -> dict:
     row = await repo.get_by_id(snapshot_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
-    return row
+    return _row_to_response(row)

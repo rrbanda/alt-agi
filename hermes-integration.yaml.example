@@ -113,3 +113,33 @@ mcp_servers:
 # - alt-backend continues operating autonomously regardless of Hermes/alt-agi state
 # - Hermes is NOT embedded in alt-agi — it's independently deployed
 # - No LLM credentials are required by alt-agi itself
+
+# =============================================================================
+# Scheduled workflows (native Hermes cron)
+# =============================================================================
+# Configure via hermes -p maas-test gateway run (then in a separate terminal):
+#   hermes -p maas-test -z "Create a cron job: every weekday 9:20am ET run the market-regime skill for today's ALT-ORB-01 session" --name orb-premarket
+# Or configure in a bundle file at ~/.hermes/skill-bundles/orb-presession.yaml
+#
+# Example workflows:
+#   orb-premarket:   weekdays 9:20am — market-regime + catalyst-research
+#   orb-ranking:     weekdays 9:36am — opportunity-ranking (after candidates frozen)
+#   orb-intraday:    weekdays 10:30am, 1:30pm — portfolio-analysis
+#   orb-postmarket:  weekdays 4:30pm — execution-analysis + performance-evaluation
+#   orb-weekly:      Fridays 5pm — strategy-optimization + quantitative-research
+#
+# Production note: workflows should not fabricate session data when
+# backend observations are unavailable. Each skill checks for
+# existing snapshots before running.
+#
+# Provider configuration for MAAS endpoint (key stored in profile .env):
+# In ~/.hermes/profiles/<profile>/config.yaml:
+#   model:
+#     provider: maas
+#     default: publishers/prelude-maas/models/glm-53-flash
+#   providers:
+#     maas:
+#       base_url: https://maas.apps.ocp.cloud.rhai-tmm.dev/v1
+#       key_env: MAAS_API_KEY
+# In ~/.hermes/profiles/<profile>/.env:
+#   MAAS_API_KEY=your-bearer-token

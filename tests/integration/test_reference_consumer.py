@@ -28,6 +28,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _past(seconds: int = 60) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+
+
 def _future(hours: int = 2) -> str:
     return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
 
@@ -95,7 +99,8 @@ class HTTPOnlyConsumer:
         })
         for item in result["items"]:
             try:
-                typed = json.loads(item["typed_output_json"])
+                raw = item["typed_output_json"]
+                typed = raw if isinstance(raw, dict) else json.loads(raw)
                 if typed and typed.get("candidate_snapshot_id") == candidate_snapshot_id:
                     return typed
             except Exception:
@@ -110,7 +115,8 @@ class HTTPOnlyConsumer:
         })
         for item in result["items"]:
             try:
-                typed = json.loads(item["typed_output_json"])
+                raw = item["typed_output_json"]
+                typed = raw if isinstance(raw, dict) else json.loads(raw)
                 if typed:
                     return typed
             except Exception:
@@ -248,7 +254,7 @@ async def test_reference_consumer_full_acceptance(api_client):
             "evidence_id": "ev-mkt-t01",
             "source": "SYNTHETIC_FIXTURE",
             "source_reference": mkt_snap_id,
-            "observed_at": _now(), "available_at": _now(),
+            "observed_at": _past(), "available_at": _past(),
             "description": "Synthetic market snapshot",
         }],
         "findings": [],
