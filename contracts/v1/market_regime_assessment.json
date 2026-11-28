@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "MarketDirection": {
+      "enum": [
+        "BULLISH",
+        "BEARISH",
+        "NEUTRAL",
+        "UNKNOWN"
+      ],
+      "title": "MarketDirection",
+      "type": "string"
+    },
+    "MarketStructure": {
+      "enum": [
+        "TRENDING",
+        "RANGING",
+        "UNKNOWN"
+      ],
+      "title": "MarketStructure",
+      "type": "string"
+    },
+    "VolatilityLevel": {
+      "enum": [
+        "LOW",
+        "NORMAL",
+        "HIGH",
+        "UNKNOWN"
+      ],
+      "title": "VolatilityLevel",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "direction": {
+      "$ref": "#/$defs/MarketDirection"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "methodology_id": {
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "methodology_version": {
+      "title": "Methodology Version",
+      "type": "string"
+    },
+    "observation_window_days": {
+      "title": "Observation Window Days",
+      "type": "integer"
+    },
+    "quantitative_features": {
+      "additionalProperties": true,
+      "title": "Quantitative Features",
+      "type": "object"
+    },
+    "structure": {
+      "$ref": "#/$defs/MarketStructure"
+    },
+    "volatility": {
+      "$ref": "#/$defs/VolatilityLevel"
+    }
+  },
+  "required": [
+    "direction",
+    "structure",
+    "volatility",
+    "methodology_id",
+    "methodology_version",
+    "observation_window_days",
+    "quantitative_features",
+    "evidence_ids"
+  ],
+  "title": "MarketRegimeAssessment",
+  "type": "object",
+  "x_schema_version": "v1"
+}

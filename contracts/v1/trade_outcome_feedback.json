@@ -1,0 +1,160 @@
+{
+  "$defs": {
+    "DataQuality": {
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "UNAVAILABLE"
+      ],
+      "title": "DataQuality",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Links actual trading outcomes to intelligence decisions.",
+  "properties": {
+    "actual_entry_price": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actual Entry Price"
+    },
+    "actual_exit_price": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actual Exit Price"
+    },
+    "actual_quantity": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actual Quantity"
+    },
+    "costs_known": {
+      "title": "Costs Known",
+      "type": "boolean"
+    },
+    "decision_id": {
+      "title": "Decision Id",
+      "type": "string"
+    },
+    "execution_order_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Execution Order Ids",
+      "type": "array"
+    },
+    "feedback_id": {
+      "title": "Feedback Id",
+      "type": "string"
+    },
+    "gross_pnl": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Gross Pnl"
+    },
+    "intelligence_consumption_event_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Intelligence Consumption Event Id"
+    },
+    "net_pnl": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Net Pnl"
+    },
+    "outcome_completeness": {
+      "$ref": "#/$defs/DataQuality"
+    },
+    "position_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Position Id"
+    },
+    "signal_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Signal Id"
+    }
+  },
+  "required": [
+    "feedback_id",
+    "decision_id",
+    "signal_id",
+    "position_id",
+    "intelligence_consumption_event_id",
+    "execution_order_ids",
+    "actual_entry_price",
+    "actual_exit_price",
+    "actual_quantity",
+    "gross_pnl",
+    "net_pnl",
+    "costs_known",
+    "outcome_completeness"
+  ],
+  "title": "TradeOutcomeFeedback",
+  "type": "object",
+  "x_schema_version": "v1"
+}

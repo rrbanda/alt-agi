@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "acceptance_criteria": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Acceptance Criteria",
+      "type": "array"
+    },
+    "baseline_config_digest": {
+      "title": "Baseline Config Digest",
+      "type": "string"
+    },
+    "baseline_strategy_id": {
+      "title": "Baseline Strategy Id",
+      "type": "string"
+    },
+    "baseline_strategy_version": {
+      "title": "Baseline Strategy Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "evaluation_metrics": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evaluation Metrics",
+      "type": "array"
+    },
+    "evaluation_periods": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evaluation Periods",
+      "type": "array"
+    },
+    "expected_mechanism": {
+      "title": "Expected Mechanism",
+      "type": "string"
+    },
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "hypothesis": {
+      "title": "Hypothesis",
+      "type": "string"
+    },
+    "observed_problem": {
+      "title": "Observed Problem",
+      "type": "string"
+    },
+    "out_of_sample_methodology": {
+      "title": "Out Of Sample Methodology",
+      "type": "string"
+    },
+    "proposed_change": {
+      "title": "Proposed Change",
+      "type": "string"
+    },
+    "required_datasets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Datasets",
+      "type": "array"
+    },
+    "supporting_evidence": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Supporting Evidence",
+      "type": "array"
+    },
+    "transaction_cost_assumptions": {
+      "title": "Transaction Cost Assumptions",
+      "type": "string"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "hypothesis",
+    "baseline_strategy_id",
+    "baseline_strategy_version",
+    "baseline_config_digest",
+    "observed_problem",
+    "supporting_evidence",
+    "proposed_change",
+    "expected_mechanism",
+    "required_datasets",
+    "evaluation_metrics",
+    "evaluation_periods",
+    "transaction_cost_assumptions",
+    "acceptance_criteria",
+    "out_of_sample_methodology",
+    "created_at"
+  ],
+  "title": "ExperimentSpecification",
+  "type": "object",
+  "x_schema_version": "v1"
+}

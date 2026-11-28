@@ -1,0 +1,405 @@
+"""Integration tests — full API lifecycle using real in-memory SQLite."""
+from __future__ import annotations
+
+import os
+import pytest
+import pytest_asyncio
+from datetime import datetime, timezone, timedelta
+from httpx import AsyncClient, ASGITransport
+
+# Configure test environment before importing settings-dependent modules
+os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
+os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
+os.environ.setdefault("ALT_AGI_API_TOKEN", "")
+
+from alt_agi.storage.database import Database, set_db
+from alt_agi.main import app
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _future(hours: int = 24) -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+
+
+FIXTURE_CONTEXT = {
+    "installation_id": "test-install",
+    "environment": "test",
+    "account_ref": "test-account",
+    "strategy_id": "ALT-ORB-01",
+    "strategy_version": "1.0.0",
+    "config_digest": "test-digest",
+    "session_id": "test-session-20260101",
+    "session_date": "2026-01-01",
+    "data_feed": "iex",
+    "source_type": "SYNTHETIC_FIXTURE",
+}
+
+
+@pytest_asyncio.fixture
+async def api_client():
+    """API client with fresh in-memory database per test."""
+    db = Database(":memory:")
+    await db.connect()
+    set_db(db)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_health(api_client):
+    resp = await api_client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["database"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_skills_list(api_client):
+    resp = await api_client.get("/v1/skills")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["count"] == 8
+    names = {s["name"] for s in data["skills"]}
+    expected = {
+        "market-regime", "catalyst-research", "opportunity-ranking",
+        "portfolio-analysis", "execution-analysis", "performance-evaluation",
+        "strategy-optimization", "quantitative-research",
+    }
+    assert names == expected
+
+
+@pytest.mark.asyncio
+async def test_create_and_retrieve_snapshot(api_client):
+    snap = {
+        "snapshot_id": "test-snap-001",
+        "snapshot_type": "SESSION",
+        "context": FIXTURE_CONTEXT,
+        "source_ref": "test",
+        "content_digest": "abc123",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {"session_date": "2026-01-01"},
+        "limitations": ["SYNTHETIC_FIXTURE"],
+    }
+    resp = await api_client.post("/v1/snapshots", json=snap)
+    assert resp.status_code == 201
+    assert resp.json()["created"] is True
+
+    resp2 = await api_client.get("/v1/snapshots/test-snap-001")
+    assert resp2.status_code == 200
+    assert resp2.json()["snapshot_id"] == "test-snap-001"
+
+
+@pytest.mark.asyncio
+async def test_idempotent_snapshot(api_client):
+    snap = {
+        "snapshot_id": "test-idem-001",
+        "snapshot_type": "MARKET",
+        "context": FIXTURE_CONTEXT,
+        "source_ref": "test",
+        "content_digest": "xyz789",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    }
+    r1 = await api_client.post("/v1/snapshots", json=snap)
+    assert r1.status_code == 201
+    r2 = await api_client.post("/v1/snapshots", json=snap)
+    assert r2.status_code == 201
+    assert r2.json()["created"] is False
+
+
+@pytest.mark.asyncio
+async def test_snapshot_404(api_client):
+    resp = await api_client.get("/v1/snapshots/nonexistent")
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_create_intelligence_requires_snapshot(api_client):
+    record = {
+        "intelligence_id": "intel-no-snap-001",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": FIXTURE_CONTEXT,
+        "input_snapshot_ids": ["nonexistent-snap"],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    }
+    resp = await api_client.post("/v1/intelligence", json=record)
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_full_intelligence_lifecycle(api_client):
+    # 1. Create snapshot
+    snap = {
+        "snapshot_id": "intel-snap-001",
+        "snapshot_type": "MARKET",
+        "context": FIXTURE_CONTEXT,
+        "source_ref": "fixture",
+        "content_digest": "mkt001",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {"spy_gap": "0.002"},
+    }
+    r = await api_client.post("/v1/snapshots", json=snap)
+    assert r.status_code == 201
+
+    # 2. Create intelligence record
+    record = {
+        "intelligence_id": "intel-regime-001",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": FIXTURE_CONTEXT,
+        "input_snapshot_ids": ["intel-snap-001"],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [
+            {
+                "evidence_id": "ev-001",
+                "source": "SYNTHETIC_FIXTURE",
+                "source_reference": "intel-snap-001",
+                "observed_at": _now(),
+                "available_at": _now(),
+                "description": "Market snapshot",
+            }
+        ],
+        "findings": [],
+        "metrics": {"spy_gap_pct": 0.002},
+        "typed_output": {
+            "direction": "BULLISH",
+            "structure": "TRENDING",
+            "volatility": "NORMAL",
+            "methodology_id": "market-regime-v1",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 14,
+            "quantitative_features": {},
+            "evidence_ids": ["ev-001"],
+        },
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "Bullish trending market with normal volatility.",
+        "limitations": ["SYNTHETIC_FIXTURE"],
+    }
+    r2 = await api_client.post("/v1/intelligence", json=record)
+    assert r2.status_code == 201
+
+    # 3. Retrieve
+    r3 = await api_client.get("/v1/intelligence/intel-regime-001")
+    assert r3.status_code == 200
+
+    # 4. Idempotent retry
+    r4 = await api_client.post("/v1/intelligence", json=record)
+    assert r4.status_code == 201
+    assert r4.json()["created"] is False
+
+
+@pytest.mark.asyncio
+async def test_intelligence_invalid_status(api_client):
+    record = {
+        "intelligence_id": "intel-bad-status",
+        "skill_name": "market-regime",
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "INVALID_STATUS",
+        "context": FIXTURE_CONTEXT,
+    }
+    resp = await api_client.post("/v1/intelligence", json=record)
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_market_analytics_endpoint(api_client):
+    payload = {
+        "spy_returns": [0.01, -0.005, 0.02, 0.015, -0.01],
+        "advance": 1800,
+        "decline": 900,
+        "or_open": 522.0,
+        "prev_close": 520.0,
+    }
+    resp = await api_client.post("/v1/analytics/market", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "spy_realized_vol_annualized" in data
+    assert "opening_gap" in data
+    assert "breadth" in data
+
+
+@pytest.mark.asyncio
+async def test_ranking_endpoint(api_client):
+    payload = {
+        "candidates": [
+            {"symbol": "AAPL", "baseline_rank": 1, "relative_volume": 3.2, "or_volume": 450000, "atr": 2.1},
+            {"symbol": "NVDA", "baseline_rank": 2, "relative_volume": 2.8, "or_volume": 320000, "atr": 15.4},
+        ],
+        "weights": {"relative_volume": "1.0", "or_volume": "0.5"},
+    }
+    resp = await api_client.post("/v1/analytics/ranking", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["rankings"]) == 2
+    # Both symbols present
+    symbols = {r["symbol"] for r in data["rankings"]}
+    assert symbols == {"AAPL", "NVDA"}
+
+
+@pytest.mark.asyncio
+async def test_performance_analytics_endpoint(api_client):
+    payload = {
+        "trades": [
+            {"gross_pnl": "100", "costs_known": False},
+            {"gross_pnl": "-50", "costs_known": False},
+            {"gross_pnl": "75", "costs_known": False},
+            {"gross_pnl": "-25", "costs_known": False},
+        ]
+    }
+    resp = await api_client.post("/v1/analytics/performance", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["closed_trade_count"] == 4
+    assert data["win_count"] == 2
+    assert data["gross_realized_pnl"] == "100"
+    assert data["net_realized_pnl"] is None  # costs unknown
+
+
+@pytest.mark.asyncio
+async def test_experiment_lifecycle(api_client):
+    spec = {
+        "experiment_id": "exp-test-001",
+        "hypothesis": "Contextual ranking improves win rate.",
+        "baseline_strategy_id": "ALT-ORB-01",
+        "baseline_strategy_version": "1.0.0",
+        "baseline_config_digest": "test-digest",
+        "observed_problem": "Win rate 42% over 25 sessions.",
+        "supporting_evidence": ["ev-perf-001"],
+        "proposed_change": "Apply contextual ranking.",
+        "expected_mechanism": "Higher RVOL candidates have stronger breakout velocity.",
+        "required_datasets": ["CANDIDATES", "PERFORMANCE"],
+        "evaluation_metrics": ["win_rate", "expectancy_gross"],
+        "evaluation_periods": ["2026-01-01/2026-03-31"],
+        "transaction_cost_assumptions": "COST_RESERVE_PER_SHARE",
+        "acceptance_criteria": ["variant win_rate > baseline + 5pp"],
+        "out_of_sample_methodology": "Walk-forward 60/20",
+        "created_at": _now(),
+    }
+    r1 = await api_client.post("/v1/experiments", json=spec)
+    assert r1.status_code == 201
+
+    result = {
+        "result_id": "res-test-001",
+        "source_type": "HISTORICAL_REPLAY",
+        "baseline_metrics": {"win_rate": 0.42, "expectancy_gross": 18.5},
+        "variant_metrics": {"win_rate": 0.47, "expectancy_gross": 23.1},
+        "metrics_to_compare": ["win_rate", "expectancy_gross"],
+        "is_bar_modeled": True,
+        "volume_approximated": True,
+        "no_intraday_capital_reuse": True,
+        "sample_size": 25,
+        "out_of_sample": False,
+    }
+    r2 = await api_client.post("/v1/experiments/exp-test-001/results", json=result)
+    assert r2.status_code == 201
+    comp = r2.json()["comparison"]
+    assert comp["win_rate"]["direction"] == "IMPROVED"
+
+    r3 = await api_client.get("/v1/experiments/exp-test-001")
+    assert r3.status_code == 200
+    assert len(r3.json()["results"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixture_isolation(api_client):
+    """Synthetic fixture records must not appear in operational intelligence retrieval."""
+    # Create a fixture-tagged intelligence record
+    snap = {
+        "snapshot_id": "fixture-snap-isolation",
+        "snapshot_type": "MARKET",
+        "context": FIXTURE_CONTEXT,
+        "source_ref": "fixture",
+        "content_digest": "iso001",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {},
+    }
+    await api_client.post("/v1/snapshots", json=snap)
+
+    record = {
+        "intelligence_id": "intel-fixture-iso-001",
+        "producer_run_id": "run-iso",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": FIXTURE_CONTEXT,
+        "input_snapshot_ids": ["fixture-snap-isolation"],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "fixture",
+    }
+    await api_client.post("/v1/intelligence", json=record)
+
+    # Operational retrieval should exclude fixtures
+    resp = await api_client.get(
+        "/v1/intelligence",
+        params={"exclude_fixtures": True},
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    for item in items:
+        assert item["source_type"] != "SYNTHETIC_FIXTURE"
+
+
+@pytest.mark.asyncio
+async def test_import_backend_requires_config(api_client):
+    """Backend import returns 503 when BACKEND_BASE_URL not configured."""
+    resp = await api_client.post("/v1/import/backend", json={})
+    assert resp.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_execution_analytics_endpoint(api_client):
+    payload = {
+        "orders": [
+            {
+                "order_id": "ord-001",
+                "side": "buy",
+                "status": "filled",
+                "requested_qty": "100",
+                "filled_qty": "100",
+                "reference_price": "175.00",
+                "fill_price": "175.10",
+            }
+        ]
+    }
+    resp = await api_client.post("/v1/analytics/execution", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_orders"] == 1
+    assert data["filled"] == 1

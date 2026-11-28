@@ -1,0 +1,549 @@
+"""Canonical intelligence protocol models — schema_version v1.
+
+All timestamps must be timezone-aware UTC datetimes.
+All monetary/financial quantities use Decimal where precision matters.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+from enum import Enum
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+SCHEMA_VERSION = "v1"
+
+
+# ── Shared identity context ───────────────────────────────────────────────────
+
+class StrategyContext(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    installation_id: str
+    environment: str
+    account_ref: str
+    strategy_id: str
+    strategy_version: str
+    config_digest: str
+    session_id: str | None = None
+    session_date: str | None = None  # YYYY-MM-DD ET
+    data_feed: str
+    source_type: "SourceType"
+
+
+class SourceType(str, Enum):
+    PAPER_ACTUAL = "PAPER_ACTUAL"
+    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"
+    SHADOW_SIMULATION = "SHADOW_SIMULATION"
+    PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION"
+    SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"
+
+
+# ── Data quality ──────────────────────────────────────────────────────────────
+
+class DataQuality(str, Enum):
+    COMPLETE = "COMPLETE"
+    PARTIAL = "PARTIAL"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+# ── Snapshot types ────────────────────────────────────────────────────────────
+
+class SnapshotType(str, Enum):
+    SESSION = "SESSION"
+    MARKET = "MARKET"
+    CANDIDATES = "CANDIDATES"
+    PORTFOLIO = "PORTFOLIO"
+    EXECUTIONS = "EXECUTIONS"
+    PERFORMANCE = "PERFORMANCE"
+    NEWS = "NEWS"
+    RESEARCH = "RESEARCH"
+    DECISION = "DECISION"
+    TRADE_OUTCOME = "TRADE_OUTCOME"
+
+
+# ── Candidate payload ─────────────────────────────────────────────────────────
+
+class CandidateEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    baseline_rank: int
+    or_open: Decimal
+    or_high: Decimal
+    or_low: Decimal
+    or_close: Decimal
+    or_volume: int
+    relative_volume: Decimal
+    atr: Decimal
+    static_eligible: bool
+    freeze_timestamp: datetime
+    strategy_version: str
+    candidate_digest: str
+
+    @field_validator("freeze_timestamp")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("freeze_timestamp must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class CandidatesPayload(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    session_date: str
+    freeze_timestamp: datetime
+    candidates: list[CandidateEntry]
+    candidate_count: int
+    content_digest: str
+
+    @field_validator("freeze_timestamp")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("freeze_timestamp must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+# ── Portfolio payload ─────────────────────────────────────────────────────────
+
+class PortfolioPosition(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    quantity: int
+    side: Literal["long", "short"]
+    cost_basis: Decimal | None = None
+    current_price: Decimal | None = None
+    unrealized_pnl: Decimal | None = None
+    strategy_owned: bool
+
+
+class PortfolioPayload(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    account_equity: Decimal | None
+    cash: Decimal | None
+    strategy_exposure: Decimal | None
+    unrelated_exposure: Decimal | None
+    pending_commitments: Decimal | None
+    protection_coverage: Decimal | None
+    positions: list[PortfolioPosition]
+    completeness: DataQuality
+
+
+# ── Execution payload ─────────────────────────────────────────────────────────
+
+class OrderRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    order_id: str
+    client_order_id: str | None
+    position_id: str | None
+    symbol: str
+    side: str
+    status: str
+    requested_qty: Decimal
+    filled_qty: Decimal
+    fill_price: Decimal | None
+    submitted_at: datetime | None
+    filled_at: datetime | None
+    cost_estimate: Decimal | None
+
+    @field_validator("submitted_at", "filled_at", mode="before")
+    @classmethod
+    def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return v
+        if v.tzinfo is None:
+            raise ValueError("timestamps must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class ExecutionsPayload(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    orders: list[OrderRecord]
+    completeness: DataQuality
+
+
+# ── Performance payload ───────────────────────────────────────────────────────
+
+class ClosedTrade(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    trade_id: str
+    symbol: str
+    entry_price: Decimal
+    exit_price: Decimal
+    quantity: Decimal
+    gross_pnl: Decimal
+    net_pnl: Decimal | None
+    costs_known: bool
+    entry_time: datetime
+    exit_time: datetime
+
+    @field_validator("entry_time", "exit_time")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("timestamps must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class PerformancePayload(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    closed_trades: list[ClosedTrade]
+    realized_gross_pnl: Decimal
+    realized_net_pnl: Decimal | None
+    unrealized_pnl: Decimal | None
+    equity_start: Decimal | None
+    equity_end: Decimal | None
+    deposits: Decimal
+    withdrawals: Decimal
+    source_type: SourceType
+    completeness: DataQuality
+
+
+# ── Generic snapshot ──────────────────────────────────────────────────────────
+
+class SourceSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: str = SCHEMA_VERSION
+    snapshot_id: str
+    snapshot_type: SnapshotType
+    context: StrategyContext
+    source_ref: str
+    content_digest: str
+    observed_at: datetime
+    available_at: datetime
+    recorded_at: datetime | None = None
+    quality: DataQuality
+    payload: Any
+    limitations: list[str] = Field(default_factory=list)
+
+    @field_validator("observed_at", "available_at", "recorded_at", mode="before")
+    @classmethod
+    def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return v
+        if v.tzinfo is None:
+            raise ValueError("timestamps must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+    @model_validator(mode="after")
+    def available_not_before_observed(self) -> "SourceSnapshot":
+        if self.available_at < self.observed_at:
+            raise ValueError("available_at cannot be before observed_at")
+        return self
+
+
+# ── Intelligence record ───────────────────────────────────────────────────────
+
+class IntelligenceStatus(str, Enum):
+    COMPLETE = "COMPLETE"
+    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+
+
+class EvidenceEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    evidence_id: str
+    source: str
+    source_reference: str
+    observed_at: datetime
+    available_at: datetime
+    description: str
+    content_digest: str | None = None
+
+    @field_validator("observed_at", "available_at")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("timestamps must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class IntelligenceRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    schema_version: str = SCHEMA_VERSION
+    intelligence_id: str
+    producer_run_id: str
+    skill_name: str
+    skill_version: str
+    model_id: str
+    context: StrategyContext
+    input_snapshot_ids: list[str]
+    as_of: datetime
+    valid_until: datetime
+    status: IntelligenceStatus
+    evidence: list[EvidenceEntry]
+    findings: list[dict[str, Any]]
+    metrics: dict[str, Any]
+    typed_output: Any
+    summary: str
+    limitations: list[str] = Field(default_factory=list)
+    supersedes_id: str | None = None
+
+    @field_validator("as_of", "valid_until")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("timestamps must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+    @model_validator(mode="after")
+    def validate_expiry(self) -> "IntelligenceRecord":
+        if self.valid_until <= self.as_of:
+            raise ValueError("valid_until must be after as_of")
+        for m_key, m_val in self.metrics.items():
+            if isinstance(m_val, float) and (m_val != m_val or m_val in (float("inf"), float("-inf"))):
+                raise ValueError(f"metric {m_key} has non-finite value")
+        return self
+
+
+# ── Typed intelligence outputs ────────────────────────────────────────────────
+
+class MarketDirection(str, Enum):
+    BULLISH = "BULLISH"
+    BEARISH = "BEARISH"
+    NEUTRAL = "NEUTRAL"
+    UNKNOWN = "UNKNOWN"
+
+
+class MarketStructure(str, Enum):
+    TRENDING = "TRENDING"
+    RANGING = "RANGING"
+    UNKNOWN = "UNKNOWN"
+
+
+class VolatilityLevel(str, Enum):
+    LOW = "LOW"
+    NORMAL = "NORMAL"
+    HIGH = "HIGH"
+    UNKNOWN = "UNKNOWN"
+
+
+class MarketRegimeAssessment(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    direction: MarketDirection
+    structure: MarketStructure
+    volatility: VolatilityLevel
+    methodology_id: str
+    methodology_version: str
+    observation_window_days: int
+    quantitative_features: dict[str, Any]
+    evidence_ids: list[str]
+
+
+class CatalystStatus(str, Enum):
+    CONFIRMED = "CONFIRMED"
+    UNVERIFIED = "UNVERIFIED"
+    CONFLICTING = "CONFLICTING"
+    NONE_FOUND = "NONE_FOUND"
+    UNKNOWN = "UNKNOWN"
+
+
+class CatalystCategory(str, Enum):
+    EARNINGS = "EARNINGS"
+    GUIDANCE = "GUIDANCE"
+    SEC_FILING = "SEC_FILING"
+    REGULATORY = "REGULATORY"
+    MACRO = "MACRO"
+    INDUSTRY = "INDUSTRY"
+    OTHER = "OTHER"
+
+
+class CatalystItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    status: CatalystStatus
+    category: CatalystCategory | None
+    publication_time: datetime | None
+    availability_time: datetime | None
+    source_reference: str
+    factual_summary: str
+    evidence_ids: list[str]
+
+
+class CatalystAssessment(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    catalysts: list[CatalystItem]
+
+
+class RankingEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    baseline_rank: int
+    contextual_rank: int
+    feature_contributions: dict[str, float]
+    evidence_ids: list[str]
+
+
+class RankingCompleteness(str, Enum):
+    COMPLETE = "COMPLETE"
+    PARTIAL = "PARTIAL"
+    INSUFFICIENT = "INSUFFICIENT"
+
+
+class CandidateRanking(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    candidate_snapshot_id: str
+    candidate_content_digest: str
+    ranking_method_id: str
+    ranking_method_version: str
+    feature_definition_version: str
+    completeness: RankingCompleteness
+    rankings: list[RankingEntry]
+
+
+class PortfolioContext(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    account_equity: Decimal | None
+    strategy_exposure: Decimal | None
+    strategy_exposure_pct: Decimal | None
+    cash_available: Decimal | None
+    pending_commitments: Decimal | None
+    position_count: int
+    max_concentration_pct: Decimal | None
+    sector_weights: dict[str, Decimal]
+    completeness: DataQuality
+
+
+class ProfileRecommendation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    profile_id: str
+    profile_version: str
+    profile_config_digest: str
+    applicability_conditions: list[str]
+    experiment_result_id: str | None
+    evidence_ids: list[str]
+    rationale: str
+
+
+class StrategyProfileRecommendation(ProfileRecommendation):
+    pass
+
+
+class ExecutionProfileRecommendation(ProfileRecommendation):
+    pass
+
+
+# ── Experiment ────────────────────────────────────────────────────────────────
+
+class ExperimentSpecification(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    experiment_id: str
+    hypothesis: str
+    baseline_strategy_id: str
+    baseline_strategy_version: str
+    baseline_config_digest: str
+    observed_problem: str
+    supporting_evidence: list[str]
+    proposed_change: str
+    expected_mechanism: str
+    required_datasets: list[str]
+    evaluation_metrics: list[str]
+    evaluation_periods: list[str]
+    transaction_cost_assumptions: str
+    acceptance_criteria: list[str]
+    out_of_sample_methodology: str
+    created_at: datetime
+
+    @field_validator("created_at")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("created_at must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class ExperimentResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    result_id: str
+    experiment_id: str
+    source_type: SourceType
+    baseline_metrics: dict[str, Any]
+    variant_metrics: dict[str, Any]
+    comparison: dict[str, Any]
+    limitations: list[str]
+    acceptance_met: bool | None
+    recorded_at: datetime
+
+    @field_validator("recorded_at")
+    @classmethod
+    def tz_aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("recorded_at must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+# ── Consumption and feedback ──────────────────────────────────────────────────
+
+class ConsumptionResult(str, Enum):
+    APPLIED = "APPLIED"
+    SHADOW_ONLY = "SHADOW_ONLY"
+    IGNORED = "IGNORED"
+    FALLBACK = "FALLBACK"
+
+
+class IntelligenceConsumptionEvent(BaseModel):
+    """Generated by the backend consumer; not fabricated by the agent."""
+    model_config = ConfigDict(frozen=True)
+
+    decision_id: str
+    candidate_snapshot_id: str
+    intelligence_ids_considered: list[str]
+    intelligence_ids_applied: list[str]
+    policy_id: str
+    policy_version: str
+    decision_timestamp: datetime
+    baseline_decision: dict[str, Any]
+    evaluated_intelligence_decision: dict[str, Any] | None
+    actual_decision: dict[str, Any]
+    consumption_result: ConsumptionResult
+    reason_code: str
+
+
+class TradeOutcomeFeedback(BaseModel):
+    """Links actual trading outcomes to intelligence decisions."""
+    model_config = ConfigDict(frozen=True)
+
+    feedback_id: str
+    decision_id: str
+    signal_id: str | None
+    position_id: str | None
+    intelligence_consumption_event_id: str | None
+    execution_order_ids: list[str]
+    actual_entry_price: Decimal | None
+    actual_exit_price: Decimal | None
+    actual_quantity: Decimal | None
+    gross_pnl: Decimal | None
+    net_pnl: Decimal | None
+    costs_known: bool
+    outcome_completeness: DataQuality
+
+
+# ── Utility ───────────────────────────────────────────────────────────────────
+
+def content_digest(obj: Any) -> str:
+    """SHA-256 hex digest of JSON-serialized object (sort_keys, default=str)."""
+    serialized = json.dumps(obj, sort_keys=True, default=str, ensure_ascii=True)
+    return hashlib.sha256(serialized.encode()).hexdigest()

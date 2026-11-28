@@ -1,0 +1,116 @@
+{
+  "$defs": {
+    "CatalystCategory": {
+      "enum": [
+        "EARNINGS",
+        "GUIDANCE",
+        "SEC_FILING",
+        "REGULATORY",
+        "MACRO",
+        "INDUSTRY",
+        "OTHER"
+      ],
+      "title": "CatalystCategory",
+      "type": "string"
+    },
+    "CatalystItem": {
+      "properties": {
+        "availability_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Availability Time"
+        },
+        "category": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalystCategory"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "factual_summary": {
+          "title": "Factual Summary",
+          "type": "string"
+        },
+        "publication_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Publication Time"
+        },
+        "source_reference": {
+          "title": "Source Reference",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CatalystStatus"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "status",
+        "category",
+        "publication_time",
+        "availability_time",
+        "source_reference",
+        "factual_summary",
+        "evidence_ids"
+      ],
+      "title": "CatalystItem",
+      "type": "object"
+    },
+    "CatalystStatus": {
+      "enum": [
+        "CONFIRMED",
+        "UNVERIFIED",
+        "CONFLICTING",
+        "NONE_FOUND",
+        "UNKNOWN"
+      ],
+      "title": "CatalystStatus",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "catalysts": {
+      "items": {
+        "$ref": "#/$defs/CatalystItem"
+      },
+      "title": "Catalysts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "catalysts"
+  ],
+  "title": "CatalystAssessment",
+  "type": "object",
+  "x_schema_version": "v1"
+}

@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "RankingCompleteness": {
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "INSUFFICIENT"
+      ],
+      "title": "RankingCompleteness",
+      "type": "string"
+    },
+    "RankingEntry": {
+      "properties": {
+        "baseline_rank": {
+          "title": "Baseline Rank",
+          "type": "integer"
+        },
+        "contextual_rank": {
+          "title": "Contextual Rank",
+          "type": "integer"
+        },
+        "evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "feature_contributions": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Feature Contributions",
+          "type": "object"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "baseline_rank",
+        "contextual_rank",
+        "feature_contributions",
+        "evidence_ids"
+      ],
+      "title": "RankingEntry",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "candidate_content_digest": {
+      "title": "Candidate Content Digest",
+      "type": "string"
+    },
+    "candidate_snapshot_id": {
+      "title": "Candidate Snapshot Id",
+      "type": "string"
+    },
+    "completeness": {
+      "$ref": "#/$defs/RankingCompleteness"
+    },
+    "feature_definition_version": {
+      "title": "Feature Definition Version",
+      "type": "string"
+    },
+    "ranking_method_id": {
+      "title": "Ranking Method Id",
+      "type": "string"
+    },
+    "ranking_method_version": {
+      "title": "Ranking Method Version",
+      "type": "string"
+    },
+    "rankings": {
+      "items": {
+        "$ref": "#/$defs/RankingEntry"
+      },
+      "title": "Rankings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "candidate_snapshot_id",
+    "candidate_content_digest",
+    "ranking_method_id",
+    "ranking_method_version",
+    "feature_definition_version",
+    "completeness",
+    "rankings"
+  ],
+  "title": "CandidateRanking",
+  "type": "object",
+  "x_schema_version": "v1"
+}

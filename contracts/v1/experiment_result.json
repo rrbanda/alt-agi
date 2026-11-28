@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "SourceType": {
+      "enum": [
+        "PAPER_ACTUAL",
+        "HISTORICAL_REPLAY",
+        "SHADOW_SIMULATION",
+        "PUBLIC_OBSERVATION",
+        "SYNTHETIC_FIXTURE"
+      ],
+      "title": "SourceType",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "acceptance_met": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Acceptance Met"
+    },
+    "baseline_metrics": {
+      "additionalProperties": true,
+      "title": "Baseline Metrics",
+      "type": "object"
+    },
+    "comparison": {
+      "additionalProperties": true,
+      "title": "Comparison",
+      "type": "object"
+    },
+    "experiment_id": {
+      "title": "Experiment Id",
+      "type": "string"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "result_id": {
+      "title": "Result Id",
+      "type": "string"
+    },
+    "source_type": {
+      "$ref": "#/$defs/SourceType"
+    },
+    "variant_metrics": {
+      "additionalProperties": true,
+      "title": "Variant Metrics",
+      "type": "object"
+    }
+  },
+  "required": [
+    "result_id",
+    "experiment_id",
+    "source_type",
+    "baseline_metrics",
+    "variant_metrics",
+    "comparison",
+    "limitations",
+    "acceptance_met",
+    "recorded_at"
+  ],
+  "title": "ExperimentResult",
+  "type": "object",
+  "x_schema_version": "v1"
+}

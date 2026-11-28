@@ -1,0 +1,30 @@
+services:
+  alt-agi:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: alt-agi:latest
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - alt-agi-data:/data
+    environment:
+      ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
+      ALT_AGI_DB_PATH: /data/intelligence.db
+      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-}
+      ALT_AGI_BACKEND_BASE_URL: ${ALT_AGI_BACKEND_BASE_URL:-}
+      ALT_AGI_BACKEND_READ_TOKEN: ${ALT_AGI_BACKEND_READ_TOKEN:-}
+      ALT_AGI_LOG_LEVEL: ${ALT_AGI_LOG_LEVEL:-INFO}
+      MARKETAUX_API_TOKEN: ${MARKETAUX_API_TOKEN:-}
+      SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  alt-agi-data:
+    driver: local

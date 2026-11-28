@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "DataQuality": {
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "UNAVAILABLE"
+      ],
+      "title": "DataQuality",
+      "type": "string"
+    },
+    "SnapshotType": {
+      "enum": [
+        "SESSION",
+        "MARKET",
+        "CANDIDATES",
+        "PORTFOLIO",
+        "EXECUTIONS",
+        "PERFORMANCE",
+        "NEWS",
+        "RESEARCH",
+        "DECISION",
+        "TRADE_OUTCOME"
+      ],
+      "title": "SnapshotType",
+      "type": "string"
+    },
+    "SourceType": {
+      "enum": [
+        "PAPER_ACTUAL",
+        "HISTORICAL_REPLAY",
+        "SHADOW_SIMULATION",
+        "PUBLIC_OBSERVATION",
+        "SYNTHETIC_FIXTURE"
+      ],
+      "title": "SourceType",
+      "type": "string"
+    },
+    "StrategyContext": {
+      "properties": {
+        "account_ref": {
+          "title": "Account Ref",
+          "type": "string"
+        },
+        "config_digest": {
+          "title": "Config Digest",
+          "type": "string"
+        },
+        "data_feed": {
+          "title": "Data Feed",
+          "type": "string"
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "installation_id": {
+          "title": "Installation Id",
+          "type": "string"
+        },
+        "session_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Date"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "source_type": {
+          "$ref": "#/$defs/SourceType"
+        },
+        "strategy_id": {
+          "title": "Strategy Id",
+          "type": "string"
+        },
+        "strategy_version": {
+          "title": "Strategy Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "installation_id",
+        "environment",
+        "account_ref",
+        "strategy_id",
+        "strategy_version",
+        "config_digest",
+        "data_feed",
+        "source_type"
+      ],
+      "title": "StrategyContext",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "available_at": {
+      "format": "date-time",
+      "title": "Available At",
+      "type": "string"
+    },
+    "content_digest": {
+      "title": "Content Digest",
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/$defs/StrategyContext"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+    },
+    "payload": {
+      "title": "Payload"
+    },
+    "quality": {
+      "$ref": "#/$defs/DataQuality"
+    },
+    "recorded_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Recorded At"
+    },
+    "schema_version": {
+      "default": "v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "snapshot_id": {
+      "title": "Snapshot Id",
+      "type": "string"
+    },
+    "snapshot_type": {
+      "$ref": "#/$defs/SnapshotType"
+    },
+    "source_ref": {
+      "title": "Source Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "snapshot_id",
+    "snapshot_type",
+    "context",
+    "source_ref",
+    "content_digest",
+    "observed_at",
+    "available_at",
+    "quality",
+    "payload"
+  ],
+  "title": "SourceSnapshot",
+  "type": "object",
+  "x_schema_version": "v1"
+}

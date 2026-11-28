@@ -1,0 +1,263 @@
+{
+  "$defs": {
+    "EvidenceEntry": {
+      "properties": {
+        "available_at": {
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "content_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content Digest"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "evidence_id": {
+          "title": "Evidence Id",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "source_reference": {
+          "title": "Source Reference",
+          "type": "string"
+        }
+      },
+      "required": [
+        "evidence_id",
+        "source",
+        "source_reference",
+        "observed_at",
+        "available_at",
+        "description"
+      ],
+      "title": "EvidenceEntry",
+      "type": "object"
+    },
+    "IntelligenceStatus": {
+      "enum": [
+        "COMPLETE",
+        "INSUFFICIENT_DATA"
+      ],
+      "title": "IntelligenceStatus",
+      "type": "string"
+    },
+    "SourceType": {
+      "enum": [
+        "PAPER_ACTUAL",
+        "HISTORICAL_REPLAY",
+        "SHADOW_SIMULATION",
+        "PUBLIC_OBSERVATION",
+        "SYNTHETIC_FIXTURE"
+      ],
+      "title": "SourceType",
+      "type": "string"
+    },
+    "StrategyContext": {
+      "properties": {
+        "account_ref": {
+          "title": "Account Ref",
+          "type": "string"
+        },
+        "config_digest": {
+          "title": "Config Digest",
+          "type": "string"
+        },
+        "data_feed": {
+          "title": "Data Feed",
+          "type": "string"
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "installation_id": {
+          "title": "Installation Id",
+          "type": "string"
+        },
+        "session_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Date"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "source_type": {
+          "$ref": "#/$defs/SourceType"
+        },
+        "strategy_id": {
+          "title": "Strategy Id",
+          "type": "string"
+        },
+        "strategy_version": {
+          "title": "Strategy Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "installation_id",
+        "environment",
+        "account_ref",
+        "strategy_id",
+        "strategy_version",
+        "config_digest",
+        "data_feed",
+        "source_type"
+      ],
+      "title": "StrategyContext",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "as_of": {
+      "format": "date-time",
+      "title": "As Of",
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/$defs/StrategyContext"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/EvidenceEntry"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "input_snapshot_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Input Snapshot Ids",
+      "type": "array"
+    },
+    "intelligence_id": {
+      "title": "Intelligence Id",
+      "type": "string"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "metrics": {
+      "additionalProperties": true,
+      "title": "Metrics",
+      "type": "object"
+    },
+    "model_id": {
+      "title": "Model Id",
+      "type": "string"
+    },
+    "producer_run_id": {
+      "title": "Producer Run Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "skill_name": {
+      "title": "Skill Name",
+      "type": "string"
+    },
+    "skill_version": {
+      "title": "Skill Version",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/IntelligenceStatus"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "supersedes_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Supersedes Id"
+    },
+    "typed_output": {
+      "title": "Typed Output"
+    },
+    "valid_until": {
+      "format": "date-time",
+      "title": "Valid Until",
+      "type": "string"
+    }
+  },
+  "required": [
+    "intelligence_id",
+    "producer_run_id",
+    "skill_name",
+    "skill_version",
+    "model_id",
+    "context",
+    "input_snapshot_ids",
+    "as_of",
+    "valid_until",
+    "status",
+    "evidence",
+    "findings",
+    "metrics",
+    "typed_output",
+    "summary"
+  ],
+  "title": "IntelligenceRecord",
+  "type": "object",
+  "x_schema_version": "v1"
+}

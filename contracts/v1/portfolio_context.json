@@ -1,0 +1,135 @@
+{
+  "$defs": {
+    "DataQuality": {
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "UNAVAILABLE"
+      ],
+      "title": "DataQuality",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "account_equity": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Account Equity"
+    },
+    "cash_available": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Cash Available"
+    },
+    "completeness": {
+      "$ref": "#/$defs/DataQuality"
+    },
+    "max_concentration_pct": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Max Concentration Pct"
+    },
+    "pending_commitments": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Pending Commitments"
+    },
+    "position_count": {
+      "title": "Position Count",
+      "type": "integer"
+    },
+    "sector_weights": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "title": "Sector Weights",
+      "type": "object"
+    },
+    "strategy_exposure": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Strategy Exposure"
+    },
+    "strategy_exposure_pct": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Strategy Exposure Pct"
+    }
+  },
+  "required": [
+    "account_equity",
+    "strategy_exposure",
+    "strategy_exposure_pct",
+    "cash_available",
+    "pending_commitments",
+    "position_count",
+    "max_concentration_pct",
+    "sector_weights",
+    "completeness"
+  ],
+  "title": "PortfolioContext",
+  "type": "object",
+  "x_schema_version": "v1"
+}

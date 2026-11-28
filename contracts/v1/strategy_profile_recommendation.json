@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "applicability_conditions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applicability Conditions",
+      "type": "array"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "experiment_result_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Experiment Result Id"
+    },
+    "profile_config_digest": {
+      "title": "Profile Config Digest",
+      "type": "string"
+    },
+    "profile_id": {
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "profile_version": {
+      "title": "Profile Version",
+      "type": "string"
+    },
+    "rationale": {
+      "title": "Rationale",
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile_id",
+    "profile_version",
+    "profile_config_digest",
+    "applicability_conditions",
+    "experiment_result_id",
+    "evidence_ids",
+    "rationale"
+  ],
+  "title": "StrategyProfileRecommendation",
+  "type": "object",
+  "x_schema_version": "v1"
+}
