@@ -1,5 +1,11 @@
 # Hermes Integration Configuration for Altoguarda Intelligence Engine
 #
+# To use a custom OpenAI-compatible provider (e.g. MAAS endpoint):
+#   Set in ~/.hermes/.env:
+#     OPENAI_API_KEY=your-key-here
+#     OPENAI_BASE_URL=https://your-provider/v1
+#   Or use the providers: block below with key_env pointing to an env var.
+#
 # Merge the sections below into your ~/.hermes/config.yaml.
 # Replace <path-to-alt-agi> with the absolute path to this repository.
 # Replace values in <angle-brackets> with your actual configuration.
