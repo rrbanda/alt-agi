@@ -1,30 +1,108 @@
+# Altoguarda Intelligence Stack
+#
+# Services:
+#   alt-agi         — intelligence API + DuckDB (port 8090)
+#   alt-backend     — read-only Paper observation export (port 8000)
+#   postgres        — authoritative ORB trading database (port 5432, internal only)
+#
+# Usage:
+#   cp .env.example .env        # fill in secrets
+#   podman-compose up -d
+#   podman-compose logs -f alt-agi
+
 services:
+
+  # ── Intelligence service ────────────────────────────────────────────────────
   alt-agi:
+    image: ghcr.io/rrbanda/alt-agi:latest
     build:
       context: .
       dockerfile: Containerfile
-    image: alt-agi:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
       - alt-agi-data:/data
     environment:
-      ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
+      ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-production}
+      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN}
       ALT_AGI_DB_PATH: /data/intelligence.duckdb
-      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-}
-      ALT_AGI_BACKEND_BASE_URL: ${ALT_AGI_BACKEND_BASE_URL:-}
-      ALT_AGI_BACKEND_READ_TOKEN: ${ALT_AGI_BACKEND_READ_TOKEN:-}
+      ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000
+      ALT_AGI_BACKEND_READ_TOKEN: ${ALT_BACKEND_AGENT_API_KEY}
       ALT_AGI_LOG_LEVEL: ${ALT_AGI_LOG_LEVEL:-INFO}
-      MARKETAUX_API_TOKEN: ${MARKETAUX_API_TOKEN:-}
       SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-}
-    restart: unless-stopped
+      MARKETAUX_API_TOKEN: ${MARKETAUX_API_TOKEN:-}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
       interval: 30s
       timeout: 10s
+      start_period: 15s
       retries: 3
-      start_period: 10s
+    depends_on:
+      alt-backend:
+        condition: service_healthy
+
+  # ── Backend read-only export ────────────────────────────────────────────────
+  alt-backend:
+    image: ghcr.io/rrbanda/alt-backend-reader:latest
+    build:
+      context: ../alt-backend        # adjust path if repos are siblings
+      dockerfile: Dockerfile.reader
+    restart: unless-stopped
+    # Not published to host — only alt-agi needs it
+    expose:
+      - "8000"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-observer}
+      POSTGRES_USER: ${POSTGRES_READER_USER:-alt_paper_reader}
+      POSTGRES_PASSWORD: ${POSTGRES_READER_PASSWORD}
+      ENVIRONMENT: ${ALT_BACKEND_ENVIRONMENT:-paper}
+      INSTALLATION_ID: ${INSTALLATION_ID:-local-strategy-shadow}
+      ALTOGUARDA_PAPER_ACCOUNT_ID: ${ALTOGUARDA_PAPER_ACCOUNT_ID}
+      AGENT_API_KEY: ${ALT_BACKEND_AGENT_API_KEY}
+      BOT_MODE: DISABLED
+      PAPER_SERVICE_KEY_DIR: /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/intelligence-export/capabilities')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ── PostgreSQL — authoritative ORB database ─────────────────────────────────
+  # Use this only for local development / testing.
+  # In production, the existing alpharadar-basic-observe-db container is authoritative.
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # Not published to host in production — internal only
+    expose:
+      - "5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-observer}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   alt-agi-data:
     driver: local
+  postgres-data:
+    driver: local
+
+networks:
+  default:
+    name: altoguarda-intelligence
