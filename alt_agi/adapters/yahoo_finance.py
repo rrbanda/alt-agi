@@ -268,3 +268,57 @@ class YahooFinanceAdapter:
             result["vix_available"] = False
 
         return result
+
+    async def sector_uptrend_data(self) -> dict[str, Any]:
+        """Fetch SMA50/SMA200 for 15 sector ETFs + major indices.
+
+        Returns data ready for alt_agi.analytics.market.sector_uptrend_participation().
+        Uses SMA50/SMA200 as proxies for EMA50/EMA200 (reasonable for regime assessment).
+        source_type=PUBLIC_OBSERVATION. Cached 5 minutes (via daily_bars).
+
+        Returns:
+            sectors: {symbol: {label, close, ema50, ema200, above_ema50, above_ema200}}
+            source_type: "PUBLIC_OBSERVATION"
+            retrieved_at: ISO timestamp
+            limitations: list of any per-symbol issues
+        """
+        tickers = {
+            "SPY": "S&P 500", "QQQ": "Nasdaq 100", "IWM": "Small Caps", "DIA": "Dow Jones",
+            "XLK": "Technology", "XLF": "Financials", "XLE": "Energy", "XLV": "Healthcare",
+            "XLI": "Industrials", "XLY": "Discretionary", "XLP": "Staples", "XLU": "Utilities",
+            "XLRE": "Real Estate", "XLB": "Materials", "XLC": "Communications",
+        }
+
+        # 252 days gives reliable SMA200
+        data = await self.daily_bars(symbols=list(tickers.keys()), days=252)
+        result: dict[str, Any] = {}
+        limitations = list(data.get("limitations", []))
+
+        for sym, label in tickers.items():
+            sym_data = data["symbols"].get(sym, {})
+            if not sym_data.get("available"):
+                result[sym] = {"label": label, "close": None, "ema50": None, "ema200": None}
+                limitations.append(f"{sym}: data unavailable")
+                continue
+
+            closes_str = sym_data.get("closes", [])
+            if len(closes_str) < 50:
+                result[sym] = {"label": label, "close": None, "ema50": None, "ema200": None}
+                limitations.append(f"{sym}: insufficient bars ({len(closes_str)}) for SMA50")
+                continue
+
+            result[sym] = {
+                "label": label,
+                "close": sym_data.get("latest_close"),
+                "ema50": sym_data.get("sma_50"),    # SMA50 proxy for EMA50
+                "ema200": sym_data.get("sma_200"),  # SMA200 proxy for EMA200
+                "above_ema50": sym_data.get("above_sma_50"),
+                "above_ema200": sym_data.get("above_sma_200"),
+            }
+
+        return {
+            "sectors": result,
+            "source_type": "PUBLIC_OBSERVATION",
+            "retrieved_at": _now_utc(),
+            "limitations": limitations,
+        }

@@ -227,3 +227,105 @@ def information_ratio(
     tracking_error_annualized = (variance * _d(periods_per_year)).sqrt()
     annualized_active = mean_active * _d(periods_per_year)
     return annualized_active / tracking_error_annualized
+
+
+def garch_vol_forecast(
+    returns: Sequence[Decimal],
+    horizon: int = 5,
+    periods_per_year: int = 252,
+) -> dict[str, Any]:
+    """GARCH(1,1) forward volatility forecast with Student-t distribution.
+
+    Complements backward-looking realized vol with a forward-looking estimate.
+    Student-t handles fat tails more appropriately than Gaussian for equity returns.
+    Requires the `arch` package (pip install arch).
+
+    Args:
+        returns: Period returns as Decimal sequence (need ≥60 observations)
+        horizon: Forecast horizon in trading days (default 5 = 1 week)
+        periods_per_year: Trading periods per year for annualization (default 252)
+
+    Returns dict with:
+        available: False if arch not installed or fewer than 60 observations
+        garch_vol_ann: Annualized forecasted vol (string Decimal) or None
+        garch_vol_pct: Same expressed as percentage string or None
+        persistence: alpha + beta from fit (closer to 1 = more persistent vol shocks)
+        converged: whether the optimizer converged
+        horizon_days: the forecast horizon used
+        observations_used: number of return observations fed to the model
+        limitations: list of any issues encountered
+    """
+    if len(returns) < 60:
+        return {
+            "available": False,
+            "garch_vol_ann": None,
+            "garch_vol_pct": None,
+            "persistence": None,
+            "converged": False,
+            "horizon_days": horizon,
+            "observations_used": len(returns),
+            "limitations": [f"GARCH requires ≥60 return observations, got {len(returns)}"],
+        }
+
+    try:
+        import math  # noqa: PLC0415
+        import warnings as _w  # noqa: PLC0415
+
+        import numpy as np  # noqa: PLC0415
+        from arch import arch_model  # noqa: PLC0415
+    except ImportError as exc:
+        return {
+            "available": False,
+            "garch_vol_ann": None,
+            "garch_vol_pct": None,
+            "persistence": None,
+            "converged": False,
+            "horizon_days": horizon,
+            "observations_used": len(returns),
+            "limitations": [f"GARCH requires 'arch' package: pip install arch. Error: {exc}"],
+        }
+
+    try:
+        _w.filterwarnings("ignore", category=UserWarning, module="arch")
+
+        # arch expects percentage-scale returns (multiply by 100)
+        log_returns = np.array([float(r) * 100 for r in returns])
+
+        model = arch_model(log_returns, vol="Garch", p=1, q=1, dist="t", rescale=False)
+        with _w.catch_warnings():
+            _w.simplefilter("ignore")
+            fit_result = model.fit(disp="off", show_warning=False)
+
+        forecast = fit_result.forecast(horizon=horizon)
+        daily_var = float(forecast.variance.iloc[-1].mean())
+        daily_vol = math.sqrt(daily_var) / 100  # convert back from percentage scale
+        ann_vol = daily_vol * math.sqrt(periods_per_year)
+
+        params = fit_result.params
+        alpha = float(params.get("alpha[1]", 0))
+        beta = float(params.get("beta[1]", 0))
+        persistence = alpha + beta
+        converged = int(fit_result.convergence_flag) == 0
+
+        return {
+            "available": True,
+            "garch_vol_ann": str(round(_d(str(ann_vol)), 4)),
+            "garch_vol_pct": str(round(_d(str(ann_vol * 100)), 2)),
+            "persistence": str(round(_d(str(persistence)), 4)),
+            "converged": converged,
+            "horizon_days": horizon,
+            "observations_used": len(returns),
+            "limitations": [] if converged else ["GARCH_NOT_CONVERGED: estimate may be unreliable"],
+        }
+
+    except Exception as exc:
+        return {
+            "available": False,
+            "garch_vol_ann": None,
+            "garch_vol_pct": None,
+            "persistence": None,
+            "converged": False,
+            "horizon_days": horizon,
+            "observations_used": len(returns),
+            "limitations": [f"GARCH_ERROR: {type(exc).__name__}: {exc}"],
+        }

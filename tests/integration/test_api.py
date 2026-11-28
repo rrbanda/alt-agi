@@ -779,3 +779,100 @@ async def test_generating_endpoint_shape(api_client):
     assert "count" in body
     assert isinstance(body["generating"], list)
     assert body["count"] == 0  # nothing generating in test environment
+
+
+@pytest.mark.asyncio
+async def test_gap_scanner_shape(api_client):
+    """Gap scanner returns expected structure even when TV screener unavailable."""
+    r = await api_client.get(
+        "/v1/market-data/gap-scanner?min_gap_pct=2&min_rvol=1.5&limit=10",
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert "results" in body
+    assert "source_type" in body
+    assert body["source_type"] == "PUBLIC_OBSERVATION"
+    assert "filters" in body
+    assert isinstance(body["results"], list)
+
+
+@pytest.mark.asyncio
+async def test_etf_flow_shape(api_client):
+    """ETF flow endpoint returns expected structure (TickerTrace may be unreachable in test)."""
+    r = await api_client.get("/v1/market-data/etf-flow?period=daily&limit=5")
+    assert r.status_code == 200
+    body = r.json()
+    # Either available=True with data, or available=False with limitations — both valid
+    assert "available" in body or "data" in body or "limitations" in body
+
+
+@pytest.mark.asyncio
+async def test_sector_uptrend_shape(api_client):
+    """Sector uptrend endpoint returns expected structure."""
+    r = await api_client.get("/v1/market-data/sector-uptrend")
+    assert r.status_code == 200
+    body = r.json()
+    assert "source_type" in body
+    assert body["source_type"] == "PUBLIC_OBSERVATION"
+    assert "verdict" in body
+    assert "sectors" in body
+
+
+@pytest.mark.asyncio
+async def test_market_analytics_ftd_distribution(api_client):
+    """Market analytics computes FTD and distribution day when OHLCV bars provided."""
+    import random
+    random.seed(42)
+    bars = 30
+    closes = [100.0 + i * 0.5 + random.uniform(-1, 1) for i in range(bars)]
+    highs = [c + random.uniform(0, 2) for c in closes]
+    lows = [c - random.uniform(0, 2) for c in closes]
+    volumes = [1_000_000 + random.randint(-100_000, 200_000) for _ in range(bars)]
+
+    r = await api_client.post(
+        "/v1/analytics/market",
+        json={
+            "spy_returns": [0.01, -0.005, 0.015],
+            "bar_closes": closes,
+            "bar_opens": closes,
+            "bar_highs": highs,
+            "bar_lows": lows,
+            "bar_volumes": volumes,
+        },
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert "follow_through_day" in body
+    assert "distribution_day_count" in body
+    assert body["follow_through_day"]["status"] in (
+        "FTD_CONFIRMED", "RALLY_ATTEMPT", "UNDER_CORRECTION", "INSUFFICIENT_DATA"
+    )
+    assert body["distribution_day_count"]["verdict"] in (
+        "HEALTHY", "CAUTION", "DISTRIBUTION", "DANGER", "INSUFFICIENT_DATA"
+    )
+
+
+@pytest.mark.asyncio
+async def test_performance_garch(api_client):
+    """Performance analytics computes GARCH forecast when returns[] has >=60 entries."""
+    import random
+    random.seed(99)
+    returns = [round(random.gauss(0.001, 0.015), 6) for _ in range(70)]
+    r = await api_client.post(
+        "/v1/analytics/performance",
+        json={
+            "trades": [],
+            "returns": returns,
+            "periods_per_year": 252,
+            "forecast_horizon": 5,
+        },
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert "garch_forecast" in body
+    gf = body["garch_forecast"]
+    assert "available" in gf
+    assert "garch_vol_ann" in gf
+    assert "limitations" in gf

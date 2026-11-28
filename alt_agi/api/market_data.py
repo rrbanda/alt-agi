@@ -17,6 +17,8 @@ from alt_agi.api.auth import require_token
 from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
 from alt_agi.adapters.sec_edgar import SecEdgarAdapter
 from alt_agi.adapters.marketaux import MarketauxAdapter
+from alt_agi.adapters.tickertrace import TickerTraceAdapter
+from alt_agi.adapters.tradingview_screener import TradingViewScreenerAdapter
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
@@ -24,6 +26,8 @@ router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 _yahoo = YahooFinanceAdapter()
 _edgar = SecEdgarAdapter()
 _marketaux = MarketauxAdapter()
+_tickertrace = TickerTraceAdapter()
+_tv_screener = TradingViewScreenerAdapter()
 
 
 @router.get("/daily")
@@ -147,3 +151,82 @@ async def financial_news(
     """
     symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     return await _marketaux.news_for_symbols(symbol_list, max_articles=max_articles)
+
+
+@router.get("/etf-flow")
+async def etf_flow(
+    symbol: str | None = Query(None, description="Ticker symbol for stock-specific flow, e.g. NVDA"),
+    period: str = Query("daily", description="Aggregation period: daily, weekly, or monthly"),
+    limit: int = Query(25, ge=1, le=100, description="Max results to return"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Institutional ETF flow from TickerTrace — daily holding changes across 71 active ETFs.
+
+    Free, no API key required. 1-day lag (vs 90-day 13F filing delay).
+    Tracks buying/selling by ARK, Avantis, Dimensional, and 68 other actively-managed funds.
+    source_type=PUBLIC_OBSERVATION. Results cached 5 minutes.
+
+    Use to detect institutional accumulation/distribution concurrent with ORB candidate momentum.
+
+    Examples:
+        GET /v1/market-data/etf-flow?symbol=NVDA     — flow for one stock
+        GET /v1/market-data/etf-flow?period=daily&limit=25  — top 25 institutional moves today
+    """
+    if symbol:
+        return await _tickertrace.stock_activity(symbol.strip().upper())
+    return await _tickertrace.institutional_flow(period=period, limit=limit)  # type: ignore[arg-type]
+
+
+@router.get("/gap-scanner")
+async def gap_scanner(
+    min_gap_pct: float = Query(2.0, ge=0.0, description="Minimum gap percentage (default 2%)"),
+    min_rvol: float = Query(1.5, ge=0.0, description="Minimum 10-day relative volume multiplier"),
+    min_price: float = Query(5.0, ge=0.0, description="Minimum share price filter"),
+    min_volume: int = Query(500000, ge=0, description="Minimum daily volume"),
+    limit: int = Query(50, ge=1, le=200, description="Max results to return"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Gap scanner using TradingView screener — stocks gapping up with elevated relative volume.
+
+    Returns US-listed stocks (NASDAQ/NYSE/AMEX) with gap > min_gap_pct% and
+    relative volume > min_rvol. Use as an ORB candidate pre-filter at market open.
+    Free, no API key. source_type=PUBLIC_OBSERVATION. Cached 5 minutes.
+
+    Each result includes: symbol, gap_pct, relative_volume, rsi, atr, ema20, ema50,
+    premarket_change_pct, market_cap.
+
+    Example:
+        GET /v1/market-data/gap-scanner?min_gap_pct=3&min_rvol=2&limit=20
+    """
+    return await _tv_screener.gap_scanner(
+        min_gap_pct=min_gap_pct,
+        min_rvol=min_rvol,
+        min_price=min_price,
+        min_volume=min_volume,
+        limit=limit,
+    )
+
+
+@router.get("/sector-uptrend")
+async def sector_uptrend(_auth=Depends(require_token)) -> dict:
+    """Structural market breadth: % of 15 sector ETFs in confirmed uptrend (Price > SMA50 > SMA200).
+
+    Provides regime context beyond SPY breadth counts. Identifies which sectors are
+    structurally bullish vs defensive. Example: Technology and Financials in confirmed
+    uptrend while Utilities flat → risk-on structural backdrop for ORB momentum.
+
+    Uses SMA50/SMA200 as proxies for EMA50/EMA200. source_type=PUBLIC_OBSERVATION.
+    Cached 5 minutes (via daily_bars underlying fetch).
+
+    Example:
+        GET /v1/market-data/sector-uptrend
+        → {"uptrend_pct":"73.3","verdict":"HEALTHY","confirmed_count":11,"total_sectors":15,
+           "sectors":{"XLK":"CONFIRMED_UPTREND","XLF":"CONFIRMED_UPTREND","XLU":"NO_UPTREND",...}}
+    """
+    from alt_agi.analytics.market import sector_uptrend_participation  # noqa: PLC0415
+    sector_data_resp = await _yahoo.sector_uptrend_data()
+    result = sector_uptrend_participation(sector_data_resp.get("sectors", {}))
+    result["source_type"] = "PUBLIC_OBSERVATION"
+    result["retrieved_at"] = sector_data_resp.get("retrieved_at")
+    result["limitations"] = sector_data_resp.get("limitations", [])
+    return result

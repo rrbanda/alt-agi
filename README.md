@@ -35,6 +35,11 @@ Pure math and rule-based classification. Always available. Always fast (~25 seco
 | Catalyst classification (CONFIRMED, CONFLICTING, NONE_FOUND per symbol) | SEC EDGAR 8-K/10-Q filings → earnings proximity rule (within 2 days → CONFLICTING) |
 | Candidate ranking (contextual rank order with feature contributions) | Relative volume + OR volume + ATR + catalyst boost → weighted scoring |
 | Risk metrics (Sortino, Calmar, VaR, Information Ratio) | Decimal-precision math on return series |
+| FTD + Distribution Day count | O'Neil follow-through day detection and 25-session distribution day count on OHLCV bars |
+| GARCH forward vol forecast | GARCH(1,1) + Student-t 1-5 day forward volatility (complements backward realized vol) |
+| Sector uptrend participation | % of 15 sector ETFs with Price > SMA50 > SMA200 (structural breadth beyond SPY counts) |
+| Institutional ETF flow | TickerTrace: daily holding changes across 71 actively-managed ETFs — 1-day lag vs 90-day 13F |
+| TradingView gap scanner | Stocks gapping >N% with elevated relative volume — direct ORB candidate pre-filter |
 
 Records published by the deterministic tier are labelled `model_id: "deterministic"` and can be superseded by the LLM tier.
 
@@ -148,7 +153,7 @@ curl http://127.0.0.1:8090/health
 ```
 
 Interactive API explorer (live when running):
-- **http://127.0.0.1:8090/redoc** — clean reference docs, all 34 endpoints
+- **http://127.0.0.1:8090/redoc** — clean reference docs, all 40 endpoints
 - **http://127.0.0.1:8090/docs** — Swagger UI, call endpoints from the browser
 - **http://127.0.0.1:8090/openapi.json** — OpenAPI 3.1.0 spec for code generation
 
@@ -161,13 +166,13 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**156 tests pass, 0 failures:**
+**161 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift, skill structure |
 | `tests/unit/` | 67 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, ranking |
-| `tests/integration/` | 32 | Full API lifecycle, typed_output validation, db-admin, pipeline, market-data |
+| `tests/integration/` | 37 | Full API lifecycle, typed_output validation, db-admin, pipeline, market-data, FTD, GARCH |
 
 Tests use in-memory DuckDB — no external services required.
 
@@ -213,10 +218,45 @@ curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
 # → {"win_rate":"0.5","expectancy_gross":"25","sortino_ratio":"22.90...",
 #    "historical_var_95":"0.008","calmar_ratio":"12.29...","max_drawdown":"0.1"}
 
+# Market analytics with FTD + Distribution Day (pass bar_highs, bar_lows, bar_volumes)
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/market \
+  -H "Authorization: Bearer altagi-dev-token" -H "Content-Type: application/json" \
+  -d '{"spy_returns":[0.012,-0.004,0.019],"bar_closes":[...],"bar_highs":[...],"bar_lows":[...],"bar_volumes":[...]}'
+# → {...,"follow_through_day":{"status":"RALLY_ATTEMPT","rally_day":3,"recent_low_index":12},
+#         "distribution_day_count":{"verdict":"HEALTHY","distribution_days":1,"score":10}}
+
+# Performance with GARCH forward vol (add forecast_horizon to get it)
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
+  -H "Authorization: Bearer altagi-dev-token" -H "Content-Type: application/json" \
+  -d '{"trades":[...],"returns":[...],"forecast_horizon":5}'
+# → {...,"garch_forecast":{"available":true,"garch_vol_ann":"0.2841","garch_vol_pct":"28.41",
+#                           "persistence":"0.9823","converged":true,"horizon_days":5}}
+
 # SEC EDGAR filings (rate-throttled, 100ms between requests)
 curl -s "http://127.0.0.1:8090/v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5" \
   -H "Authorization: Bearer altagi-dev-token"
 # → {"available":true,"cik":"0001045810","filings":[{"accession_no":"...","filed_at":"2026-11-23"},...]}
+
+# Institutional ETF flow — 71 actively-managed ETFs, 1-day lag (not 90-day 13F)
+curl -s "http://127.0.0.1:8090/v1/market-data/etf-flow?symbol=NVDA" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"available":true,"data":{...funds_buying:[],funds_selling:[],...},"source_type":"PUBLIC_OBSERVATION"}
+
+curl -s "http://127.0.0.1:8090/v1/market-data/etf-flow?period=daily&limit=10" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"available":true,"data":[{"ticker":"NVDA","funds_buying":4,"funds_selling":1,...},...]}
+
+# TradingView gap scanner — ORB candidate pre-filter at market open
+curl -s "http://127.0.0.1:8090/v1/market-data/gap-scanner?min_gap_pct=3&min_rvol=2&limit=20" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"results":[{"symbol":"NVDA","gap_pct":4.2,"relative_volume":3.1,"rsi":62,"atr":4.8,...}],
+#    "total_matching":47,"source_type":"PUBLIC_OBSERVATION"}
+
+# Sector uptrend participation — structural market breadth
+curl -s "http://127.0.0.1:8090/v1/market-data/sector-uptrend" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"uptrend_pct":"73.3","verdict":"HEALTHY","confirmed_count":11,"total_sectors":15,
+#    "sectors":{"XLK":"CONFIRMED_UPTREND","XLF":"CONFIRMED_UPTREND","XLU":"NO_UPTREND",...}}
 ```
 
 ### Intelligence store

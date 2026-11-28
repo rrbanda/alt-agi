@@ -47,6 +47,7 @@ async def market_analytics(body: dict[str, Any], _auth=Depends(require_token)) -
     if "or_open" in body and "prev_close" in body:
         result["opening_gap"] = str(mkt.opening_gap(_d(body["prev_close"]), _d(body["or_open"])))
 
+    closes: list = []
     if body.get("bar_opens") and body.get("bar_closes"):
         opens = [_d(o) for o in body["bar_opens"]]
         closes = [_d(c) for c in body["bar_closes"]]
@@ -55,6 +56,22 @@ async def market_analytics(body: dict[str, Any], _auth=Depends(require_token)) -
             k: str(v) if isinstance(v, Decimal) else v
             for k, v in result["intraday_trend"].items()
         }
+
+    # FTD + Distribution Day analysis
+    # Requires bar_closes (or bar_opens/bar_closes), bar_highs, bar_lows, bar_volumes all same length ≥10
+    bar_highs_raw = body.get("bar_highs", [])
+    bar_lows_raw = body.get("bar_lows", [])
+    bar_volumes_raw = body.get("bar_volumes", [])
+    bar_closes_raw = body.get("bar_closes", [])
+
+    if bar_closes_raw and bar_highs_raw and bar_lows_raw and bar_volumes_raw:
+        c = [_d(x) for x in bar_closes_raw]
+        h = [_d(x) for x in bar_highs_raw]
+        lo = [_d(x) for x in bar_lows_raw]
+        v = [int(x) for x in bar_volumes_raw]
+        if len(c) == len(h) == len(lo) == len(v):
+            result["follow_through_day"] = mkt.follow_through_day(c, h, lo, v)
+            result["distribution_day_count"] = mkt.distribution_day_count(c, h, lo, v)
 
     return result
 
@@ -191,8 +208,17 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
         else:
             stats["information_ratio"] = None
 
+        # GARCH forward vol forecast — optional, requires forecast_horizon or defaults to 5
+        forecast_horizon = int(body.get("forecast_horizon", 5))
+        stats["garch_forecast"] = perf.garch_vol_forecast(returns, horizon=forecast_horizon, periods_per_year=ppy)
+
     # Serialize Decimal/None — bool values must pass through unchanged
-    return {
+    # garch_forecast is already a dict of serializable values, skip it in the flat serialization
+    garch_forecast = stats.pop("garch_forecast", None)
+    serialized = {
         k: str(v) if isinstance(v, Decimal) else v
         for k, v in stats.items()
     }
+    if garch_forecast is not None:
+        serialized["garch_forecast"] = garch_forecast
+    return serialized
