@@ -1,93 +1,94 @@
 ---
 name: strategy-optimization
+description: "Identify weaknesses in ALT-ORB-01 performance history and generate falsifiable research hypotheses. Load when asked to generate improvement hypotheses, identify strategy weaknesses, or create experiment specifications from performance data."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-07
-output_type: ExperimentSpecification
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, strategy, optimization, hypothesis, experiments, ALT-ORB-01]
+    category: finance
+    related_skills: [performance-evaluation, quantitative-research]
 ---
 
-# Skill: strategy-optimization
+# Strategy Optimization
 
-## Purpose
+Identify weaknesses in ALT-ORB-01 historical outcomes and generate structured,
+falsifiable research hypotheses as `ExperimentSpecification` records. This skill
+does **not** modify strategy source code, activate any policy, or deploy changes.
 
-Identify weaknesses in existing strategy outcomes and generate structured, falsifiable
-hypotheses for improvement. Does NOT modify strategy source code. Does NOT activate
-any policy. All hypotheses require independent experimental validation before use.
+**All hypotheses require independent experimental validation via the
+quantitative-research skill before any consideration for activation.**
 
-## Invocation conditions
+## When to Use
 
-- Run after sufficient PERFORMANCE history is available (≥ 20 sessions recommended).
-- Requires PERFORMANCE snapshot(s) and optional EXECUTIONS and CANDIDATES history.
+Load this skill when:
+- Performance history (≥20 sessions) is available.
+- Asked to generate improvement hypotheses or identify strategy weaknesses.
+- Preparing experiment specifications for quantitative-research skill.
 
-## Required inputs
+Skip when:
+- Fewer than 10 sessions of performance data available (return INSUFFICIENT_DATA).
+- Already have open experiments covering the same observed problem.
 
-| Field | Source | Notes |
-|---|---|---|
-| performance_records | PERFORMANCE intel history | Closed trade outcomes |
-| execution_records | EXECUTIONS intel | Slippage, fill ratios |
-| candidate_records | CANDIDATES intel | Baseline candidate ranking |
-| strategy_config | ALT-ORB-01 config digest | Exact baseline parameters |
+## Prerequisites
 
-## Available tools (implemented)
+- Performance intelligence records (from performance-evaluation skill) for the analysis period.
+- Optional: execution intelligence records (from execution-analysis skill).
+- Optional: candidate ranking history.
 
-- `analytics.performance.trade_statistics` — identify weak patterns
-- `analytics.performance.maximum_drawdown` — drawdown analysis
-- `analytics.execution.order_outcome_summary` — execution deficiencies
-- `analytics.research.assess_limitations` — research validity bounds
-- `API: POST /v1/analytics/performance` — performance pipeline
-- `API: POST /v1/experiments` — register hypothesis as experiment spec
+## Available Tools
 
-## Deterministic analytical procedure
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_list_intelligence` | Retrieve performance and execution history |
+| `mcp_alt_agi_calculate_performance_metrics` | Compute aggregate statistics across sessions |
+| `mcp_alt_agi_create_experiment` | Register hypothesis as an ExperimentSpecification |
+| `mcp_alt_agi_publish_intelligence` | Publish the hypothesis intelligence record |
 
-1. Load performance history. Compute session-level statistics.
-2. Identify patterns warranting hypothesis:
-   - Win rate < 45% over ≥ 20 sessions → candidate quality hypothesis.
-   - Avg slippage > 15 bps → execution profile hypothesis.
+## Procedure
+
+1. **Load performance history** — call `mcp_alt_agi_list_intelligence` with
+   `typed_output_type=PerformanceEvaluation`. Collect records for the analysis period.
+
+2. **Compute aggregate statistics** — call `mcp_alt_agi_calculate_performance_metrics`
+   across all sessions. Build a combined trade list.
+
+3. **Identify patterns** warranting a hypothesis (minimum evidence thresholds):
+   - Win rate < 45% over ≥20 sessions → candidate quality or entry timing hypothesis.
+   - Avg adverse slippage > 15 bps over ≥10 sessions → execution profile hypothesis.
    - Max drawdown > 8% → risk parameter hypothesis.
-   - Any metric anomaly supported by ≥ 10 data points.
-3. For each identified pattern, generate ONE ExperimentSpecification:
-   - Exact baseline_strategy_id and config_digest.
-   - Specific observed_problem with supporting_evidence references.
-   - Proposed_change must be testable and scoped.
-   - Predeclared acceptance_criteria before evaluation.
-   - Explicit out_of_sample_methodology.
-4. Register experiment spec via POST /v1/experiments.
-5. Publish ExperimentSpecification as typed_output.
+   - Each pattern requires ≥10 data points; never generate from a single anomalous session.
 
-## Evidence requirements
+4. **Generate ONE ExperimentSpecification per identified pattern**:
+   - `baseline_strategy_id`: ALT-ORB-01
+   - `baseline_config_digest`: actual digest from the performance records
+   - `observed_problem`: specific metric with actual value and session count
+   - `supporting_evidence`: list of performance evidence_ids
+   - `proposed_change`: testable, scoped change (not vague)
+   - `acceptance_criteria`: predeclared before evaluation (e.g., "variant win_rate > baseline + 5pp AND max_drawdown not worse")
+   - `out_of_sample_methodology`: walk-forward or time-series split
 
-- Each hypothesis must cite performance or execution evidence_ids.
-- Do not generate a hypothesis from fewer than 10 observations.
+5. **Register experiment** — call `mcp_alt_agi_create_experiment` with the spec.
 
-## Structured output contract
+6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `strategy-optimization`
+   - `typed_output_type`: `ExperimentSpecification`
 
-```json
-{
-  "experiment_id": "exp-rvol-rank-001",
-  "hypothesis": "Contextual ranking of ORB candidates by relative volume may improve portfolio win rate.",
-  "baseline_strategy_id": "ALT-ORB-01",
-  "baseline_strategy_version": "1.0.0",
-  "baseline_config_digest": "...",
-  "observed_problem": "Win rate 42% over 25 sessions with uniform candidate allocation.",
-  "supporting_evidence": ["ev-perf-001"],
-  "proposed_change": "Apply contextual-rvol-v1 ranking; reduce risk multiplier for ranks 11-20.",
-  "expected_mechanism": "Higher RVOL candidates have demonstrated stronger breakout velocity.",
-  "required_datasets": ["CANDIDATES snapshots", "PERFORMANCE snapshots", "minute bars"],
-  "evaluation_metrics": ["win_rate", "expectancy_gross", "max_drawdown"],
-  "evaluation_periods": ["2026-01-01/2026-03-31"],
-  "transaction_cost_assumptions": "COST_RESERVE_PER_SHARE from orb_portfolio.py",
-  "acceptance_criteria": ["variant win_rate > baseline + 5pp", "max_drawdown not worse"],
-  "out_of_sample_methodology": "Walk-forward 60/20 day windows"
-}
-```
-
-## Missing-data handling
+## Missing-Data Behavior
 
 - Insufficient history (< 20 sessions) → status=INSUFFICIENT_DATA; no hypotheses published.
 - Single anomalous session → not sufficient for hypothesis generation.
+
+## Pitfalls
+
+- Do not generate hypotheses from in-sample optimization results alone.
+- Multiple testing: each additional hypothesis increases false discovery risk.
+- Do not activate any hypothesis without validated out-of-sample quantitative-research results.
 
 ## Limitations
 
 - Does not modify alt-backend strategy source code.
 - Hypotheses are falsifiable proposals, not proven improvements.
-- The first research hypothesis (contextual ranking) must be evaluated before activation.
-- Multiple testing: each additional hypothesis increases false discovery risk.
+- The contextual ranking hypothesis must be evaluated independently before activation.

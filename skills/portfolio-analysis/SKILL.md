@@ -1,84 +1,90 @@
 ---
 name: portfolio-analysis
+description: "Analyze ALT-ORB-01 account exposure, position concentration, sector weights, and available capital. Load when asked to assess portfolio risk, check concentration, or publish portfolio context for the current session."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-04
-output_type: PortfolioContext
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, portfolio, exposure, concentration, ALT-ORB-01, risk]
+    category: finance
+    related_skills: [execution-analysis, performance-evaluation]
 ---
 
-# Skill: portfolio-analysis
+# Portfolio Analysis
 
-## Purpose
+Analyze the ALT-ORB-01 strategy's current account exposure, position
+concentration, sector weights, and available capital commitments. Publish a
+typed `PortfolioContext` to the intelligence store.
 
-Analyze account versus strategy exposure, position concentration, sector concentration,
-available cash commitments, and known portfolio risk. Does not classify unknown
-protection coverage as zero risk.
+**Unknown protection coverage remains unknown — it is never classified as zero
+risk. The entire broker account is not assumed to belong to ALT-ORB-01.**
 
-## Invocation conditions
+## When to Use
 
-- Run once per session before entry decisions.
-- Requires PORTFOLIO snapshot with available_at ≤ as_of.
+Load this skill when:
+- A PORTFOLIO snapshot is available and execution decisions require context.
+- Asked to assess current portfolio risk, concentration, or available capital.
+- Running post-session intelligence workflow alongside execution-analysis.
 
-## Required inputs
+Skip when:
+- No PORTFOLIO snapshot exists for today's session.
+- Already ran and a valid PortfolioContext exists for this session.
 
-| Field | Source | Notes |
-|---|---|---|
-| account_equity | PORTFOLIO snapshot | May be null — PARTIAL quality |
-| positions | PORTFOLIO snapshot | strategy_owned flag distinguishes strategy from other |
-| pending_commitments | PORTFOLIO snapshot | Do not double-count |
-| protection_coverage | PORTFOLIO snapshot | null = unknown, not zero |
-| sector_map | Config / research | Symbol → sector classification |
+## Prerequisites
 
-## Available tools (implemented)
+- A PORTFOLIO snapshot in the intelligence store with strategy_owned flags set.
+- Optional: sector classification data (may be absent; unknown sector → 'UNKNOWN').
 
-- `analytics.portfolio.gross_exposure` — sum of |notional|
-- `analytics.portfolio.net_exposure` — long - short notional
-- `analytics.portfolio.position_weights` — symbol → equity fraction
-- `analytics.portfolio.sector_weights` — sector → aggregate weight
-- `analytics.portfolio.max_concentration` — largest single position weight
-- `analytics.portfolio.return_correlation` — pairwise Pearson correlation
-- `API: POST /v1/analytics/portfolio` — full portfolio analytics pipeline
+## Available Tools
 
-## Deterministic analytical procedure
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_list_snapshots` | Find PORTFOLIO snapshot |
+| `mcp_alt_agi_get_snapshot` | Load positions and account metrics |
+| `mcp_alt_agi_calculate_portfolio_metrics` | Compute exposure, weights, concentration |
+| `mcp_alt_agi_publish_intelligence` | Store the final PortfolioContext |
 
-1. Load PORTFOLIO snapshot; verify strategy_owned flags.
-2. Separate strategy positions from unrelated holdings.
-3. Compute gross and net exposure for strategy positions only.
-4. Compute position weights relative to account_equity.
-5. Compute sector weights using provided sector_map.
-6. Flag max_concentration exceeding 20% (ALT-ORB-01 max_symbol_notional_pct).
-7. Compute available cash = cash - pending_commitments (do not double-count).
-8. Document protection_coverage as null if unavailable — never coerce to 0.
-9. Publish PortfolioContext.
+## Procedure
 
-## Evidence requirements
+1. **Load PORTFOLIO snapshot** — call `mcp_alt_agi_list_snapshots` with
+   `snapshot_type=PORTFOLIO`. Load the most recent for today's session.
 
-- Cite PORTFOLIO snapshot_id as primary evidence.
-- Note completeness=PARTIAL if any fields are null.
+2. **Separate strategy from unrelated holdings** — use `strategy_owned=True`
+   flag. Never conflate unrelated positions with ALT-ORB-01 exposure.
 
-## Structured output contract
+3. **Call `mcp_alt_agi_calculate_portfolio_metrics`** with:
+   - `positions`: only strategy-owned positions
+   - `equity`: account_equity (may be null → PortfolioContext.completeness=PARTIAL)
+   - `sectors`: optional symbol → sector classification
 
-```json
-{
-  "account_equity": "100000.00",
-  "strategy_exposure": "25000.00",
-  "strategy_exposure_pct": "0.25",
-  "cash_available": "75000.00",
-  "pending_commitments": "0.00",
-  "position_count": 1,
-  "max_concentration_pct": "0.25",
-  "sector_weights": {"Technology": "0.25"},
-  "completeness": "PARTIAL"
-}
-```
+4. **Compute available cash** = cash − pending_commitments. Never double-count
+   pending commitments.
 
-## Missing-data handling
+5. **Document protection coverage as null** if the snapshot field is null —
+   do not impute zero.
+
+6. **Flag concentration** exceeding 20% (ALT-ORB-01 max_symbol_notional_pct).
+
+7. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `portfolio-analysis`
+   - `typed_output_type`: `PortfolioContext`
+   - completeness=PARTIAL when any field is null
+
+## Missing-Data Behavior
 
 - Null account_equity → strategy_exposure_pct=null; note limitation.
 - Unknown protection → protection_coverage remains null in output.
-- Missing sector map entry → sector labeled "UNKNOWN".
+- Missing sector map → sector labeled 'UNKNOWN'.
+
+## Pitfalls
+
+- Do not sum strategy and unrelated holdings into one exposure figure.
+- Pending commitments count once — do not deduct from both cash and exposure.
+- Null protection coverage ≠ zero protection.
 
 ## Limitations
 
 - Does not assume entire broker account belongs to ALT-ORB-01.
-- Protection coverage unknown does NOT imply unprotected.
-- Sector classification depends on externally supplied sector_map accuracy.
+- Sector classification accuracy depends on externally supplied sector_map.

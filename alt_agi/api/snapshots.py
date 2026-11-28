@@ -1,7 +1,8 @@
-"""Snapshot publication and retrieval."""
+"""Snapshot publication and retrieval — enforces v1 contract fields."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
@@ -11,6 +12,55 @@ from alt_agi.storage.database import get_db
 from alt_agi.storage.repositories import SnapshotRepo
 
 router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
+
+_VALID_SNAPSHOT_TYPES = {
+    "SESSION", "MARKET", "CANDIDATES", "PORTFOLIO",
+    "EXECUTIONS", "PERFORMANCE", "NEWS", "RESEARCH",
+    "DECISION", "TRADE_OUTCOME",
+}
+_VALID_QUALITY = {"COMPLETE", "PARTIAL", "UNAVAILABLE"}
+_VALID_SOURCE_TYPES = {
+    "PAPER_ACTUAL", "HISTORICAL_REPLAY", "SHADOW_SIMULATION",
+    "PUBLIC_OBSERVATION", "SYNTHETIC_FIXTURE",
+}
+
+
+def _validate_snapshot(body: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    if not body.get("snapshot_id"):
+        errors.append("snapshot_id required")
+    if body.get("snapshot_type") not in _VALID_SNAPSHOT_TYPES:
+        errors.append(f"snapshot_type must be one of {sorted(_VALID_SNAPSHOT_TYPES)}")
+    if body.get("quality") not in _VALID_QUALITY:
+        errors.append(f"quality must be one of {sorted(_VALID_QUALITY)}")
+    for ts_field in ("observed_at", "available_at"):
+        v = body.get(ts_field)
+        if not v:
+            errors.append(f"{ts_field} required")
+            continue
+        try:
+            ts = datetime.fromisoformat(v)
+            if ts.tzinfo is None:
+                errors.append(f"{ts_field} must be timezone-aware")
+        except (ValueError, TypeError):
+            errors.append(f"{ts_field} must be ISO 8601 timestamp")
+    # Validate available_at >= observed_at
+    obs = body.get("observed_at")
+    avail = body.get("available_at")
+    if obs and avail:
+        try:
+            if datetime.fromisoformat(avail) < datetime.fromisoformat(obs):
+                errors.append("available_at cannot be before observed_at")
+        except (ValueError, TypeError):
+            pass
+    ctx = body.get("context") or {}
+    for ctx_field in ("installation_id", "environment", "account_ref", "strategy_id",
+                      "strategy_version", "config_digest", "data_feed", "source_type"):
+        if not ctx.get(ctx_field):
+            errors.append(f"context.{ctx_field} required")
+    if ctx.get("source_type") not in _VALID_SOURCE_TYPES and ctx.get("source_type"):
+        errors.append(f"context.source_type must be one of {sorted(_VALID_SOURCE_TYPES)}")
+    return errors
 
 
 def _repo() -> SnapshotRepo:
@@ -23,19 +73,16 @@ async def create_snapshot(
     request: Request,
     _auth=Depends(require_token),
 ) -> dict:
-    snapshot_id = body.get("snapshot_id")
-    if not snapshot_id:
-        raise HTTPException(status_code=422, detail="snapshot_id required")
-
-    required = ["snapshot_type", "content_digest", "observed_at", "available_at",
-                "quality", "payload"]
-    missing = [f for f in required if f not in body]
-    if missing:
-        raise HTTPException(status_code=422, detail=f"Missing fields: {missing}")
+    errors = _validate_snapshot(body)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    if "payload" not in body:
+        raise HTTPException(status_code=422, detail={"errors": ["payload required"]})
 
     context = body.get("context", {})
     source_type = context.get("source_type", "")
 
+    snapshot_id = body["snapshot_id"]
     row = {
         "snapshot_id": snapshot_id,
         "snapshot_type": body["snapshot_type"],

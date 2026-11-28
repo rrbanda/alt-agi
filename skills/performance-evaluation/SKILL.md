@@ -1,92 +1,101 @@
 ---
 name: performance-evaluation
+description: "Calculate ALT-ORB-01 closed-trade performance statistics: win rate, expectancy, profit factor, drawdown. Load when asked to evaluate trading performance, calculate metrics, or publish a performance assessment for a session or period."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-06
-output_type: PerformanceEvaluation
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, performance, win-rate, expectancy, drawdown, ALT-ORB-01]
+    category: finance
+    related_skills: [execution-analysis, strategy-optimization]
 ---
 
-# Skill: performance-evaluation
+# Performance Evaluation
 
-## Purpose
+Calculate authoritative closed-trade performance statistics from the PERFORMANCE
+snapshot. Distinguishes actual Paper results from simulated/replay results.
+Unknown costs remain null — never imputed as zero.
 
-Calculate authoritative closed-trade performance statistics.
-Distinguishes actual Paper results from simulated/replay results.
-Unknown costs remain unknown — never imputed as zero.
+**Do not mix PAPER_ACTUAL and HISTORICAL_REPLAY outcomes in a single record.**
 
-## Invocation conditions
+## When to Use
 
-- Run post-session or post-period with PERFORMANCE snapshot available.
-- Requires PERFORMANCE snapshot with available_at ≤ as_of.
+Load this skill when:
+- A PERFORMANCE snapshot is available after a session or over a period.
+- Asked to evaluate trading performance, calculate metrics, or assess results.
+- Preparing inputs for strategy-optimization or quantitative-research skills.
 
-## Required inputs
+Skip when:
+- No PERFORMANCE snapshot exists.
+- Already ran and a valid performance record exists for this period.
 
-| Field | Source | Notes |
-|---|---|---|
-| closed_trades | PERFORMANCE snapshot | List with gross_pnl, net_pnl, costs_known |
-| equity_curve | PERFORMANCE snapshot | Equity observations for drawdown |
-| equity_start/end | PERFORMANCE snapshot | For modified Dietz return |
-| deposits/withdrawals | PERFORMANCE snapshot | External cash flows |
-| source_type | PERFORMANCE snapshot | PAPER_ACTUAL or HISTORICAL_REPLAY etc. |
+## Prerequisites
 
-## Available tools (implemented)
+- A PERFORMANCE snapshot in the intelligence store with closed trade records.
 
-- `analytics.performance.trade_statistics` — win/loss/expectancy/profit_factor
-- `analytics.performance.maximum_drawdown` — peak-to-trough drawdown
-- `analytics.performance.cash_flow_aware_return` — modified Dietz return
-- `API: POST /v1/analytics/performance` — full pipeline
+## Available Tools
 
-## Deterministic analytical procedure
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_list_snapshots` | Find PERFORMANCE snapshot |
+| `mcp_alt_agi_get_snapshot` | Load closed trades and equity curve |
+| `mcp_alt_agi_calculate_performance_metrics` | Compute all statistics |
+| `mcp_alt_agi_publish_intelligence` | Store the performance evaluation record |
 
-1. Load PERFORMANCE snapshot; verify source_type matches expected (PAPER_ACTUAL).
-2. For each closed trade, record gross_pnl and costs_known.
-3. Compute: win_count, loss_count, breakeven_count.
-4. Compute gross_realized_pnl = sum(gross_pnl).
-5. Compute net_realized_pnl only if all_costs_known=True; else report null.
-6. Compute avg_win, avg_loss from positive/negative gross_pnl respectively.
-   Report null if no wins or no losses (not zero).
-7. Compute win_rate = wins / total.
-8. Compute expectancy_gross = gross_realized_pnl / total.
-9. Compute profit_factor = sum_wins / |sum_losses|. Null if no losses.
-10. Compute maximum drawdown from equity_curve.
-11. Compute modified Dietz return if equity_start and equity_end available.
-12. Publish PerformanceEvaluation with all defined/null metrics.
+## Procedure
 
-## Evidence requirements
+1. **Load PERFORMANCE snapshot** — call `mcp_alt_agi_list_snapshots` with
+   `snapshot_type=PERFORMANCE`. Confirm source_type (PAPER_ACTUAL vs HISTORICAL_REPLAY).
 
-- Cite PERFORMANCE snapshot_id.
-- Distinguish PAPER_ACTUAL vs HISTORICAL_REPLAY in evidence source field.
+2. **Call `mcp_alt_agi_calculate_performance_metrics`** with:
+   - `trades`: closed trade list with gross_pnl and costs_known per trade
+   - `equity_curve`: equity observations for drawdown
+   - `equity_start`, `equity_end`, `deposits`, `withdrawals` for modified Dietz
 
-## Structured output contract
+3. **Record results**:
+   - win_count, loss_count, breakeven_count
+   - gross_realized_pnl (always computed)
+   - net_realized_pnl: null unless all_costs_known=True
+   - avg_win, avg_loss: null if no wins/losses (not zero)
+   - win_rate = wins / total; null if 0 trades
+   - expectancy_gross = gross_total / total; null if 0 trades
+   - profit_factor = sum_wins / |sum_losses|; null if no losses
+   - max_drawdown from equity curve; null if < 2 equity observations
+   - modified_dietz_return; null if equity_start=0
 
-```json
-{
-  "source_type": "PAPER_ACTUAL",
-  "closed_trade_count": 4,
-  "win_count": 2,
-  "loss_count": 2,
-  "breakeven_count": 0,
-  "gross_realized_pnl": "100.00",
-  "net_realized_pnl": null,
-  "avg_win_gross": "87.50",
-  "avg_loss_gross": "-37.50",
-  "win_rate": "0.50",
-  "expectancy_gross": "25.00",
-  "profit_factor": "2.333",
-  "max_drawdown": null,
-  "modified_dietz_return": null,
-  "all_costs_known": false
-}
-```
+4. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `performance-evaluation`
+   - `typed_output_type`: `PerformanceEvaluation`
+   - source_type must match the PERFORMANCE snapshot
 
-## Missing-data handling
+## Expected Values (from mandate §21)
+
+| Trades | Gross P&L | Win Rate | Expectancy | Profit Factor |
+|---|---|---|---|---|
+| +100, -50, +75, -25 | 100 | 50% | 25 | 175/75 ≈ 2.333 |
+
+| Equity Curve | Max Drawdown |
+|---|---|
+| 100000, 105000, 94500, 110000 | 10% (105000→94500) |
+
+## Missing-Data Behavior
 
 - Zero trades → all rate/ratio metrics null with reason "no_trades".
-- Unknown costs → net_realized_pnl=null; never impute zero costs.
-- Single equity observation → max_drawdown=null ("insufficient_equity_curve").
-- Zero equity_start → modified_dietz_return=null ("zero_starting_equity").
+- Unknown costs → net_realized_pnl=null; all_costs_known=False.
+- Single equity observation → max_drawdown=null.
+- Zero equity_start → modified_dietz_return=null.
+
+## Pitfalls
+
+- Profit factor is undefined when there are no losing trades — report null, not infinity.
+- Do not mix Paper actual and replay outcomes.
+- Expectancy uses gross P&L when net is unavailable — label accordingly.
 
 ## Limitations
 
 - Does not mix PAPER_ACTUAL and HISTORICAL_REPLAY outcomes in a single record.
-- Profit factor undefined when there are no losing trades — report null, not infinity.
-- Expectancy uses gross P&L when net is unavailable; label accordingly.
+- Net P&L is null when any trade has costs_known=False — costs are never imputed.
+- Maximum drawdown requires at least 2 equity observations.
+- Modified Dietz return is undefined when starting equity is zero.

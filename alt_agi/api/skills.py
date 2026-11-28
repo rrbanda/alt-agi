@@ -1,4 +1,13 @@
-"""Skills registry API."""
+"""Skills registry API — repository metadata endpoint only.
+
+NOTE: This endpoint is NOT the runtime skill discovery interface.
+Hermes provides native skill discovery via its own /v1/skills endpoint
+(GET http://<hermes-host>:8642/v1/skills) when skills.external_dirs points
+at this repository's skills/ directory.
+
+This endpoint serves repository metadata for tooling and documentation.
+Do not build agent invocation workflows on top of this endpoint.
+"""
 from __future__ import annotations
 
 import os

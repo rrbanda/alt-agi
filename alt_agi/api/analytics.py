@@ -81,6 +81,9 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
         "relative_volume": lambda c: float(c.get("relative_volume") or 0),
         "or_volume": lambda c: float(c.get("or_volume") or 0),
         "atr_inverted": lambda c: -float(c.get("atr") or 0),  # lower ATR = less risk
+        # Agent-derived contextual feature: 0.15 for CONFIRMED catalyst, 0.05 for UNVERIFIED
+        # Must be supported by CatalystAssessment evidence_id (see opportunity-ranking skill)
+        "catalyst_boost": lambda c: float(c.get("catalyst_boost") or 0),
     }
 
     ranked = rnk.rank_candidates(candidates, weights, extractors)

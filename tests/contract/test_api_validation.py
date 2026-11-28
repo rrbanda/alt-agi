@@ -1,0 +1,380 @@
+"""Behavioral tests: submit invalid data through the real HTTP API and verify rejection.
+
+Schema-generation tests alone are insufficient. These tests send invalid payloads
+to live endpoints and verify the actual 422 responses.
+"""
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import datetime, timezone, timedelta
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
+
+os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
+os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
+os.environ.setdefault("ALT_AGI_API_TOKEN", "")
+
+from alt_agi.storage.database import Database, set_db
+from alt_agi.main import app
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _future(h: int = 2) -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=h)).isoformat()
+
+
+VALID_CONTEXT = {
+    "installation_id": "test",
+    "environment": "test",
+    "account_ref": "test-acct",
+    "strategy_id": "ALT-ORB-01",
+    "strategy_version": "1.0.0",
+    "config_digest": "test-digest",
+    "data_feed": "iex",
+    "source_type": "SYNTHETIC_FIXTURE",
+}
+
+
+@pytest_asyncio.fixture
+async def client():
+    db = Database(":memory:")
+    await db.connect()
+    set_db(db)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+    await db.close()
+
+
+# ── Snapshot validation tests ─────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_snapshot_missing_snapshot_id(client):
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_type": "MARKET",
+        "content_digest": "abc",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {},
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_invalid_type(client):
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "INVALID_TYPE",
+        "content_digest": "abc",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {},
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_naive_timestamp_rejected(client):
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "MARKET",
+        "content_digest": "abc",
+        "observed_at": "2026-01-01T09:30:00",  # no timezone
+        "available_at": "2026-01-01T09:31:00",
+        "quality": "COMPLETE",
+        "payload": {},
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_available_before_observed_rejected(client):
+    now = _now()
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "MARKET",
+        "content_digest": "abc",
+        "observed_at": now,
+        "available_at": past,  # before observed_at
+        "quality": "COMPLETE",
+        "payload": {},
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_invalid_quality(client):
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "MARKET",
+        "content_digest": "abc",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "UNKNOWN_QUALITY",
+        "payload": {},
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_snapshot_missing_context_fields(client):
+    resp = await client.post("/v1/snapshots", json={
+        "snapshot_id": f"snap-{uuid.uuid4().hex[:8]}",
+        "snapshot_type": "MARKET",
+        "content_digest": "abc",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "COMPLETE",
+        "payload": {},
+        "context": {"installation_id": "only-this"},  # missing most fields
+    })
+    assert resp.status_code == 422
+
+
+# ── Intelligence record validation tests ──────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_intelligence_unknown_snapshot_reference(client):
+    """Intelligence record referencing nonexistent snapshot must be rejected."""
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": ["snapshot-that-does-not-exist"],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    })
+    assert resp.status_code == 422
+    data = resp.json()
+    assert any("snapshot" in str(e).lower() for e in data.get("detail", {}).get("errors", []))
+
+
+@pytest.mark.asyncio
+async def test_intelligence_invalid_status_rejected(client):
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-{uuid.uuid4().hex[:8]}",
+        "skill_name": "market-regime",
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "GARBAGE_STATUS",
+        "context": VALID_CONTEXT,
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_intelligence_valid_until_before_as_of(client):
+    now = _now()
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [],
+        "as_of": now,
+        "valid_until": past,  # before as_of
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_intelligence_duplicate_evidence_ids_rejected(client):
+    snap_id = f"snap-dup-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"d-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [
+            {"evidence_id": "ev-DUP", "source": "test", "source_reference": snap_id,
+             "observed_at": _now(), "available_at": _now(), "description": "first"},
+            {"evidence_id": "ev-DUP", "source": "test", "source_reference": snap_id,
+             "observed_at": _now(), "available_at": _now(), "description": "duplicate"},
+        ],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_intelligence_unsupported_typed_output_type(client):
+    resp = await client.post("/v1/intelligence", json={
+        "intelligence_id": f"intel-{uuid.uuid4().hex[:8]}",
+        "skill_name": "market-regime",
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [],
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "NonExistentOutputType",
+        "summary": "test",
+    })
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_intelligence_conflict_detection(client):
+    """Submitting the same intelligence_id twice returns idempotent result, not 409 error."""
+    snap_id = f"snap-conflict-{uuid.uuid4().hex[:8]}"
+    await client.post("/v1/snapshots", json={
+        "snapshot_id": snap_id,
+        "snapshot_type": "MARKET",
+        "context": VALID_CONTEXT,
+        "source_ref": "test",
+        "content_digest": f"d-{uuid.uuid4().hex[:8]}",
+        "observed_at": _now(),
+        "available_at": _now(),
+        "quality": "PARTIAL",
+        "payload": {},
+    })
+    record = {
+        "intelligence_id": f"intel-conflict-{uuid.uuid4().hex[:8]}",
+        "producer_run_id": "run-001",
+        "skill_name": "market-regime",
+        "skill_version": "1.0.0",
+        "model_id": "deterministic",
+        "context": VALID_CONTEXT,
+        "input_snapshot_ids": [snap_id],
+        "as_of": _now(),
+        "valid_until": _future(),
+        "status": "COMPLETE",
+        "evidence": [],
+        "findings": [],
+        "metrics": {},
+        "typed_output": None,
+        "typed_output_type": "MarketRegimeAssessment",
+        "summary": "test",
+    }
+    r1 = await client.post("/v1/intelligence", json=record)
+    assert r1.status_code == 201
+    assert r1.json()["created"] is True
+
+    r2 = await client.post("/v1/intelligence", json=record)
+    assert r2.status_code == 201
+    assert r2.json()["created"] is False  # idempotent, not error
+
+
+# ── Contextual feature demonstration ─────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_catalyst_boost_changes_ranking(client):
+    """Agent-derived catalyst_boost changes ranking even when mathematical inputs are identical.
+
+    This demonstrates that AI contributes something beyond the existing mathematical strategy:
+    without catalyst intelligence, candidates rank by RVOL/volume/ATR only.
+    With CONFIRMED catalyst on NVDA, NVDA's rank improves relative to baseline.
+
+    The test uses one candidate with RVOL advantage (AAPL) vs one with CONFIRMED catalyst (NVDA)
+    with lower RVOL, to verify that the catalyst_boost can overcome a RVOL disadvantage.
+    """
+    # AAPL: higher RVOL (math advantage); no catalyst
+    # NVDA: lower RVOL (math disadvantage); CONFIRMED catalyst
+    candidates_no_catalyst = [
+        {"symbol": "AAPL", "baseline_rank": 1, "relative_volume": 4.0, "or_volume": 400000, "atr": 2.0, "catalyst_boost": 0},
+        {"symbol": "NVDA", "baseline_rank": 2, "relative_volume": 2.0, "or_volume": 200000, "atr": 2.0, "catalyst_boost": 0},
+        {"symbol": "TSLA", "baseline_rank": 3, "relative_volume": 1.5, "or_volume": 150000, "atr": 2.0, "catalyst_boost": 0},
+    ]
+    # Same math but NVDA gets CONFIRMED catalyst_boost
+    candidates_with_catalyst = [
+        {"symbol": "AAPL", "baseline_rank": 1, "relative_volume": 4.0, "or_volume": 400000, "atr": 2.0, "catalyst_boost": 0},
+        {"symbol": "NVDA", "baseline_rank": 2, "relative_volume": 2.0, "or_volume": 200000, "atr": 2.0, "catalyst_boost": 0.15},  # CONFIRMED catalyst
+        {"symbol": "TSLA", "baseline_rank": 3, "relative_volume": 1.5, "or_volume": 150000, "atr": 2.0, "catalyst_boost": 0},
+    ]
+
+    # Use high catalyst_boost weight to ensure it can overcome RVOL disadvantage
+    weights = {"relative_volume": "1.0", "or_volume": "0.5", "atr_inverted": "0.1", "catalyst_boost": "1.5"}
+
+    r_no_cat = await client.post("/v1/analytics/ranking", json={
+        "candidates": candidates_no_catalyst,
+        "weights": weights,
+    })
+    r_with_cat = await client.post("/v1/analytics/ranking", json={
+        "candidates": candidates_with_catalyst,
+        "weights": weights,
+    })
+
+    assert r_no_cat.status_code == 200
+    assert r_with_cat.status_code == 200
+
+    no_cat_rankings = {r["symbol"]: r["contextual_rank"] for r in r_no_cat.json()["rankings"]}
+    with_cat_rankings = {r["symbol"]: r["contextual_rank"] for r in r_with_cat.json()["rankings"]}
+
+    # Without catalyst: AAPL ranks #1 (highest RVOL)
+    assert no_cat_rankings["AAPL"] == 1, f"Without catalyst, AAPL (highest RVOL) should rank #1: {no_cat_rankings}"
+
+    # NVDA ranks below AAPL without catalyst (lower RVOL)
+    assert no_cat_rankings["NVDA"] > no_cat_rankings["AAPL"], (
+        f"Without catalyst, NVDA should rank below AAPL: {no_cat_rankings}"
+    )
+
+    # With CONFIRMED catalyst: NVDA's rank must improve relative to no-catalyst ranking
+    assert with_cat_rankings["NVDA"] < no_cat_rankings["NVDA"], (
+        f"NVDA's contextual rank must improve when CONFIRMED catalyst is added. "
+        f"No catalyst: {no_cat_rankings}, With catalyst: {with_cat_rankings}. "
+        f"Agent-derived contextual feature must change ranking even when math inputs are identical."
+    )
+
+    # With high catalyst weight, NVDA should surpass AAPL
+    assert with_cat_rankings["NVDA"] == 1, (
+        f"NVDA with high-weight CONFIRMED catalyst should rank #1, got {with_cat_rankings}. "
+        f"This proves AI-derived contextual intelligence changes ranking outcomes."
+    )

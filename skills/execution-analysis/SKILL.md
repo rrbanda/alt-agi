@@ -1,93 +1,94 @@
 ---
 name: execution-analysis
+description: "Analyze ALT-ORB-01 execution quality: fill ratios, signed slippage, latency, rejections, partial fills. Load when asked to review execution quality, check slippage, or publish an execution analysis for a completed session."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-05
-output_type: ExecutionAnalysis
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, execution, slippage, fill-ratio, latency, ALT-ORB-01]
+    category: finance
+    related_skills: [portfolio-analysis, performance-evaluation]
 ---
 
-# Skill: execution-analysis
+# Execution Analysis
 
-## Purpose
+Analyze actual ALT-ORB-01 execution quality from the EXECUTIONS snapshot.
+Computes fill ratios, signed adverse slippage (buy: fill > reference price =
+adverse; sell: fill < reference price = adverse), submission latency,
+cancellations, and rejections.
 
-Analyze actual execution quality: fill ratios, signed slippage, latency, rejections,
-partial fills, cancellations, and broker/ledger discrepancies.
-Does not submit corrective orders. Does not interpret no-trade sessions as failures.
+**Does not submit corrective orders. A no-trade session is not an execution
+failure unless signals fired but filled at zero.**
 
-## Invocation conditions
+## When to Use
 
-- Run post-session after EXECUTIONS snapshot is available.
-- Requires EXECUTIONS snapshot with available_at ≤ as_of.
+Load this skill when:
+- An EXECUTIONS snapshot is available after a session closes.
+- Asked to review execution quality, check slippage, or audit fills.
+- Running post-session analysis alongside performance-evaluation.
 
-## Required inputs
+Skip when:
+- No EXECUTIONS snapshot exists.
+- Already ran and a valid execution analysis record exists for this session.
 
-| Field | Source | Notes |
-|---|---|---|
-| orders | EXECUTIONS snapshot | Broker order records with cumulative filled_qty |
-| session_date | SESSION snapshot | Used to bound temporal filter |
-| reference_prices | CANDIDATES snapshot | OR high used as entry reference price |
+## Prerequisites
 
-## Available tools (implemented)
+- An EXECUTIONS snapshot in the intelligence store.
+- Optionally, the CANDIDATES snapshot (provides OR high as reference price).
 
-- `analytics.execution.slippage_bps` — signed adverse slippage in basis points
-- `analytics.execution.fill_ratio` — filled / requested
-- `analytics.execution.execution_latency_seconds` — submit-to-fill latency
-- `analytics.execution.cumulative_fill` — broker cumulative qty (not incremental)
-- `analytics.execution.order_outcome_summary` — aggregate metrics
-- `API: POST /v1/analytics/execution` — full execution analytics
+## Available Tools
 
-## Deterministic analytical procedure
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_list_snapshots` | Find EXECUTIONS and CANDIDATES snapshots |
+| `mcp_alt_agi_get_snapshot` | Load order records and reference prices |
+| `mcp_alt_agi_calculate_execution_metrics` | Compute fill ratios, slippage, latency |
+| `mcp_alt_agi_publish_intelligence` | Store the execution analysis record |
 
-1. Load EXECUTIONS snapshot; verify completeness flag.
-2. For each order, use cumulative filled_qty (not incremental fills).
-3. Compute signed slippage per filled order against OR high reference price.
-   - BUY: adverse = fill_price > reference; positive slippage = adverse.
-   - SELL: adverse = fill_price < reference; positive slippage = adverse.
-4. Compute fill_ratio = cumulative_filled / requested.
-5. Compute submission-to-fill latency.
-6. Classify outcomes: FILLED, PARTIALLY_FILLED, REJECTED, CANCELLED.
-7. Check for broker/ledger discrepancies if both EXECUTIONS and PORTFOLIO snapshots available.
-8. Flag session as no-trade only if no signals fired — do not classify as execution failure.
-9. Publish execution summary with per-order metrics and aggregate statistics.
+## Procedure
 
-## Evidence requirements
+1. **Load EXECUTIONS snapshot** — call `mcp_alt_agi_list_snapshots` with
+   `snapshot_type=EXECUTIONS`. Note completeness flag.
 
-- Each metric must reference the EXECUTIONS snapshot as evidence.
-- Reference prices must reference CANDIDATES snapshot.
-- Discrepancies must reference both EXECUTIONS and PORTFOLIO.
+2. **Load reference prices** — optionally load CANDIDATES snapshot to get OR
+   high per symbol (used as buy reference price).
 
-## Structured output contract
+3. **Call `mcp_alt_agi_calculate_execution_metrics`** with order records.
+   Use **cumulative** `filled_qty` from each order — never sum incremental fills
+   independently.
 
-```json
-{
-  "total_orders": 1,
-  "filled": 1,
-  "partially_filled": 0,
-  "rejected": 0,
-  "cancelled": 0,
-  "fill_ratio_mean": "1.00",
-  "avg_adverse_slippage_bps": "5.71",
-  "no_fill_rate": "0.00",
-  "per_order": [
-    {
-      "order_id": "fixture-order-001",
-      "symbol": "AAPL",
-      "fill_ratio": "1.00",
-      "slippage_bps": "5.71",
-      "latency_seconds": "1.0"
-    }
-  ]
-}
-```
+4. **Compute per-order metrics**:
+   - fill_ratio = cumulative_filled / requested (NaN if requested=0)
+   - slippage_bps: BUY adverse = fill > reference; SELL adverse = fill < reference.
+     Both are reported as positive bps when adverse.
+   - latency = submitted_at → filled_at in seconds (null if either timestamp missing)
 
-## Missing-data handling
+5. **Classify outcomes**: FILLED / PARTIALLY_FILLED / REJECTED / CANCELLED.
 
-- No orders in session → report zero metrics; do not flag as failure.
-- Reference price unavailable → slippage reported as null.
-- submitted_at or filled_at null → latency reported as null.
+6. **No-trade session** — if no orders exist, report zero metrics. Distinguish
+   "no orders" from "orders placed but all rejected/cancelled."
+
+7. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `execution-analysis`
+   - Aggregate and per-order metrics
+   - Completeness flags from EXECUTIONS snapshot
+
+## Missing-Data Behavior
+
+- Reference price unavailable → slippage reported as null per order.
+- Null submitted_at or filled_at → latency=null for that order.
+- No orders → all aggregate metrics = 0; no_trade=True.
+
+## Pitfalls
+
+- **Never sum incremental fill amounts** — use the broker's cumulative_qty.
+- Partial fills may reflect market conditions, not execution deficiency.
+- Do not classify a no-trade session as an execution failure without signal evidence.
 
 ## Limitations
 
 - Slippage measured against OR high (entry reference), not mid-market.
 - Latency reflects system-to-broker round trip, not market latency.
-- Partial fills may reflect market conditions, not execution deficiency.
-- Does not distinguish intentional cancellations from unexpected cancellations.
+- Cost estimates are null unless the EXECUTIONS snapshot includes them.

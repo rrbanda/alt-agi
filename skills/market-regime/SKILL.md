@@ -1,107 +1,102 @@
 ---
 name: market-regime
+description: "Analyze broad market conditions (direction, structure, volatility) for ALT-ORB-01 session context. Load this skill when asked to assess market regime, characterize today's market, or provide context before ranking ORB candidates."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-01
-output_type: MarketRegimeAssessment
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, market-analysis, volatility, breadth, opening-range, ALT-ORB-01]
+    category: finance
+    related_skills: [catalyst-research, opportunity-ranking]
 ---
 
-# Skill: market-regime
+# Market Regime Assessment
 
-## Purpose
+Characterize the current broad market session along three dimensions: direction
+(BULLISH/BEARISH/NEUTRAL/UNKNOWN), structure (TRENDING/RANGING/UNKNOWN), and
+volatility (LOW/NORMAL/HIGH/UNKNOWN). Publish a typed `MarketRegimeAssessment`
+to the intelligence store. This record is consumed by opportunity-ranking and
+strategy-optimization skills.
 
-Analyze broad market conditions to characterize the current regime along three dimensions:
-direction (BULLISH/BEARISH/NEUTRAL/UNKNOWN), structure (TRENDING/RANGING/UNKNOWN),
-and volatility (LOW/NORMAL/HIGH/UNKNOWN).
+**This skill does not assert that any regime is profitable for ALT-ORB-01 without
+strategy-specific quantitative evidence from the quantitative-research skill.**
 
-This assessment provides context for downstream skills. It does not assert that any
-regime is profitable for ALT-ORB-01 without strategy-specific quantitative evidence.
+## When to Use
 
-## Invocation conditions
+Load this skill when:
+- The session has opened and a MARKET snapshot is available.
+- Asked to characterize today's market before candidate ranking.
+- Running a pre-session intelligence workflow for ALT-ORB-01.
+- The opportunity-ranking skill requests market context.
 
-- Run once per session before candidate ranking.
-- Requires MARKET snapshot with available_at ≤ as_of.
-- May also use SESSION snapshot for session date context.
+Skip when:
+- No MARKET snapshot exists or quality is UNAVAILABLE.
+- Already run this session and a valid (non-expired) MarketRegimeAssessment exists.
 
-## Required inputs
+## Prerequisites
 
-| Field | Source | Notes |
-|---|---|---|
-| spy_returns | MARKET snapshot | Daily log returns, 14+ bars preferred |
-| qqq_returns | MARKET snapshot | Optional, used for relative strength |
-| advance/decline | MARKET snapshot | Optional, used for breadth |
-| spy_or_open | MARKET snapshot | OR open for gap calculation |
-| prev_close | MARKET snapshot | Prior session close |
-| bar_opens/closes | MARKET snapshot | Intraday bars for trend |
+- A MARKET snapshot published to the intelligence store for today's session.
+- MCP server `alt-agi` configured and reachable (provides tools below).
 
-## Available tools (implemented)
+## Available Tools
 
-- `analytics.market.realized_volatility_annualized` — 14-day annualized vol
-- `analytics.market.relative_strength` — QQQ vs SPY
-- `analytics.market.opening_gap` — today's gap %
-- `analytics.market.market_breadth` — advance/decline ratio
-- `analytics.market.intraday_trend` — bar-level trend direction and consistency
-- `analytics.technical.atr` — ATR for volatility classification
-- `analytics.technical.rsi` — RSI for momentum
-- `API: POST /v1/analytics/market` — computes all market features
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_calculate_market_analytics` | Compute gap, realized vol, breadth, intraday trend |
+| `mcp_alt_agi_get_snapshot` | Retrieve a source snapshot by ID |
+| `mcp_alt_agi_list_snapshots` | Find MARKET snapshot for today's session |
+| `mcp_alt_agi_publish_intelligence` | Store the final typed MarketRegimeAssessment |
+| `mcp_alt_agi_list_intelligence` | Check if assessment already exists for session |
 
-## Deterministic analytical procedure
+## Procedure
 
-1. Load MARKET snapshot with observed_at ≤ as_of.
-2. Compute annualized realized volatility from SPY returns.
-   - Classify: vol < 0.12 → LOW, 0.12–0.25 → NORMAL, > 0.25 → HIGH, missing → UNKNOWN.
-3. Compute opening gap from prev_close and spy_or_open.
-   - Gap > +1% → BULLISH signal; gap < -1% → BEARISH signal.
-4. Compute intraday trend direction and consistency from bar data.
-   - consistency ≥ 0.65 and direction UP → TRENDING BULLISH.
-   - consistency ≥ 0.65 and direction DOWN → TRENDING BEARISH.
-   - Otherwise → RANGING.
-5. Compute advance/decline ratio.
-   - AD ratio > 2.0 → BULLISH breadth; < 0.5 → BEARISH breadth; else NEUTRAL.
-6. Aggregate: simple majority vote across available signals for direction and structure.
-   - Tie or missing majority → UNKNOWN.
-7. Publish MarketRegimeAssessment with all quantitative features and evidence references.
+1. **Check for existing record** — call `mcp_alt_agi_list_intelligence` with
+   `typed_output_type=MarketRegimeAssessment` and `session_date=<today>`. If a
+   valid non-expired record exists, report it and stop.
 
-## Evidence requirements
+2. **Load MARKET snapshot** — call `mcp_alt_agi_list_snapshots` with
+   `snapshot_type=MARKET`. Retrieve the most recent one for today's session.
+   If none exists or quality is UNAVAILABLE, publish `status=INSUFFICIENT_DATA`.
 
-- Each quantitative input must be listed as an EvidenceEntry with observed_at.
-- Evidence observed_at must not be after as_of.
-- Synthetic fixture evidence must include source_type=SYNTHETIC_FIXTURE.
+3. **Run market analytics** — call `mcp_alt_agi_calculate_market_analytics`
+   with the snapshot payload fields: `spy_returns`, `advance`, `decline`,
+   `or_open`, `prev_close`, `bar_opens`, `bar_closes`.
 
-## Structured output contract
+4. **Classify regime dimensions** from the returned metrics:
+   - Volatility: realized_vol < 0.12 → LOW; 0.12–0.25 → NORMAL; > 0.25 → HIGH; missing → UNKNOWN.
+   - Gap signal: gap > +1% → BULLISH; gap < −1% → BEARISH; else NEUTRAL.
+   - Intraday trend: consistency ≥ 0.65 and direction UP → TRENDING BULLISH;
+     consistency ≥ 0.65 and direction DOWN → TRENDING BEARISH; else RANGING.
+   - Breadth: AD ratio > 2.0 → BULLISH; < 0.5 → BEARISH; else NEUTRAL.
+   - **Aggregate**: majority vote over available signals. Tie or < 2 signals → UNKNOWN.
 
-```json
-{
-  "direction": "BULLISH | BEARISH | NEUTRAL | UNKNOWN",
-  "structure": "TRENDING | RANGING | UNKNOWN",
-  "volatility": "LOW | NORMAL | HIGH | UNKNOWN",
-  "methodology_id": "market-regime-v1",
-  "methodology_version": "1.0.0",
-  "observation_window_days": 14,
-  "quantitative_features": {
-    "realized_vol_annualized": "0.142",
-    "opening_gap_pct": "0.0029",
-    "ad_ratio": "1.8",
-    "intraday_direction": "UP",
-    "intraday_consistency": "0.72"
-  },
-  "evidence_ids": ["ev-mkt-001", "ev-mkt-002"]
-}
-```
+5. **Build evidence list** — record each data input as an EvidenceEntry with
+   `observed_at` from the snapshot and `source_reference` = snapshot_id.
 
-## Missing-data handling
+6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `market-regime`
+   - `typed_output_type`: `MarketRegimeAssessment`
+   - `status`: COMPLETE or INSUFFICIENT_DATA
+   - All quantitative features, evidence IDs, and limitations.
+
+## Evidence Requirements
+
+- Each quantitative input must appear in the evidence list with its `observed_at`.
+- `observed_at` must not be after `as_of`.
+- Synthetic fixture evidence must carry `source_type=SYNTHETIC_FIXTURE`.
+
+## Missing-Data Behavior
 
 - Missing SPY returns → volatility=UNKNOWN, structure=UNKNOWN.
 - Missing AD data → breadth signal excluded from vote.
 - Missing gap data → gap signal excluded from vote.
-- Fewer than 2 signals → direction=UNKNOWN.
+- Fewer than 2 signals available → direction=UNKNOWN; publish INSUFFICIENT_DATA.
 
 ## Limitations
 
-- Uses public market data observations only. No real-time feed entitlement assumed.
-- Does not assert regime causes strategy profitability — that requires experiment evidence.
-- SPY/QQQ data may have publication delay; available_at tracks this.
-
-## Validated example
-
-See `examples/market_regime_fixture.json` for a complete synthetic example record
-using session_date=2026-01-01 and source_type=SYNTHETIC_FIXTURE.
+- Uses public market data only. No real-time SIP entitlement assumed.
+- Does not assert regime profitability for ALT-ORB-01 — that requires experiment evidence.
+- SPY/QQQ data may have publication delay; `available_at` captures this.
+- Synthetic fixture inputs are isolated from operational consumption.

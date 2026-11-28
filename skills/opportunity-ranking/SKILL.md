@@ -1,102 +1,126 @@
 ---
 name: opportunity-ranking
+description: "Produce a deterministic contextual ranking of frozen ALT-ORB-01 strategy candidates, incorporating market regime and catalyst intelligence. Load when asked to rank candidates, prioritize ORB candidates, or produce a CandidateRanking for today's session."
 version: 1.0.0
-skill_id: ALT-AGI-SKILL-03
-output_type: CandidateRanking
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [trading, ranking, candidates, ALT-ORB-01, contextual-ranking, ORB]
+    category: finance
+    related_skills: [market-regime, catalyst-research, quantitative-research]
 ---
 
-# Skill: opportunity-ranking
+# Opportunity Ranking
 
-## Purpose
+Produce a deterministic contextual ranking of the frozen ALT-ORB-01 strategy
+candidate set. Ranking combines:
 
-Produce a deterministic contextual ranking of the frozen strategy candidate set.
-Preserves each candidate's baseline rank and individual feature contributions.
-Does not introduce unknown symbols or silently remove candidates.
-Production ranking weights must reference a named experiment result.
+A. **Deterministic market features** (RVOL, OR volume, ATR — computed from
+   the frozen CANDIDATES snapshot).
+B. **Agent-derived contextual features** (catalyst classification from the
+   catalyst-research skill, stored as typed intelligence evidence).
 
-## Invocation conditions
+The final ranked list preserves baseline ranks and individual feature
+contributions for auditability. No new symbols are introduced; no candidates
+are silently removed.
 
-- Run after CANDIDATES snapshot is frozen and catalyst-research is complete.
-- Requires CANDIDATES snapshot, optionally MARKET regime intelligence.
+**Ranking weights are fixture examples unless a validated `experiment_result_id`
+is referenced. Do not assert that any ranking method is profitable.**
 
-## Required inputs
+## When to Use
 
-| Field | Source | Notes |
-|---|---|---|
-| candidate_snapshot_id | CANDIDATES snapshot | Must exist in intelligence store |
-| candidate_content_digest | CANDIDATES snapshot | For reproducibility verification |
-| market_regime | MarketRegimeAssessment intel | Optional context |
-| catalyst_items | CatalystAssessment intel | Optional per-symbol adjustment |
-| weights | Config / experiment | Named, versioned feature weights |
+Load this skill when:
+- The CANDIDATES snapshot is frozen and market regime / catalyst research are complete.
+- Asked to rank candidates, prioritize ORB entries, or produce today's CandidateRanking.
+- Integrating intelligence-adjusted allocation for the reference consumer.
 
-## Available tools (implemented)
+Skip when:
+- No CANDIDATES snapshot exists for today's session.
+- Already ran this session and a valid CandidateRanking exists matching the
+  current candidate_content_digest.
 
-- `analytics.ranking.rank_candidates` — deterministic weighted scoring
-- `analytics.ranking.min_max_normalize` — feature normalization
-- `analytics.ranking.feature_contributions` — per-feature contribution
-- `API: POST /v1/analytics/ranking` — full ranking pipeline
+## Prerequisites
 
-## Deterministic analytical procedure
+- A frozen CANDIDATES snapshot in the intelligence store.
+- MarketRegimeAssessment intelligence (from market-regime skill) — optional but
+  preferred; skill proceeds without it, with regime_context=UNKNOWN.
+- CatalystAssessment intelligence (from catalyst-research skill) — optional;
+  catalyst boost is 0 when absent.
 
-1. Load CANDIDATES snapshot; verify candidate_content_digest matches stored digest.
-2. For each statically eligible candidate, extract features:
-   - relative_volume: from OR snapshot (normalized 0–1, higher=better)
-   - or_volume: raw OR volume (normalized 0–1, higher=better)
-   - atr_inverted: negative ATR (normalized, lower ATR = less sizing risk)
-   - catalyst_boost: +0.1 per CONFIRMED catalyst, 0 otherwise (evidence required)
-3. Apply min-max normalization per feature across the candidate set.
-4. Compute weighted score = Σ(weight_i × normalized_feature_i).
-5. Sort descending score; resolve ties by baseline_rank ascending.
-6. Assign contextual_rank 1..N.
-7. Verify: all static_eligible candidates appear in output; no new symbols.
-8. Publish CandidateRanking with candidate_snapshot_id and content_digest.
+## Available Tools
 
-NOTE: Default weights below are for labeled fixture use only.
-Production weights must reference a validated experiment_result_id.
+| MCP Tool | Purpose |
+|---|---|
+| `mcp_alt_agi_list_snapshots` | Find today's CANDIDATES snapshot |
+| `mcp_alt_agi_get_snapshot` | Load candidate list with OR data |
+| `mcp_alt_agi_list_intelligence` | Retrieve existing MarketRegimeAssessment and CatalystAssessment |
+| `mcp_alt_agi_calculate_ranking` | Run deterministic weighted scoring |
+| `mcp_alt_agi_publish_intelligence` | Store the final CandidateRanking |
 
-Fixture weights (example only, NOT for production use):
-  relative_volume: 1.0
-  or_volume: 0.5
-  atr_inverted: 0.3
-  catalyst_boost: 0.2
+## Procedure
 
-## Evidence requirements
+1. **Load CANDIDATES snapshot** — call `mcp_alt_agi_list_snapshots` with
+   `snapshot_type=CANDIDATES`. Verify `candidate_content_digest` matches any
+   previously published ranking to detect stale inputs.
 
-- Each ranking entry must list evidence_ids for all features used.
-- Catalyst boost requires catalyst evidence reference.
-- Market regime used as qualitative context, not a numeric feature.
+2. **Retrieve contextual intelligence**:
+   - `mcp_alt_agi_list_intelligence` for `typed_output_type=MarketRegimeAssessment`
+   - `mcp_alt_agi_list_intelligence` for `typed_output_type=CatalystAssessment`
 
-## Structured output contract
+3. **Extract features per candidate**:
+   - `relative_volume`: from CANDIDATES snapshot OR data.
+   - `or_volume`: opening-range volume from OR data.
+   - `atr_inverted`: negative ATR (lower ATR = less per-share sizing risk).
+   - `catalyst_boost` (**agent-derived contextual feature**): add +0.15 for
+     CONFIRMED catalyst, +0.05 for UNVERIFIED catalyst with corroborating news,
+     0 otherwise. This feature is sourced from the CatalystAssessment evidence;
+     document the evidence_id that supports each non-zero contribution.
+     Do not invent catalyst boosts without CatalystAssessment evidence.
 
-```json
-{
-  "candidate_snapshot_id": "fixture-candidates-2026-01-01",
-  "candidate_content_digest": "abc123...",
-  "ranking_method_id": "contextual-rvol-v1",
-  "ranking_method_version": "1.0.0",
-  "feature_definition_version": "1.0.0",
-  "completeness": "COMPLETE",
-  "rankings": [
-    {
-      "symbol": "AAPL",
-      "baseline_rank": 1,
-      "contextual_rank": 1,
-      "feature_contributions": {"relative_volume": 0.42, "or_volume": 0.28},
-      "evidence_ids": ["ev-cand-001"]
-    }
-  ]
-}
-```
+4. **Call `mcp_alt_agi_calculate_ranking`** with:
+   - candidates list (all static_eligible=True entries from snapshot)
+   - feature values including catalyst_boost
+   - weights (fixture defaults unless a validated experiment_result_id exists):
+     `{relative_volume: 1.0, or_volume: 0.5, atr_inverted: 0.3, catalyst_boost: 0.2}`
 
-## Missing-data handling
+5. **Verify completeness** — confirm all static_eligible candidates appear in
+   the output, no new symbols were added, rankings are 1..N.
 
-- Missing feature value → feature scored as 0.5 (neutral normalized); limitation noted.
-- Candidate with missing OR data → included with neutral score; limitation noted.
-- Zero candidates → completeness=INSUFFICIENT; status=INSUFFICIENT_DATA.
+6. **Publish intelligence** — call `mcp_alt_agi_publish_intelligence` with:
+   - `skill_name`: `opportunity-ranking`
+   - `typed_output_type`: `CandidateRanking`
+   - `candidate_snapshot_id` and `candidate_content_digest` from the snapshot
+   - Full rankings with per-entry evidence_ids (must reference CatalystAssessment
+     evidence for any non-zero catalyst_boost)
+
+## Demonstrating AI Contribution
+
+Changing the catalyst_boost for a candidate (supported by CatalystAssessment
+evidence) **changes the contextual ranking even when the mathematical inputs
+(RVOL, OR volume, ATR) are identical**. This demonstrates that the agent's
+research contributes something beyond the existing mathematical strategy:
+
+- Baseline (no catalyst): rank by RVOL/volume/ATR only.
+- With CONFIRMED catalyst on NVDA: NVDA's contextual_rank rises relative to
+  AAPL even if AAPL has higher RVOL — the agent's research changes the output.
+
+## Missing-Data Behavior
+
+- Missing RVOL → feature scored as 0.5 (neutral); limitation documented.
+- No CatalystAssessment → catalyst_boost=0 for all; limitation documented.
+- Zero eligible candidates → completeness=INSUFFICIENT; status=INSUFFICIENT_DATA.
+
+## Pitfalls
+
+- Do not sort candidates and claim this changes the order of asynchronous
+  breakout events — market events are independent of the ranked list.
+- Do not invent catalyst boosts without evidence in a CatalystAssessment record.
+- Do not use fixture weights in production without a validated experiment_result_id.
 
 ## Limitations
 
-- Rankings are deterministic given identical inputs but do NOT predict entry order.
-  Breakout events are asynchronous; a higher-ranked candidate may not trigger first.
-- Rankings use fixture weights unless a validated experiment_result_id is referenced.
+- Ranking determines priority context, not entry eligibility (backend owns that).
 - Catalyst boost is proportional to evidence quality, not a proven alpha source.
+- Fixture weights (`{relative_volume:1.0, ...}`) are for labeled fixture use only.
