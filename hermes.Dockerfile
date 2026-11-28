@@ -26,11 +26,13 @@
 
 FROM nousresearch/hermes-agent:stable
 
-# Install alt_agi so the MCP adapter can run inside the container
-# The skills/ directory is mounted read-only at /workspace at runtime
+# Install alt_agi into the Hermes venv so the MCP adapter subprocess can import it.
+# Hermes uses /opt/hermes/.venv/bin/python3 (Python 3.14) with no pip bundled.
+# Bootstrap pip via get-pip.py, then install alt_agi dependencies.
 COPY pyproject.toml /tmp/alt-agi-build/
 COPY alt_agi/ /tmp/alt-agi-build/alt_agi/
-RUN pip install --no-cache-dir /tmp/alt-agi-build && \
+RUN curl -sS https://bootstrap.pypa.io/get-pip.py | /opt/hermes/.venv/bin/python3 - --quiet && \
+    /opt/hermes/.venv/bin/pip install --no-cache-dir /tmp/alt-agi-build && \
     rm -rf /tmp/alt-agi-build
 
 # ── Inject Altoguarda profile configuration ───────────────────────────────────

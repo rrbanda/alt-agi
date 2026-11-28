@@ -1,11 +1,7 @@
 name: Build and publish Hermes agent image
 
 on:
-  workflow_dispatch:          # manual trigger only — Hermes releases independently
-  push:
-    paths:
-      - "hermes.Dockerfile"   # rebuild when our wrapper changes
-    branches: [main]
+  workflow_dispatch:          # manual trigger only — run via GitHub Actions UI when needed
 
 env:
   REGISTRY: ghcr.io
