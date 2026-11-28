@@ -35,5 +35,12 @@ class Settings(BaseSettings):
     def is_test(self) -> bool:
         return self.ENVIRONMENT in ("test", "fixture")
 
+    # Intelligence consumer mode documentation:
+    # ALT_AGI_CONSUMER_MODE in alt-backend:
+    #   disabled     — no intelligence, baseline orders (default)
+    #   shadow       — intelligence evaluated, baseline submitted, counterfactual logged
+    #   active_paper — intelligence-adjusted quantity submitted to Paper broker
+    #                  LIVE_EXECUTION_ENABLED must remain False
+
 
 settings = Settings()
