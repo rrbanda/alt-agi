@@ -1,0 +1,140 @@
+# Altoguarda Intelligence Stack — Local Development / Fresh Start
+#
+# Starts everything from scratch. All passwords are set here.
+# No existing secrets required.
+#
+# Usage:
+#   podman compose -f compose.dev.yaml up -d
+#   # First run: wait ~30s for postgres + migrations before reader is healthy
+#
+# Check status:
+#   podman compose -f compose.dev.yaml ps
+#   curl -s http://127.0.0.1:8090/health
+
+services:
+
+  # ── 1. PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: altagi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: observer
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-altagi-admin-dev}
+      POSTGRES_EXECUTOR_PASSWORD: ${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}
+      POSTGRES_READER_PASSWORD: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d observer"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # ── 2. Run alembic migrations ────────────────────────────────────────────────
+  migrate:
+    image: ghcr.io/rrbanda/alt-backend-reader:latest
+    container_name: altagi-migrate
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: observer
+      POSTGRES_USER: alt_paper_executor
+      POSTGRES_PASSWORD: ${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}
+    command:
+      - sh
+      - -c
+      - |
+        alembic upgrade head
+        echo "Migrations done. Granting reader access..."
+        python3 -c "
+        import asyncio
+        from sqlalchemy.ext.asyncio import create_async_engine
+        from sqlalchemy import text
+
+        async def grant():
+            url = 'postgresql+asyncpg://alt_paper_executor:${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}@postgres/observer'
+            engine = create_async_engine(url)
+            async with engine.begin() as conn:
+                await conn.execute(text('GRANT SELECT ON ALL TABLES IN SCHEMA public TO alt_paper_reader'))
+                await conn.execute(text('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO alt_paper_reader'))
+            await engine.dispose()
+            print('Reader grants applied.')
+
+        asyncio.run(grant())
+        "
+
+  # ── 3. alt-agi intelligence service ─────────────────────────────────────────
+  alt-agi:
+    image: ghcr.io/rrbanda/alt-agi:latest
+    container_name: alt-agi
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - alt-agi-data:/data
+    environment:
+      ALT_AGI_ENVIRONMENT: production
+      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
+      ALT_AGI_DB_PATH: /data/intelligence.duckdb
+      ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000
+      ALT_AGI_BACKEND_READ_TOKEN: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
+      ALT_AGI_LOG_LEVEL: INFO
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # ── 4. alt-backend reader ────────────────────────────────────────────────────
+  alt-backend:
+    image: ghcr.io/rrbanda/alt-backend-reader:latest
+    container_name: alt-backend
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: observer
+      POSTGRES_USER: alt_paper_reader
+      POSTGRES_PASSWORD: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
+      ENVIRONMENT: paper
+      INSTALLATION_ID: local-strategy-shadow
+      ALTOGUARDA_PAPER_ACCOUNT_ID: ${ALTOGUARDA_PAPER_ACCOUNT_ID:-00000000-0000-0000-0000-000000000000}
+      AGENT_API_KEY: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
+      BOT_MODE: DISABLED
+      PAPER_SERVICE_KEY_DIR: /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/intelligence-export/capabilities')"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+    driver: local
+  alt-agi-data:
+    driver: local
+
+networks:
+  default:
+    name: altoguarda-dev
