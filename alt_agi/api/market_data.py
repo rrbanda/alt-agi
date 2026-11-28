@@ -51,7 +51,12 @@ async def daily_bars(
     Example:
         GET /v1/market-data/daily?symbols=SPY,QQQ&days=10
     """
-    symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    # Normalize VIX → ^VIX transparently so callers can use either form
+    from alt_agi.adapters.yahoo_finance import _TICKER_MAP  # noqa: PLC0415
+    symbol_list = [
+        _TICKER_MAP.get(s.strip().upper(), s.strip().upper())
+        for s in symbols.split(",") if s.strip()
+    ]
     return await _yahoo.daily_bars(symbols=symbol_list, days=days)
 
 

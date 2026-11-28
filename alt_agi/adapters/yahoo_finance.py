@@ -24,7 +24,10 @@ logger = logging.getLogger(__name__)
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL = 300.0  # 5 minutes — matches Marketaux adapter
 
-DEFAULT_SYMBOLS = ["SPY", "QQQ", "IWM", "VIX"]
+DEFAULT_SYMBOLS = ["SPY", "QQQ", "IWM", "^VIX"]
+
+# yfinance ticker aliases: map canonical names to yfinance-required symbols
+_TICKER_MAP = {"VIX": "^VIX", "^VIX": "^VIX"}
 
 
 def _now_utc() -> str:
@@ -66,8 +69,10 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
             "retrieved_at": _now_utc(),
         }
 
+    # Map canonical symbol names to yfinance-required format (e.g. VIX → ^VIX)
+    yf_symbol = _TICKER_MAP.get(symbol, symbol)
     try:
-        ticker = yf.Ticker(symbol)
+        ticker = yf.Ticker(yf_symbol)
         # Request extra calendar days: weekends and holidays reduce trading days
         df = ticker.history(period=f"{days + 15}d", auto_adjust=True, actions=False)
         if df is None or df.empty:
@@ -218,10 +223,10 @@ class YahooFinanceAdapter:
         SPY data without waiting for the ORB worker to submit a MARKET snapshot.
         source_type=PUBLIC_OBSERVATION — confirmed daily closes, not intraday quotes.
         """
-        data = await self.daily_bars(symbols=["SPY", "QQQ", "VIX"], days=days)
+        data = await self.daily_bars(symbols=["SPY", "QQQ", "^VIX"], days=days)
         spy = data["symbols"].get("SPY", {})
         qqq = data["symbols"].get("QQQ", {})
-        vix = data["symbols"].get("VIX", {})
+        vix = data["symbols"].get("^VIX", {})
 
         result: dict[str, Any] = {
             "source_type": "PUBLIC_OBSERVATION",
