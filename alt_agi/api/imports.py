@@ -56,9 +56,14 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     except HTTPException:
         raise
     except Exception as exc:
-        # Cannot verify provenance — proceed with caution but log
-        import logging
-        logging.getLogger(__name__).warning("Could not verify backend provenance: %s", exc)
+        # Cannot verify provenance — FAIL CLOSED (not open)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "PROVENANCE_UNVERIFIABLE",
+                "detail": f"Cannot verify backend provenance: {exc}. Refusing import to prevent mislabeled data.",
+            },
+        )
 
     snapshot_type = body.get("snapshot_type")
     session_date = body.get("session_date")

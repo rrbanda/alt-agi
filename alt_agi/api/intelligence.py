@@ -136,6 +136,30 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
             except (ValueError, TypeError):
                 errors.append(f"evidence {ev.get('evidence_id')!r}: observed_at must be ISO 8601 timestamp")
 
+    # Enforce typed output contracts for specific types
+    if status == "COMPLETE" and tot == "CandidateRanking":
+        typed_out = body.get("typed_output")
+        if not isinstance(typed_out, dict):
+            errors.append("COMPLETE CandidateRanking requires a valid typed_output dict")
+        else:
+            if not typed_out.get("candidate_snapshot_id"):
+                errors.append("CandidateRanking.candidate_snapshot_id required")
+            if typed_out.get("completeness") not in ("COMPLETE", "PARTIAL", "INSUFFICIENT"):
+                errors.append("CandidateRanking.completeness must be COMPLETE, PARTIAL, or INSUFFICIENT")
+            rankings = typed_out.get("rankings", [])
+            if not isinstance(rankings, list):
+                errors.append("CandidateRanking.rankings must be a list")
+            else:
+                symbols = [r.get("symbol") for r in rankings if isinstance(r, dict)]
+                if len(symbols) != len(set(symbols)):
+                    errors.append("CandidateRanking.rankings contains duplicate symbols")
+                for r in rankings:
+                    if not isinstance(r, dict):
+                        continue
+                    cr = r.get("contextual_rank")
+                    if cr is not None and (not isinstance(cr, int) or cr < 1):
+                        errors.append(f"CandidateRanking.rankings[{r.get('symbol')}].contextual_rank must be a positive integer")
+
     return errors
 
 
