@@ -70,8 +70,9 @@ skills/              # 8 Hermes skill definitions (SKILL.md files)
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
-├── integration/     # 29 tests — full API lifecycle with in-memory DuckDB, market-data, db-admin, pipeline
-├── unit/            # 67 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, technical indicators
+├── integration/     # 43 tests — full API lifecycle with in-memory DuckDB, typed_output validation,
+│                    #            db-admin, pipeline, market-data, FTD, GARCH, SSE, CORS, X-Request-ID
+├── unit/            # 67 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, FTD, dist-day, technical
 └── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
 
@@ -219,7 +220,7 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 34 endpoints:**
+**All 40 endpoints:**
 ```
 GET    /health
 GET    /v1/skills
@@ -227,30 +228,33 @@ GET    /v1/skills/{name}
 POST   /v1/snapshots
 GET    /v1/snapshots
 GET    /v1/snapshots/{snapshot_id}
-POST   /v1/intelligence                   ← typed_output Pydantic-validated at write time
+POST   /v1/intelligence                       ← typed_output Pydantic-validated at write time
 GET    /v1/intelligence
 GET    /v1/intelligence/{intelligence_id}
 GET    /v1/intelligence/history
 GET    /v1/intelligence/skill-coverage
-GET    /v1/intelligence/generating        ← active generation entries, TTL=120s
-POST   /v1/analytics/market
+GET    /v1/intelligence/generating            ← active generation entries, TTL=120s
+POST   /v1/analytics/market                  ← adds FTD + dist-day when OHLCV bars provided
 POST   /v1/analytics/ranking
 POST   /v1/analytics/portfolio
 POST   /v1/analytics/execution
-POST   /v1/analytics/performance          ← Sortino, Calmar, VaR, IR when returns[] provided
-GET    /v1/market-data/daily              ← Yahoo Finance OHLCV bars, PUBLIC_OBSERVATION
-GET    /v1/market-data/regime-inputs      ← SPY+QQQ+VIX pre-formatted for market-regime skill
-GET    /v1/market-data/sec-filings        ← SEC EDGAR proxy, rate-throttled
-GET    /v1/market-data/news               ← Marketaux proxy, 5-min cache
-GET    /v1/db/stats                       ← row counts, file size, alert status, retention config
-POST   /v1/db/purge                       ← data lifecycle purge (dry_run=true default)
-POST   /v1/db/checkpoint                  ← flush WAL, write clean checkpoint file
-GET    /v1/pipeline/status                ← pipeline enabled/running state, recent runs, config
-POST   /v1/pipeline/trigger               ← manually trigger skill chain for a session date
-GET    /v1/pipeline/runs                  ← full run history (last 100, in-memory)
-GET    /v1/session/today                  ← single-call session dashboard (all skills + pipeline + db)
-GET    /v1/session/stream                 ← SSE push stream (intelligence_published, pipeline_complete, ...)
-GET    /v1/session/events/stats           ← active SSE subscribers, ring buffer state
+POST   /v1/analytics/performance             ← Sortino, Calmar, VaR, IR, GARCH when returns[] provided
+GET    /v1/market-data/daily                 ← Yahoo Finance OHLCV bars, PUBLIC_OBSERVATION
+GET    /v1/market-data/regime-inputs         ← SPY+QQQ+VIX pre-formatted for market-regime skill
+GET    /v1/market-data/sec-filings           ← SEC EDGAR proxy, rate-throttled
+GET    /v1/market-data/news                  ← Marketaux proxy, 5-min cache
+GET    /v1/market-data/etf-flow              ← TickerTrace ETF institutional flow (free, no key)
+GET    /v1/market-data/gap-scanner           ← TradingView gap scanner (ORB candidate pre-filter)
+GET    /v1/market-data/sector-uptrend        ← % sectors in confirmed uptrend (Price > SMA50 > SMA200)
+GET    /v1/db/stats                          ← row counts, file size, alert status, retention config
+POST   /v1/db/purge                          ← data lifecycle purge (dry_run=true default)
+POST   /v1/db/checkpoint                     ← flush WAL, write clean checkpoint file
+GET    /v1/pipeline/status                   ← pipeline enabled/running state, recent runs, config
+POST   /v1/pipeline/trigger                  ← manually trigger skill chain for a session date
+GET    /v1/pipeline/runs                     ← full run history (last 100, in-memory)
+GET    /v1/session/today                     ← single-call session dashboard (skills + pipeline + db)
+GET    /v1/session/stream                    ← SSE push stream, documented in OpenAPI spec
+GET    /v1/session/events/stats              ← active SSE subscribers, ring buffer state
 POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results

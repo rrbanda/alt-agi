@@ -153,7 +153,7 @@ curl http://127.0.0.1:8090/health
 ```
 
 Interactive API explorer (live when running):
-- **http://127.0.0.1:8090/redoc** — clean reference docs, all 42 endpoints
+- **http://127.0.0.1:8090/redoc** — clean reference docs, all 40 endpoints including SSE schema
 - **http://127.0.0.1:8090/docs** — Swagger UI, call endpoints from the browser
 - **http://127.0.0.1:8090/openapi.json** — OpenAPI 3.1.0 spec for code generation
 
