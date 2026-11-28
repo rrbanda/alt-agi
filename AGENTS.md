@@ -26,13 +26,15 @@ alt_agi/
 │   ├── health.py         # GET /health → {status, database, schema_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
+│   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
 │   ├── skills.py         # GET /v1/skills — repository metadata only, NOT runtime discovery
 │   └── snapshots.py      # POST/GET /v1/snapshots, /{id}
 ├── analytics/
 │   ├── execution.py      # slippage_bps(), fill_ratio(), cumulative_fill(), order_outcome_summary()
 │   ├── market.py         # realized_volatility_annualized(), relative_strength(), opening_gap(), market_breadth(), intraday_trend()
-│   ├── performance.py    # trade_statistics(), maximum_drawdown(), cash_flow_aware_return()
+│   ├── performance.py    # trade_statistics(), maximum_drawdown(), cash_flow_aware_return(),
+│   │                     # sortino_ratio(), calmar_ratio(), historical_var(), information_ratio()
 │   ├── portfolio.py      # gross_exposure(), net_exposure(), position_weights(), sector_weights(), max_concentration()
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
 │   ├── research.py       # validate_evaluation_period(), compare_experiments(), assess_limitations()
@@ -41,7 +43,8 @@ alt_agi/
 │   ├── backend.py        # BackendAdapter — HTTP client for alt-backend intelligence-export API
 │   ├── fixture.py        # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
 │   ├── marketaux.py      # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
-│   └── sec_edgar.py      # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
+│   ├── sec_edgar.py      # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
+│   └── yahoo_finance.py  # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
@@ -59,8 +62,8 @@ skills/              # 8 Hermes skill definitions (SKILL.md files)
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
-├── integration/     # 17 tests — full API lifecycle with in-memory DuckDB
-├── unit/            # 48 tests — analytics math, ranking, market, technical indicators
+├── integration/     # 22 tests — full API lifecycle with in-memory DuckDB, market-data endpoints
+├── unit/            # 67 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, technical indicators
 └── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
 
@@ -84,6 +87,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_LOG_LEVEL` | `INFO` | No |
 | `MARKETAUX_API_TOKEN` | `""` | No |
 | `SEC_EDGAR_USER_AGENT` | `""` | No |
+| `yfinance` | Python dependency | No (market-data/daily degrades gracefully if absent) |
 
 Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
 
@@ -198,17 +202,17 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 26 endpoints:**
+**All 27 endpoints:**
 ```
 GET    /health
 GET    /v1/skills
 GET    /v1/skills/{name}
 POST   /v1/snapshots
 GET    /v1/snapshots
-GET    /v1/snapshots/{id}
+GET    /v1/snapshots/{snapshot_id}
 POST   /v1/intelligence
 GET    /v1/intelligence
-GET    /v1/intelligence/{id}
+GET    /v1/intelligence/{intelligence_id}
 GET    /v1/intelligence/history
 GET    /v1/intelligence/skill-coverage
 POST   /v1/analytics/market
@@ -218,14 +222,14 @@ POST   /v1/analytics/execution
 POST   /v1/analytics/performance          ← Sortino, Calmar, VaR, IR when returns[] provided
 GET    /v1/market-data/daily              ← Yahoo Finance OHLCV bars, PUBLIC_OBSERVATION
 GET    /v1/market-data/regime-inputs      ← SPY+QQQ+VIX pre-formatted for market-regime skill
-GET    /v1/market-data/sec-filings        ← SEC EDGAR proxy
-GET    /v1/market-data/news               ← Marketaux proxy
+GET    /v1/market-data/sec-filings        ← SEC EDGAR proxy, rate-throttled
+GET    /v1/market-data/news               ← Marketaux proxy, 5-min cache
 POST   /v1/experiments
 GET    /v1/experiments
-POST   /v1/experiments/{id}/results
-GET    /v1/experiments/{id}
+POST   /v1/experiments/{experiment_id}/results
+GET    /v1/experiments/{experiment_id}
 POST   /v1/import/backend
-POST   /v1/quarantine/snapshots/{id}
+POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
 ```
 
@@ -285,7 +289,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 122 passed: 57 contract, 48 unit, 17 integration
+# 146 passed: 57 contract, 67 unit, 22 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

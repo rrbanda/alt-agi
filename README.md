@@ -104,15 +104,15 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**122 tests pass, 0 failures:**
+**146 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift detection, skill structure |
-| `tests/unit/` | 48 | Analytics math: Wilder ATR, RSI, MACD, Bollinger Bands, ranking, performance metrics, slippage |
-| `tests/integration/` | 17 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, reference consumer |
+| `tests/unit/` | 67 | Analytics math: Wilder ATR, RSI, MACD, Bollinger Bands, ranking, Sortino, Calmar, VaR, IR |
+| `tests/integration/` | 22 | Full API lifecycle with in-memory DuckDB, idempotency, fixture isolation, market-data endpoints |
 
-Tests use in-memory DuckDB — no external services required.
+Tests use in-memory DuckDB — no external services required. yfinance is optional; market-data endpoints degrade gracefully when unavailable.
 
 ---
 
@@ -148,7 +148,7 @@ curl -s -X POST http://127.0.0.1:8090/v1/analytics/ranking \
        "weights":{"relative_volume":"1.0","or_volume":"0.5","catalyst_boost":"0.2"}}'
 # → {"rankings":[{"symbol":"AAPL","contextual_rank":1,"feature_contributions":{...}}],...}
 
-# Performance statistics
+# Performance statistics — basic
 curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
   -H "Authorization: Bearer altagi-dev-token" \
   -H "Content-Type: application/json" \
@@ -159,6 +159,51 @@ curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
 # → {"closed_trade_count":4,"win_rate":"0.5","expectancy_gross":"25",
 #    "profit_factor":"2.333...","net_realized_pnl":null}
 # Note: net_realized_pnl is null when costs_known=false — never coerced to zero
+
+# Performance statistics — extended risk metrics (pass returns[] to unlock)
+curl -s -X POST http://127.0.0.1:8090/v1/analytics/performance \
+  -H "Authorization: Bearer altagi-dev-token" \
+  -H "Content-Type: application/json" \
+  -d '{"trades":[...],
+       "equity_curve":[100000,105000,94500,110000],
+       "returns":[0.012,-0.004,0.019,0.009,-0.001,0.015,-0.008,0.011,0.003,-0.006,
+                  0.014,-0.002,0.008,0.016,-0.005,0.010,0.002,-0.009,0.013,-0.007,
+                  0.011,-0.003,0.017,-0.001,0.008],
+       "benchmark_returns":[...],
+       "risk_free_rate":"0","periods_per_year":252}'
+# → adds: "sortino_ratio":"22.90...", "historical_var_95":"0.008",
+#         "calmar_ratio":"12.29...", "information_ratio":"8.02..."
+# sortino: downside-only denominator (more appropriate than Sharpe for ORB's asymmetric profile)
+# historical_var_95: 1-day loss exceeded only 5% of sessions (requires >=20 observations)
+# calmar: annualized_return / max_drawdown — requires equity_curve or returns
+# information_ratio: active_return / tracking_error vs benchmark (use shadow counterfactual)
+```
+
+### Market data (public, cached 5 minutes, no extra credentials)
+
+```bash
+# SPY+QQQ+VIX pre-formatted for the market-regime skill
+# Breaks dependency on ORB worker submitting a MARKET snapshot first
+curl -s "http://127.0.0.1:8090/v1/market-data/regime-inputs?days=10" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"spy_returns":[...],"spy_realized_vol_annualized":"0.38...","spy_latest_close":"728.32",
+#    "spy_sma_50":null,"spy_sma_200":null,"vix_latest_close":"...","source_type":"PUBLIC_OBSERVATION"}
+
+# Daily OHLCV bars for any symbols (SPY, QQQ, IWM, VIX, or any ticker)
+curl -s "http://127.0.0.1:8090/v1/market-data/daily?symbols=SPY,QQQ&days=10" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"symbols":{"SPY":{closes,returns,realized_vol_annualized,sma_50,sma_200,...},...},
+#    "source_type":"PUBLIC_OBSERVATION"}
+
+# SEC EDGAR filings (rate-throttled, 100ms between requests)
+curl -s "http://127.0.0.1:8090/v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"available":true,"cik":"0001045810","filings":[{"accession_no":"0001045810-26-000090",...}],...}
+
+# Financial news via Marketaux (requires MARKETAUX_API_TOKEN; graceful if absent)
+curl -s "http://127.0.0.1:8090/v1/market-data/news?symbols=NVDA,AMD&max_articles=10" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"available":false,"articles":[],"limitations":["MARKETAUX_API_TOKEN not configured..."]}
 ```
 
 ### Intelligence store
