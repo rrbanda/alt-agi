@@ -61,41 +61,10 @@ services:
       retries: 3
 
   # ── 2. Backend read-only export ─────────────────────────────────────────────
-  # Connects to the existing production PostgreSQL (alpharadar-basic-observe-db).
-  # MUST be on the alpharadar-basic-observe Podman network.
-  # Migration 0067 must already be applied (done by the ORB worker before it stopped).
-  alt-backend:
-    image: ghcr.io/rrbanda/alt-backend-reader:latest
-    build:
-      context: ../alt-backend
-      dockerfile: Dockerfile.reader
-    container_name: alt-backend
-    restart: unless-stopped
-    # Not published to host — alt-agi reaches it by container name inside the network
-    expose:
-      - "8000"
-    environment:
-      POSTGRES_HOST: ${POSTGRES_HOST:-alpharadar-basic-observe-db}
-      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
-      POSTGRES_DB: ${POSTGRES_DB:-observer}
-      POSTGRES_USER: ${POSTGRES_USER:-alt_paper_reader}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      ENVIRONMENT: ${ALT_BACKEND_ENVIRONMENT:-paper}
-      INSTALLATION_ID: ${INSTALLATION_ID:-local-strategy-shadow}
-      ALTOGUARDA_PAPER_ACCOUNT_ID: ${ALTOGUARDA_PAPER_ACCOUNT_ID}
-      AGENT_API_KEY: ${ALT_BACKEND_AGENT_API_KEY}
-      BOT_MODE: DISABLED
-      PAPER_SERVICE_KEY_DIR: /tmp
-    healthcheck:
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/intelligence-export/capabilities')"]
-      interval: 30s
-      timeout: 10s
-      start_period: 25s
-      retries: 3
-    networks:
-      - default
-      - production-db
+  # Reader is managed by compose.paper.yaml as 'alt-backend-reader' on intelligence-bridge.
+  # It connects to the trading PostgreSQL and is reachable by alt-agi at:
+  #   http://alt-backend-reader:8000
+  # Do NOT start it from this compose — start it from the trading stack.
 
   # ── 3. Hermes agent (opt-in) ────────────────────────────────────────────────
   # Connects to alt-agi via host network (127.0.0.1:8090).
@@ -128,11 +97,8 @@ volumes:
     driver: local
 
 networks:
+  # Use the intelligence-bridge network that the ORB worker and reader are also on.
+  # This network is managed by the alt-backend trading stack.
   default:
-    name: altoguarda-intelligence
-
-  # The existing Podman network that connects to the production PostgreSQL.
-  # This network already exists — do not recreate it.
-  production-db:
-    name: alpharadar-basic-observe
+    name: intelligence-bridge
     external: true
