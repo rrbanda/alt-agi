@@ -22,13 +22,15 @@ router = APIRouter(prefix="/v1/import", tags=["import"])
 async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     """Import snapshots from the configured backend intelligence export interface.
 
-    Backend integration is PENDING — endpoints do not yet exist in alt-backend.
+    Fetches CANDIDATES (and other snapshot types) from alt-backend's intelligence
+    export API and stores them in alt-agi's local DuckDB for pipeline processing.
     Uses the same validation path as normal snapshot publication.
+    Requires ALT_AGI_BACKEND_BASE_URL and ALT_AGI_BACKEND_READ_TOKEN to be set.
     """
     if not settings.BACKEND_BASE_URL:
         raise HTTPException(
             status_code=503,
-            detail="BACKEND_BASE_URL not configured — backend integration pending",
+            detail="BACKEND_BASE_URL not configured — set ALT_AGI_BACKEND_BASE_URL to enable backend import",
         )
 
     adapter = BackendAdapter()
@@ -36,7 +38,7 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     if not available:
         raise HTTPException(
             status_code=503,
-            detail="Backend intelligence export interface unavailable — integration pending",
+            detail="Backend intelligence export interface unavailable — check BACKEND_BASE_URL and backend health",
         )
 
     # Verify backend is a production deployment before importing as PAPER_ACTUAL

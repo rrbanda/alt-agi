@@ -20,6 +20,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -29,6 +30,9 @@ from alt_agi.storage.duckdb_database import register_generation, complete_genera
 from alt_agi import events as event_bus
 
 logger = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
+_last_auto_import_date: str | None = None   # prevents duplicate imports per session day
 
 _run_log: deque[dict[str, Any]] = deque(maxlen=100)
 _pipeline_status: dict[str, Any] = {
@@ -45,6 +49,92 @@ _pipeline_status: dict[str, Any] = {
 
 def get_status() -> dict[str, Any]:
     return {**_pipeline_status, "recent_runs": list(_run_log)[-10:]}
+
+
+async def _auto_import_if_needed(today: str) -> None:
+    """Import CANDIDATES snapshots from alt-backend at the OR freeze window.
+
+    Fires once per session day between 09:35–09:40 ET when BACKEND_BASE_URL is set.
+    Uses BackendAdapter directly then stores via the snapshot repo — same validation
+    path as POST /v1/import/backend.
+    """
+    global _last_auto_import_date
+    if _last_auto_import_date == today:
+        return  # already imported for this session date
+
+    if not settings.BACKEND_BASE_URL:
+        logger.debug("pipeline: auto-import skipped — BACKEND_BASE_URL not configured")
+        return
+
+    now_et = datetime.now(_ET)
+    window_start = now_et.replace(hour=9, minute=35, second=0, microsecond=0)
+    window_end   = now_et.replace(hour=9, minute=40, second=0, microsecond=0)
+    if not (window_start <= now_et <= window_end):
+        return  # outside OR freeze window
+
+    logger.info("pipeline: auto-import triggered session=%s", today)
+    try:
+        from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError  # noqa: F401
+        from alt_agi.api.snapshots import _validate_snapshot, _repo as _snap_repo
+        from alt_agi.storage.duckdb_database import get_duck
+        from alt_agi.storage.duckdb_repositories import ConflictError
+
+        adapter = BackendAdapter()
+        snapshots = await adapter.import_snapshots(snapshot_type="CANDIDATES", session_date=today)
+        if not snapshots:
+            logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", today)
+            return
+
+        repo = _snap_repo()
+        imported = 0
+        for snap in snapshots:
+            snap_id = snap.get("snapshot_id")
+            if not snap_id:
+                continue
+            errors = _validate_snapshot(snap)
+            if errors:
+                logger.warning("pipeline: auto-import snapshot %s failed validation: %s", snap_id, errors)
+                continue
+            context = snap.get("context", {})
+            row = {
+                "snapshot_id": snap_id,
+                "snapshot_type": snap.get("snapshot_type", ""),
+                "installation_id": context.get("installation_id", ""),
+                "environment": context.get("environment", ""),
+                "account_ref": context.get("account_ref", ""),
+                "strategy_id": context.get("strategy_id", ""),
+                "strategy_version": context.get("strategy_version", ""),
+                "config_digest": context.get("config_digest", ""),
+                "session_id": context.get("session_id"),
+                "session_date": context.get("session_date"),
+                "data_feed": context.get("data_feed", ""),
+                "source_type": context.get("source_type", ""),
+                "quality": snap.get("quality", "PARTIAL"),
+                "content_digest": snap.get("content_digest", ""),
+                "observed_at": snap.get("observed_at", ""),
+                "available_at": snap.get("available_at", ""),
+                "payload": snap.get("payload", {}),
+                "limitations": snap.get("limitations", []),
+                "source_ref": snap.get("source_ref", "backend"),
+            }
+            try:
+                result = await repo.insert(row)
+                if result == "created":
+                    imported += 1
+            except ConflictError:
+                pass  # already exists — idempotent
+            except Exception as exc:
+                logger.warning("pipeline: auto-import insert failed snap=%s: %s", snap_id, exc)
+
+        if imported > 0:
+            await get_duck().checkpoint()
+            logger.info("pipeline: auto-import complete imported=%d session=%s", imported, today)
+
+        _last_auto_import_date = today  # mark done regardless of import count
+
+    except Exception as exc:
+        logger.warning("pipeline: auto-import failed (non-critical): %s", exc)
+        # Do not set _last_auto_import_date — allow retry on next poll cycle
 
 
 async def run_forever() -> None:
@@ -74,10 +164,12 @@ async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    await _auto_import_if_needed(today)
+
     base = settings.API_URL
     token = settings.API_TOKEN
     headers = {"Authorization": f"Bearer {token}"}
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -163,18 +255,33 @@ async def _run_pipeline_for_snapshot(
         snap_id, strategy_id, session_date,
     )
 
-    # Pipeline publishes intelligence as PUBLIC_OBSERVATION (uses Yahoo Finance + SEC EDGAR)
-    pipeline_ctx = {
+    # Steps 1+2 use public context — market-regime and catalyst-research consume
+    # Yahoo Finance / SEC EDGAR data, so PUBLIC_OBSERVATION is semantically correct.
+    public_ctx = {
         **context,
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
         "source_type": "PUBLIC_OBSERVATION",
+    }
+    # Step 3 uses paper context — CandidateRanking is derived from PAPER_ACTUAL candidates;
+    # preserve source_type from the snapshot rather than overriding it.
+    paper_ctx = {
+        **context,
+        "installation_id": settings.PIPELINE_INSTALLATION_ID,
+        # source_type intentionally NOT overridden — stays PAPER_ACTUAL from snapshot
     }
 
     skill_timeout = min(settings.PIPELINE_MAX_RUNTIME_SECONDS / 3, 25.0)
     runner = DeterministicSkillRunner(
         base_url=base,
         token=token,
-        strategy_context=pipeline_ctx,
+        strategy_context=public_ctx,
+        session_date=session_date,
+        timeout=skill_timeout,
+    )
+    runner_paper = DeterministicSkillRunner(
+        base_url=base,
+        token=token,
+        strategy_context=paper_ctx,
         session_date=session_date,
         timeout=skill_timeout,
     )
@@ -294,7 +401,7 @@ async def _run_pipeline_for_snapshot(
         register_generation(strategy_id, session_date, "CandidateRanking",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
         ranking_result = await loop.run_in_executor(
-            None, runner.run_opportunity_ranking, snap, regime_record, catalyst_record
+            None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
         )
         complete_generation(strategy_id, session_date, "CandidateRanking")
 
@@ -349,7 +456,7 @@ async def _run_pipeline_for_snapshot(
         # Optional: fire Hermes LLM enhancement — non-blocking, best-effort
         if settings.PIPELINE_HERMES_URL:
             asyncio.create_task(
-                _trigger_hermes_enhancement(snap_id, session_date, strategy_id)
+                _trigger_hermes_enhancement(snap_id, session_date, strategy_id, candidates, base)
             )
 
     except (TimeoutError, Exception) as exc:
@@ -384,25 +491,42 @@ async def _run_pipeline_for_snapshot(
 
 
 async def _trigger_hermes_enhancement(
-    snap_id: str, session_date: str, strategy_id: str
+    snap_id: str,
+    session_date: str,
+    strategy_id: str,
+    candidates: list[dict] | None = None,
+    base_url: str = "",
 ) -> None:
     """Fire-and-forget Hermes enhancement request.
 
     Hermes runs the full skill chain with LLM reasoning and supersedes the
     deterministic records. Called only after the gate already has a valid
     CandidateRanking, so this never blocks the critical path.
+
+    candidates and base_url are passed so Hermes receives enough context to
+    produce a meaningful re-ranking without needing a separate API call first.
     """
     hermes_url = settings.PIPELINE_HERMES_URL
     hermes_key = settings.PIPELINE_HERMES_API_KEY
     if not hermes_url:
         return
 
+    cands = candidates or []
+    top_syms = ", ".join(
+        f"{c['symbol']}(rvol={c.get('relative_volume', '?')}x, rvol_rank={c.get('rvol_rank', '?')})"
+        for c in cands[:10]
+    )
+    fetch_url = f"{base_url.rstrip('/')}/v1/snapshots/{snap_id}" if base_url else ""
+
     prompt = (
-        f"Session {session_date}: CANDIDATES snapshot {snap_id} for strategy {strategy_id} "
-        f"has been processed deterministically by the pipeline runner. Run the full skill "
-        f"chain (market-regime, catalyst-research, opportunity-ranking) with LLM reasoning "
-        f"to supersede the deterministic intelligence records. "
-        f"Use supersedes_id to link your records to the existing deterministic ones."
+        f"Session {session_date}: {len(cands)} ORB candidates frozen at 09:35 ET "
+        f"for strategy {strategy_id}. "
+        f"Top 10 by RVOL: {top_syms}. "
+        f"{'Full candidate payload: GET ' + fetch_url + '. ' if fetch_url else ''}"
+        f"Deterministic CandidateRanking already published — supersede it with LLM analysis. "
+        f"Apply contextual reasoning: news catalysts, sector momentum, earnings risk, "
+        f"macro regime. Publish a CandidateRanking with supersedes_id pointing to the "
+        f"existing deterministic record. Use source_type=PAPER_ACTUAL."
     )
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -411,7 +535,10 @@ async def _trigger_hermes_enhancement(
                 json={"model": "hermes", "messages": [{"role": "user", "content": prompt}]},
                 headers={"Authorization": f"Bearer {hermes_key}"},
             )
-        logger.info("pipeline: Hermes enhancement triggered session=%s", session_date)
+        logger.info(
+            "pipeline: Hermes enhancement triggered session=%s candidates=%d",
+            session_date, len(cands),
+        )
     except Exception as exc:
         logger.debug("pipeline: Hermes enhancement trigger failed (non-critical): %s", exc)
 

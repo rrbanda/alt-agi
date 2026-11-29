@@ -527,7 +527,17 @@ class DeterministicSkillRunner:
                 if item.get("status") == "CONFLICTING"
             ]
 
-        valid_until = _isoformat(now + timedelta(hours=4))
+        # CandidateRanking is based on data frozen at 09:35 ET — it does not change
+        # during the session. Set valid_until to 16:30 ET EOD so the gate remains
+        # active for the full trading day, not just the first 4 hours.
+        try:
+            from zoneinfo import ZoneInfo
+            _et_tz = ZoneInfo("America/New_York")
+            session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
+            session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz)
+            valid_until = _isoformat(session_eod.astimezone(timezone.utc))
+        except Exception:
+            valid_until = _isoformat(now + timedelta(hours=8))  # safe fallback
 
         record = {
             "intelligence_id": _intel_id("opportunity-ranking", self._session_date),
@@ -592,7 +602,7 @@ class DeterministicSkillRunner:
             "limitations": [
                 "DETERMINISTIC: ranking weights {relative_volume:1.0, or_volume:0.5, atr_inverted:0.3, catalyst_boost:0.2} are fixture defaults with no validated experiment backing",
                 "NO_LLM: catalyst classification is SEC filing presence only — no content analysis",
-                "WINDOW_RISK: intelligence valid_until is 4 hours from as_of; refresh if session extends",
+                "WINDOW_RISK: intelligence valid_until is set to 16:30 ET session EOD; gate active for full trading session",
             ],
         }
 

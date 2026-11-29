@@ -1,6 +1,6 @@
 """Backend HTTP adapter — read-only intelligence export interface.
 
-Backend endpoints implemented in alt-backend (commit pending rebuild):
+Backend endpoints implemented in alt-backend intelligence_export.py router:
   GET /api/v1/intelligence-export/capabilities
   GET /api/v1/intelligence-export/sessions/current
   GET /api/v1/intelligence-export/snapshots
