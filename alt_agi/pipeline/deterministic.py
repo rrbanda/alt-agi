@@ -28,6 +28,73 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# Catalyst boost by type — higher boost for stronger catalysts.
+# Applied in run_opportunity_ranking() to influence contextual_rank.
+CATALYST_BOOST_BY_TYPE: dict[str, float] = {
+    "EARNINGS_SURPRISE": 0.25,
+    "REGULATORY_EVENT":  0.20,
+    "ANALYST_ACTION":    0.15,
+    "NEWS_ONLY":         0.10,
+    "FILING_ONLY":       0.08,
+    "SECTOR_CATALYST":   0.05,
+    "NONE":              0.00,
+}
+
+
+def _classify_catalyst_type(
+    filings: list[dict],
+    articles: list[dict],
+    session_dt: datetime,
+) -> str:
+    """Classify the catalyst type from SEC filings and news articles.
+
+    Returns one of:
+    - EARNINGS_SURPRISE  — 8-K earnings filing within 2 days AND news confirming
+    - ANALYST_ACTION     — news mentions upgrade/downgrade/initiation/price target
+    - REGULATORY_EVENT   — FDA, SEC enforcement, merger clearance
+    - SECTOR_CATALYST    — sector/macro news (ETF, index, macro)
+    - FILING_ONLY        — SEC filing present but no confirming news
+    - NEWS_ONLY          — news present but no SEC filing
+    - NONE               — no detectable catalyst
+    """
+    has_recent_filing = any(
+        f.get("form") == "8-K" and f.get("filed_at")
+        and abs(
+            (datetime.strptime(f["filed_at"], _SESSION_DATE_FMT).replace(tzinfo=timezone.utc)
+             - session_dt).days
+        ) <= 2
+        for f in filings
+    )
+
+    if not articles:
+        return "FILING_ONLY" if has_recent_filing else "NONE"
+
+    all_text = " ".join(
+        ((a.get("title") or "") + " " + (a.get("description") or "")).lower()
+        for a in articles
+    )
+
+    analyst_keywords = ["upgrade", "downgrade", "initiat", "overweight", "buy rating",
+                        "price target", "pt raised", "pt cut", "outperform", "analyst"]
+    regulatory_keywords = ["fda", "approval", "clearance", "merger", "acquisition",
+                           "sec investigation", "subpoena", "antitrust"]
+    earnings_keywords = ["earnings", "eps", "revenue", "beats", "misses", "guidance",
+                         "quarterly", "results", "profit", "loss"]
+    sector_keywords = ["etf", "sector", "index", "macro", "fed", "inflation", "rate"]
+
+    if any(k in all_text for k in regulatory_keywords):
+        return "REGULATORY_EVENT"
+    if any(k in all_text for k in analyst_keywords):
+        return "ANALYST_ACTION"
+    if has_recent_filing or any(k in all_text for k in earnings_keywords):
+        return "EARNINGS_SURPRISE" if has_recent_filing else "NEWS_ONLY"
+    if any(k in all_text for k in sector_keywords):
+        return "SECTOR_CATALYST"
+    if articles:
+        return "NEWS_ONLY"
+    return "NONE"
+
+
 def _isoformat(dt: datetime) -> str:
     return dt.isoformat()
 
@@ -252,16 +319,36 @@ class DeterministicSkillRunner:
         catalysts: list[dict] = []
         limitations: list[str] = []
 
+        # Fetch news from Marketaux (optional — no-op if MARKETAUX_API_TOKEN not set)
+        from alt_agi.adapters.marketaux import MarketauxAdapter
+        news_adapter = MarketauxAdapter()
+        published_after_dt = session_dt - timedelta(hours=24)
+        news_result = news_adapter.news_for_symbols_sync(
+            symbols, max_articles=20, published_after=published_after_dt
+        )
+        news_available = news_result.get("available", False)
+        if not news_available and news_result.get("limitations"):
+            limitations.extend(news_result["limitations"])
+
+        # Build per-symbol news lookup: symbol → list of articles
+        sym_set = set(symbols)
+        news_by_symbol: dict[str, list[dict]] = {}
+        for article in news_result.get("articles", []):
+            for art_sym in article.get("symbols", []):
+                if art_sym in sym_set:
+                    news_by_symbol.setdefault(art_sym, []).append(article)
+
         for sym in symbols:
             data = symbol_data.get(sym, {})
             filings = data.get("filings", [])
             edgar_available = data.get("available", False)
+            sym_articles = news_by_symbol.get(sym, [])
 
-            if not edgar_available:
+            if not edgar_available and not sym_articles:
                 limitations.append(
-                    f"{sym}: SEC EDGAR unavailable — {data.get('limitations', ['unknown error'])}"
+                    f"{sym}: SEC EDGAR unavailable and no news — {data.get('limitations', ['unknown error'])}"
                 )
-                catalysts.append(_catalyst_item(sym, "UNKNOWN", None, [], "SEC EDGAR unreachable"))
+                catalysts.append(_catalyst_item(sym, "UNKNOWN", None, [], "No data sources available"))
                 continue
 
             # Earnings proximity rule: 8-K within 2 trading days
@@ -286,6 +373,9 @@ class DeterministicSkillRunner:
                 ).days <= 5
             ]
 
+            # Classify catalyst type using both EDGAR filings and news articles
+            catalyst_type = _classify_catalyst_type(filings, sym_articles, session_dt)
+
             ev_id = f"ev-edgar-{sym.lower()}-{self._session_date}"
             as_of = _isoformat(now)
             for f in recent_filings[:3]:
@@ -309,25 +399,35 @@ class DeterministicSkillRunner:
                     sym, "CONFLICTING", "EARNINGS", ev_ids,
                     f"8-K earnings filing within 2 trading days of session — ORB signal "
                     f"invalidated per earnings proximity rule (inference). "
-                    f"Filing: {ef.get('accession_no')} filed {ef.get('filed_at')}.",
+                    f"Filing: {ef.get('accession_no')} filed {ef.get('filed_at')}. "
+                    f"catalyst_type={catalyst_type}.",
+                    catalyst_type=catalyst_type,
                 ))
-            elif recent_filings:
-                rf = recent_filings[0]
-                form = rf.get("form", "")
+            elif catalyst_type in ("EARNINGS_SURPRISE", "ANALYST_ACTION", "REGULATORY_EVENT",
+                                   "NEWS_ONLY", "FILING_ONLY", "SECTOR_CATALYST"):
+                desc_parts = [f"catalyst_type={catalyst_type}"]
+                if recent_filings:
+                    rf = recent_filings[0]
+                    desc_parts.append(
+                        f"SEC {rf.get('form')} filed {rf.get('filed_at')} "
+                        f"(accession {rf.get('accession_no')})"
+                    )
+                if sym_articles:
+                    desc_parts.append(f"{len(sym_articles)} news article(s) in past 24h")
                 ev_ids = [
                     f"{ev_id}-{f.get('accession_no', 'unknown')[-8:]}"
                     for f in recent_filings[:2]
                 ]
                 catalysts.append(_catalyst_item(
-                    sym, "CONFIRMED", "SEC_FILING", ev_ids,
-                    f"SEC {form} filed {rf.get('filed_at')} "
-                    f"(accession {rf.get('accession_no')}). "
-                    f"Observation: filing exists. Inference: material event possible.",
+                    sym, "CONFIRMED", catalyst_type, ev_ids,
+                    ". ".join(desc_parts) + ". Observation: catalyst detected. Inference: material event possible.",
+                    catalyst_type=catalyst_type,
                 ))
             else:
                 catalysts.append(_catalyst_item(
                     sym, "NONE_FOUND", None, [],
-                    "No SEC filings in past 5 trading days",
+                    "No SEC filings in past 5 trading days and no confirming news",
+                    catalyst_type="NONE",
                 ))
 
         intel_id = _intel_id("catalyst-research", self._session_date)
@@ -381,9 +481,10 @@ class DeterministicSkillRunner:
                 f"No LLM applied — Hermes may supersede."
             ),
             "limitations": limitations + [
-                "DETERMINISTIC: SEC EDGAR filing classification only — no LLM analysis of filing content",
+                "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
                 "EARNINGS_PROXIMITY: 2-trading-day window is conservative; actual earnings date may differ",
-                "NO_NEWS: Marketaux news not fetched in deterministic pipeline — UNVERIFIED catalysts may be missed",
+                "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP",
+                "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only",
             ],
         }
 
@@ -432,20 +533,23 @@ class DeterministicSkillRunner:
             logger.warning("pipeline: no candidates in snapshot %s", snap_id)
             return {"created": False, "reason": "no_candidates"}
 
-        # Build catalyst boosts from CatalystAssessment
+        # Build catalyst boosts from CatalystAssessment — type-aware, negative for CONFLICTING
         catalyst_boosts: dict[str, float] = {}
         catalyst_evidence_ids: dict[str, list[str]] = {}
         if catalyst_record and catalyst_record.get("typed_output"):
             for item in catalyst_record["typed_output"].get("catalysts", []):
                 sym = item.get("symbol", "")
                 status = item.get("status", "NONE_FOUND")
+                ctype = item.get("catalyst_type", "NONE")
                 if status == "CONFIRMED":
-                    catalyst_boosts[sym] = 0.15
+                    boost = CATALYST_BOOST_BY_TYPE.get(ctype, 0.10)
+                    catalyst_boosts[sym] = boost
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
                 elif status == "UNVERIFIED":
                     catalyst_boosts[sym] = 0.05
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
-                # CONFLICTING → 0 (earnings proximity invalidates signal)
+                elif status == "CONFLICTING":
+                    catalyst_boosts[sym] = -0.10  # earnings proximity — ORB signal invalidated
 
         # Enrich eligible candidates with catalyst_boost
         enriched = [
@@ -601,7 +705,7 @@ class DeterministicSkillRunner:
             ),
             "limitations": [
                 "DETERMINISTIC: ranking weights {relative_volume:1.0, or_volume:0.5, atr_inverted:0.3, catalyst_boost:0.2} are fixture defaults with no validated experiment backing",
-                "NO_LLM: catalyst classification is SEC filing presence only — no content analysis",
+                "NO_LLM: catalyst classification uses SEC EDGAR filings + Marketaux news (if configured); no content analysis beyond keyword matching",
                 "WINDOW_RISK: intelligence valid_until is set to 16:30 ET session EOD; gate active for full trading session",
             ],
         }
@@ -716,11 +820,13 @@ def _catalyst_item(
     category: str | None,
     evidence_ids: list[str],
     factual_summary: str,
+    catalyst_type: str = "NONE",
 ) -> dict[str, Any]:
     return {
         "symbol": symbol,
         "status": status,
         "category": category,
+        "catalyst_type": catalyst_type,
         "publication_time": None,
         "availability_time": None,
         "source_reference": "SEC_EDGAR",

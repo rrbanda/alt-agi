@@ -124,3 +124,75 @@ class MarketauxAdapter:
         }
         _CACHE[cache_key] = (time.monotonic(), result)
         return result
+
+    def news_for_symbols_sync(
+        self,
+        symbols: list[str],
+        *,
+        max_articles: int = 10,
+        published_after: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Synchronous version of news_for_symbols — safe to call from thread executors.
+
+        Uses httpx.Client (blocking) instead of AsyncClient.
+        Returns the same shape as the async version.
+        """
+        if not self._available():
+            return {
+                "available": False,
+                "stale": False,
+                "articles": [],
+                "limitations": ["MARKETAUX_API_TOKEN not configured — news unavailable"],
+            }
+
+        symbols_str = ",".join(symbols[:10])
+        cache_key = f"news:{symbols_str}"
+        now = time.monotonic()
+        if cache_key in _CACHE:
+            ts, cached = _CACHE[cache_key]
+            if now - ts < _CACHE_TTL:
+                return {**cached, "stale": False}
+
+        params: dict[str, Any] = {
+            "api_token": self._token,
+            "symbols": symbols_str,
+            "language": "en",
+            "limit": min(max_articles, 10),
+        }
+        if published_after:
+            params["published_after"] = published_after.isoformat()
+
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(f"{_BASE}/news/all", params=params)
+            if resp.status_code == 429:
+                return {"available": False, "stale": False, "articles": [],
+                        "limitations": ["MARKETAUX_RATE_LIMITED — free-tier quota exceeded"]}
+            if resp.status_code >= 500:
+                raise RuntimeError(f"Marketaux server error {resp.status_code}")
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as exc:
+            logger.debug("Marketaux sync error: %s", exc)
+            return {"available": False, "stale": False, "articles": [],
+                    "limitations": [f"MARKETAUX_UNAVAILABLE: {exc}"]}
+
+        articles = []
+        for item in data.get("data", []):
+            articles.append({
+                "uuid": item.get("uuid"),
+                "title": item.get("title"),
+                "description": item.get("description"),
+                "published_at": item.get("published_at"),
+                "source": item.get("source"),
+                "url": item.get("url"),
+                "symbols": [e.get("symbol") for e in item.get("entities", [])],
+                "relevance_score": (
+                    item.get("entities", [{}])[0].get("relevance_score")
+                    if item.get("entities") else None
+                ),
+            })
+
+        result = {"available": True, "stale": False, "articles": articles, "limitations": []}
+        _CACHE[cache_key] = (time.monotonic(), result)
+        return result
