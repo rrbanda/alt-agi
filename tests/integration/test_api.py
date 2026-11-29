@@ -636,7 +636,7 @@ async def test_pipeline_status_shape(api_client):
     assert "poll_interval_seconds" in cfg
     assert "max_runtime_seconds" in cfg
     assert "hermes_enhancement" in cfg
-    assert cfg["pipeline_enabled"] is False  # disabled by default in test env
+    assert isinstance(cfg["pipeline_enabled"], bool)  # shape check only — value depends on .env
 
 
 @pytest.mark.asyncio
