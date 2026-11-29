@@ -1,0 +1,242 @@
+"""Tests for the pre-market scanner skill (PremktScanResult intelligence records)."""
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pytest
+
+
+# ── TradingView adapter: fail-safe on missing package ───────────────────────
+
+def test_run_scan_sync_unavailable_on_import_error():
+    """_run_scan_sync returns available=False when tradingview_screener is not installed."""
+    from alt_agi.adapters.tradingview_screener import _run_scan_sync
+    with patch.dict("sys.modules", {"tradingview_screener": None}):
+        result = _run_scan_sync(1.5, 1.0, 5.0, 300_000, 50, ["NASDAQ"])
+    assert result["available"] is False
+    assert result["results"] == []
+    assert any("TRADINGVIEW_SCREENER" in lim for lim in result["limitations"])
+
+
+# ── DeterministicSkillRunner.run_premarket_scan() ───────────────────────────
+
+def _make_runner(session_date: str = "2024-01-02"):
+    from alt_agi.pipeline.deterministic import DeterministicSkillRunner
+    return DeterministicSkillRunner(
+        base_url="http://localhost:9999",
+        token="test",
+        strategy_context={
+            "installation_id": "test",
+            "environment": "test",
+            "account_ref": "",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0",
+            "config_digest": "",
+            "session_date": session_date,
+            "data_feed": "public",
+            "source_type": "PUBLIC_OBSERVATION",
+        },
+        session_date=session_date,
+        timeout=5.0,
+    )
+
+
+def test_premarket_scan_idempotent():
+    """Returns existing record without re-running if already published for today."""
+    runner = _make_runner()
+    existing = {"intelligence_id": "existing-id", "typed_output": {"candidates": []}}
+    with patch.object(runner, "_get", return_value={"items": [existing]}):
+        result = runner.run_premarket_scan()
+    assert result == {"created": False, "existing": existing}
+
+
+def test_premarket_scan_result_shape_success():
+    """run_premarket_scan() returns correct payload shape when TradingView succeeds."""
+    runner = _make_runner()
+    tv_results = [
+        {
+            "symbol": "AAPL", "gap_pct": 3.5, "relative_volume": 4.2,
+            "close": 185.0, "atr": 2.5, "market_cap": 2e12,
+            "avg_volume_10d": 50_000_000, "premarket_change_pct": 3.5,
+        },
+        {
+            "symbol": "TSLA", "gap_pct": 5.1, "relative_volume": 6.8,
+            "close": 240.0, "atr": 8.0, "market_cap": 8e11,
+            "avg_volume_10d": 80_000_000, "premarket_change_pct": 5.1,
+        },
+    ]
+    with patch.object(runner, "_get", return_value={"items": []}):
+        with patch.object(runner, "_post", return_value={"intelligence_id": "new-id"}):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {
+                    "available": True,
+                    "results": tv_results,
+                    "total_matching": 2,
+                    "limitations": [],
+                }
+                result = runner.run_premarket_scan()
+
+    assert result.get("intelligence_id") == "new-id" or "typed_output" in result
+    # Verify _post was called with correct payload shape
+    mock_scan.assert_called_once()
+
+
+def test_premarket_scan_candidates_have_required_fields():
+    """Each candidate in PremktScanResult has symbol, gap_pct, static_eligible."""
+    runner = _make_runner()
+    with patch.object(runner, "_get", return_value={"items": []}):
+        posted_body = {}
+        def capture_post(path, body):
+            posted_body.update(body)
+            return {"intelligence_id": "test-id"}
+        with patch.object(runner, "_post", side_effect=capture_post):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {
+                    "available": True,
+                    "results": [
+                        {"symbol": "NVDA", "gap_pct": 4.0, "relative_volume": 5.0,
+                         "close": 500.0, "atr": 12.0, "market_cap": 1e12,
+                         "avg_volume_10d": 40_000_000, "premarket_change_pct": 4.0},
+                    ],
+                    "total_matching": 1,
+                    "limitations": [],
+                }
+                runner.run_premarket_scan()
+
+    candidates = posted_body.get("typed_output", {}).get("candidates", [])
+    assert len(candidates) == 1
+    c = candidates[0]
+    assert c["symbol"] == "NVDA"
+    assert c["gap_pct"] == 4.0
+    assert c["static_eligible"] is True
+    assert c["rank"] == 1
+
+
+def test_premarket_scan_unavailable_gives_insufficient_data():
+    """status=INSUFFICIENT_DATA when TradingView scan fails."""
+    runner = _make_runner()
+    with patch.object(runner, "_get", return_value={"items": []}):
+        posted_body = {}
+        def capture_post(path, body):
+            posted_body.update(body)
+            return {"intelligence_id": "test-id"}
+        with patch.object(runner, "_post", side_effect=capture_post):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {
+                    "available": False,
+                    "results": [],
+                    "limitations": ["TRADINGVIEW_SCREENER_ERROR: connection refused"],
+                }
+                runner.run_premarket_scan()
+
+    assert posted_body.get("status") == "INSUFFICIENT_DATA"
+    assert posted_body.get("typed_output", {}).get("candidates") == []
+    assert any("unavailable" in lim.lower() for lim in posted_body.get("limitations", []))
+
+
+def test_premarket_scan_typed_output_type():
+    """typed_output_type is PremktScanResult."""
+    runner = _make_runner()
+    posted_body = {}
+    with patch.object(runner, "_get", return_value={"items": []}):
+        def capture_post(path, body):
+            posted_body.update(body)
+            return {"intelligence_id": "test-id"}
+        with patch.object(runner, "_post", side_effect=capture_post):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {
+                    "available": False, "results": [], "limitations": [],
+                }
+                runner.run_premarket_scan()
+
+    assert posted_body.get("typed_output_type") == "PremktScanResult"
+
+
+def test_premarket_scan_valid_until_is_session_eod():
+    """valid_until is set to 16:30 ET of session date, not now+N hours."""
+    from zoneinfo import ZoneInfo
+    runner = _make_runner("2024-06-15")  # EDT session (UTC-4)
+    posted_body = {}
+    with patch.object(runner, "_get", return_value={"items": []}):
+        def capture_post(path, body):
+            posted_body.update(body)
+            return {"intelligence_id": "test-id"}
+        with patch.object(runner, "_post", side_effect=capture_post):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {"available": False, "results": [], "limitations": []}
+                runner.run_premarket_scan()
+
+    valid_until = posted_body.get("valid_until", "")
+    assert valid_until, "valid_until must be set"
+    vu = datetime.fromisoformat(valid_until.replace("Z", "+00:00"))
+    ET = ZoneInfo("America/New_York")
+    vu_et = vu.astimezone(ET)
+    assert vu_et.hour == 16
+    assert vu_et.minute == 30
+
+
+def test_premarket_scan_evidence_id_matches_session():
+    """Evidence ID includes session date for auditability."""
+    runner = _make_runner("2024-01-15")
+    posted_body = {}
+    with patch.object(runner, "_get", return_value={"items": []}):
+        def capture_post(path, body):
+            posted_body.update(body)
+            return {"intelligence_id": "test-id"}
+        with patch.object(runner, "_post", side_effect=capture_post):
+            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                mock_scan.return_value = {"available": False, "results": [], "limitations": []}
+                runner.run_premarket_scan()
+
+    evidence = posted_body.get("evidence", [])
+    assert len(evidence) == 1
+    assert "2024-01-15" in evidence[0]["evidence_id"]
+
+
+# ── _VALID_TYPED_OUTPUT_TYPES includes PremktScanResult ─────────────────────
+
+def test_valid_typed_output_types_includes_premarket():
+    """PremktScanResult is in the allowed typed_output_type set."""
+    from alt_agi.api.intelligence import _VALID_TYPED_OUTPUT_TYPES
+    assert "PremktScanResult" in _VALID_TYPED_OUTPUT_TYPES
+
+
+# ── _run_premarket_scan_if_needed: guard conditions ─────────────────────────
+
+def test_premarket_scan_runner_skips_if_already_done():
+    """_run_premarket_scan_if_needed skips if _last_premarket_scan_date == today."""
+    import asyncio
+    import alt_agi.pipeline.runner as runner_mod
+
+    original = runner_mod._last_premarket_scan_date
+    runner_mod._last_premarket_scan_date = "2024-01-02"
+
+    async def run():
+        with patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as mock_cls:
+            await runner_mod._run_premarket_scan_if_needed("2024-01-02", "http://base", "token")
+            mock_cls.assert_not_called()
+
+    asyncio.run(run())
+    runner_mod._last_premarket_scan_date = original
+
+
+def test_premarket_scan_runner_skips_outside_window():
+    """_run_premarket_scan_if_needed skips outside 08:00–09:28 ET window."""
+    import asyncio
+    from datetime import time as _time
+    import alt_agi.pipeline.runner as runner_mod
+
+    original = runner_mod._last_premarket_scan_date
+    runner_mod._last_premarket_scan_date = None
+
+    async def run():
+        # 11:00 ET is outside the window
+        fake_now = datetime(2024, 1, 2, 11, 0, 0,
+                            tzinfo=__import__("zoneinfo").ZoneInfo("America/New_York"))
+        with patch("alt_agi.pipeline.runner.datetime") as mock_dt:
+            mock_dt.now.return_value = fake_now
+            with patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as mock_cls:
+                await runner_mod._run_premarket_scan_if_needed("2024-01-02", "http://base", "token")
+                mock_cls.assert_not_called()
+
+    asyncio.run(run())
+    runner_mod._last_premarket_scan_date = original

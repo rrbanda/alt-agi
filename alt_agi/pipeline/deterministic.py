@@ -717,6 +717,147 @@ class DeterministicSkillRunner:
         )
         return result
 
+    # ── Pre-market scanner ────────────────────────────────────────────────────
+
+    def run_premarket_scan(
+        self,
+        min_gap_pct: float = 1.5,
+        min_price: float = 5.0,
+        min_volume: int = 300_000,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Pre-market scanner: find catalyst movers before market open (08:00–09:28 ET).
+
+        Uses TradingView screener (free, no auth) to identify stocks gapping up
+        with elevated relative volume. Publishes a PremktScanResult intelligence
+        record valid through 16:30 ET so alt-backend can consume it at session start.
+
+        Idempotent: returns existing record if already published for this session date.
+        Falls back gracefully: status=INSUFFICIENT_DATA when TradingView is unavailable.
+        """
+        logger.info("pipeline: running premarket-scan session=%s", self._session_date)
+        now = _now_utc()
+
+        # Idempotency check — avoid re-running if already published today
+        existing = self._get("/v1/intelligence", params={
+            "typed_output_type": "PremktScanResult",
+            "strategy_id": self._ctx.get("strategy_id", ""),
+            "session_date": self._session_date,
+            "exclude_expired": "true",
+            "limit": "1",
+        })
+        if existing.get("items"):
+            logger.info("pipeline: premarket-scan already exists session=%s", self._session_date)
+            return {"created": False, "existing": existing["items"][0]}
+
+        # Import inline to avoid circular imports and keep the dependency optional
+        from alt_agi.adapters.tradingview_screener import _run_scan_sync  # noqa: PLC0415
+        scan_result = _run_scan_sync(
+            min_gap_pct=min_gap_pct,
+            min_rvol=1.0,       # low threshold — final RVOL filter applied at 09:35 via REST
+            min_price=min_price,
+            min_volume=min_volume,
+            limit=limit,
+            exchanges=["NASDAQ", "NYSE", "AMEX"],
+        )
+
+        tv_available = scan_result.get("available", False)
+        candidates: list[dict[str, Any]] = []
+        limitations: list[str] = list(scan_result.get("limitations", []))
+
+        if tv_available:
+            for i, row in enumerate(scan_result.get("results", []), start=1):
+                sym = row.get("symbol")
+                if not sym:
+                    continue
+                candidates.append({
+                    "symbol": sym,
+                    "rank": i,
+                    "gap_pct": row.get("gap_pct"),
+                    "premarket_change_pct": row.get("premarket_change_pct"),
+                    "relative_volume": row.get("relative_volume"),
+                    "close": row.get("close"),
+                    "atr": row.get("atr"),
+                    "market_cap": row.get("market_cap"),
+                    "avg_volume_10d": row.get("avg_volume_10d"),
+                    "static_eligible": True,  # alt-backend uses this field to filter eligible candidates
+                })
+        else:
+            limitations.append(
+                "TradingView scan unavailable — alt-backend will use ADV-based universe fallback"
+            )
+
+        status = "COMPLETE" if tv_available and candidates else "INSUFFICIENT_DATA"
+
+        # valid_until = 16:30 ET on session date (full trading session coverage)
+        try:
+            from zoneinfo import ZoneInfo as _ZoneInfo  # noqa: PLC0415
+            _et = _ZoneInfo("America/New_York")
+            _sess_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
+            _session_eod = _sess_dt.replace(hour=16, minute=30, tzinfo=_et)
+            valid_until = _isoformat(_session_eod.astimezone(timezone.utc))
+        except Exception:
+            valid_until = _isoformat(now + timedelta(hours=10))  # safe fallback
+
+        as_of = _isoformat(now)
+        record = {
+            "intelligence_id": _intel_id("premarket-scan", self._session_date),
+            "producer_run_id": f"pipeline-runner-{self._session_date}",
+            "skill_name": "premarket-scan",
+            "skill_version": "1.0.0",
+            "model_id": "deterministic",
+            "context": self._ctx,
+            "input_snapshot_ids": [],
+            "as_of": as_of,
+            "valid_until": valid_until,
+            "status": status,
+            "evidence": [{
+                "evidence_id": f"ev-premarket-scan-{self._session_date}",
+                "source": "tradingview-screener",
+                "source_reference": "public-scanner-api",
+                "observed_at": as_of,
+                "available_at": as_of,
+                "description": (
+                    f"TradingView gap scanner: {len(candidates)} candidates "
+                    f"gapping ≥{min_gap_pct}% with min_price=${min_price}, "
+                    f"min_volume={min_volume:,}"
+                ),
+            }],
+            "findings": [{
+                "finding": (
+                    f"Pre-market scan found {len(candidates)} candidates "
+                    f"({'TradingView available' if tv_available else 'TradingView unavailable'})."
+                ),
+                "evidence_ids": [f"ev-premarket-scan-{self._session_date}"],
+            }],
+            "metrics": {
+                "total_candidates": len(candidates),
+                "tv_available": tv_available,
+                "min_gap_pct": min_gap_pct,
+                "min_price": min_price,
+                "min_volume": min_volume,
+            },
+            "typed_output": {
+                "session_date": self._session_date,
+                "scan_time": as_of,
+                "candidates": candidates,
+                "total_scanned": scan_result.get("total_matching", len(candidates)),
+            },
+            "typed_output_type": "PremktScanResult",
+            "summary": (
+                f"Pre-market scanner: {len(candidates)} gap candidates for {self._session_date}. "
+                f"Top 3: {', '.join(c['symbol'] for c in candidates[:3]) if candidates else 'none'}."
+            ),
+            "limitations": limitations,
+        }
+
+        result = self._post("/v1/intelligence", record)
+        logger.info(
+            "pipeline: premarket-scan published session=%s candidates=%d status=%s",
+            self._session_date, len(candidates), status,
+        )
+        return result
+
 
 def _classify_regime(
     analytics: dict[str, Any],

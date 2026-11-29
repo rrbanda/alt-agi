@@ -23,6 +23,7 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "ExperimentSpecification",
     "ExperimentResult",
     "PerformanceEvaluation",
+    "PremktScanResult",
     "",
 }
 
@@ -391,3 +392,54 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     if row is None:
         raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
     return row
+
+
+# ---------------------------------------------------------------------------
+# Pre-market scan convenience endpoint — consumed by alt-backend
+# ---------------------------------------------------------------------------
+
+premarket_router = APIRouter(prefix="/v1/premarket-scan", tags=["premarket-scan"])
+
+
+@premarket_router.get("")
+async def get_premarket_scan(
+    session_date: str | None = Query(None),
+    _auth=Depends(require_token),
+) -> dict:
+    """Return today's pre-market scan candidates as a flat list.
+
+    Used by alt-backend to fetch the catalyst-first ORB universe.
+    Returns the candidates from the latest PremktScanResult intelligence record.
+    When unavailable, alt-backend falls back to its ADV-based universe.
+    """
+    today = session_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    repo = _intel_repo()
+    rows = await repo.list(
+        typed_output_type="PremktScanResult",
+        session_date=today,
+        exclude_expired=True,
+        exclude_fixtures=True,
+        exclude_superseded=False,
+        limit=1,
+    )
+    if not rows:
+        return {
+            "available": False,
+            "session_date": today,
+            "candidates": [],
+            "limitations": [
+                "No pre-market scan available for this session — "
+                "alt-backend will use ADV-based universe fallback"
+            ],
+        }
+    record = rows[0]
+    typed = record.get("typed_output") or {}
+    candidates = typed.get("candidates", [])
+    return {
+        "available": True,
+        "session_date": today,
+        "scan_time": typed.get("scan_time"),
+        "total_scanned": typed.get("total_scanned", len(candidates)),
+        "candidates": candidates,
+        "limitations": record.get("limitations", []),
+    }

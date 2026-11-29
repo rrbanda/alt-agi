@@ -16,7 +16,7 @@ from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.api.health import router as health_router
 from alt_agi.api.skills import router as skills_router
 from alt_agi.api.snapshots import router as snapshots_router
-from alt_agi.api.intelligence import router as intelligence_router
+from alt_agi.api.intelligence import router as intelligence_router, premarket_router
 from alt_agi.api.analytics import router as analytics_router
 from alt_agi.api.experiments import router as experiments_router
 from alt_agi.api.imports import router as imports_router
@@ -97,6 +97,7 @@ app.include_router(health_router)
 app.include_router(skills_router)
 app.include_router(snapshots_router)
 app.include_router(intelligence_router)
+app.include_router(premarket_router)
 app.include_router(analytics_router)
 app.include_router(experiments_router)
 app.include_router(imports_router)

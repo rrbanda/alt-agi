@@ -32,7 +32,8 @@ from alt_agi import events as event_bus
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
-_last_auto_import_date: str | None = None   # prevents duplicate imports per session day
+_last_auto_import_date: str | None = None      # prevents duplicate imports per session day
+_last_premarket_scan_date: str | None = None   # prevents duplicate pre-market scans per day
 
 _run_log: deque[dict[str, Any]] = deque(maxlen=100)
 _pipeline_status: dict[str, Any] = {
@@ -137,6 +138,78 @@ async def _auto_import_if_needed(today: str) -> None:
         # Do not set _last_auto_import_date — allow retry on next poll cycle
 
 
+async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> None:
+    """Run pre-market gap scan at 08:00–09:28 ET and publish PremktScanResult intelligence.
+
+    Fires once per session day. Finds the top 200 gap movers from TradingView
+    before the market opens, so alt-backend can build a catalyst-first ORB universe
+    instead of using ADV top-30. Falls back gracefully if TradingView is unavailable.
+    """
+    global _last_premarket_scan_date
+    if _last_premarket_scan_date == today:
+        return  # already scanned today
+
+    now_et = datetime.now(_ET)
+    window_start = now_et.replace(hour=8,  minute=0,  second=0, microsecond=0)
+    window_end   = now_et.replace(hour=9,  minute=28, second=0, microsecond=0)
+    if not (window_start <= now_et <= window_end):
+        return  # outside pre-market scan window
+
+    # Quick idempotency check via API — avoid re-running if another process already published
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(
+                f"{base}/v1/intelligence",
+                params={
+                    "typed_output_type": "PremktScanResult",
+                    "session_date": today,
+                    "exclude_expired": "true",
+                    "limit": "1",
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if r.status_code == 200 and r.json().get("items"):
+                _last_premarket_scan_date = today
+                logger.debug("pipeline: premarket-scan already published session=%s", today)
+                return
+    except Exception:
+        pass  # network error — proceed and let the runner's idempotency check handle it
+
+    logger.info("pipeline: running premarket-scan session=%s", today)
+    try:
+        ctx = {
+            "installation_id": settings.PIPELINE_INSTALLATION_ID,
+            "environment": settings.ENVIRONMENT,
+            "account_ref": "",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0",
+            "config_digest": "",
+            "session_date": today,
+            "data_feed": "public",
+            "source_type": "PUBLIC_OBSERVATION",
+        }
+        runner = DeterministicSkillRunner(
+            base_url=base,
+            token=token,
+            strategy_context=ctx,
+            session_date=today,
+            timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, runner.run_premarket_scan)
+        if isinstance(result, Exception):
+            raise result
+        _last_premarket_scan_date = today
+        candidates = (result.get("typed_output") or {}).get("candidates", [])
+        logger.info(
+            "pipeline: premarket-scan complete session=%s candidates=%d",
+            today, len(candidates),
+        )
+    except Exception as exc:
+        logger.warning("pipeline: premarket-scan failed (non-critical): %s", exc)
+        # Do NOT set _last_premarket_scan_date — allow retry on next poll cycle
+
+
 async def run_forever() -> None:
     """Main background loop — runs until cancelled by lifespan shutdown."""
     _pipeline_status["enabled"] = True
@@ -165,11 +238,12 @@ async def _poll_and_run() -> None:
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    await _auto_import_if_needed(today)
-
     base = settings.API_URL
     token = settings.API_TOKEN
     headers = {"Authorization": f"Bearer {token}"}
+
+    await _auto_import_if_needed(today)
+    await _run_premarket_scan_if_needed(today, base, token)
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
