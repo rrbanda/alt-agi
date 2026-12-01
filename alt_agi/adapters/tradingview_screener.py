@@ -11,11 +11,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_float(val: Any) -> float | None:
+    """Convert to float, returning None for NaN, Inf, or unconvertible values.
+
+    TradingView returns NaN for indicators not computed for a given stock
+    (e.g. ATR for newly listed stocks, RSI for thin instruments). Python's
+    json.dumps raises ValueError on NaN/Inf, so they must be normalised to None
+    before any dict is serialised.
+    """
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
 
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL = 300.0
@@ -71,21 +89,21 @@ def _run_scan_sync(
         results = []
         for _, row in raw.iterrows():
             results.append({
-                "symbol": row.get("name"),
-                "close": float(row["close"]) if row.get("close") is not None else None,
-                "open": float(row["open"]) if row.get("open") is not None else None,
-                "gap_pct": float(row["gap"]) if row.get("gap") is not None else None,
-                "change_pct": float(row["change"]) if row.get("change") is not None else None,
-                "relative_volume": float(row["relative_volume_10d_calc"]) if row.get("relative_volume_10d_calc") is not None else None,
-                "volume": int(row["volume"]) if row.get("volume") is not None else None,
-                "avg_volume_10d": int(row["average_volume_10d_calc"]) if row.get("average_volume_10d_calc") is not None else None,
-                "market_cap": float(row["market_cap_basic"]) if row.get("market_cap_basic") is not None else None,
-                "rsi": float(row["RSI"]) if row.get("RSI") is not None else None,
-                "atr": float(row["ATR"]) if row.get("ATR") is not None else None,
-                "ema20": float(row["EMA20"]) if row.get("EMA20") is not None else None,
-                "ema50": float(row["EMA50"]) if row.get("EMA50") is not None else None,
-                "premarket_close": float(row["premarket_close"]) if row.get("premarket_close") is not None else None,
-                "premarket_change_pct": float(row["premarket_change"]) if row.get("premarket_change") is not None else None,
+                "symbol":               row.get("name"),
+                "close":                _safe_float(row.get("close")),
+                "open":                 _safe_float(row.get("open")),
+                "gap_pct":              _safe_float(row.get("gap")),
+                "change_pct":           _safe_float(row.get("change")),
+                "relative_volume":      _safe_float(row.get("relative_volume_10d_calc")),
+                "volume":               int(v) if (v := _safe_float(row.get("volume"))) is not None else None,
+                "avg_volume_10d":       int(v) if (v := _safe_float(row.get("average_volume_10d_calc"))) is not None else None,
+                "market_cap":           _safe_float(row.get("market_cap_basic")),
+                "rsi":                  _safe_float(row.get("RSI")),
+                "atr":                  _safe_float(row.get("ATR")),
+                "ema20":                _safe_float(row.get("EMA20")),
+                "ema50":                _safe_float(row.get("EMA50")),
+                "premarket_close":      _safe_float(row.get("premarket_close")),
+                "premarket_change_pct": _safe_float(row.get("premarket_change")),
             })
 
         return {
