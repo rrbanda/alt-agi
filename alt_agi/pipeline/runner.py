@@ -69,7 +69,10 @@ async def _auto_import_if_needed(today: str) -> None:
 
     now_et = datetime.now(_ET)
     window_start = now_et.replace(hour=9, minute=35, second=0, microsecond=0)
-    window_end   = now_et.replace(hour=9, minute=40, second=0, microsecond=0)
+    # Window extended to 10:00 ET (was 09:40) to cover OR freeze delays.
+    # Alt-backend freezes OR at 09:35 ET but _wait_until drift or slow bar fetches
+    # can delay freeze by up to 25 minutes. The pipeline must still get candidates.
+    window_end   = now_et.replace(hour=10, minute=0, second=0, microsecond=0)
     if not (window_start <= now_et <= window_end):
         return  # outside OR freeze window
 
@@ -130,8 +133,9 @@ async def _auto_import_if_needed(today: str) -> None:
         if imported > 0:
             await get_duck().checkpoint()
             logger.info("pipeline: auto-import complete imported=%d session=%s", imported, today)
-
-        _last_auto_import_date = today  # mark done regardless of import count
+            # Only mark done when we actually imported something — if validation
+            # failed for all snapshots on a transient error, allow retry next poll.
+            _last_auto_import_date = today
 
     except Exception as exc:
         logger.warning("pipeline: auto-import failed (non-critical): %s", exc)
