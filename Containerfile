@@ -20,6 +20,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY alt_agi/ ./alt_agi/
 COPY skills/ ./skills/
 COPY contracts/ ./contracts/
+# tradingview-screener vendored at v3.2.2 (removed from PyPI Dec 2026)
+COPY vendor/ ./vendor/
 
 # Durable data directory (mounted as named volume)
 RUN mkdir -p /data && chown altagi:altagi /data
@@ -27,6 +29,8 @@ RUN mkdir -p /data && chown altagi:altagi /data
 USER altagi
 
 ENV ALT_AGI_DB_PATH=/data/intelligence.duckdb
+# Make vendored packages importable
+ENV PYTHONPATH=/app/vendor
 
 EXPOSE 8090
 
