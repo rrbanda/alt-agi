@@ -18,7 +18,7 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "duckdb>=0.10.0",
     "yfinance>=0.2.40",
-    "tradingview-screener",
+    "tradingview-screener @ git+https://github.com/shner-elmo/tradingview-screener.git@v3.2.2",
     "arch>=5.0",
 ]
 
