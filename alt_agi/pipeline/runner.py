@@ -332,6 +332,16 @@ async def _run_pipeline_for_snapshot(
         "pipeline: starting skill chain snap=%s strategy=%s session=%s",
         snap_id, strategy_id, session_date,
     )
+    # Bind pipeline context so every log line within this run carries it
+    try:
+        import structlog as _sl
+        _sl.contextvars.bind_contextvars(
+            snap_id=snap_id[:8] if snap_id else "?",
+            session_date=session_date,
+            strategy_id=strategy_id,
+        )
+    except Exception:
+        pass
 
     # Steps 1+2 use public context — market-regime and catalyst-research consume
     # Yahoo Finance / SEC EDGAR data, so PUBLIC_OBSERVATION is semantically correct.

@@ -20,6 +20,8 @@ dependencies = [
     "yfinance>=0.2.40",
     # tradingview-screener removed from PyPI Dec 2026 — vendored at vendor/tradingview_screener/
     "arch>=5.0",
+    # Structured logging — JSON output + context propagation across async tasks
+    "structlog>=26.0",
 ]
 
 [project.optional-dependencies]

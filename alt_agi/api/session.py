@@ -435,3 +435,48 @@ async def events_stats(_auth=Depends(require_token)) -> dict:
         "history_size": len(event_bus._EVENT_HISTORY),
         "history_max": 50,
     }
+
+
+@router.get("/dates")
+async def session_dates(
+    strategy_id: str = Query(..., description="Strategy identifier, e.g. ALT-ORB-01"),
+    environment: str = Query("paper", description="Environment: paper or live"),
+    limit: int = Query(30, ge=1, le=90, description="Max dates to return"),
+    _auth=Depends(require_token),
+) -> dict:
+    """List session dates that have intelligence records — use to populate a date picker.
+
+    Returns dates in descending order (most recent first). The UI can call this
+    once to know which dates are available before calling /history for details.
+    Only dates with at least one COMPLETE intelligence record are included.
+    """
+    db = get_duck()
+    intel_repo = IntelligenceRepo(db)
+
+    rows = await intel_repo.list(
+        strategy_id=strategy_id,
+        environment=environment,
+        exclude_expired=False,
+        exclude_fixtures=True,
+        limit=500,  # fetch enough to find distinct dates
+    )
+
+    # Extract distinct session dates from the records
+    seen: set[str] = set()
+    dates: list[str] = []
+    for rec in rows:
+        sd = rec.get("session_date") or rec.get("as_of", "")[:10]
+        if sd and sd not in seen:
+            seen.add(sd)
+            dates.append(sd)
+        if len(dates) >= limit:
+            break
+
+    dates.sort(reverse=True)
+
+    return {
+        "strategy_id": strategy_id,
+        "environment": environment,
+        "dates": dates,
+        "count": len(dates),
+    }

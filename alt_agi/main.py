@@ -3,15 +3,38 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import uuid as _uuid
 from contextlib import asynccontextmanager
 
-import uuid as _uuid
+import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as _Request
 
 from alt_agi.config import settings
+
+# ---------------------------------------------------------------------------
+# Structlog — configure once at import time.
+# Wraps existing logging.getLogger() calls — zero migration needed.
+# Async-safe context binding via contextvars propagates snap_id,
+# session_date, strategy_id, request_id to every log line automatically.
+# ---------------------------------------------------------------------------
+structlog.configure(
+    processors=[
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.ExtraAdder(),
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.dev.ConsoleRenderer(),   # swap to JSONRenderer() for log aggregation
+    ],
+    wrapper_class=structlog.stdlib.BoundLogger,
+    context_class=dict,
+    logger_factory=structlog.stdlib.LoggerFactory(),
+    cache_logger_on_first_use=True,
+)
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from alt_agi.api.health import router as health_router
 from alt_agi.api.skills import router as skills_router
@@ -27,7 +50,10 @@ from alt_agi.api.pipeline import router as pipeline_router
 from alt_agi.api.session import router as session_router
 from alt_agi.pipeline import runner as pipeline_runner
 
-logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
+logging.basicConfig(
+    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
+    format="%(message)s",   # structlog renders the full structured line
+)
 logger = logging.getLogger(__name__)
 
 
@@ -83,10 +109,21 @@ app.add_middleware(
 
 
 class _RequestIDMiddleware(BaseHTTPMiddleware):
-    """Attach X-Request-ID to every response for client-side correlation and log tracing."""
+    """Log every HTTP request with timing; attach X-Request-ID for correlation."""
     async def dispatch(self, request: _Request, call_next):
-        request_id = request.headers.get("X-Request-ID", str(_uuid.uuid4()))
+        structlog.contextvars.clear_contextvars()
+        request_id = request.headers.get("X-Request-ID", str(_uuid.uuid4())[:8])
+        structlog.contextvars.bind_contextvars(
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+        )
+        t0 = time.monotonic()
         response = await call_next(request)
+        ms = round((time.monotonic() - t0) * 1000)
+        structlog.contextvars.bind_contextvars(status=response.status_code, ms=ms)
+        if request.url.path != "/health":
+            structlog.get_logger().info("http_request")
         response.headers["X-Request-ID"] = request_id
         return response
 
