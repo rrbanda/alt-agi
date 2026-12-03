@@ -572,15 +572,27 @@ class DeterministicSkillRunner:
             },
         })
 
+        raw_rankings = ranking_resp.get("rankings", [])
+        n_ranked = len(raw_rankings)
+        # Assign tier so the intelligence record is self-contained for the dashboard.
+        # Gate threshold: top 50% by contextual_rank = approved, bottom 50% = doubtful.
+        # Matches the ALT_AGI_GATE_THRESHOLD=0.50 default in alt-backend's
+        # IntelligenceConsumer — both sides must use the same fraction.
+        _gate_threshold = 0.50
         rankings = [
             {
                 "symbol": r.get("symbol", ""),
                 "baseline_rank": r.get("baseline_rank", 0),
                 "contextual_rank": r.get("contextual_rank", 0),
+                "tier": (
+                    "approved"
+                    if n_ranked > 0 and r.get("contextual_rank", n_ranked) / n_ranked <= _gate_threshold
+                    else "doubtful"
+                ),
                 "feature_contributions": r.get("feature_contributions", {}),
                 "evidence_ids": catalyst_evidence_ids.get(r.get("symbol", ""), []),
             }
-            for r in ranking_resp.get("rankings", [])
+            for r in raw_rankings
         ]
 
         expected = len(enriched)

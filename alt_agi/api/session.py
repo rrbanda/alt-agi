@@ -199,6 +199,106 @@ async def session_today(
     }
 
 
+@router.get("/history")
+async def session_history(
+    session_date: str = Query(..., description="Session date YYYY-MM-DD"),
+    strategy_id: str = Query(..., description="Strategy identifier, e.g. ALT-ORB-01"),
+    environment: str = Query("paper", description="Environment: paper or live"),
+    include_evidence: bool = Query(False, description="Include full evidence array"),
+    include_metrics: bool = Query(True, description="Include metrics dict"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Same shape as /today but for any past session date.
+
+    Allows a dashboard to browse historical sessions — click a date,
+    get the market regime, catalyst assessments, and rankings for that day.
+    """
+    db = get_duck()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    intel_repo = IntelligenceRepo(db)
+    snap_repo = SnapshotRepo(db)
+
+    async def _fetch_skill(skill: str) -> tuple[str, dict]:
+        rows = await intel_repo.list(
+            skill_name=skill,
+            strategy_id=strategy_id,
+            environment=environment,
+            session_date=session_date,
+            exclude_expired=False,   # historical — don't filter by expiry
+            exclude_fixtures=True,
+            exclude_superseded=True,
+            limit=1,
+        )
+        if rows:
+            rec = rows[0]
+            entry: dict = {
+                "intelligence_id":    rec.get("intelligence_id"),
+                "status":             rec.get("status"),
+                "model_id":           rec.get("model_id"),
+                "as_of":              rec.get("as_of"),
+                "valid_until":        rec.get("valid_until"),
+                "recorded_at":        rec.get("recorded_at"),
+                "summary":            rec.get("summary"),
+                "typed_output_type":  rec.get("typed_output_type"),
+                "typed_output":       _round_decimals(rec.get("typed_output")),
+                "supersedes_id":      rec.get("supersedes_id"),
+                "has_record":         True,
+            }
+            if include_metrics:
+                entry["metrics"] = _round_decimals(rec.get("metrics", {}))
+            if include_evidence:
+                entry["evidence"] = rec.get("evidence", [])
+            if rec.get("limitations"):
+                entry["limitations"] = rec["limitations"]
+        else:
+            entry = {"has_record": False, "status": None}
+        return skill, entry
+
+    skill_results = await asyncio.gather(*[_fetch_skill(s) for s in _SKILL_ORDER])
+    skills = dict(skill_results)
+
+    candidate_snaps = await snap_repo.list(
+        snapshot_type="CANDIDATES",
+        strategy_id=strategy_id,
+        session_date=session_date,
+        limit=1,
+    )
+    candidates_summary: dict = {"available": False}
+    if candidate_snaps:
+        snap = candidate_snaps[0]
+        payload = snap.get("payload", {})
+        cands = payload.get("candidates", [])
+        candidates_summary = {
+            "available":        True,
+            "snapshot_id":      snap.get("snapshot_id"),
+            "candidate_count":  len(cands),
+            "content_digest":   snap.get("content_digest"),
+            "observed_at":      snap.get("observed_at"),
+            "quality":          snap.get("quality"),
+            "top_symbols":      [c.get("symbol") for c in cands[:5] if isinstance(c, dict)],
+        }
+
+    complete_skills = [s for s, v in skills.items() if v.get("status") == "COMPLETE"]
+    missing_skills  = [s for s, v in skills.items() if not v.get("has_record")]
+
+    return {
+        "session_date": session_date,
+        "strategy_id":  strategy_id,
+        "environment":  environment,
+        "as_of":        now_iso,
+        "readiness": {
+            "ranking_ready":    "opportunity-ranking" in complete_skills,
+            "complete_skills":  complete_skills,
+            "missing_skills":   missing_skills,
+            "skills_complete":  len(complete_skills),
+            "skills_total":     len(_SKILL_ORDER),
+        },
+        "candidates": candidates_summary,
+        "skills":     skills,
+    }
+
+
 _SSE_OPENAPI_EXTRA = {
     "responses": {
         "200": {
