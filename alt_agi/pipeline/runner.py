@@ -484,12 +484,17 @@ async def _run_pipeline_for_snapshot(
                 else catalyst_result
             )
 
-        # Step 3: ranking
+        # Step 3: ranking — bounded by remaining budget so yfinance calls can't hang the pipeline
         _check_circuit_breaker()
         register_generation(strategy_id, session_date, "CandidateRanking",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
-        ranking_result = await loop.run_in_executor(
-            None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
+        remaining_budget = settings.PIPELINE_MAX_RUNTIME_SECONDS - (time.monotonic() - start)
+        ranking_timeout = max(remaining_budget - 2.0, 25.0)  # at least 25s regardless of budget
+        ranking_result = await asyncio.wait_for(
+            loop.run_in_executor(
+                None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
+            ),
+            timeout=ranking_timeout,
         )
         complete_generation(strategy_id, session_date, "CandidateRanking")
 

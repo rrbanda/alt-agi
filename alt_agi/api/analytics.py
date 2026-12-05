@@ -95,12 +95,17 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
     weights = {k: _d(v) for k, v in weight_input.items()}
 
     extractors = {
+        # Existing extractors — unchanged, backward compat preserved
         "relative_volume": lambda c: float(c.get("relative_volume") or 0),
         "or_volume": lambda c: float(c.get("or_volume") or 0),
         "atr_inverted": lambda c: -float(c.get("atr") or 0),  # lower ATR = less risk
-        # Agent-derived contextual feature: 0.15 for CONFIRMED catalyst, 0.05 for UNVERIFIED
-        # Must be supported by CatalystAssessment evidence_id (see opportunity-ranking skill)
         "catalyst_boost": lambda c: float(c.get("catalyst_boost") or 0),
+        # Off-market signal extractors — pre-computed values in candidate dicts
+        "gap_quality": lambda c: float(c.get("gap_quality") or 0),
+        "premarket_vol": lambda c: float(c.get("premarket_vol") or 0),
+        "catalyst_gap_term": lambda c: float(c.get("catalyst_gap_term") or 0),
+        "ah_confirmation": lambda c: float(c.get("ah_confirmation") or 0),
+        "spy_gap_match": lambda c: float(c.get("spy_gap_match") or 0),
     }
 
     ranked = rnk.rank_candidates(candidates, weights, extractors)

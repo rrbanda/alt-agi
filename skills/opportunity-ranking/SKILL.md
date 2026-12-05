@@ -1,7 +1,7 @@
 ---
 name: opportunity-ranking
 description: "Produce a deterministic contextual ranking of frozen strategy candidates, incorporating market regime and catalyst intelligence. Load when asked to rank candidates, prioritize ORB candidates, or produce a CandidateRanking for today's session."
-version: 1.1.0
+version: 2.0.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]

@@ -104,6 +104,7 @@ def _run_scan_sync(
                 "ema50":                _safe_float(row.get("EMA50")),
                 "premarket_close":      _safe_float(row.get("premarket_close")),
                 "premarket_change_pct": _safe_float(row.get("premarket_change")),
+                "premarket_volume":     _safe_float(row.get("premarket_volume")),
             })
 
         return {

@@ -25,7 +25,8 @@ def test_min_max_normalize_basic():
 def test_min_max_normalize_all_equal():
     vals = [5, 5, 5]
     result = min_max_normalize(vals)
-    assert all(v == _d("0.5") for v in result)
+    # Uniform feature carries no information — zero contribution to avoid wasting weight
+    assert all(v == _d("0.0") for v in result)
 
 
 def test_min_max_normalize_inverted():

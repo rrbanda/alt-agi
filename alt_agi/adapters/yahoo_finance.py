@@ -322,3 +322,176 @@ class YahooFinanceAdapter:
             "retrieved_at": _now_utc(),
             "limitations": limitations,
         }
+
+
+# ── Off-market sync helpers — called directly from thread executor context ─────
+
+def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
+    """Fetch after-hours price data from prior session for one symbol via yfinance.
+
+    Uses 2-day 1-minute bars with prepost=True. Finds prior-day AH window (16:00-20:00 ET).
+    Returns: {available, symbol, prior_date, ah_close, ah_high, ah_low, ah_volume,
+              reg_close, ah_move_pct, ah_range_pct, limitations}
+    Always returns a dict — never raises.
+    """
+    try:
+        import yfinance as yf  # noqa: PLC0415
+        from datetime import date as _date, timedelta as _td, time as _time  # noqa: PLC0415
+        from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+        ET = ZoneInfo("America/New_York")
+        ticker = yf.Ticker(symbol)
+        df = ticker.history(period="2d", interval="1m", prepost=True, auto_adjust=True, actions=False)
+        if df is None or df.empty:
+            return {"available": False, "symbol": symbol, "limitations": ["NO_DATA"]}
+
+        df.index = df.index.tz_convert(ET)
+
+        session_dt = _date.fromisoformat(session_date)
+        # Walk back up to 4 calendar days to find a date with AH data (handles weekends/holidays)
+        ah_df = None
+        prior_date = None
+        for days_back in range(1, 5):
+            candidate = session_dt - _td(days=days_back)
+            mask = (
+                (df.index.date == candidate)
+                & (df.index.time >= _time(16, 0))
+                & (df.index.time < _time(20, 0))
+            )
+            if mask.any():
+                ah_df = df[mask]
+                prior_date = candidate
+                break
+
+        if ah_df is None or ah_df.empty:
+            return {"available": False, "symbol": symbol, "limitations": ["NO_AH_DATA_PRIOR_SESSION"]}
+
+        reg_close_mask = (
+            (df.index.date == prior_date)
+            & (df.index.time >= _time(15, 55))
+            & (df.index.time <= _time(16, 1))
+        )
+        reg_close_df = df[reg_close_mask]
+
+        ah_close = round(float(ah_df["Close"].iloc[-1]), 4)
+        ah_high = round(float(ah_df["High"].max()), 4)
+        ah_low = round(float(ah_df["Low"].min()), 4)
+        ah_volume = int(ah_df["Volume"].sum())
+
+        reg_close = round(float(reg_close_df["Close"].iloc[-1]), 4) if not reg_close_df.empty else None
+
+        ah_move_pct = None
+        if reg_close and reg_close > 0:
+            ah_move_pct = round((ah_close - reg_close) / reg_close * 100, 4)
+
+        ah_range_pct = None
+        if ah_low > 0:
+            ah_range_pct = round((ah_high - ah_low) / ah_low * 100, 4)
+
+        return {
+            "available": True,
+            "symbol": symbol,
+            "prior_date": str(prior_date),
+            "ah_close": ah_close,
+            "ah_high": ah_high,
+            "ah_low": ah_low,
+            "ah_volume": ah_volume,
+            "reg_close": reg_close,
+            "ah_move_pct": ah_move_pct,
+            "ah_range_pct": ah_range_pct,
+            "limitations": [],
+        }
+    except Exception as exc:
+        logger.debug("AH data fetch failed symbol=%s: %s", symbol, exc)
+        return {
+            "available": False,
+            "symbol": symbol,
+            "limitations": [f"AH_FETCH_ERROR: {type(exc).__name__}: {str(exc)[:80]}"],
+        }
+
+
+def fetch_ah_data_batch_sync(symbols: list[str], session_date: str) -> dict[str, dict]:
+    """Batch AH data fetch for multiple symbols. Returns {symbol: ah_data_dict}.
+
+    Uses ThreadPoolExecutor — max 8 concurrent yfinance calls.
+    Never raises — missing symbols get available=False entries.
+    """
+    result: dict[str, dict] = {}
+    if not symbols:
+        return result
+    from concurrent.futures import TimeoutError as _FuturesTimeout  # noqa: PLC0415
+    with ThreadPoolExecutor(max_workers=min(len(symbols), 8)) as pool:
+        futures = {pool.submit(_fetch_ah_data_sync, sym, session_date): sym for sym in symbols}
+        try:
+            for future in as_completed(futures, timeout=20):
+                sym = futures[future]
+                try:
+                    result[sym] = future.result()
+                except Exception as exc:
+                    result[sym] = {"available": False, "symbol": sym, "limitations": [str(exc)[:100]]}
+        except _FuturesTimeout:
+            for sym in symbols:
+                if sym not in result:
+                    result[sym] = {"available": False, "symbol": sym, "limitations": ["AH_FETCH_TIMEOUT"]}
+    return result
+
+
+def _fetch_spy_premarket_gap_sync() -> dict[str, Any]:
+    """Get SPY pre-market gap direction vs prior close using yfinance 1-minute bars.
+
+    Returns: {available: bool, gap_pct: float, direction: 'up'|'down'|'flat'}
+    direction 'up' when gap_pct > 0.2, 'down' when < -0.2, 'flat' otherwise.
+    Never raises.
+    """
+    try:
+        import yfinance as yf  # noqa: PLC0415
+        from datetime import time as _time  # noqa: PLC0415
+        from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+        ET = ZoneInfo("America/New_York")
+        ticker = yf.Ticker("SPY")
+        from concurrent.futures import ThreadPoolExecutor as _TP, TimeoutError as _FT  # noqa: PLC0415
+        with _TP(max_workers=1) as _p:
+            _fut = _p.submit(ticker.history, period="2d", interval="1m", prepost=True,
+                             auto_adjust=True, actions=False)
+            try:
+                df = _fut.result(timeout=15)
+            except _FT:
+                return {"available": False, "gap_pct": 0.0, "direction": "flat"}
+        if df is None or df.empty:
+            return {"available": False, "gap_pct": 0.0, "direction": "flat"}
+
+        df.index = df.index.tz_convert(ET)
+        all_dates = sorted(set(df.index.date))
+        if len(all_dates) < 2:
+            return {"available": False, "gap_pct": 0.0, "direction": "flat"}
+
+        today = all_dates[-1]
+        prior_date = all_dates[-2]
+
+        reg_close_df = df[
+            (df.index.date == prior_date)
+            & (df.index.time >= _time(15, 55))
+            & (df.index.time <= _time(16, 1))
+        ]
+        premarket_df = df[
+            (df.index.date == today)
+            & (df.index.time < _time(9, 30))
+        ]
+
+        if reg_close_df.empty or premarket_df.empty:
+            return {"available": False, "gap_pct": 0.0, "direction": "flat"}
+
+        reg_close = float(reg_close_df["Close"].iloc[-1])
+        premarket_price = float(premarket_df["Close"].iloc[-1])
+
+        if reg_close <= 0:
+            return {"available": False, "gap_pct": 0.0, "direction": "flat"}
+
+        gap_pct = round((premarket_price - reg_close) / reg_close * 100, 4)
+        direction = "up" if gap_pct > 0.2 else ("down" if gap_pct < -0.2 else "flat")
+
+        return {"available": True, "gap_pct": gap_pct, "direction": direction}
+    except Exception as exc:
+        logger.debug("SPY pre-market gap fetch failed: %s", exc)
+        return {"available": False, "gap_pct": 0.0, "direction": "flat"}

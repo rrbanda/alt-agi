@@ -16,7 +16,7 @@ def min_max_normalize(values: Sequence[float | Decimal], *, invert: bool = False
     vals = [_d(v) for v in values]
     mn, mx = min(vals), max(vals)
     if mx == mn:
-        return [_d("0.5")] * len(vals)
+        return [_d("0.0")] * len(vals)  # no variance → zero contribution, never wastes weight
     normed = [(v - mn) / (mx - mn) for v in vals]
     if invert:
         normed = [_d(1) - n for n in normed]

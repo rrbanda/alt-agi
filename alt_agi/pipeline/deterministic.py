@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
@@ -41,6 +42,84 @@ CATALYST_BOOST_BY_TYPE: dict[str, float] = {
 }
 
 
+def _gap_quality_score(
+    gap_pct: float | None,
+    regime_volatility: str,
+    regime_direction: str,
+    regime_structure: str,
+) -> float:
+    """Gap quality: [0,1]. Sweet spot 2-8%. Cap at 8% to discount extreme gaps.
+    HIGH volatility: effective cap 4% (gaps reverse in vol spikes).
+    BULLISH+TRENDING: 1.1× multiplier (index tailwind amplifies follow-through).
+    """
+    if gap_pct is None or gap_pct <= 0:
+        return 0.0
+    effective = min(gap_pct, 4.0) if regime_volatility == "HIGH" else gap_pct
+    score = min(effective, 8.0) / 8.0
+    if regime_direction == "BULLISH" and regime_structure == "TRENDING":
+        score = min(score * 1.1, 1.0)
+    return round(score, 6)
+
+
+def _catalyst_gap_term(catalyst_boost: float, gap_pct: float | None) -> float:
+    """Catalyst × gap tanh interaction.
+
+    Replaces flat boost. tanh(gap/5) bounds amplification:
+    gap=2.5% → 0.46×, gap=5% → 0.76×, gap=10%+ → ~1.0×.
+    Negative boosts (CONFLICTING earnings) are preserved.
+    When gap_pct is None, falls back to flat boost (no gap data available).
+    """
+    if gap_pct is None:
+        return round(catalyst_boost, 6)
+    return round(catalyst_boost * math.tanh(abs(gap_pct) / 5.0), 6)
+
+
+def _premarket_vol_score(premarket_volume: float | None, avg_volume_10d: float | None) -> float:
+    """Pre-market volume as fraction of ADV, [0,1] capped at 25% ADV.
+
+    <3% ADV: noise. 3-10%: moderate institutional. >10%: strong signal.
+    Cap at 25% to prevent single-block distortion from dominating.
+    """
+    if not premarket_volume or not avg_volume_10d or avg_volume_10d <= 0:
+        return 0.0
+    pct = premarket_volume / avg_volume_10d * 100.0
+    return round(min(pct, 25.0) / 25.0, 6)
+
+
+def _ah_confirmation_score(ah_move_pct: float | None, gap_pct: float | None) -> float:
+    """Binary AH confirmation: 1.0 if prior-day AH move >1% in same direction as gap.
+
+    Two-stage setup (AH move + gap) is structurally stronger than gap-only:
+    institutional repositioning began 15+ hours before OR, overnight continuation
+    confirms broader participation.
+    Default 0.0 (neutral) when either value missing — never penalizes absence.
+    """
+    if ah_move_pct is None or gap_pct is None:
+        return 0.0
+    if abs(ah_move_pct) >= 1.0 and (ah_move_pct > 0) == (gap_pct > 0):
+        return 1.0
+    return 0.0
+
+
+def _spy_gap_match_score(spy_direction: str, gap_pct: float | None, catalyst_type: str) -> float:
+    """SPY pre-market direction alignment.
+
+    +0.05 when SPY and stock gap in same direction (index tailwind).
+    -0.03 penalty only for soft catalysts (NEWS_ONLY, ANALYST_ACTION, NONE)
+      when divergent — hard catalysts (EARNINGS, REGULATORY) are robust to SPY divergence.
+    0.0 when gap_pct is None or SPY data unavailable.
+    """
+    if gap_pct is None or spy_direction == "flat":
+        return 0.0
+    candidate_direction = "up" if gap_pct > 0 else "down"
+    if spy_direction == candidate_direction:
+        return 0.05
+    soft_catalysts = {"NEWS_ONLY", "ANALYST_ACTION", "NONE", ""}
+    if catalyst_type in soft_catalysts:
+        return -0.03
+    return 0.0
+
+
 def _classify_catalyst_type(
     filings: list[dict],
     articles: list[dict],
@@ -62,7 +141,7 @@ def _classify_catalyst_type(
         and abs(
             (datetime.strptime(f["filed_at"], _SESSION_DATE_FMT).replace(tzinfo=timezone.utc)
              - session_dt).days
-        ) <= 2
+        ) <= 4
         for f in filings
     )
 
@@ -361,7 +440,7 @@ class DeterministicSkillRunner:
                         datetime.strptime(f["filed_at"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
                         - session_dt
                     ).days
-                ) <= 2
+                ) <= 4
             ]
 
             recent_filings = [
@@ -503,7 +582,18 @@ class DeterministicSkillRunner:
         regime_record: dict[str, Any] | None,
         catalyst_record: dict[str, Any] | None,
     ) -> dict[str, Any]:
-        """Deterministic opportunity ranking using analytics/ranking endpoint."""
+        """Opportunity ranking with full off-market signal integration.
+
+        Signals used (in addition to OR-time features):
+        - gap_quality: pre-market gap size [0-8%] with regime adjustment
+        - premarket_vol: pre-market volume as % ADV from TradingView PremktScanResult
+        - catalyst_gap_term: catalyst boost × tanh(gap/5) — penalizes catalyst without gap
+        - ah_confirmation: binary — prior-day AH move >1% same direction as gap
+        - spy_gap_match: SPY pre-market direction alignment bonus/penalty
+
+        All new signals default to 0 (neutral) when data is unavailable.
+        Fail-open: missing signals never cause hard exclusions.
+        """
         logger.info("pipeline: running opportunity-ranking session=%s", self._session_date)
         now = _now_utc()
 
@@ -519,31 +609,107 @@ class DeterministicSkillRunner:
             "limit": "5",
         })
         for rec in existing.get("items", []):
-            existing_digest = (rec.get("typed_output") or {}).get("candidate_content_digest", "")
-            if existing_digest == content_digest:
-                logger.info(
-                    "pipeline: ranking already exists for digest=%s", content_digest[:12]
-                )
+            existing_to = rec.get("typed_output") or {}
+            existing_digest = existing_to.get("candidate_content_digest", "")
+            existing_method = existing_to.get("ranking_method_id", "")
+            if existing_digest == content_digest and existing_method == "deterministic-weighted-v2":
+                logger.info("pipeline: v2 ranking already exists for digest=%s", content_digest[:12])
                 return {"created": False, "existing": rec}
 
-        # Extract candidates from snapshot payload
+        # Extract candidates
         payload = candidates_snapshot.get("payload", {})
         raw_candidates = payload.get("candidates", [])
         if not raw_candidates:
             logger.warning("pipeline: no candidates in snapshot %s", snap_id)
             return {"created": False, "reason": "no_candidates"}
 
-        # Build catalyst boosts from CatalystAssessment — type-aware, negative for CONFLICTING
+        # ── Regime features ───────────────────────────────────────────────────────
+        regime_direction = "NEUTRAL"
+        regime_structure = "UNKNOWN"
+        regime_volatility = "NORMAL"
+        if regime_record:
+            rto = regime_record.get("typed_output") or {}
+            if isinstance(rto, str):
+                try:
+                    rto = json.loads(rto)
+                except Exception:
+                    rto = {}
+            regime_direction = rto.get("direction", "NEUTRAL")
+            regime_structure = rto.get("structure", "UNKNOWN")
+            regime_volatility = rto.get("volatility", "NORMAL")
+
+        # ── Pre-market gap lookup from PremktScanResult ───────────────────────────
+        # Fetched once per session (idempotent). Gap data stored at 08:00-09:28 ET.
+        premarket_lookup: dict[str, dict] = {}
+        try:
+            pm_resp = self._get("/v1/intelligence", params={
+                "typed_output_type": "PremktScanResult",
+                "strategy_id": self._ctx.get("strategy_id", ""),
+                "session_date": self._session_date,
+                "exclude_expired": "true",
+                "limit": "1",
+            })
+            for pm_item in pm_resp.get("items", []):
+                if pm_item.get("status") in ("COMPLETE", "PARTIAL"):
+                    pm_typed = pm_item.get("typed_output") or {}
+                    if isinstance(pm_typed, str):
+                        try:
+                            pm_typed = json.loads(pm_typed)
+                        except Exception:
+                            pm_typed = {}
+                    for pm_cand in pm_typed.get("candidates", []):
+                        sym = pm_cand.get("symbol")
+                        if sym:
+                            premarket_lookup[sym] = pm_cand
+            logger.info(
+                "pipeline: premarket lookup loaded symbols=%d session=%s",
+                len(premarket_lookup), self._session_date,
+            )
+        except Exception as exc:
+            logger.warning("pipeline: could not load PremktScanResult: %s", exc)
+
+        # ── SPY pre-market gap direction ──────────────────────────────────────────
+        from alt_agi.adapters.yahoo_finance import _fetch_spy_premarket_gap_sync  # noqa: PLC0415
+        spy_gap = _fetch_spy_premarket_gap_sync()
+        spy_direction = spy_gap.get("direction", "flat")
+        logger.debug(
+            "pipeline: spy_gap direction=%s gap_pct=%.2f",
+            spy_direction, spy_gap.get("gap_pct", 0),
+        )
+
+        # ── After-hours data for all candidate symbols ────────────────────────────
+        all_symbols = [c.get("symbol") for c in raw_candidates if c.get("symbol")]
+        ah_data: dict[str, dict] = {}
+        if all_symbols:
+            try:
+                from alt_agi.adapters.yahoo_finance import fetch_ah_data_batch_sync  # noqa: PLC0415
+                ah_data = fetch_ah_data_batch_sync(all_symbols, self._session_date)
+                ah_available = sum(1 for v in ah_data.values() if v.get("available"))
+                logger.info(
+                    "pipeline: AH data symbols=%d available=%d",
+                    len(all_symbols), ah_available,
+                )
+            except Exception as exc:
+                logger.warning("pipeline: AH data fetch failed (non-critical): %s", exc)
+
+        # ── Catalyst boosts and types ─────────────────────────────────────────────
         catalyst_boosts: dict[str, float] = {}
+        catalyst_types: dict[str, str] = {}
         catalyst_evidence_ids: dict[str, list[str]] = {}
-        if catalyst_record and catalyst_record.get("typed_output"):
-            for item in catalyst_record["typed_output"].get("catalysts", []):
+        if catalyst_record:
+            cat_typed = catalyst_record.get("typed_output") or {}
+            if isinstance(cat_typed, str):
+                try:
+                    cat_typed = json.loads(cat_typed)
+                except Exception:
+                    cat_typed = {}
+            for item in cat_typed.get("catalysts", []):
                 sym = item.get("symbol", "")
                 status = item.get("status", "NONE_FOUND")
                 ctype = item.get("catalyst_type", "NONE")
+                catalyst_types[sym] = ctype
                 if status == "CONFIRMED":
-                    boost = CATALYST_BOOST_BY_TYPE.get(ctype, 0.10)
-                    catalyst_boosts[sym] = boost
+                    catalyst_boosts[sym] = CATALYST_BOOST_BY_TYPE.get(ctype, 0.10)
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
                 elif status == "UNVERIFIED":
                     catalyst_boosts[sym] = 0.05
@@ -551,24 +717,57 @@ class DeterministicSkillRunner:
                 elif status == "CONFLICTING":
                     catalyst_boosts[sym] = -0.10  # earnings proximity — ORB signal invalidated
 
-        # Enrich eligible candidates with catalyst_boost
-        enriched = [
-            {**c, "catalyst_boost": catalyst_boosts.get(c.get("symbol", ""), 0.0)}
-            for c in raw_candidates
-            if c.get("static_eligible", True)
-        ]
+        # ── Enrich candidates with all off-market signals ─────────────────────────
+        enriched = []
+        for c in raw_candidates:
+            if not c.get("static_eligible", True):
+                continue
+            sym = c.get("symbol", "")
+            pm = premarket_lookup.get(sym, {})
+            ah = ah_data.get(sym, {})
+
+            gap_pct: float | None = pm.get("gap_pct")
+            avg_vol: float | None = pm.get("avg_volume_10d")
+            pm_vol: float | None = pm.get("premarket_volume")
+            catalyst_boost = catalyst_boosts.get(sym, 0.0)
+            catalyst_type = catalyst_types.get(sym, "NONE")
+            ah_move: float | None = ah.get("ah_move_pct") if ah.get("available") else None
+
+            enriched.append({
+                **c,
+                # Legacy field — kept for backward compat with existing skill consumers
+                "catalyst_boost": catalyst_boost,
+                # Off-market signals — all pre-computed to [0,1] or small offsets
+                "gap_quality": _gap_quality_score(
+                    gap_pct, regime_volatility, regime_direction, regime_structure
+                ),
+                "premarket_vol": _premarket_vol_score(pm_vol, avg_vol),
+                "catalyst_gap_term": _catalyst_gap_term(catalyst_boost, gap_pct),
+                "ah_confirmation": _ah_confirmation_score(ah_move, gap_pct),
+                "spy_gap_match": _spy_gap_match_score(spy_direction, gap_pct, catalyst_type),
+                # Pass-through audit fields (not scored — no extractor reads these)
+                "_gap_pct": gap_pct,
+                "_ah_move_pct": ah_move,
+                "_spy_direction": spy_direction,
+                "_catalyst_type": catalyst_type,
+            })
 
         if not enriched:
             logger.warning("pipeline: no eligible candidates after filtering snap=%s", snap_id)
             return {"created": False, "reason": "no_eligible_candidates"}
 
+        # ── Ranking ───────────────────────────────────────────────────────────────
         ranking_resp = self._post("/v1/analytics/ranking", {
             "candidates": enriched,
             "weights": {
-                "relative_volume": "1.0",
-                "or_volume": "0.5",
-                "atr_inverted": "0.3",
-                "catalyst_boost": "0.2",
+                "relative_volume":   "1.0",
+                "or_volume":         "0.5",
+                "atr_inverted":      "0.3",
+                "gap_quality":       "0.7",
+                "premarket_vol":     "0.3",
+                "catalyst_gap_term": "0.2",
+                "ah_confirmation":   "0.25",
+                "spy_gap_match":     "0.10",
             },
         })
 
@@ -597,14 +796,30 @@ class DeterministicSkillRunner:
 
         expected = len(enriched)
         actual = len(rankings)
-        if actual == expected and actual > 0:
-            completeness = "COMPLETE"
-        elif actual > 0:
-            completeness = "PARTIAL"
-        else:
-            completeness = "INSUFFICIENT"
+        completeness = (
+            "COMPLETE" if actual == expected and actual > 0
+            else ("PARTIAL" if actual > 0 else "INSUFFICIENT")
+        )
 
-        # Evidence chain
+        # ── Audit metrics ─────────────────────────────────────────────────────────
+        gapped_syms = [c["symbol"] for c in enriched if (c.get("_gap_pct") or 0) >= 2.0]
+        ah_confirmed_syms = [c["symbol"] for c in enriched if c.get("ah_confirmation", 0) > 0]
+        boosted_syms = [s for s, b in catalyst_boosts.items() if b > 0]
+        conflicting_syms: list[str] = []
+        if catalyst_record:
+            cat_typed2 = catalyst_record.get("typed_output") or {}
+            if isinstance(cat_typed2, str):
+                try:
+                    cat_typed2 = json.loads(cat_typed2)
+                except Exception:
+                    cat_typed2 = {}
+            conflicting_syms = [
+                item["symbol"]
+                for item in cat_typed2.get("catalysts", [])
+                if item.get("status") == "CONFLICTING"
+            ]
+
+        # ── Evidence chain ────────────────────────────────────────────────────────
         as_of = _isoformat(now)
         evidence: list[dict] = [{
             "evidence_id": f"ev-candidates-{self._session_date}",
@@ -622,7 +837,10 @@ class DeterministicSkillRunner:
                 "source_reference": regime_record.get("intelligence_id", ""),
                 "observed_at": as_of,
                 "available_at": as_of,
-                "description": "MarketRegimeAssessment used for context (not currently weighted in ranking)",
+                "description": (
+                    f"MarketRegimeAssessment: {regime_direction} {regime_structure} {regime_volatility}. "
+                    f"Used for gap_quality multiplier and volatility cap."
+                ),
             })
         if catalyst_record:
             evidence.append({
@@ -631,35 +849,62 @@ class DeterministicSkillRunner:
                 "source_reference": catalyst_record.get("intelligence_id", ""),
                 "observed_at": as_of,
                 "available_at": as_of,
-                "description": f"CatalystAssessment provided boosts for {len(catalyst_boosts)} symbols",
+                "description": (
+                    f"CatalystAssessment: catalyst_gap_term applied for {len(catalyst_boosts)} symbols"
+                ),
+            })
+        if premarket_lookup:
+            evidence.append({
+                "evidence_id": f"ev-premarket-{self._session_date}",
+                "source": "premarket-scan-intelligence",
+                "source_reference": f"PremktScanResult-{self._session_date}",
+                "observed_at": as_of,
+                "available_at": as_of,
+                "description": (
+                    f"Pre-market gap data for {len(premarket_lookup)} symbols from TradingView. "
+                    f"Gapping ≥2%: {len(gapped_syms)} symbols."
+                ),
+            })
+        if ah_data:
+            evidence.append({
+                "evidence_id": f"ev-ah-{self._session_date}",
+                "source": "yahoo-finance-ah-adapter",
+                "source_reference": "yfinance-prepost",
+                "observed_at": as_of,
+                "available_at": as_of,
+                "description": (
+                    f"After-hours data (prior session) for {len(all_symbols)} symbols. "
+                    f"AH-confirmed: {len(ah_confirmed_syms)} symbols {ah_confirmed_syms[:5]}."
+                ),
+            })
+        if spy_gap.get("available"):
+            evidence.append({
+                "evidence_id": f"ev-spy-gap-{self._session_date}",
+                "source": "yahoo-finance-spy-premarket",
+                "source_reference": "yfinance-prepost-SPY",
+                "observed_at": as_of,
+                "available_at": as_of,
+                "description": (
+                    f"SPY pre-market gap: {spy_gap.get('gap_pct', 0):.2f}% direction={spy_direction}. "
+                    f"Used for spy_gap_match signal."
+                ),
             })
 
-        boosted_syms = [s for s, b in catalyst_boosts.items() if b > 0]
-        conflicting_syms = []
-        if catalyst_record and catalyst_record.get("typed_output"):
-            conflicting_syms = [
-                item["symbol"]
-                for item in catalyst_record["typed_output"].get("catalysts", [])
-                if item.get("status") == "CONFLICTING"
-            ]
-
-        # CandidateRanking is based on data frozen at 09:35 ET — it does not change
-        # during the session. Set valid_until to 16:30 ET EOD so the gate remains
-        # active for the full trading day, not just the first 4 hours.
+        # valid_until = 16:30 ET session EOD
         try:
-            from zoneinfo import ZoneInfo
+            from zoneinfo import ZoneInfo  # noqa: PLC0415
             _et_tz = ZoneInfo("America/New_York")
             session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
             session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz)
             valid_until = _isoformat(session_eod.astimezone(timezone.utc))
         except Exception:
-            valid_until = _isoformat(now + timedelta(hours=8))  # safe fallback
+            valid_until = _isoformat(now + timedelta(hours=8))
 
         record = {
             "intelligence_id": _intel_id("opportunity-ranking", self._session_date),
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "opportunity-ranking",
-            "skill_version": "1.0.0",
+            "skill_version": "2.0.0",
             "model_id": "deterministic",
             "context": self._ctx,
             "input_snapshot_ids": [snap_id],
@@ -670,24 +915,41 @@ class DeterministicSkillRunner:
             "findings": [
                 {
                     "finding": (
-                        f"Ranked {actual} of {expected} eligible candidates. "
-                        f"completeness={completeness}."
+                        f"Ranked {actual} of {expected} eligible candidates. completeness={completeness}. "
+                        f"Pre-market gap data for {len(premarket_lookup)} of {expected} candidates. "
+                        f"Gapping ≥2% (sweet spot): {len(gapped_syms)} symbols."
                     ),
                     "evidence_ids": [f"ev-candidates-{self._session_date}"],
                 },
                 {
                     "finding": (
-                        f"Catalyst boosts applied to {len(boosted_syms)} symbols: {boosted_syms}. "
-                        f"Inference: these rank higher than pure quantitative order."
+                        f"AH confirmation: {len(ah_confirmed_syms)} symbols had prior-day AH move "
+                        f">1% in same direction as gap: {ah_confirmed_syms}."
                     ),
-                    "evidence_ids": [f"ev-catalyst-{self._session_date}"] if catalyst_record else [],
+                    "evidence_ids": [f"ev-ah-{self._session_date}"],
                 },
                 {
                     "finding": (
-                        f"Earnings proximity (CONFLICTING) for {len(conflicting_syms)} symbols: "
-                        f"{conflicting_syms}. Inference: ORB signal invalidated for these."
+                        f"SPY pre-market: direction={spy_direction} "
+                        f"gap={spy_gap.get('gap_pct', 0):.2f}%. "
+                        f"Catalyst boosts applied to {len(boosted_syms)} symbols. "
+                        f"Earnings proximity (CONFLICTING): {conflicting_syms}."
                     ),
-                    "evidence_ids": [],
+                    "evidence_ids": [
+                        f"ev-spy-gap-{self._session_date}",
+                        f"ev-catalyst-{self._session_date}",
+                    ],
+                },
+                {
+                    "finding": (
+                        f"Regime: {regime_direction} {regime_structure} volatility={regime_volatility}. "
+                        f"Gap multiplier: "
+                        f"{'1.1× (BULLISH+TRENDING)' if regime_direction == 'BULLISH' and regime_structure == 'TRENDING' else '1.0×'}. "
+                        f"Vol cap: {'4% (HIGH)' if regime_volatility == 'HIGH' else '8% (normal)'}."
+                    ),
+                    "evidence_ids": (
+                        [f"ev-regime-{self._session_date}"] if regime_record else []
+                    ),
                 },
             ],
             "metrics": {
@@ -696,36 +958,49 @@ class DeterministicSkillRunner:
                 "ranked_candidates": actual,
                 "catalyst_boosted": len(boosted_syms),
                 "earnings_conflicting": len(conflicting_syms),
+                "gapped_ge2pct": len(gapped_syms),
+                "ah_confirmed": len(ah_confirmed_syms),
+                "premarket_data_coverage": len(premarket_lookup),
+                "spy_direction": spy_direction,
+                "regime_direction": regime_direction,
+                "regime_volatility": regime_volatility,
                 "completeness": completeness,
             },
             "typed_output": {
                 "candidate_snapshot_id": snap_id,
                 "candidate_content_digest": content_digest,
-                "ranking_method_id": "deterministic-weighted-v1",
-                "ranking_method_version": "1.0.0",
-                "feature_definition_version": "1.0.0",
+                "ranking_method_id": "deterministic-weighted-v2",
+                "ranking_method_version": "2.0.0",
+                "feature_definition_version": "2.0.0",
                 "completeness": completeness,
                 "rankings": rankings,
             },
             "typed_output_type": "CandidateRanking",
             "summary": (
-                f"Deterministic ranking: {actual} candidates ranked. "
+                f"Ranking v2 (off-market signals): {actual} candidates ranked. "
                 f"Top 3: {', '.join(r['symbol'] for r in rankings[:3]) if rankings else 'none'}. "
-                f"Catalyst boosts: {boosted_syms}. Earnings conflicts: {conflicting_syms}. "
-                f"Weights are fixture defaults — no validated experiment backing. "
+                f"Gap coverage: {len(premarket_lookup)}/{expected}. "
+                f"AH-confirmed: {len(ah_confirmed_syms)}. "
+                f"SPY: {spy_direction}. "
+                f"Regime: {regime_direction} {regime_structure} {regime_volatility}. "
+                f"Catalyst boosts: {boosted_syms}. Conflicts: {conflicting_syms}. "
                 f"Hermes may supersede with LLM-enhanced analysis."
             ),
             "limitations": [
-                "DETERMINISTIC: ranking weights {relative_volume:1.0, or_volume:0.5, atr_inverted:0.3, catalyst_boost:0.2} are fixture defaults with no validated experiment backing",
-                "NO_LLM: catalyst classification uses SEC EDGAR filings + Marketaux news (if configured); no content analysis beyond keyword matching",
-                "WINDOW_RISK: intelligence valid_until is set to 16:30 ET session EOD; gate active for full trading session",
+                "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",
+                f"GAP_COVERAGE: pre-market gap data for {len(premarket_lookup)}/{expected} candidates — missing gap defaults to 0 (neutral, not penalized)",
+                f"AH_COVERAGE: AH data for {sum(1 for v in ah_data.values() if v.get('available'))}/{len(all_symbols)} candidates — missing defaults to 0 (neutral)",
+                f"SPY_GAP: {'SPY pre-market gap available' if spy_gap.get('available') else 'SPY pre-market gap unavailable — spy_gap_match set to 0 for all candidates'}",
+                "FAIL_OPEN: all missing signals default to 0 (neutral contribution) — no candidate is penalized for missing data",
             ],
         }
 
         result = self._post("/v1/intelligence", record)
         logger.info(
-            "pipeline: opportunity-ranking published session=%s created=%s completeness=%s",
+            "pipeline: opportunity-ranking v2 published session=%s created=%s completeness=%s "
+            "gap_coverage=%d/%d ah_confirmed=%d spy=%s",
             self._session_date, result.get("created"), completeness,
+            len(premarket_lookup), expected, len(ah_confirmed_syms), spy_direction,
         )
         return result
 
@@ -787,6 +1062,7 @@ class DeterministicSkillRunner:
                     "rank": i,
                     "gap_pct": row.get("gap_pct"),
                     "premarket_change_pct": row.get("premarket_change_pct"),
+                    "premarket_volume": row.get("premarket_volume"),
                     "relative_volume": row.get("relative_volume"),
                     "close": row.get("close"),
                     "atr": row.get("atr"),
