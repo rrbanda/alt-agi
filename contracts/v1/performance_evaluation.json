@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed output for performance-evaluation skill \u2014 computed from closed trades.",
+  "properties": {
+    "all_costs_known": {
+      "title": "All Costs Known",
+      "type": "boolean"
+    },
+    "avg_loss_gross": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Avg Loss Gross"
+    },
+    "avg_win_gross": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Avg Win Gross"
+    },
+    "breakeven_count": {
+      "title": "Breakeven Count",
+      "type": "integer"
+    },
+    "calmar_ratio": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Calmar Ratio"
+    },
+    "evaluation_period_sessions": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Evaluation Period Sessions"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "expectancy_gross": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expectancy Gross"
+    },
+    "gross_realized_pnl": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gross Realized Pnl"
+    },
+    "historical_var_95": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Historical Var 95"
+    },
+    "information_ratio": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Information Ratio"
+    },
+    "loss_count": {
+      "title": "Loss Count",
+      "type": "integer"
+    },
+    "max_drawdown": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Drawdown"
+    },
+    "methodology_id": {
+      "default": "performance-evaluation-v1",
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "modified_dietz_return": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Modified Dietz Return"
+    },
+    "net_realized_pnl": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Net Realized Pnl"
+    },
+    "profit_factor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Profit Factor"
+    },
+    "sortino_ratio": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sortino Ratio"
+    },
+    "trade_count": {
+      "title": "Trade Count",
+      "type": "integer"
+    },
+    "win_count": {
+      "title": "Win Count",
+      "type": "integer"
+    },
+    "win_rate": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Win Rate"
+    }
+  },
+  "required": [
+    "trade_count",
+    "win_count",
+    "loss_count",
+    "breakeven_count",
+    "all_costs_known"
+  ],
+  "title": "PerformanceEvaluation",
+  "type": "object",
+  "x_schema_version": "v1"
+}

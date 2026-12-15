@@ -1,0 +1,143 @@
+{
+  "$defs": {
+    "PremktCandidate": {
+      "properties": {
+        "atr": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Atr"
+        },
+        "avg_volume_10d": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Volume 10D"
+        },
+        "close": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Close"
+        },
+        "gap_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gap Pct"
+        },
+        "market_cap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Market Cap"
+        },
+        "premarket_change_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Premarket Change Pct"
+        },
+        "rank": {
+          "title": "Rank",
+          "type": "integer"
+        },
+        "relative_volume": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relative Volume"
+        },
+        "static_eligible": {
+          "title": "Static Eligible",
+          "type": "boolean"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "rank",
+        "static_eligible"
+      ],
+      "title": "PremktCandidate",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed output for pre-market gap scanner \u2014 published before 09:28 ET.",
+  "properties": {
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/PremktCandidate"
+      },
+      "title": "Candidates",
+      "type": "array"
+    },
+    "scan_time": {
+      "title": "Scan Time",
+      "type": "string"
+    },
+    "session_date": {
+      "title": "Session Date",
+      "type": "string"
+    },
+    "total_scanned": {
+      "title": "Total Scanned",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "session_date",
+    "scan_time",
+    "candidates",
+    "total_scanned"
+  ],
+  "title": "PremktScanResult",
+  "type": "object",
+  "x_schema_version": "v1"
+}

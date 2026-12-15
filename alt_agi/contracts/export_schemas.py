@@ -14,6 +14,7 @@ from alt_agi.contracts.core import (
     StrategyProfileRecommendation, ExecutionProfileRecommendation,
     ExperimentSpecification, ExperimentResult,
     IntelligenceConsumptionEvent, TradeOutcomeFeedback,
+    PremktScanResult, PerformanceEvaluation,
     StrategyContext, EvidenceEntry,
 )
 
@@ -32,6 +33,8 @@ _MODELS = {
     "experiment_result": ExperimentResult,
     "intelligence_consumption_event": IntelligenceConsumptionEvent,
     "trade_outcome_feedback": TradeOutcomeFeedback,
+    "premkt_scan_result": PremktScanResult,
+    "performance_evaluation": PerformanceEvaluation,
 }
 
 

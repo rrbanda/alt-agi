@@ -109,7 +109,7 @@ def _build_validators() -> None:
         MarketRegimeAssessment, CatalystAssessment, CandidateRanking,
         PortfolioContext, StrategyProfileRecommendation,
         ExecutionProfileRecommendation, ExperimentSpecification,
-        ExperimentResult,
+        ExperimentResult, PremktScanResult, PerformanceEvaluation,
     )
     _TYPED_OUTPUT_VALIDATORS.update({
         "MarketRegimeAssessment": MarketRegimeAssessment,
@@ -120,6 +120,8 @@ def _build_validators() -> None:
         "ExecutionProfileRecommendation": ExecutionProfileRecommendation,
         "ExperimentSpecification": ExperimentSpecification,
         "ExperimentResult": ExperimentResult,
+        "PremktScanResult": PremktScanResult,
+        "PerformanceEvaluation": PerformanceEvaluation,
     })
 
 

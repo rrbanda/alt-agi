@@ -507,6 +507,66 @@ class ExperimentResult(BaseModel):
         return v.astimezone(timezone.utc)
 
 
+# ── Pre-market scan result ────────────────────────────────────────────────────
+
+class PremktCandidate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    gap_pct: float | None = None
+    relative_volume: float | None = None
+    close: float | None = None
+    atr: float | None = None
+    market_cap: float | None = None
+    avg_volume_10d: int | None = None
+    premarket_change_pct: float | None = None
+    rank: int
+    static_eligible: bool
+
+
+class PremktScanResult(BaseModel):
+    """Typed output for pre-market gap scanner — published before 09:28 ET."""
+    model_config = ConfigDict(frozen=True)
+
+    session_date: str  # YYYY-MM-DD ET
+    scan_time: str     # ISO-8601 UTC
+    candidates: list[PremktCandidate]
+    total_scanned: int
+
+
+# ── Performance evaluation ────────────────────────────────────────────────────
+
+class PerformanceEvaluation(BaseModel):
+    """Typed output for performance-evaluation skill — computed from closed trades."""
+    model_config = ConfigDict(frozen=True)
+
+    # Always present
+    trade_count: int
+    win_count: int
+    loss_count: int
+    breakeven_count: int
+    all_costs_known: bool
+    gross_realized_pnl: str | None = None   # Decimal serialized as string
+    net_realized_pnl: str | None = None
+    # Rate metrics (null when trade_count=0)
+    win_rate: str | None = None
+    expectancy_gross: str | None = None
+    profit_factor: str | None = None
+    avg_win_gross: str | None = None
+    avg_loss_gross: str | None = None
+    # Risk metrics (null when insufficient data)
+    max_drawdown: str | None = None
+    modified_dietz_return: str | None = None
+    sortino_ratio: str | None = None
+    historical_var_95: str | None = None
+    calmar_ratio: str | None = None
+    information_ratio: str | None = None
+    # Methodology
+    evaluation_period_sessions: int | None = None
+    methodology_id: str = "performance-evaluation-v1"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 # ── Consumption and feedback ──────────────────────────────────────────────────
 
 class ConsumptionResult(str, Enum):
