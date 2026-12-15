@@ -1,6 +1,6 @@
 ---
 name: portfolio-analysis
-description: "Analyze account exposure, position concentration, sector weights, and available capital for the active trading strategy. Load when asked to assess portfolio risk, check concentration, or publish portfolio context for the current session."
+description: "Analyze exposure, concentration, and sector weights"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, portfolio, exposure, concentration, risk]
     category: finance
     related_skills: [execution-analysis, performance-evaluation]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Portfolio Analysis

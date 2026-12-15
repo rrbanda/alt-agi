@@ -1,6 +1,6 @@
 ---
 name: quantitative-research
-description: "Evaluate experiment results for strategy variants: compare baseline vs variant datasets, check limitations, assess acceptance criteria. Load when asked to evaluate an experiment, compare strategy variants, or assess research results."
+description: "Evaluate experiment results for strategy variants"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, research, experiments, backtesting, comparison]
     category: finance
     related_skills: [strategy-optimization, performance-evaluation]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Quantitative Research

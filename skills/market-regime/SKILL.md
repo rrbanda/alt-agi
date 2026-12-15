@@ -1,6 +1,6 @@
 ---
 name: market-regime
-description: "Analyze broad market conditions (direction, structure, volatility) for session context. Load this skill when asked to assess market regime, characterize today's market, or provide context before ranking candidates."
+description: "Assess broad market regime: direction, structure, volatility"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, market-analysis, volatility, breadth, opening-range]
     category: finance
     related_skills: [catalyst-research, opportunity-ranking]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Market Regime Assessment

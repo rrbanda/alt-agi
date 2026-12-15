@@ -1,6 +1,6 @@
 ---
 name: opportunity-ranking
-description: "Produce a deterministic contextual ranking of frozen strategy candidates, incorporating market regime and catalyst intelligence. Load when asked to rank candidates, prioritize ORB candidates, or produce a CandidateRanking for today's session."
+description: "Rank frozen strategy candidates by contextual features"
 version: 2.0.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, ranking, candidates, contextual-ranking, ORB]
     category: finance
     related_skills: [market-regime, catalyst-research, quantitative-research]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Opportunity Ranking

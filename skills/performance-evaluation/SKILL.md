@@ -1,6 +1,6 @@
 ---
 name: performance-evaluation
-description: "Calculate closed-trade performance statistics: win rate, expectancy, profit factor, Sortino, Calmar, VaR, drawdown. Load when asked to evaluate trading performance, calculate metrics, or publish a performance assessment for a session or period."
+description: "Calculate win rate, expectancy, Sortino, Calmar, VaR"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, performance, win-rate, expectancy, drawdown, sortino, calmar, var]
     category: finance
     related_skills: [execution-analysis, strategy-optimization]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Performance Evaluation

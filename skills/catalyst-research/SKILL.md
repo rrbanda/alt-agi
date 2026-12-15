@@ -1,6 +1,6 @@
 ---
 name: catalyst-research
-description: "Research company-specific catalysts (earnings, SEC filings, guidance, regulatory events) for strategy candidates. Load when asked to find catalysts, research company news, or identify material events for today's candidate symbols."
+description: "Research company catalysts for today's strategy candidates"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, catalysts, SEC-EDGAR, news, earnings]
     category: finance
     related_skills: [market-regime, opportunity-ranking]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Catalyst Research

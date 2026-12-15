@@ -1,6 +1,6 @@
 ---
 name: execution-analysis
-description: "Analyze execution quality: fill ratios, signed slippage, latency, rejections, partial fills. Load when asked to review execution quality, check slippage, or publish an execution analysis for a completed session."
+description: "Analyze fill ratios, slippage, latency, rejections"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, execution, slippage, fill-ratio, latency]
     category: finance
     related_skills: [portfolio-analysis, performance-evaluation]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Execution Analysis

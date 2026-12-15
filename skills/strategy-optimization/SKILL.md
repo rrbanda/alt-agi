@@ -1,6 +1,6 @@
 ---
 name: strategy-optimization
-description: "Identify weaknesses in performance history and generate falsifiable research hypotheses. Load when asked to generate improvement hypotheses, identify strategy weaknesses, or create experiment specifications from performance data."
+description: "Generate hypotheses from performance history"
 version: 1.1.0
 author: Altoguarda
 license: MIT
@@ -10,6 +10,18 @@ metadata:
     tags: [trading, strategy, optimization, hypothesis, experiments]
     category: finance
     related_skills: [performance-evaluation, quantitative-research]
+required_environment_variables:
+  - name: ALT_AGI_API_URL
+    prompt: "alt-agi service URL"
+    default: "http://127.0.0.1:8090"
+    required_for: all
+  - name: ALT_AGI_API_TOKEN
+    prompt: "Bearer token for alt-agi API"
+    required_for: all
+  - name: ALT_AGI_STRATEGY_ID
+    prompt: "Strategy identifier"
+    default: "ALT-ORB-01"
+    required_for: all
 ---
 
 # Strategy Optimization
