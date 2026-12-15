@@ -197,7 +197,7 @@ services:
     profiles: ["worker"]    # opt-in: podman compose --profile worker up
 
   # ── 6. Hermes agent ─────────────────────────────────────────────────────────
-  # Intelligence agent. Runs skills against alt-agi via MCP.
+  # Intelligence agent. Runs skills against alt-agi via REST (execute_code + httpx).
   # Requires MAAS_API_KEY and ALT_AGI_API_TOKEN.
   # Build first: podman build -f hermes.Dockerfile -t hermes-altoguarda .
   # Then start:  podman compose -f compose.dev.yaml --profile hermes up -d hermes

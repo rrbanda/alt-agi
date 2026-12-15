@@ -639,7 +639,11 @@ class DeterministicSkillRunner:
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "catalyst-research",
             "skill_version": "1.0.0",
-            "model_id": "deterministic",
+            "model_id": (
+                "nemotron-assisted"
+                if (self._nemotron and self._nemotron.available())
+                else "deterministic"
+            ),
             "context": self._ctx,
             "input_snapshot_ids": [],
             "as_of": as_of,

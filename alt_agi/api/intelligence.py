@@ -176,6 +176,19 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
     if status not in ("COMPLETE", "INSUFFICIENT_DATA"):
         errors.append(f"status must be COMPLETE or INSUFFICIENT_DATA, got {status!r}")
 
+    # Validate source_type at write time so isolation invariants are enforced on ingress
+    _valid_source_types = {
+        "LIVE_ACTUAL", "PAPER_ACTUAL", "HISTORICAL_REPLAY",
+        "SHADOW_SIMULATION", "PUBLIC_OBSERVATION",
+        "SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE",
+    }
+    ctx_source_type = body.get("context", {}).get("source_type", "")
+    if ctx_source_type and ctx_source_type not in _valid_source_types:
+        errors.append(
+            f"context.source_type {ctx_source_type!r} is not a valid SourceType; "
+            f"must be one of {sorted(_valid_source_types)}"
+        )
+
     tot = body.get("typed_output_type", "")
     if tot not in _VALID_TYPED_OUTPUT_TYPES:
         errors.append(f"Unsupported typed_output_type: {tot!r}")

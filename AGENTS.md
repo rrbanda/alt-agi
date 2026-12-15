@@ -29,25 +29,29 @@ alt_agi/
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
-│   └── session.py        # GET /v1/session/{today,stream,events/stats} — UI dashboard + SSE
+│   └── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — UI dashboard + SSE
 │   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
 │   ├── skills.py         # GET /v1/skills — repository metadata only, NOT runtime discovery
 │   └── snapshots.py      # POST/GET /v1/snapshots, /{id}
 ├── analytics/
-│   ├── execution.py      # slippage_bps(), fill_ratio(), cumulative_fill(), order_outcome_summary()
-│   ├── market.py         # realized_volatility_annualized(), relative_strength(), opening_gap(), market_breadth(), intraday_trend()
+│   ├── execution.py      # slippage_bps(), fill_ratio(), cumulative_fill(), order_outcome_summary(), execution_latency_seconds()
+│   ├── market.py         # realized_volatility_annualized(), relative_strength(), opening_gap(), market_breadth(), intraday_trend(),
+│   │                     # follow_through_day(), distribution_day_count(), sector_uptrend_participation()
 │   ├── performance.py    # trade_statistics(), maximum_drawdown(), cash_flow_aware_return(),
 │   │                     # sortino_ratio(), calmar_ratio(), historical_var(), information_ratio()
-│   ├── portfolio.py      # gross_exposure(), net_exposure(), position_weights(), sector_weights(), max_concentration()
+│   ├── portfolio.py      # gross_exposure(), net_exposure(), position_weights(), sector_weights(), max_concentration(), return_correlation()
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
-│   ├── research.py       # validate_evaluation_period(), compare_experiments(), assess_limitations()
+│   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
 ├── adapters/
-│   ├── backend.py        # BackendAdapter — HTTP client for alt-backend intelligence-export API
-│   ├── fixture.py        # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
-│   ├── marketaux.py      # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
-│   ├── sec_edgar.py      # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
-│   └── yahoo_finance.py  # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
+│   ├── backend.py              # BackendAdapter — HTTP client for alt-backend intelligence-export API
+│   ├── fixture.py              # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
+│   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
+│   ├── nemotron_decision.py    # NemotronDecisionAdapter — Nemotron 3.5 Decision 8B POST /v1/systemone (optional)
+│   ├── sec_edgar.py            # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
+│   ├── tickertrace.py          # TickerTraceAdapter — ETF institutional flow (free, no key, 5-min cache)
+│   ├── tradingview_screener.py # TradingViewAdapter — gap scanner + sector uptrend (vendored v3.2.2, 5-min cache)
+│   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
@@ -74,8 +78,9 @@ tests/
 ├── integration/     # 46 tests — full API lifecycle with in-memory DuckDB, typed_output validation,
 │                    #            superseded record filtering, purge deletion, session dashboard,
 │                    #            db-admin, pipeline, market-data, FTD, GARCH, SSE, CORS, X-Request-ID
-├── unit/            # 88 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, GARCH,
-│                    #            FTD, dist-day, sector uptrend, event bus (publish/filter/unsubscribe)
+├── unit/            # 130 tests — analytics math, ranking, Sortino, Calmar, VaR, IR, GARCH,
+│                    #             FTD, dist-day, sector uptrend, catalyst classification,
+│                    #             Marketaux sync, event bus (publish/filter/unsubscribe)
 └── fixtures/        # Shared pytest fixtures (DuckDatabase :memory:)
 ```
 
@@ -91,7 +96,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_HOST` | `0.0.0.0` | No |
 | `ALT_AGI_PORT` | `8090` | No |
 | `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | No |
-| `ALT_AGI_API_TOKEN` | `""` | **Yes** (empty skips auth in test/development) |
+| `ALT_AGI_API_TOKEN` | `""` | **Yes** (empty skips auth only in `test`/`fixture` environments; `development` requires auth) |
 | `ALT_AGI_API_URL` | `http://localhost:8090` | No |
 | `ALT_AGI_BACKEND_BASE_URL` | `""` | No (import endpoint returns 503 if unset) |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `""` | No |
@@ -110,8 +115,11 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_HERMES_URL` | `""` | No (optional LLM enhancement) |
 | `ALT_AGI_PIPELINE_HERMES_API_KEY` | `""` | No |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
+| `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
+| `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `"*"` | **Yes in production** (restrict to UI origins; never leave `*` with browser token storage) |
-| `ALT_AGI_STRATEGY_ID` | `"ALT-ORB-01"` | No (used by Hermes skills and pipeline) |
+
+Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 
 Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
 
@@ -119,7 +127,7 @@ Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` i
 
 ## DuckDB schema (6 tables)
 
-DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. Only one process can open it at a time (single-writer model enforced by ThreadPoolExecutor).
+DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, `ThreadPoolExecutor(max_workers=1)` serializes all database operations to a single thread. **Never run more than one uvicorn worker** (`--workers 1`); additional workers will fail with a DuckDB IOException on startup.
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
 
@@ -160,9 +168,10 @@ All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥
 Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
 - `LIVE_ACTUAL` intelligence is only consumable when `environment=live`
 - `PAPER_ACTUAL` intelligence is only consumable when `environment=paper`
-- `PUBLIC_OBSERVATION` (market regime, catalysts) is shareable across all operational environments
-- `HISTORICAL_REPLAY` and `SHADOW_SIMULATION` are research-only; never served operationally
-- `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` are always excluded from all retrieval
+- `PUBLIC_OBSERVATION` (market regime, catalysts) is shareable — always returned when querying with any `environment=` parameter, regardless of which environment the pipeline wrote the record under
+- `HISTORICAL_REPLAY` and `SHADOW_SIMULATION` are research-only; excluded by `exclude_fixtures=True` (the default)
+- `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` are always excluded by the `exclude_fixtures` filter
+- Pass `exclude_fixtures=false` explicitly to retrieve research/fixture source types (admin/audit use only)
 
 ---
 
@@ -180,6 +189,7 @@ Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
 10. INSUFFICIENT_DATA records cannot publish StrategyProfileRecommendation or ExecutionProfileRecommendation
 11. COMPLETE CandidateRanking requires valid typed_output dict with candidate_snapshot_id
 12. Backend import with `is_production_deployment: false` → 422 PROVENANCE_REJECTED
+13. `context.source_type` must be a valid SourceType (enforced at write time on intelligence records)
 
 ---
 
@@ -226,9 +236,10 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 40 endpoints:**
+**All 43 endpoints:**
 ```
 GET    /health
+GET    /health/trading-ready                 ← lightweight liveness probe (no DB query)
 GET    /v1/skills
 GET    /v1/skills/{name}
 POST   /v1/snapshots
@@ -261,6 +272,8 @@ GET    /v1/pipeline/runs                     ← full run history (last 100, in-
 GET    /v1/session/today                     ← single-call session dashboard (skills + pipeline + db)
 GET    /v1/session/stream                    ← SSE push stream, documented in OpenAPI spec
 GET    /v1/session/events/stats              ← active SSE subscribers, ring buffer state
+GET    /v1/session/history                   ← session history (past N sessions, intelligence coverage)
+GET    /v1/session/dates                     ← list of session dates with intelligence records
 POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results
@@ -409,7 +422,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/ -v
-# 191 passed: 57 contract, 88 unit, 46 integration
+# 233 passed: 57 contract, 130 unit, 46 integration
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

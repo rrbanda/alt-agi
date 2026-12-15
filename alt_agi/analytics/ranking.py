@@ -10,7 +10,7 @@ def _d(x: float | int | str | Decimal) -> Decimal:
 
 
 def min_max_normalize(values: Sequence[float | Decimal], *, invert: bool = False) -> list[Decimal]:
-    """Min-max normalize to [0, 1]. Ties → 0.5. Invert for metrics where lower is better."""
+    """Min-max normalize to [0, 1]. Ties → 0.0 (no contribution). Invert for metrics where lower is better."""
     if not values:
         return []
     vals = [_d(v) for v in values]
@@ -82,11 +82,15 @@ def rank_candidates(
         vals = [r[feat] for r in raw]
         invert = weights.get(feat, Decimal(0)) < 0
         try:
-            valid_vals = [v for v in vals if not v.is_nan()]
+            nan_mask = [v.is_nan() for v in vals]
+            valid_vals = [v for v, nan in zip(vals, nan_mask) if not nan]
             if not valid_vals:
                 norms = [_d("0.5")] * len(vals)
             else:
-                norms = min_max_normalize(vals, invert=abs(float(weights.get(feat, 0))) > 0 and invert)
+                # Normalize only finite values; NaN slots become 0.0 (no contribution)
+                valid_norms = min_max_normalize(valid_vals, invert=abs(float(weights.get(feat, 0))) > 0 and invert)
+                valid_iter = iter(valid_norms)
+                norms = [_d("0.0") if nan else next(valid_iter) for nan in nan_mask]
         except Exception:
             norms = [_d("0.5")] * len(vals)
         for i, n in enumerate(norms):

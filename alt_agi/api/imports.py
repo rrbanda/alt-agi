@@ -44,7 +44,7 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     # Verify backend is a production deployment before importing as PAPER_ACTUAL
     try:
         cap = await adapter.capabilities()
-        if not cap.get("is_production_deployment", True):
+        if not cap.get("is_production_deployment", False):
             raise HTTPException(
                 status_code=422,
                 detail={

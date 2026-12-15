@@ -380,17 +380,13 @@ class IntelligenceRepo:
     # Source types that are NEVER returned in operational retrieval.
     # LIVE_ACTUAL and PAPER_ACTUAL are operational but environment-scoped.
     # PUBLIC_OBSERVATION is shareable across environments (no account scope).
+    # HISTORICAL_REPLAY and SHADOW_SIMULATION are research-only — excluded from all
+    # operational queries. Set exclude_fixtures=False to include them.
     _NON_OPERATIONAL_SOURCE_TYPES = frozenset({
         "SYNTHETIC_FIXTURE",
         "QUARANTINED_FIXTURE",
-    })
-
-    # Source types that have strict environment isolation.
-    # LIVE_ACTUAL intel can only be consumed by LIVE_ACTUAL decisions.
-    # PAPER_ACTUAL intel can only be consumed by PAPER_ACTUAL decisions.
-    _ENVIRONMENT_SCOPED_SOURCE_TYPES = frozenset({
-        "LIVE_ACTUAL",
-        "PAPER_ACTUAL",
+        "HISTORICAL_REPLAY",
+        "SHADOW_SIMULATION",
     })
 
     async def list(
@@ -426,7 +422,9 @@ class IntelligenceRepo:
             clauses.append("strategy_id=?")
             params.append(strategy_id)
         if environment:
-            clauses.append("environment=?")
+            # PUBLIC_OBSERVATION is shared across all environments — always include it
+            # regardless of which environment the pipeline wrote it under.
+            clauses.append("(environment=? OR source_type='PUBLIC_OBSERVATION')")
             params.append(environment)
         if account_ref:
             clauses.append("account_ref=?")
@@ -446,10 +444,11 @@ class IntelligenceRepo:
         if exclude_expired:
             clauses.append("valid_until > CURRENT_TIMESTAMP")
         if exclude_fixtures:
-            # Always exclude non-operational source types
-            clauses.append(
-                "source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE')"
-            )
+            # Exclude non-operational source types (fixtures, replay, simulation)
+            excluded = sorted(self._NON_OPERATIONAL_SOURCE_TYPES)
+            placeholders = ",".join("?" * len(excluded))
+            clauses.append(f"source_type NOT IN ({placeholders})")
+            params.extend(excluded)
         if exclude_superseded:
             # Exclude records that have been superseded by a newer Hermes-enhanced record.
             # A superseded record's intelligence_id appears as supersedes_id in another record.
