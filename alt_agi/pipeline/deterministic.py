@@ -120,21 +120,30 @@ def _spy_gap_match_score(spy_direction: str, gap_pct: float | None, catalyst_typ
     return 0.0
 
 
+_CATALYST_TYPE_OPTIONS = [
+    "EARNINGS_SURPRISE", "ANALYST_ACTION", "REGULATORY_EVENT",
+    "SECTOR_CATALYST", "FILING_ONLY", "NEWS_ONLY", "NONE",
+]
+
+
 def _classify_catalyst_type(
     filings: list[dict],
     articles: list[dict],
     session_dt: datetime,
-) -> str:
+    symbol: str = "",
+    nemotron: "Any | None" = None,
+    confidence_threshold: float = 0.75,
+) -> tuple[str, float]:
     """Classify the catalyst type from SEC filings and news articles.
 
-    Returns one of:
-    - EARNINGS_SURPRISE  — 8-K earnings filing within 2 days AND news confirming
-    - ANALYST_ACTION     — news mentions upgrade/downgrade/initiation/price target
-    - REGULATORY_EVENT   — FDA, SEC enforcement, merger clearance
-    - SECTOR_CATALYST    — sector/macro news (ETF, index, macro)
-    - FILING_ONLY        — SEC filing present but no confirming news
-    - NEWS_ONLY          — news present but no SEC filing
-    - NONE               — no detectable catalyst
+    Returns (catalyst_type, confidence) where:
+    - catalyst_type: one of EARNINGS_SURPRISE, ANALYST_ACTION, REGULATORY_EVENT,
+                     SECTOR_CATALYST, FILING_ONLY, NEWS_ONLY, NONE
+    - confidence: Nemotron probability when model available and meets threshold;
+                  1.0 for keyword-matched results (no discrimination available)
+
+    Decision model (Nemotron) is tried first when configured. Falls back to keyword
+    matching on low confidence, timeout, or any error — never blocks the pipeline.
     """
     has_recent_filing = any(
         f.get("form") == "8-K" and f.get("filed_at")
@@ -145,8 +154,50 @@ def _classify_catalyst_type(
         for f in filings
     )
 
+    # Try Nemotron Decision model first
+    if nemotron is not None and nemotron.available() and (filings or articles):
+        filing_lines = []
+        for f in filings[:3]:
+            desc = f.get("description") or f.get("form", "?")
+            filing_lines.append(f"- {f.get('form','?')} filed {f.get('filed_at','?')}: {desc[:300]}")
+        article_lines = []
+        for a in articles[:5]:
+            title = (a.get("title") or "").strip()
+            desc = (a.get("description") or "").strip()[:200]
+            if title:
+                article_lines.append(f"- {title}: {desc}" if desc else f"- {title}")
+
+        state_parts = []
+        if symbol:
+            state_parts.append(f"Symbol: {symbol}")
+        if filing_lines:
+            state_parts.append("SEC filings (past 5 days):\n" + "\n".join(filing_lines))
+        if article_lines:
+            state_parts.append("News headlines (past 24h):\n" + "\n".join(article_lines))
+        state = "\n\n".join(state_parts)
+
+        answers = nemotron.decide(state, {
+            "catalyst_type": {
+                "instructions": "What type of catalyst is this?",
+                "criteria": {opt: None for opt in _CATALYST_TYPE_OPTIONS},
+            },
+        })
+        result = answers.get("catalyst_type") if answers else None
+        if result and result.meets_threshold(confidence_threshold):
+            if result.label in _CATALYST_TYPE_OPTIONS:
+                logger.debug(
+                    "nemotron-decision: catalyst_type=%s confidence=%.3f symbol=%s",
+                    result.label, result.confidence, symbol,
+                )
+                return result.label, result.confidence
+        logger.debug(
+            "nemotron-decision: low confidence or no result — falling back to keywords symbol=%s",
+            symbol,
+        )
+
+    # Keyword matching fallback
     if not articles:
-        return "FILING_ONLY" if has_recent_filing else "NONE"
+        return ("FILING_ONLY" if has_recent_filing else "NONE"), 1.0
 
     all_text = " ".join(
         ((a.get("title") or "") + " " + (a.get("description") or "")).lower()
@@ -162,16 +213,16 @@ def _classify_catalyst_type(
     sector_keywords = ["etf", "sector", "index", "macro", "fed", "inflation", "rate"]
 
     if any(k in all_text for k in regulatory_keywords):
-        return "REGULATORY_EVENT"
+        return "REGULATORY_EVENT", 1.0
     if any(k in all_text for k in analyst_keywords):
-        return "ANALYST_ACTION"
+        return "ANALYST_ACTION", 1.0
     if has_recent_filing or any(k in all_text for k in earnings_keywords):
-        return "EARNINGS_SURPRISE" if has_recent_filing else "NEWS_ONLY"
+        return ("EARNINGS_SURPRISE" if has_recent_filing else "NEWS_ONLY"), 1.0
     if any(k in all_text for k in sector_keywords):
-        return "SECTOR_CATALYST"
+        return "SECTOR_CATALYST", 1.0
     if articles:
-        return "NEWS_ONLY"
-    return "NONE"
+        return "NEWS_ONLY", 1.0
+    return "NONE", 1.0
 
 
 def _isoformat(dt: datetime) -> str:
@@ -195,6 +246,8 @@ class DeterministicSkillRunner:
         strategy_context: dict[str, Any],
         session_date: str,
         timeout: float = 30.0,
+        nemotron: "Any | None" = None,
+        nemotron_confidence_threshold: float = 0.75,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._headers = {
@@ -204,6 +257,8 @@ class DeterministicSkillRunner:
         self._ctx = strategy_context
         self._session_date = session_date
         self._timeout = timeout
+        self._nemotron = nemotron
+        self._nemotron_threshold = nemotron_confidence_threshold
 
     def _get(self, path: str, params: dict | None = None) -> dict[str, Any]:
         url = f"{self._base}{path}"
@@ -452,8 +507,15 @@ class DeterministicSkillRunner:
                 ).days <= 5
             ]
 
-            # Classify catalyst type using both EDGAR filings and news articles
-            catalyst_type = _classify_catalyst_type(filings, sym_articles, session_dt)
+            # Classify catalyst type using both EDGAR filings and news articles.
+            # Returns (type, confidence): confidence=1.0 for keyword fallback,
+            # Nemotron probability when Decision model is configured and meets threshold.
+            catalyst_type, catalyst_confidence = _classify_catalyst_type(
+                filings, sym_articles, session_dt,
+                symbol=sym,
+                nemotron=self._nemotron,
+                confidence_threshold=self._nemotron_threshold,
+            )
 
             ev_id = f"ev-edgar-{sym.lower()}-{self._session_date}"
             as_of = _isoformat(now)
@@ -469,22 +531,75 @@ class DeterministicSkillRunner:
                 })
 
             if earnings_filings:
+                # Earnings proximity rule: 8-K within 4 calendar days → CONFLICTING by default.
+                # When Nemotron is configured, ask it to verify the 8-K actually discloses earnings.
+                # A high-confidence NO from Nemotron (e.g. Item 9.01 exhibit) overrides the date gate
+                # and allows the candidate through as a regular catalyst.
+                is_earnings_disclosure = True
+                conflicting_override_note = ""
+                if self._nemotron is not None and self._nemotron.available():
+                    ef = earnings_filings[0]
+                    ef_desc = ef.get("description") or ef.get("form", "8-K filing")
+                    state = (
+                        f"{sym} 8-K filed {ef.get('filed_at', 'unknown')}.\n"
+                        f"Filing description: {ef_desc[:500]}"
+                    )
+                    gate_answers = self._nemotron.decide(state, {
+                        "is_earnings_disclosure": {
+                            "instructions": "Does this 8-K disclose earnings results?",
+                            "criteria": {"YES": None, "NO": None},
+                        },
+                    })
+                    gate_result = gate_answers.get("is_earnings_disclosure") if gate_answers else None
+                    if (gate_result
+                            and gate_result.label == "NO"
+                            and gate_result.meets_threshold(self._nemotron_threshold)):
+                        is_earnings_disclosure = False
+                        conflicting_override_note = (
+                            f" Nemotron Decision: earnings_disclosure=NO "
+                            f"(confidence={gate_result.confidence:.3f}) — "
+                            f"earnings proximity gate overridden."
+                        )
+                        logger.info(
+                            "pipeline: CONFLICTING gate overridden by Nemotron sym=%s "
+                            "confidence=%.3f filing=%s",
+                            sym, gate_result.confidence, ef.get("accession_no"),
+                        )
+
                 ev_ids = [
                     f"{ev_id}-{f.get('accession_no', 'unknown')[-8:]}"
                     for f in earnings_filings
                 ]
                 ef = earnings_filings[0]
-                catalysts.append(_catalyst_item(
-                    sym, "CONFLICTING", "EARNINGS", ev_ids,
-                    f"8-K earnings filing within 2 trading days of session — ORB signal "
-                    f"invalidated per earnings proximity rule (inference). "
-                    f"Filing: {ef.get('accession_no')} filed {ef.get('filed_at')}. "
-                    f"catalyst_type={catalyst_type}.",
-                    catalyst_type=catalyst_type,
-                ))
+
+                if is_earnings_disclosure:
+                    catalysts.append(_catalyst_item(
+                        sym, "CONFLICTING", "EARNINGS", ev_ids,
+                        f"8-K earnings filing within 4 calendar days of session — ORB signal "
+                        f"invalidated per earnings proximity rule (inference). "
+                        f"Filing: {ef.get('accession_no')} filed {ef.get('filed_at')}. "
+                        f"catalyst_type={catalyst_type}.",
+                        catalyst_type=catalyst_type,
+                        catalyst_confidence=catalyst_confidence,
+                    ))
+                else:
+                    # Nemotron confirmed this is not an earnings disclosure — treat as regular catalyst
+                    desc_parts = [
+                        f"catalyst_type={catalyst_type}",
+                        f"8-K filed {ef.get('filed_at')} (accession {ef.get('accession_no')})",
+                        conflicting_override_note.strip(),
+                    ]
+                    catalysts.append(_catalyst_item(
+                        sym, "CONFIRMED", catalyst_type, ev_ids,
+                        ". ".join(p for p in desc_parts if p) + ". Inference: non-earnings material event.",
+                        catalyst_type=catalyst_type,
+                        catalyst_confidence=catalyst_confidence,
+                    ))
             elif catalyst_type in ("EARNINGS_SURPRISE", "ANALYST_ACTION", "REGULATORY_EVENT",
                                    "NEWS_ONLY", "FILING_ONLY", "SECTOR_CATALYST"):
                 desc_parts = [f"catalyst_type={catalyst_type}"]
+                if catalyst_confidence < 1.0:
+                    desc_parts.append(f"nemotron_confidence={catalyst_confidence:.3f}")
                 if recent_filings:
                     rf = recent_filings[0]
                     desc_parts.append(
@@ -501,12 +616,14 @@ class DeterministicSkillRunner:
                     sym, "CONFIRMED", catalyst_type, ev_ids,
                     ". ".join(desc_parts) + ". Observation: catalyst detected. Inference: material event possible.",
                     catalyst_type=catalyst_type,
+                    catalyst_confidence=catalyst_confidence,
                 ))
             else:
                 catalysts.append(_catalyst_item(
                     sym, "NONE_FOUND", None, [],
                     "No SEC filings in past 5 trading days and no confirming news",
                     catalyst_type="NONE",
+                    catalyst_confidence=1.0,
                 ))
 
         intel_id = _intel_id("catalyst-research", self._session_date)
@@ -561,8 +678,14 @@ class DeterministicSkillRunner:
             ),
             "limitations": limitations + [
                 "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
-                "EARNINGS_PROXIMITY: 2-trading-day window is conservative; actual earnings date may differ",
-                "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP",
+                "EARNINGS_PROXIMITY: 4-calendar-day window is conservative; actual earnings date may differ",
+                (
+                    "NEMOTRON_DECISION: catalyst_type classified by Nemotron 3.5 Decision; "
+                    "confidence scores in catalyst_confidence field"
+                ) if (self._nemotron and self._nemotron.available()) else (
+                    "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP; "
+                    "set ALT_AGI_PIPELINE_NEMOTRON_URL for Decision model classification"
+                ),
                 "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only",
             ],
         }
@@ -707,12 +830,16 @@ class DeterministicSkillRunner:
                 sym = item.get("symbol", "")
                 status = item.get("status", "NONE_FOUND")
                 ctype = item.get("catalyst_type", "NONE")
+                # catalyst_confidence=1.0 for keyword-classified items (backward compatible);
+                # Nemotron-classified items carry the actual probability. Multiply base boost
+                # so a 0.61-confidence EARNINGS_SURPRISE earns proportionally less than 0.998.
+                confidence = float(item.get("catalyst_confidence", 1.0))
                 catalyst_types[sym] = ctype
                 if status == "CONFIRMED":
-                    catalyst_boosts[sym] = CATALYST_BOOST_BY_TYPE.get(ctype, 0.10)
+                    catalyst_boosts[sym] = CATALYST_BOOST_BY_TYPE.get(ctype, 0.10) * confidence
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
                 elif status == "UNVERIFIED":
-                    catalyst_boosts[sym] = 0.05
+                    catalyst_boosts[sym] = 0.05 * confidence
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
                 elif status == "CONFLICTING":
                     catalyst_boosts[sym] = -0.10  # earnings proximity — ORB signal invalidated
@@ -1250,12 +1377,15 @@ def _catalyst_item(
     evidence_ids: list[str],
     factual_summary: str,
     catalyst_type: str = "NONE",
+    catalyst_confidence: float = 1.0,
 ) -> dict[str, Any]:
     return {
         "symbol": symbol,
         "status": status,
         "category": category,
         "catalyst_type": catalyst_type,
+        # confidence score from Nemotron Decision model (1.0 = keyword fallback, no discrimination)
+        "catalyst_confidence": round(catalyst_confidence, 4),
         "publication_time": None,
         "availability_time": None,
         "source_reference": "SEC_EDGAR",

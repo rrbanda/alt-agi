@@ -19,84 +19,94 @@ def _old_filing():
 
 # ── _classify_catalyst_type() ────────────────────────────────────────────────
 
+def _ctype(filings, articles, session_dt=_SESSION_DT, **kw):
+    """Unpack just the catalyst type (first element of the (type, confidence) tuple)."""
+    return _classify_catalyst_type(filings, articles, session_dt, **kw)[0]
+
+
 def test_no_data_returns_none():
-    assert _classify_catalyst_type([], [], _SESSION_DT) == "NONE"
+    assert _ctype([], []) == "NONE"
+
+
+def test_no_data_confidence_is_one():
+    _, confidence = _classify_catalyst_type([], [], _SESSION_DT)
+    assert confidence == 1.0
 
 
 def test_recent_filing_no_news_filing_only():
-    assert _classify_catalyst_type(_recent_8k(), [], _SESSION_DT) == "FILING_ONLY"
+    assert _ctype(_recent_8k(), []) == "FILING_ONLY"
 
 
 def test_old_filing_no_news_none():
-    assert _classify_catalyst_type(_old_filing(), [], _SESSION_DT) == "NONE"
+    assert _ctype(_old_filing(), []) == "NONE"
 
 
 def test_analyst_upgrade_news():
     articles = [{"title": "AAPL Analyst Upgrade to Outperform", "description": "price target raised",
                  "symbols": ["AAPL"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "ANALYST_ACTION"
+    assert _ctype([], articles) == "ANALYST_ACTION"
 
 
 def test_analyst_downgrade_news():
     articles = [{"title": "TSLA Downgrade to Underperform", "description": "analyst cuts rating",
                  "symbols": ["TSLA"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "ANALYST_ACTION"
+    assert _ctype([], articles) == "ANALYST_ACTION"
 
 
 def test_fda_approval_news():
     articles = [{"title": "FDA Approves MRNA Drug", "description": "regulatory clearance granted",
                  "symbols": ["MRNA"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "REGULATORY_EVENT"
+    assert _ctype([], articles) == "REGULATORY_EVENT"
 
 
 def test_merger_news_regulatory():
     articles = [{"title": "Company Acquisition Announced", "description": "merger clearance received",
                  "symbols": ["XYZ"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "REGULATORY_EVENT"
+    assert _ctype([], articles) == "REGULATORY_EVENT"
 
 
 def test_earnings_filing_plus_news():
     articles = [{"title": "TSLA Beats Earnings Expectations", "description": "EPS beat quarterly results",
                  "symbols": ["TSLA"], "published_at": "2024-01-02T09:00:00Z"}]
     # Recent 8-K + earnings news → EARNINGS_SURPRISE
-    assert _classify_catalyst_type(_recent_8k(), articles, _SESSION_DT) == "EARNINGS_SURPRISE"
+    assert _ctype(_recent_8k(), articles) == "EARNINGS_SURPRISE"
 
 
 def test_earnings_news_only_no_filing():
     articles = [{"title": "Company Reports Strong Revenue", "description": "quarterly profit beat",
                  "symbols": ["ABC"], "published_at": "2024-01-02T09:00:00Z"}]
     # News has earnings keywords but no SEC filing → NEWS_ONLY
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "NEWS_ONLY"
+    assert _ctype([], articles) == "NEWS_ONLY"
 
 
 def test_sector_macro_news():
     articles = [{"title": "Fed Rate Decision Today", "description": "inflation data macro economy",
                  "symbols": [], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "SECTOR_CATALYST"
+    assert _ctype([], articles) == "SECTOR_CATALYST"
 
 
 def test_etf_news_sector():
     articles = [{"title": "Semiconductor ETF Surges", "description": "index sector rotation",
                  "symbols": ["SMH"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "SECTOR_CATALYST"
+    assert _ctype([], articles) == "SECTOR_CATALYST"
 
 
 def test_unrecognised_news_returns_news_only():
     articles = [{"title": "Stock Surges on Volume", "description": "unusual activity observed",
                  "symbols": ["XYZ"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "NEWS_ONLY"
+    assert _ctype([], articles) == "NEWS_ONLY"
 
 
 def test_regulatory_beats_analyst_in_precedence():
     articles = [{"title": "FDA Approves Drug After Analyst Upgrade", "description": "clearance upgrade",
                  "symbols": ["MRNA"], "published_at": "2024-01-02T09:00:00Z"}]
     # Regulatory keywords take precedence over analyst keywords
-    assert _classify_catalyst_type([], articles, _SESSION_DT) == "REGULATORY_EVENT"
+    assert _ctype([], articles) == "REGULATORY_EVENT"
 
 
 def test_empty_articles_list_with_old_filing():
     # Old filing (> 2 days) and no articles → NONE
-    assert _classify_catalyst_type(_old_filing(), [], _SESSION_DT) == "NONE"
+    assert _ctype(_old_filing(), []) == "NONE"
 
 
 # ── CATALYST_BOOST_BY_TYPE ──────────────────────────────────────────────────

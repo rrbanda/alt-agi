@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     PIPELINE_HERMES_URL: str = ""              # optional LLM enhancement (Hermes endpoint)
     PIPELINE_HERMES_API_KEY: str = ""          # Hermes API key for LLM enhancement
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
+    PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
+    PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

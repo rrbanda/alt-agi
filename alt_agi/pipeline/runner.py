@@ -359,12 +359,24 @@ async def _run_pipeline_for_snapshot(
     }
 
     skill_timeout = min(settings.PIPELINE_MAX_RUNTIME_SECONDS / 3, 25.0)
+
+    nemotron = None
+    if settings.PIPELINE_NEMOTRON_URL:
+        from alt_agi.adapters.nemotron_decision import NemotronDecisionAdapter  # noqa: PLC0415
+        nemotron = NemotronDecisionAdapter(
+            base_url=settings.PIPELINE_NEMOTRON_URL,
+            timeout=min(skill_timeout, 10.0),
+        )
+        logger.info("pipeline: Nemotron Decision adapter configured url=%s", settings.PIPELINE_NEMOTRON_URL)
+
     runner = DeterministicSkillRunner(
         base_url=base,
         token=token,
         strategy_context=public_ctx,
         session_date=session_date,
         timeout=skill_timeout,
+        nemotron=nemotron,
+        nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
     )
     runner_paper = DeterministicSkillRunner(
         base_url=base,
@@ -372,6 +384,8 @@ async def _run_pipeline_for_snapshot(
         strategy_context=paper_ctx,
         session_date=session_date,
         timeout=skill_timeout,
+        nemotron=nemotron,
+        nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
     )
 
     payload = snap.get("payload", {})
