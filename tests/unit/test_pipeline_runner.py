@@ -11,39 +11,44 @@ import alt_agi.pipeline.runner as runner_mod
 # ── _trigger_hermes_enhancement ──────────────────────────────────────────────
 
 def test_hermes_prompt_includes_candidates():
-    """Prompt must contain symbol data when candidates are provided."""
+    """All three skill prompts are sent; symbol list appears in the catalyst-research prompt."""
     from alt_agi.pipeline.runner import _trigger_hermes_enhancement
 
     candidates = [
         {"symbol": "AAPL", "relative_volume": "3.5", "rvol_rank": 1},
         {"symbol": "TSLA", "relative_volume": "2.1", "rvol_rank": 2},
     ]
-    captured: list[str] = []
+    all_prompts: list[str] = []
 
     async def run():
         with patch("alt_agi.pipeline.runner.settings") as mock_s:
             mock_s.PIPELINE_HERMES_URL = "http://hermes"
             mock_s.PIPELINE_HERMES_API_KEY = "key"
+            mock_resp = AsyncMock()
+            mock_resp.status_code = 200
             mock_client = AsyncMock()
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
-            mock_client.post = AsyncMock()
+            mock_client.post = AsyncMock(return_value=mock_resp)
             with patch("httpx.AsyncClient", return_value=mock_client):
                 await _trigger_hermes_enhancement(
                     "snap123", "2024-01-02", "ALT-ORB-01",
                     candidates=candidates, base_url="http://alt-agi:8090",
                 )
-                args = mock_client.post.call_args
-                if args:
-                    captured.append(args[1]["json"]["messages"][0]["content"])
+                for call in mock_client.post.call_args_list:
+                    all_prompts.append(call[1]["json"]["messages"][0]["content"])
 
     asyncio.run(run())
-    assert captured, "Hermes was not called"
-    prompt = captured[0]
-    assert "AAPL" in prompt
-    assert "TSLA" in prompt
-    assert "3.5" in prompt or "rvol" in prompt.lower()
-    assert "snap123" in prompt or "v1/snapshots" in prompt
+    # Three sequential skill prompts must be sent
+    assert len(all_prompts) == 3, f"Expected 3 Hermes calls, got {len(all_prompts)}"
+    combined = " ".join(all_prompts)
+    # Symbols appear in the catalyst-research prompt (prompt 2)
+    assert "AAPL" in combined
+    assert "TSLA" in combined
+    # Each prompt targets the right skill domain
+    assert any("market regime" in p.lower() for p in all_prompts), "No market-regime prompt"
+    assert any("catalyst" in p.lower() for p in all_prompts), "No catalyst-research prompt"
+    assert any("rank" in p.lower() for p in all_prompts), "No opportunity-ranking prompt"
 
 
 def test_hermes_prompt_no_candidates_does_not_crash():

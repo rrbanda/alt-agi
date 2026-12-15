@@ -604,14 +604,13 @@ async def _trigger_hermes_enhancement(
     candidates: list[dict] | None = None,
     base_url: str = "",
 ) -> None:
-    """Fire-and-forget Hermes enhancement request.
+    """Fire-and-forget Hermes enhancement — sends three sequential skill prompts.
 
-    Hermes runs the full skill chain with LLM reasoning and supersedes the
-    deterministic records. Called only after the gate already has a valid
-    CandidateRanking, so this never blocks the critical path.
-
-    candidates and base_url are passed so Hermes receives enough context to
-    produce a meaningful re-ranking without needing a separate API call first.
+    Runs the full market-regime → catalyst-research → opportunity-ranking skill
+    chain with LLM reasoning, superseding the deterministic records. Each prompt
+    targets one skill explicitly so Hermes loads the right procedural memory.
+    Called only after the gate has a valid CandidateRanking, never blocks the
+    critical path.
     """
     hermes_url = settings.PIPELINE_HERMES_URL
     hermes_key = settings.PIPELINE_HERMES_API_KEY
@@ -619,31 +618,42 @@ async def _trigger_hermes_enhancement(
         return
 
     cands = candidates or []
-    top_syms = ", ".join(
-        f"{c['symbol']}(rvol={c.get('relative_volume', '?')}x, rvol_rank={c.get('rvol_rank', '?')})"
-        for c in cands[:10]
-    )
-    fetch_url = f"{base_url.rstrip('/')}/v1/snapshots/{snap_id}" if base_url else ""
+    sym_list = ", ".join(c["symbol"] for c in cands[:20])
 
-    prompt = (
-        f"Session {session_date}: {len(cands)} ORB candidates frozen at 09:35 ET "
-        f"for strategy {strategy_id}. "
-        f"Top 10 by RVOL: {top_syms}. "
-        f"{'Full candidate payload: GET ' + fetch_url + '. ' if fetch_url else ''}"
-        f"Deterministic CandidateRanking already published — supersede it with LLM analysis. "
-        f"Apply contextual reasoning: news catalysts, sector momentum, earnings risk, "
-        f"macro regime. Publish a CandidateRanking with supersedes_id pointing to the "
-        f"existing deterministic record. Use source_type=PAPER_ACTUAL."
-    )
+    # Three prompts matching the documented Hermes skill trigger patterns from AGENTS.md.
+    # Sent sequentially so each skill's output is available when the next one runs.
+    prompts = [
+        (
+            f"Assess today's market regime for strategy {strategy_id} session {session_date} "
+            f"and publish the intelligence record."
+        ),
+        (
+            f"Research catalysts for today's ORB candidates: {sym_list}. "
+            f"Strategy {strategy_id}, session {session_date}."
+        ),
+        (
+            f"Rank today's {len(cands)} candidates for strategy {strategy_id} "
+            f"session {session_date} using the market regime and catalyst intelligence "
+            f"just published. Supersede the existing deterministic CandidateRanking."
+        ),
+    ]
+
+    base = hermes_url.rstrip("/")
+    hdrs = {"Authorization": f"Bearer {hermes_key}"}
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(
-                f"{hermes_url.rstrip('/')}/v1/chat/completions",
-                json={"model": "hermes", "messages": [{"role": "user", "content": prompt}]},
-                headers={"Authorization": f"Bearer {hermes_key}"},
-            )
+        async with httpx.AsyncClient(timeout=120) as client:
+            for i, prompt in enumerate(prompts, 1):
+                resp = await client.post(
+                    f"{base}/v1/chat/completions",
+                    json={"model": "hermes", "messages": [{"role": "user", "content": prompt}]},
+                    headers=hdrs,
+                )
+                logger.info(
+                    "pipeline: Hermes skill %d/3 triggered session=%s status=%d",
+                    i, session_date, resp.status_code,
+                )
         logger.info(
-            "pipeline: Hermes enhancement triggered session=%s candidates=%d",
+            "pipeline: Hermes enhancement complete session=%s candidates=%d",
             session_date, len(cands),
         )
     except Exception as exc:
