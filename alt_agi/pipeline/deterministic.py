@@ -269,6 +269,8 @@ class DeterministicSkillRunner:
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._base}{path}"
         resp = httpx.post(url, headers=self._headers, json=body, timeout=self._timeout)
+        if not resp.is_success:
+            logger.error("pipeline: POST %s failed %d: %s", path, resp.status_code, resp.text[:500])
         resp.raise_for_status()
         return resp.json()
 
@@ -1021,13 +1023,14 @@ class DeterministicSkillRunner:
                 ),
             })
 
-        # valid_until = 16:30 ET session EOD
+        # valid_until = 16:30 ET session EOD (or as_of + 8h if session has already ended)
         try:
             from zoneinfo import ZoneInfo  # noqa: PLC0415
             _et_tz = ZoneInfo("America/New_York")
             session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
-            session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz)
-            valid_until = _isoformat(session_eod.astimezone(timezone.utc))
+            session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz).astimezone(timezone.utc)
+            # Fallback when pipeline runs after market close (e.g. manual trigger, backfill)
+            valid_until = _isoformat(session_eod if session_eod > now else now + timedelta(hours=8))
         except Exception:
             valid_until = _isoformat(now + timedelta(hours=8))
 
@@ -1208,13 +1211,13 @@ class DeterministicSkillRunner:
 
         status = "COMPLETE" if tv_available and candidates else "INSUFFICIENT_DATA"
 
-        # valid_until = 16:30 ET on session date (full trading session coverage)
+        # valid_until = 16:30 ET on session date (or as_of + 10h if session already ended)
         try:
             from zoneinfo import ZoneInfo as _ZoneInfo  # noqa: PLC0415
             _et = _ZoneInfo("America/New_York")
             _sess_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
-            _session_eod = _sess_dt.replace(hour=16, minute=30, tzinfo=_et)
-            valid_until = _isoformat(_session_eod.astimezone(timezone.utc))
+            _session_eod = _sess_dt.replace(hour=16, minute=30, tzinfo=_et).astimezone(timezone.utc)
+            valid_until = _isoformat(_session_eod if _session_eod > now else now + timedelta(hours=10))
         except Exception:
             valid_until = _isoformat(now + timedelta(hours=10))  # safe fallback
 
@@ -1374,6 +1377,17 @@ def _classify_regime(
     return direction, structure, volatility
 
 
+_CATALYST_TYPE_TO_CATEGORY: dict[str, str] = {
+    "EARNINGS_SURPRISE": "EARNINGS",
+    "ANALYST_ACTION": "GUIDANCE",
+    "REGULATORY_EVENT": "REGULATORY",
+    "NEWS_ONLY": "INDUSTRY",
+    "FILING_ONLY": "SEC_FILING",
+    "SECTOR_CATALYST": "INDUSTRY",
+    "NONE": "OTHER",
+}
+
+
 def _catalyst_item(
     symbol: str,
     status: str,
@@ -1383,10 +1397,16 @@ def _catalyst_item(
     catalyst_type: str = "NONE",
     catalyst_confidence: float = 1.0,
 ) -> dict[str, Any]:
+    # Map pipeline-internal catalyst_type strings to CatalystCategory enum values.
+    # The category arg may already be a valid CatalystCategory (e.g. "EARNINGS") or
+    # a pipeline-internal type (e.g. "EARNINGS_SURPRISE") that needs translation.
+    mapped_category: str | None = None
+    if category is not None:
+        mapped_category = _CATALYST_TYPE_TO_CATEGORY.get(category, category)
     return {
         "symbol": symbol,
         "status": status,
-        "category": category,
+        "category": mapped_category,
         "catalyst_type": catalyst_type,
         # confidence score from Nemotron Decision model (1.0 = keyword fallback, no discrimination)
         "catalyst_confidence": round(catalyst_confidence, 4),

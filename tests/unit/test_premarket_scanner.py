@@ -152,23 +152,28 @@ def test_premarket_scan_typed_output_type():
 
 
 def test_premarket_scan_valid_until_is_session_eod():
-    """valid_until is set to 16:30 ET of session date, not now+N hours."""
+    """valid_until is set to 16:30 ET when pipeline runs before session EOD."""
+    from datetime import timedelta
     from zoneinfo import ZoneInfo
-    runner = _make_runner("2024-06-15")  # EDT session (UTC-4)
+    ET = ZoneInfo("America/New_York")
+    # Freeze "now" to 09:00 ET on the session date so session EOD (16:30 ET) is in the future
+    session_date = "2024-06-15"
+    fake_now = datetime(2024, 6, 15, 9, 0, 0, tzinfo=ET).astimezone(timezone.utc)
+    runner = _make_runner(session_date)
     posted_body = {}
-    with patch.object(runner, "_get", return_value={"items": []}):
-        def capture_post(path, body):
-            posted_body.update(body)
-            return {"intelligence_id": "test-id"}
-        with patch.object(runner, "_post", side_effect=capture_post):
-            with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
-                mock_scan.return_value = {"available": False, "results": [], "limitations": []}
-                runner.run_premarket_scan()
+    with patch("alt_agi.pipeline.deterministic._now_utc", return_value=fake_now):
+        with patch.object(runner, "_get", return_value={"items": []}):
+            def capture_post(path, body):
+                posted_body.update(body)
+                return {"intelligence_id": "test-id"}
+            with patch.object(runner, "_post", side_effect=capture_post):
+                with patch("alt_agi.adapters.tradingview_screener._run_scan_sync") as mock_scan:
+                    mock_scan.return_value = {"available": False, "results": [], "limitations": []}
+                    runner.run_premarket_scan()
 
     valid_until = posted_body.get("valid_until", "")
     assert valid_until, "valid_until must be set"
     vu = datetime.fromisoformat(valid_until.replace("Z", "+00:00"))
-    ET = ZoneInfo("America/New_York")
     vu_et = vu.astimezone(ET)
     assert vu_et.hour == 16
     assert vu_et.minute == 30
