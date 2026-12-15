@@ -63,7 +63,7 @@ class MarketauxAdapter:
             ts, cached = _CACHE[cache_key]
             age = now - ts
             if age < _CACHE_TTL:
-                return {**cached, "stale": False}
+                return {**cached, "stale": False, "cache_age_seconds": int(age)}
             else:
                 old = {**cached, "stale": True}
 
@@ -123,7 +123,7 @@ class MarketauxAdapter:
             "limitations": [],
         }
         _CACHE[cache_key] = (time.monotonic(), result)
-        return result
+        return {**result, "cache_age_seconds": 0}
 
     def news_for_symbols_sync(
         self,
@@ -151,7 +151,7 @@ class MarketauxAdapter:
         if cache_key in _CACHE:
             ts, cached = _CACHE[cache_key]
             if now - ts < _CACHE_TTL:
-                return {**cached, "stale": False}
+                return {**cached, "stale": False, "cache_age_seconds": int(now - ts)}
 
         params: dict[str, Any] = {
             "api_token": self._token,
@@ -195,4 +195,4 @@ class MarketauxAdapter:
 
         result = {"available": True, "stale": False, "articles": articles, "limitations": []}
         _CACHE[cache_key] = (time.monotonic(), result)
-        return result
+        return {**result, "cache_age_seconds": 0}

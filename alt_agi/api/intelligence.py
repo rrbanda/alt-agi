@@ -351,10 +351,12 @@ async def create_intelligence(
         existing = await intel_repo.get_by_id(body["intelligence_id"])
         return {"created": False, "intelligence_id": body["intelligence_id"], "record": existing}
 
-    # Publish SSE event — fire-and-forget, never blocks or rolls back the insert
+    # Publish SSE events — fire-and-forget, never blocks or rolls back the insert
     try:
         import asyncio as _asyncio  # noqa: PLC0415
         from alt_agi import events as _events  # noqa: PLC0415
+        _strategy_id = (body.get("context") or {}).get("strategy_id")
+        _session_date = (body.get("context") or {}).get("session_date")
         _asyncio.create_task(_events.publish(
             "intelligence_published",
             {
@@ -364,10 +366,24 @@ async def create_intelligence(
                 "status": body["status"],
                 "model_id": body.get("model_id", ""),
                 "summary": body.get("summary", ""),
-                "session_date": (body.get("context") or {}).get("session_date"),
+                "session_date": _session_date,
             },
-            strategy_id=(body.get("context") or {}).get("strategy_id"),
+            strategy_id=_strategy_id,
         ))
+        # Emit a dedicated supersession event so dashboards can track Hermes lag
+        if body.get("supersedes_id"):
+            _asyncio.create_task(_events.publish(
+                "intelligence_superseded",
+                {
+                    "intelligence_id": body["intelligence_id"],
+                    "supersedes_id": body["supersedes_id"],
+                    "skill_name": body["skill_name"],
+                    "typed_output_type": body.get("typed_output_type", ""),
+                    "model_id": body.get("model_id", ""),
+                    "session_date": _session_date,
+                },
+                strategy_id=_strategy_id,
+            ))
     except Exception:
         pass  # event publish failure must never affect the response
 

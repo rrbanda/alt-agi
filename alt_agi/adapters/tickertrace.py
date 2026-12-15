@@ -39,7 +39,7 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
     if cache_key in _CACHE:
         ts, cached = _CACHE[cache_key]
         if now - ts < _CACHE_TTL:
-            return cached
+            return {**cached, "cache_age_seconds": int(now - ts)}
 
     clean = {k: v for k, v in (params or {}).items() if v is not None}
     try:
@@ -51,7 +51,7 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
                     "limitations": [f"TickerTrace: not found {path}"],
                 }
                 _CACHE[cache_key] = (now, result)
-                return result
+                return {**result, "cache_age_seconds": 0}
             resp.raise_for_status()
             try:
                 data = resp.json()
@@ -59,7 +59,7 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
                 logger.warning("TickerTrace %s returned non-JSON: %s", path, parse_exc)
                 result = {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]}
                 _CACHE[cache_key] = (now, result)
-                return result
+                return {**result, "cache_age_seconds": 0}
     except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
         logger.debug("TickerTrace %s failed: %s", path, exc)
         return {
@@ -81,7 +81,7 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
         "source_type": "PUBLIC_OBSERVATION",
     }
     _CACHE[cache_key] = (now, result)
-    return result
+    return {**result, "cache_age_seconds": 0}
 
 
 class TickerTraceAdapter:

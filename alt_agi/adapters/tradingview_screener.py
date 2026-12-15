@@ -164,7 +164,7 @@ class TradingViewScreenerAdapter:
         if cache_key in _CACHE:
             ts, cached = _CACHE[cache_key]
             if now - ts < _CACHE_TTL:
-                return cached
+                return {**cached, "cache_age_seconds": int(now - ts)}
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
@@ -181,4 +181,4 @@ class TradingViewScreenerAdapter:
         }
 
         _CACHE[cache_key] = (now, result)
-        return result
+        return {**result, "cache_age_seconds": 0}

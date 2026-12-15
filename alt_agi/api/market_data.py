@@ -229,4 +229,5 @@ async def sector_uptrend(_auth=Depends(require_token)) -> dict:
     result["source_type"] = "PUBLIC_OBSERVATION"
     result["retrieved_at"] = sector_data_resp.get("retrieved_at")
     result["limitations"] = sector_data_resp.get("limitations", [])
+    result["cache_age_seconds"] = sector_data_resp.get("cache_age_seconds", 0)
     return result

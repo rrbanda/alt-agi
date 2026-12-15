@@ -178,7 +178,7 @@ class YahooFinanceAdapter:
         if cache_key in _CACHE:
             ts, cached = _CACHE[cache_key]
             if now - ts < _CACHE_TTL:
-                return cached
+                return {**cached, "cache_age_seconds": int(now - ts)}
 
         loop = asyncio.get_event_loop()
         tasks = [
@@ -210,7 +210,7 @@ class YahooFinanceAdapter:
             "limitations": all_limitations,
         }
         _CACHE[cache_key] = (now, output)
-        return output
+        return {**output, "cache_age_seconds": 0}
 
     async def spy_regime_inputs(self, *, days: int = 10) -> dict[str, Any]:
         """SPY + QQQ + VIX returns pre-formatted for direct use by the market-regime skill.
@@ -232,6 +232,7 @@ class YahooFinanceAdapter:
             "source_type": "PUBLIC_OBSERVATION",
             "retrieved_at": data["retrieved_at"],
             "limitations": list(data["limitations"]),
+            "cache_age_seconds": data.get("cache_age_seconds", 0),
         }
 
         if spy.get("available"):
@@ -321,6 +322,7 @@ class YahooFinanceAdapter:
             "source_type": "PUBLIC_OBSERVATION",
             "retrieved_at": _now_utc(),
             "limitations": limitations,
+            "cache_age_seconds": data.get("cache_age_seconds", 0),
         }
 
 
