@@ -750,12 +750,32 @@ class PurgeRepo:
                 [intel_cutoff],
             ).fetchone()[0]
 
+            # Referential integrity: count eligible records still referenced as supersedes_id
+            # by other (non-eligible) records. Deleting them severs the supersession chain.
+            superseded_ref_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM intelligence eligible
+                   WHERE (
+                     (eligible.source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND eligible.recorded_at < ?)
+                     OR (eligible.source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND eligible.valid_until < ?)
+                   )
+                   AND EXISTS (
+                     SELECT 1 FROM intelligence ref
+                     WHERE ref.supersedes_id = eligible.intelligence_id
+                       AND NOT (
+                         (ref.source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND ref.recorded_at < ?)
+                         OR (ref.source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND ref.valid_until < ?)
+                       )
+                   )""",
+                [fixture_cutoff, intel_cutoff, fixture_cutoff, intel_cutoff],
+            ).fetchone()[0]
+
             if dry_run:
                 return {
                     "dry_run": True,
                     "fixture_records_eligible": fixture_count,
                     "stale_operational_records_eligible": stale_count,
                     "total_eligible": fixture_count + stale_count,
+                    "superseded_reference_break_count": superseded_ref_count,
                     "deleted": 0,
                 }
 
@@ -825,12 +845,28 @@ class PurgeRepo:
                 [snap_cutoff],
             ).fetchone()[0]
 
+            # Referential integrity: eligible snapshots still referenced in intelligence
+            # input_snapshot_ids (JSON array). Uses LIKE — safe because snapshot_ids are UUIDs.
+            snap_ref_count = self._db._db.execute(
+                """SELECT COUNT(*) FROM snapshots s
+                   WHERE (
+                     (s.source_type IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND s.recorded_at < ?)
+                     OR (s.source_type NOT IN ('SYNTHETIC_FIXTURE', 'QUARANTINED_FIXTURE') AND s.recorded_at < ?)
+                   )
+                   AND EXISTS (
+                     SELECT 1 FROM intelligence i
+                     WHERE i.input_snapshot_ids LIKE '%' || s.snapshot_id || '%'
+                   )""",
+                [fixture_cutoff, snap_cutoff],
+            ).fetchone()[0]
+
             if dry_run:
                 return {
                     "dry_run": True,
                     "fixture_snapshots_eligible": fixture_count,
                     "old_operational_snapshots_eligible": old_snap_count,
                     "total_eligible": fixture_count + old_snap_count,
+                    "snapshot_reference_break_count": snap_ref_count,
                     "deleted": 0,
                 }
 

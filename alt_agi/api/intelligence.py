@@ -7,7 +7,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from pydantic import ValidationError
+
 from alt_agi.api.auth import require_token
+from alt_agi.contracts.core import EvidenceEntry
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo, ConflictError
 
@@ -225,6 +228,18 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
             except (ValueError, TypeError):
                 errors.append(f"evidence {ev.get('evidence_id')!r}: observed_at must be ISO 8601 timestamp")
 
+    # Validate evidence entries against EvidenceEntry schema (required fields, timestamp format)
+    for ev in evidence:
+        if not isinstance(ev, dict):
+            errors.append("evidence list contains a non-dict entry")
+            continue
+        try:
+            EvidenceEntry.model_validate(ev)
+        except ValidationError as exc:
+            eid = ev.get("evidence_id", "<unknown>")
+            for e in exc.errors():
+                errors.append(f"evidence {eid!r}: {'.'.join(str(l) for l in e['loc'])}: {e['msg']}")
+
     # Enforce typed output contracts for specific types
     if status == "COMPLETE" and tot == "CandidateRanking":
         typed_out = body.get("typed_output")
@@ -280,7 +295,10 @@ async def create_intelligence(
         if intel_strategy_id:
             scope_errors = []
             for sid in snap_ids:
-                snap = await snap_repo.get_by_id(sid)
+                try:
+                    snap = await snap_repo.get_by_id(sid)
+                except Exception as exc:
+                    raise HTTPException(status_code=503, detail=f"Database error reading snapshot {sid!r}: {exc}") from exc
                 if snap:
                     snap_ctx = snap.get("context", {})
                     snap_strat = snap_ctx.get("strategy_id", "")

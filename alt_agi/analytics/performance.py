@@ -73,7 +73,7 @@ def trade_statistics(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
     avg_win = sum(wins) / _d(len(wins)) if wins else None
     avg_loss = sum(losses) / _d(len(losses)) if losses else None
     gross_loss = sum(losses)
-    profit_factor = (sum(wins) / abs(gross_loss)) if losses and sum(wins) >= 0 else None
+    profit_factor = (sum(wins) / abs(gross_loss)) if losses else None
 
     return {
         "closed_trade_count": n,

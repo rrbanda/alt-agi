@@ -48,7 +48,7 @@ def _gap_quality_score(
     regime_direction: str,
     regime_structure: str,
 ) -> float:
-    """Gap quality: [0,1]. Sweet spot 2-8%. Cap at 8% to discount extreme gaps.
+    """Gap quality: [0,1]. Linear scale — any gap > 0% scores positively; cap at 8% to discount extreme gaps.
     HIGH volatility: effective cap 4% (gaps reverse in vol spikes).
     BULLISH+TRENDING: 1.1× multiplier (index tailwind amplifies follow-through).
     """
@@ -403,7 +403,7 @@ class DeterministicSkillRunner:
     def run_catalyst_research(self, symbols: list[str]) -> dict[str, Any]:
         """Deterministic catalyst research using SEC EDGAR filings.
 
-        Earnings proximity rule: 8-K within 2 trading days → CONFLICTING.
+        Earnings proximity rule: 8-K within 4 calendar days → CONFLICTING.
         No LLM — classifies purely from filing type and recency.
         """
         logger.info(
