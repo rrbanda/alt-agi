@@ -75,8 +75,8 @@ def _validate_startup_config() -> None:
         logger.warning("config: ALT_AGI_API_TOKEN is empty — API is unauthenticated")
     if not settings.SEC_EDGAR_USER_AGENT:
         logger.warning("config: SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
-    if settings.PIPELINE_ENABLED and not settings.LLM_API_URL and not settings.PIPELINE_HERMES_URL:
-        logger.info("config: pipeline enabled without LLM URL — deterministic tier only")
+    if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
+        logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
 
 
 @asynccontextmanager

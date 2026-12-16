@@ -30,20 +30,19 @@ class Settings(BaseSettings):
     PIPELINE_ENABLED: bool = False             # must explicitly opt in
     PIPELINE_POLL_INTERVAL_SECONDS: int = 30   # how often to check for unprocessed snapshots
     PIPELINE_MAX_RUNTIME_SECONDS: int = 90     # circuit breaker — abort if skill chain exceeds this
-    PIPELINE_HERMES_URL: str = ""              # optional LLM enhancement (Hermes endpoint)
-    PIPELINE_HERMES_API_KEY: str = ""          # Hermes API key for LLM enhancement
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
     PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
     PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
 
-    # LLM provider for the enhancement tier — decouples from Hermes
-    # Supported: hermes (default), openai, anthropic, ollama
-    # Each uses the OpenAI-compatible chat/completions endpoint format.
-    # Set the matching *_URL and *_API_KEY vars below.
-    LLM_PROVIDER: str = "hermes"             # ALT_AGI_LLM_PROVIDER
-    LLM_API_URL: str = ""                    # ALT_AGI_LLM_API_URL (overrides provider-specific URL)
-    LLM_API_KEY: str = ""                    # ALT_AGI_LLM_API_KEY (overrides provider-specific key)
-    LLM_MODEL: str = ""                      # ALT_AGI_LLM_MODEL (e.g. "gpt-4o", "claude-sonnet-4-5", "hermes")
+    # Agent harness — pluggable tier-2 intelligence via any OpenAI-compatible agent gateway.
+    # Set AGENT_URL to enable the agent tier. The agent auto-loads SKILL.md files from its
+    # external_dirs and executes them via its terminal tool (Python + httpx calls to alt-agi).
+    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway endpoint
+    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer token for agent gateway
+    AGENT_MODEL: str = "hermes-agent"         # model name the gateway exposes (e.g. "hermes-agent")
+    AGENT_INVOCATION_MODE: str = "async"      # "async" (POST /v1/runs + SSE) or "sync" (POST /v1/chat/completions)
+    AGENT_COMPLETIONS_PATH: str = "/v1/chat/completions"  # sync path (per contracts/agent-harness-api.yaml)
+    AGENT_RUNS_PATH: str = "/v1/runs"         # async path (per contracts/agent-harness-api.yaml)
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

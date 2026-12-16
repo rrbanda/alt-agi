@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, catalysts, SEC-EDGAR, news, earnings]
     category: finance
     related_skills: [market-regime, opportunity-ranking]
@@ -160,10 +160,10 @@ future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
 r = httpx.post(f"{BASE}/v1/intelligence",
                json={
                    "intelligence_id": f"catalyst-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}",
-                   "producer_run_id": "hermes-catalyst-research",
+                   "producer_run_id": f"agent-catalyst-research-{datetime.now(timezone.utc).strftime('%Y%m%d')}",
                    "skill_name": "catalyst-research",
                    "skill_version": "1.1.0",
-                   "model_id": os.environ.get("ALT_AGI_MODEL_ID", "hermes"),
+                   "model_id": os.environ.get("ALT_AGI_MODEL_ID", "agent"),
                    "context": {
                        "installation_id": os.environ.get("ALT_AGI_INSTALLATION_ID", ""),
                        "environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),

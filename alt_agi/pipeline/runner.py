@@ -3,24 +3,22 @@
 Runs as a background asyncio task when PIPELINE_ENABLED=true.
 Polls for CANDIDATES snapshots with no matching CandidateRanking and
 executes the three-skill chain (market-regime, catalyst-research,
-opportunity-ranking) deterministically — no LLM in the critical path.
+opportunity-ranking) deterministically — no agent in the critical path.
 
 Design:
 - Idempotent: candidate_content_digest checked before every run
 - Circuit breaker: aborts if skill chain exceeds PIPELINE_MAX_RUNTIME_SECONDS
 - Observable: in-memory run log (last 100 entries) accessible at /v1/pipeline/runs
-- LLM enhancement: if ALT_AGI_LLM_API_URL is set, fires a non-blocking
-  async task after the deterministic run; fetches market data, sends structured
-  prompts with typed output schemas, parses JSON responses, and publishes new
-  intelligence records superseding the deterministic ones via the REST API.
+- Agent tier: if ALT_AGI_AGENT_URL is set, fires a non-blocking async task after
+  the deterministic run; sends skill slash-commands to the agent gateway; the agent
+  loads SKILL.md files, runs Python via its terminal tool, and publishes superseding
+  intelligence records to the alt-agi REST API.
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
-import uuid
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any
@@ -28,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from alt_agi.adapters.llm_provider import resolve_llm_config, call_llm
+from alt_agi.adapters.agent_harness import invoke_skill
 from alt_agi.config import settings
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
@@ -565,14 +563,13 @@ async def _run_pipeline_for_snapshot(
         except Exception:
             pass
 
-        # Optional: fire LLM enhancement — non-blocking, best-effort
-        # resolve_llm_config checks ALT_AGI_LLM_API_URL / ALT_AGI_LLM_PROVIDER correctly
-        _llm_base, _, _ = resolve_llm_config(settings)
-        if _llm_base:
+        # Optional: fire agent tier — non-blocking, best-effort.
+        # Agent loads SKILL.md, runs Python via terminal tool, publishes superseding records.
+        if settings.AGENT_URL:
             asyncio.create_task(
-                _trigger_llm_enhancement(
-                    snap_id, session_date, strategy_id, candidates, base,
-                    public_ctx=public_ctx, paper_ctx=paper_ctx,
+                _trigger_agent_enhancement(
+                    snap_id, session_date, strategy_id,
+                    candidates=candidates,
                 )
             )
 
@@ -607,418 +604,65 @@ async def _run_pipeline_for_snapshot(
         _pipeline_status["running"] = False
 
 
-# ── Structured system prompts for LLM enhancement ────────────────────────────
-# Each prompt instructs the LLM to respond with ONLY a JSON object conforming
-# to the typed output schema. No prose, no markdown code blocks.
-
-_MARKET_REGIME_SYSTEM_PROMPT = """\
-You are a quantitative market analyst. Analyze the provided market data and return \
-ONLY a JSON object — no prose, no markdown, no explanation.
-
-Required JSON schema (all fields required):
-{
-  "direction": "<BULLISH|BEARISH|NEUTRAL|UNKNOWN>",
-  "structure": "<TRENDING|RANGING|UNKNOWN>",
-  "volatility": "<LOW|NORMAL|HIGH|UNKNOWN>",
-  "methodology_id": "llm-market-regime-v1",
-  "methodology_version": "1.0.0",
-  "observation_window_days": 10,
-  "quantitative_features": {"key": "value"},
-  "evidence_ids": ["<evidence_id from input>"]
-}
-
-Rules: BULLISH = advancing market with positive breadth; BEARISH = declining with negative breadth; \
-NEUTRAL = mixed/sideways. TRENDING = consistent directional; RANGING = choppy. \
-LOW volatility < 12% annualized; NORMAL 12-25%; HIGH > 25%.\
-"""
-
-_CATALYST_ASSESSMENT_SYSTEM_PROMPT = """\
-You are a financial research analyst. Analyze the SEC filings and news for each symbol \
-and return ONLY a JSON object — no prose, no markdown, no explanation.
-
-Required JSON schema:
-{
-  "catalysts": [
-    {
-      "symbol": "<ticker>",
-      "status": "<CONFIRMED|UNVERIFIED|CONFLICTING|NONE_FOUND|UNKNOWN>",
-      "category": "<EARNINGS|GUIDANCE|SEC_FILING|REGULATORY|MACRO|INDUSTRY|OTHER|null>",
-      "publication_time": "<ISO8601Z or null>",
-      "availability_time": "<ISO8601Z or null>",
-      "source_reference": "<URL or reference>",
-      "factual_summary": "<1-2 factual sentences>",
-      "evidence_ids": ["<evidence_id from input>"]
-    }
-  ]
-}
-
-Rules: CONFIRMED = strong specific catalyst; UNVERIFIED = unclear; CONFLICTING = mixed signals; \
-NONE_FOUND = no catalyst identified. Include one entry per symbol.\
-"""
-
-_CANDIDATE_RANKING_SYSTEM_PROMPT = """\
-You are a quantitative portfolio analyst. Rank the trading candidates using regime and catalyst \
-intelligence, and return ONLY a JSON object — no prose, no markdown, no explanation.
-
-Required JSON schema:
-{
-  "candidate_snapshot_id": "<from context>",
-  "candidate_content_digest": "<from context>",
-  "ranking_method_id": "llm-contextual-ranking-v1",
-  "ranking_method_version": "1.0.0",
-  "feature_definition_version": "1.0.0",
-  "completeness": "<COMPLETE|PARTIAL|INSUFFICIENT>",
-  "rankings": [
-    {
-      "symbol": "<ticker>",
-      "baseline_rank": <original integer rank>,
-      "contextual_rank": <adjusted integer rank, 1=best>,
-      "feature_contributions": {"catalyst_boost": 0.0, "regime_alignment": 0.0},
-      "evidence_ids": ["<evidence_id from input>"]
-    }
-  ]
-}
-
-Rules: lower contextual_rank = higher priority. Boost CONFIRMED EARNINGS catalysts in BULLISH \
-TRENDING regime. Penalize CONFLICTING catalysts. Include ALL candidates.\
-"""
-
-
-def _extract_llm_json(text: str) -> dict:
-    """Extract a JSON object from an LLM response, stripping markdown code fences."""
-    text = text.strip()
-    if text.startswith("```"):
-        lines = text.split("\n")[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    return json.loads(text)
-
-
-async def _trigger_llm_enhancement(
+async def _trigger_agent_enhancement(
     snap_id: str,
     session_date: str,
     strategy_id: str,
     candidates: list[dict] | None = None,
-    base_url: str = "",
-    public_ctx: dict | None = None,
-    paper_ctx: dict | None = None,
 ) -> None:
-    """Fire-and-forget LLM enhancement — fetches data, calls LLM, publishes typed intelligence.
+    """Fire-and-forget agent tier — sends skill tasks to the agent gateway.
 
-    For each of the 3 deterministic skills this function:
-    1. Fetches relevant market/catalyst data from the alt-agi proxy endpoints
-    2. Fetches the deterministic intelligence record ID (for supersedes_id)
-    3. Sends a structured system prompt (with schema) + user data to the LLM
-    4. Parses the JSON response and publishes a new intelligence record via REST
+    The agent harness (any pluggable implementation with OpenAI-compatible
+    /v1/chat/completions) auto-loads SKILL.md from its external_dirs, executes
+    the procedure using its terminal tool, and publishes superseding intelligence
+    records to the alt-agi REST API. This function's only job is to trigger the
+    agent and log the outcome.
 
-    Each skill stage is independently exception-guarded — a failure in market-regime
-    does not prevent catalyst-research from running. Never blocks the critical path.
+    Skills run sequentially so each skill's intelligence is available when the
+    next runs: market-regime → catalyst-research → opportunity-ranking.
+    Each skill is independently exception-guarded.
     """
-    llm_base, llm_key, llm_model = resolve_llm_config(settings)
-    if not llm_base:
-        return
+    agent_url = settings.AGENT_URL
+    agent_key = settings.AGENT_API_KEY
+    model = settings.AGENT_MODEL
+    symbols = [c["symbol"] for c in (candidates or []) if c.get("static_eligible", True)]
 
-    provider = (settings.LLM_PROVIDER or "hermes").lower()
-    model_id = f"{provider}-{llm_model}"
-    api_base = base_url or settings.API_URL
-    token = settings.API_TOKEN
-    hdrs = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    cands = candidates or []
+    logger.info(
+        "pipeline: agent tier starting session=%s strategy=%s symbols=%d",
+        session_date, strategy_id, len(symbols),
+    )
 
-    # Context dict for intelligence records. Falls back gracefully if not passed.
-    ctx: dict[str, Any] = {
-        "installation_id": settings.PIPELINE_INSTALLATION_ID,
-        "source_type": "PUBLIC_OBSERVATION",
-        "strategy_id": strategy_id,
-        "session_date": session_date,
-        "environment": settings.ENVIRONMENT,
-        "account_ref": "",
-        "strategy_version": "1.0.0",
-        "config_digest": "",
-        "data_feed": "",
-    }
-    if public_ctx:
-        ctx = {**public_ctx, "source_type": "PUBLIC_OBSERVATION"}
-    rank_ctx: dict[str, Any] = paper_ctx if paper_ctx else ctx
+    invocation_mode = settings.AGENT_INVOCATION_MODE
+    completions_path = settings.AGENT_COMPLETIONS_PATH
+    runs_path = settings.AGENT_RUNS_PATH
 
-    async def _fetch(client: httpx.AsyncClient, path: str, params: dict | None = None) -> dict:
+    for skill_name, args in [
+        ("market-regime",      f"session={session_date} strategy={strategy_id}"),
+        ("catalyst-research",  f"session={session_date} strategy={strategy_id} symbols={','.join(symbols[:20])}"),
+        ("opportunity-ranking", f"session={session_date} strategy={strategy_id} snap={snap_id}"),
+    ]:
         try:
-            resp = await client.get(f"{api_base}{path}", headers=hdrs, params=params or {})
-            return resp.json() if resp.status_code == 200 else {}
-        except Exception:
-            return {}
-
-    async def _publish(client: httpx.AsyncClient, record: dict) -> None:
-        try:
-            await client.post(f"{api_base}/v1/intelligence", json=record, headers=hdrs, timeout=30)
-        except Exception as exc:
-            logger.debug("pipeline: LLM intelligence publish failed: %s", exc)
-
-    async def _det_id(client: httpx.AsyncClient, output_type: str) -> str | None:
-        """Return the deterministic record ID to supersede, or None."""
-        data = await _fetch(client, "/v1/intelligence", {
-            "typed_output_type": output_type,
-            "strategy_id": strategy_id,
-            "session_date": session_date,
-            "exclude_expired": "true",
-            "limit": "1",
-        })
-        items = data.get("items", [])
-        if items and items[0].get("model_id") == "deterministic":
-            return items[0]["intelligence_id"]
-        return None
-
-    async with httpx.AsyncClient(timeout=30) as client:
-
-        # ── 1. Market Regime ──────────────────────────────────────────────────
-        try:
-            supersede_id = await _det_id(client, "MarketRegimeAssessment")
-            regime_data = await _fetch(client, "/v1/market-data/regime-inputs", {"days": "10"})
-
-            as_of = datetime.now(timezone.utc).isoformat()
-            valid_until = datetime.now(timezone.utc).replace(
-                hour=23, minute=59, second=59, microsecond=0
-            ).isoformat()
-            ev_id = f"ev-regime-llm-{session_date}"
-
-            user_msg = (
-                f"Session: {session_date}. Strategy: {strategy_id}.\n"
-                f"Market data:\n{json.dumps(regime_data, default=str)}\n"
-                f"Use evidence_id: {ev_id}"
+            await invoke_skill(
+                agent_url=agent_url,
+                api_key=agent_key,
+                skill_name=skill_name,
+                args=args,
+                model=model,
+                timeout=300.0,
+                mode=invocation_mode,
+                completions_path=completions_path,
+                runs_path=runs_path,
             )
-            resp = await call_llm(
-                llm_base, llm_key, llm_model,
-                prompt=user_msg,
-                system_prompt=_MARKET_REGIME_SYSTEM_PROMPT,
-                timeout=120,
-            )
-            typed_output = _extract_llm_json(resp["choices"][0]["message"]["content"])
-
-            intel_id = f"intel-market-regime-{session_date}-{provider}"
-            await _publish(client, {
-                "intelligence_id": intel_id,
-                "producer_run_id": f"llm-enhance-{uuid.uuid4().hex[:8]}",
-                "skill_name": "market-regime",
-                "skill_version": "1.0.0",
-                "model_id": model_id,
-                "context": ctx,
-                "input_snapshot_ids": [snap_id],
-                "as_of": as_of,
-                "valid_until": valid_until,
-                "status": "COMPLETE",
-                "supersedes_id": supersede_id,
-                "typed_output_type": "MarketRegimeAssessment",
-                "typed_output": typed_output,
-                "evidence": [{
-                    "evidence_id": ev_id,
-                    "source": "yahoo-finance-adapter",
-                    "source_reference": "/v1/market-data/regime-inputs",
-                    "observed_at": as_of,
-                    "available_at": as_of,
-                    "description": f"Yahoo Finance SPY+QQQ daily bars, session {session_date}",
-                }],
-                "findings": [{
-                    "finding": (
-                        f"LLM regime: direction={typed_output.get('direction')} "
-                        f"structure={typed_output.get('structure')} "
-                        f"volatility={typed_output.get('volatility')}"
-                    ),
-                    "evidence_ids": [ev_id],
-                }],
-                "metrics": {},
-                "summary": (
-                    f"LLM ({provider}) market regime for {session_date}: "
-                    f"{typed_output.get('direction')} {typed_output.get('structure')} "
-                    f"vol={typed_output.get('volatility')}"
-                ),
-                "limitations": [f"LLM inference from cached market data — provider={provider}"],
-            })
             logger.info(
-                "pipeline: LLM market-regime published session=%s provider=%s",
-                session_date, provider,
+                "pipeline: agent skill=%s complete session=%s", skill_name, session_date
             )
         except Exception as exc:
-            logger.debug("pipeline: LLM market-regime enhancement failed (non-critical): %s", exc)
-
-        # ── 2. Catalyst Research ──────────────────────────────────────────────
-        try:
-            supersede_id = await _det_id(client, "CatalystAssessment")
-            symbols = [c["symbol"] for c in cands[:20]]
-
-            if symbols:
-                news_data = await _fetch(client, "/v1/market-data/news", {
-                    "symbols": ",".join(symbols), "max_articles": "20",
-                })
-                filings_data: dict[str, Any] = {}
-                for sym in symbols[:10]:
-                    filings_data[sym] = await _fetch(client, "/v1/market-data/sec-filings", {
-                        "symbol": sym, "forms": "8-K,10-Q", "max_results": "3",
-                    })
-
-                as_of = datetime.now(timezone.utc).isoformat()
-                valid_until = datetime.now(timezone.utc).replace(
-                    hour=23, minute=59, second=59, microsecond=0
-                ).isoformat()
-                ev_id = f"ev-catalyst-llm-{session_date}"
-
-                user_msg = (
-                    f"Session: {session_date}. Symbols: {', '.join(symbols)}.\n"
-                    f"News:\n{json.dumps(news_data, default=str)}\n"
-                    f"SEC filings:\n{json.dumps(filings_data, default=str)}\n"
-                    f"Use evidence_id: {ev_id}"
-                )
-                resp = await call_llm(
-                    llm_base, llm_key, llm_model,
-                    prompt=user_msg,
-                    system_prompt=_CATALYST_ASSESSMENT_SYSTEM_PROMPT,
-                    timeout=120,
-                )
-                typed_output = _extract_llm_json(resp["choices"][0]["message"]["content"])
-
-                intel_id = f"intel-catalyst-research-{session_date}-{provider}"
-                await _publish(client, {
-                    "intelligence_id": intel_id,
-                    "producer_run_id": f"llm-enhance-{uuid.uuid4().hex[:8]}",
-                    "skill_name": "catalyst-research",
-                    "skill_version": "1.0.0",
-                    "model_id": model_id,
-                    "context": ctx,
-                    "input_snapshot_ids": [snap_id],
-                    "as_of": as_of,
-                    "valid_until": valid_until,
-                    "status": "COMPLETE",
-                    "supersedes_id": supersede_id,
-                    "typed_output_type": "CatalystAssessment",
-                    "typed_output": typed_output,
-                    "evidence": [{
-                        "evidence_id": ev_id,
-                        "source": "sec-edgar-adapter",
-                        "source_reference": "/v1/market-data/sec-filings",
-                        "observed_at": as_of,
-                        "available_at": as_of,
-                        "description": (
-                            f"SEC EDGAR + Marketaux news for {', '.join(symbols[:5])}, "
-                            f"session {session_date}"
-                        ),
-                    }],
-                    "findings": [{
-                        "finding": f"LLM catalyst analysis for {len(symbols)} symbols",
-                        "evidence_ids": [ev_id],
-                    }],
-                    "metrics": {"symbol_count": str(len(symbols))},
-                    "summary": (
-                        f"LLM ({provider}) catalyst assessment for {len(symbols)} symbols, "
-                        f"session {session_date}"
-                    ),
-                    "limitations": [f"LLM inference from SEC + news data — provider={provider}"],
-                })
-                logger.info(
-                    "pipeline: LLM catalyst-research published session=%s provider=%s symbols=%d",
-                    session_date, provider, len(symbols),
-                )
-        except Exception as exc:
-            logger.debug("pipeline: LLM catalyst-research enhancement failed (non-critical): %s", exc)
-
-        # ── 3. Opportunity Ranking ────────────────────────────────────────────
-        try:
-            supersede_id = await _det_id(client, "CandidateRanking")
-
-            regime_intel = await _fetch(client, "/v1/intelligence", {
-                "typed_output_type": "MarketRegimeAssessment",
-                "strategy_id": strategy_id,
-                "session_date": session_date,
-                "exclude_expired": "true",
-                "limit": "1",
-            })
-            catalyst_intel = await _fetch(client, "/v1/intelligence", {
-                "typed_output_type": "CatalystAssessment",
-                "strategy_id": strategy_id,
-                "session_date": session_date,
-                "exclude_expired": "true",
-                "limit": "1",
-            })
-            snap_data = await _fetch(client, f"/v1/snapshots/{snap_id}")
-            content_digest = snap_data.get("payload", {}).get("content_digest", "")
-
-            as_of = datetime.now(timezone.utc).isoformat()
-            valid_until = datetime.now(timezone.utc).replace(
-                hour=23, minute=59, second=59, microsecond=0
-            ).isoformat()
-            ev_id = f"ev-ranking-llm-{session_date}"
-
-            regime_output = (regime_intel.get("items") or [{}])[0].get("typed_output", {})
-            catalyst_output = (catalyst_intel.get("items") or [{}])[0].get("typed_output", {})
-
-            user_msg = (
-                f"Session: {session_date}. Snapshot: {snap_id}. Digest: {content_digest}.\n"
-                f"Candidates (baseline order): {json.dumps(cands[:20], default=str)}\n"
-                f"Market regime: {json.dumps(regime_output, default=str)}\n"
-                f"Catalyst intelligence: {json.dumps(catalyst_output, default=str)}\n"
-                f"Use evidence_id: {ev_id}"
+            logger.warning(
+                "pipeline: agent skill=%s failed (non-critical) session=%s: %s",
+                skill_name, session_date, exc,
             )
-            resp = await call_llm(
-                llm_base, llm_key, llm_model,
-                prompt=user_msg,
-                system_prompt=_CANDIDATE_RANKING_SYSTEM_PROMPT,
-                timeout=120,
-            )
-            typed_output = _extract_llm_json(resp["choices"][0]["message"]["content"])
-            typed_output.setdefault("candidate_snapshot_id", snap_id)
-            typed_output.setdefault("candidate_content_digest", content_digest)
 
-            intel_id = f"intel-opportunity-ranking-{session_date}-{provider}-{snap_id[:8]}"
-            await _publish(client, {
-                "intelligence_id": intel_id,
-                "producer_run_id": f"llm-enhance-{uuid.uuid4().hex[:8]}",
-                "skill_name": "opportunity-ranking",
-                "skill_version": "1.0.0",
-                "model_id": model_id,
-                "context": rank_ctx,
-                "input_snapshot_ids": [snap_id],
-                "as_of": as_of,
-                "valid_until": valid_until,
-                "status": "COMPLETE",
-                "supersedes_id": supersede_id,
-                "typed_output_type": "CandidateRanking",
-                "typed_output": typed_output,
-                "evidence": [{
-                    "evidence_id": ev_id,
-                    "source": "pipeline-llm-enhancement",
-                    "source_reference": f"/v1/snapshots/{snap_id}",
-                    "observed_at": as_of,
-                    "available_at": as_of,
-                    "description": (
-                        f"LLM contextual ranking using regime+catalyst intelligence, "
-                        f"session {session_date}"
-                    ),
-                }],
-                "findings": [{
-                    "finding": f"LLM ranking for {len(cands)} candidates, provider={provider}",
-                    "evidence_ids": [ev_id],
-                }],
-                "metrics": {"candidate_count": str(len(cands))},
-                "summary": (
-                    f"LLM ({provider}) contextual ranking for {len(cands)} candidates, "
-                    f"session {session_date}"
-                ),
-                "limitations": [f"LLM inference from regime+catalyst intelligence — provider={provider}"],
-            })
-            logger.info(
-                "pipeline: LLM opportunity-ranking published session=%s provider=%s candidates=%d",
-                session_date, provider, len(cands),
-            )
-        except Exception as exc:
-            logger.debug("pipeline: LLM opportunity-ranking enhancement failed (non-critical): %s", exc)
-
-        logger.info(
-            "pipeline: LLM enhancement complete provider=%s session=%s",
-            provider, session_date,
-        )
-
-
-# Backward-compatible alias — existing tests reference the old name
-_trigger_hermes_enhancement = _trigger_llm_enhancement
+    logger.info("pipeline: agent tier complete session=%s", session_date)
 
 
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:

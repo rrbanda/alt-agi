@@ -1,16 +1,16 @@
 ---
 title: Skill Development
-description: Write custom Hermes skills that publish typed intelligence records via the REST API.
+description: Write custom agent skills that publish typed intelligence records via the REST API.
 ---
 
 # How to Write a Custom Skill
 
-Skills are the intelligence producers in alt-agi. Each skill is a directory containing a `SKILL.md` file (Hermes loads it as a tool) and Python code that calls the REST API to fetch data, run analytics, and publish a typed intelligence record.
+Skills are the intelligence producers in alt-agi. Each skill is a directory containing a `SKILL.md` file (the agent harness loads it as a tool) and Python code that calls the REST API to fetch data, run analytics, and publish a typed intelligence record.
 
-This guide walks through creating a new skill from scratch, publishing a custom typed output, and testing it without Hermes.
+This guide walks through creating a new skill from scratch, publishing a custom typed output, and testing it standalone.
 
 > [!CAUTION]
-> The `description` field in `SKILL.md` must be **≤60 characters**. It is injected directly into Hermes's system prompt token budget. Longer descriptions cause silent truncation and skill selection failures — Hermes may never load your skill.
+> The `description` field in `SKILL.md` must be **≤60 characters**. It is matched by the agent harness for skill selection. Longer descriptions cause silent truncation and skill selection failures — the agent may never load your skill.
 
 ---
 
@@ -19,11 +19,11 @@ This guide walks through creating a new skill from scratch, publishing a custom 
 ```
 skills/
 └── my-skill/
-    ├── SKILL.md          ← skill metadata + procedure (loaded by Hermes)
-    └── my_skill.py       ← Python code Hermes executes via execute_code
+    ├── SKILL.md          ← skill metadata + procedure (loaded by the agent harness)
+    └── my_skill.py       ← Python code the agent executes via its terminal tool
 ```
 
-Hermes discovers skills via `skills.external_dirs` in its profile config. The `description` field in `SKILL.md` is injected into Hermes's system prompt — it's the signal Hermes uses to decide which skill to load for a given task.
+The agent harness discovers skills via `skills.external_dirs` in its profile config. The `description` field in `SKILL.md` is matched by the agent harness for skill selection — it's the signal used to decide which skill to load for a given task.
 
 **No imports from alt-agi internals.** Skills call the REST API only. This decoupling means skills work against any running alt-agi instance, including remote deployments.
 
@@ -39,18 +39,18 @@ mkdir -p skills/my-skill
 
 ## Step 2 — Write SKILL.md
 
-The frontmatter is parsed by Hermes. Every field matters.
+The frontmatter is parsed by the agent harness. Every field matters.
 
 ```markdown
 ---
 name: my-skill
-description: "One sentence, 60 chars max — this is what Hermes reads"
+description: "One sentence, 60 chars max — this is what the agent reads"
 version: 1.0.0
 author: Your Name
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, analysis]
     category: finance
     related_skills: [market-regime, opportunity-ranking]
@@ -89,14 +89,14 @@ Skip when: ...
 ...
 ```
 
-**Critical — description must be ≤60 characters.** It is injected verbatim into Hermes's system prompt. A long description wastes token budget and can prevent other skills from loading. Count the characters:
+**Critical — description must be ≤60 characters.** It is matched verbatim by the agent harness for skill selection. A long description wastes token budget and can prevent other skills from loading. Count the characters:
 
 ```python
 len("Assess volatility regime from VIX and realized vol")  # 50 — good
 len("Comprehensive volatility regime assessment from VIX, realized vol, and options chain data")  # 90 — too long
 ```
 
-**Tip:** Write the description as a verb phrase: "Assess X from Y" or "Rank candidates using Z". Hermes matches tasks to skills by description semantics, not keyword matching.
+**Tip:** Write the description as a verb phrase: "Assess X from Y" or "Rank candidates using Z". The agent harness matches tasks to skills by description semantics, not keyword matching.
 
 ---
 
@@ -251,7 +251,7 @@ Restart the service. You can now publish intelligence records with `typed_output
 
 ---
 
-## Step 5 — Test the skill without Hermes
+## Step 5 — Test the skill standalone
 
 Run the Python skill file directly against a local alt-agi instance:
 
@@ -278,12 +278,12 @@ curl "http://localhost:8090/v1/intelligence?strategy_id=MY-STRATEGY-01&skill_nam
 
 ---
 
-## Step 6 — Mount the skill into Hermes
+## Step 6 — Mount the skill into the agent harness (Hermes reference implementation)
 
 Hermes discovers external skills via `skills.external_dirs` in its profile config:
 
 ```yaml
-# ~/.hermes/profiles/my-profile/config.yaml
+# agent-profiles/hermes/my-profile/config.yaml
 skills:
   external_dirs:
     - /workspace/skills
@@ -301,19 +301,19 @@ docker run \
   --profile my-profile
 ```
 
-Then prompt Hermes with a task that matches your skill description:
+Then prompt the agent with a task that matches your skill description:
 
 ```
 "Run my-skill for strategy MY-STRATEGY-01 and publish the results"
 ```
 
-Hermes matches the task to your skill's description, loads `SKILL.md`, and executes the Python code via `execute_code`.
+The agent harness matches the task to your skill's description, loads `SKILL.md`, and executes the Python code via its `terminal` tool.
 
 ---
 
 ## Skill naming conventions
 
-Good descriptions for Hermes selection:
+Good descriptions for agent skill selection:
 
 | ✓ Good | ✗ Avoid |
 |---|---|
@@ -326,7 +326,7 @@ Rules:
 1. ≤60 characters — hard limit
 2. Start with a verb (Assess, Rank, Classify, Evaluate, Fetch, Compute)
 3. Name the domain and the key inputs
-4. No "skill" or "tool" in the description — Hermes knows it's a skill
+4. No "skill" or "tool" in the description — the agent harness knows it's a skill
 
 ---
 

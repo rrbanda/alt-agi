@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, research, experiments, backtesting, comparison]
     category: finance
     related_skills: [strategy-optimization, performance-evaluation]

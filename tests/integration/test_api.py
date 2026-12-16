@@ -635,7 +635,7 @@ async def test_pipeline_status_shape(api_client):
     cfg = body["config"]
     assert "poll_interval_seconds" in cfg
     assert "max_runtime_seconds" in cfg
-    assert "hermes_enhancement" in cfg
+    assert "agent_tier_enabled" in cfg
     assert isinstance(cfg["pipeline_enabled"], bool)  # shape check only — value depends on .env
 
 

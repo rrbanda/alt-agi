@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, performance, win-rate, expectancy, drawdown, sortino, calmar, var]
     category: finance
     related_skills: [execution-analysis, strategy-optimization]

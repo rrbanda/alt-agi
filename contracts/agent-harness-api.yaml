@@ -1,0 +1,349 @@
+openapi: 3.1.0
+info:
+  title: Agent Harness Gateway API
+  version: 1.0.0
+  description: |
+    Minimum API contract that any pluggable agent harness must implement to
+    integrate with alt-agi's agent tier.
+
+    ## How alt-agi uses the agent harness
+
+    The alt-agi pipeline sends skill invocation tasks to the harness gateway.
+    A "skill" is a directory containing a `SKILL.md` file that the harness
+    auto-discovers via `external_dirs` configuration. When the user message
+    content begins with `/{skill-name}`, the harness resolves it to the
+    matching `SKILL.md`, loads the procedure, executes Python code via its
+    terminal tool (Python + httpx), and publishes intelligence records to the
+    alt-agi REST API before returning a response.
+
+    ## Skill invocation convention
+
+    The user message content MUST begin with `/{skill-name}`:
+
+    ```
+    /market-regime session=2026-12-15 strategy=ALT-ORB-01
+    /catalyst-research session=2026-12-15 strategy=ALT-ORB-01 symbols=AAPL,TSLA
+    /opportunity-ranking session=2026-12-15 strategy=ALT-ORB-01 snap=snap123
+    ```
+
+    Arguments follow in `key=value` format, space-separated. The harness maps
+    the slash command to `skills/{skill-name}/SKILL.md` in its `external_dirs`.
+
+    ## Record publishing contract
+
+    Intelligence records are published to alt-agi's REST API **during** skill
+    execution (before this endpoint returns), not after. The caller does not
+    parse the response body for records — by the time the response arrives,
+    records are already committed to DuckDB.
+
+    ## Pluggable harness compatibility
+
+    Any agent harness that:
+    - Accepts `POST /v1/chat/completions` with OpenAI message format
+    - Resolves `/{skill-name}` user messages to SKILL.md procedures from its external_dirs
+    - Executes Python via a terminal tool (httpx calls to alt-agi REST API)
+
+    is a compatible agent harness. The reference implementation is Hermes
+    (NousResearch, `nousresearch/hermes-agent:stable`).
+
+    ## What Hermes does and does not formally spec
+
+    Hermes provides:
+    - **OpenRPC spec** (`gateway-contract.openrpc.json`) — covers the WebSocket/JSON-RPC
+      gateway at `/api/ws` with 53 canonical methods (session.create, prompt.submit, etc.)
+      This is NOT the integration path alt-agi uses.
+    - **Programmatic integration doc** (`apps/docs/content/en/developer-guide/programmatic-integration.md`)
+      — covers all three integration protocols in markdown. No machine-readable REST spec.
+
+    The REST HTTP API (`/v1/chat/completions`, `/v1/runs`) has **no published OpenAPI spec**
+    from NousResearch. This file is the authoritative contract for what alt-agi requires.
+
+    ## Future: WebSocket integration
+
+    The OpenRPC spec describes an alternative integration path via WebSocket JSON-RPC at
+    `/api/ws`. Methods like `prompt.submit` and `session.create` could replace the REST
+    path for real-time streaming skill execution. This is not currently implemented in
+    alt-agi's adapter but is documented here as a known alternative path.
+
+servers:
+  - url: http://agent:8642
+    description: Agent gateway — REST HTTP (compose service)
+  - url: http://localhost:8642
+    description: Agent gateway — REST HTTP (local development)
+  - url: ws://agent:8642/api/ws
+    description: Agent gateway — WebSocket JSON-RPC (OpenRPC; not used by alt-agi's current adapter)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/chat/completions:
+    post:
+      operationId: invokeSkillSync
+      summary: Invoke a skill synchronously
+      description: |
+        Send a skill slash-command to the agent gateway. The gateway loads the
+        matching SKILL.md, executes the procedure using its terminal tool, and
+        returns when the skill completes. Intelligence records are published to
+        alt-agi before the response arrives.
+
+        **Required by alt-agi.** This is the endpoint `invoke_skill()` calls.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+            examples:
+              market_regime:
+                summary: Invoke market-regime skill
+                value:
+                  model: hermes-agent
+                  messages:
+                    - role: user
+                      content: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
+              catalyst_research:
+                summary: Invoke catalyst-research skill
+                value:
+                  model: hermes-agent
+                  messages:
+                    - role: user
+                      content: "/catalyst-research session=2026-12-15 strategy=ALT-ORB-01 symbols=AAPL,TSLA,NVDA"
+              opportunity_ranking:
+                summary: Invoke opportunity-ranking skill
+                value:
+                  model: hermes-agent
+                  messages:
+                    - role: user
+                      content: "/opportunity-ranking session=2026-12-15 strategy=ALT-ORB-01 snap=snap-abc123"
+      responses:
+        '200':
+          description: Skill completed — records already published to alt-agi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+        '400':
+          description: Invalid request (malformed JSON, missing required fields)
+        '401':
+          description: Unauthorized (invalid or missing Bearer token)
+        '404':
+          description: Skill not found in external_dirs
+        '500':
+          description: Skill execution failed
+
+  /v1/runs:
+    post:
+      operationId: invokeSkillAsync
+      summary: Invoke a skill asynchronously
+      description: |
+        Submit a skill task and receive a run_id immediately. Poll
+        `GET /v1/runs/{id}` or stream `GET /v1/runs/{id}/events` for status.
+        Use when skill execution may exceed HTTP client timeout thresholds.
+
+        **Optional.** alt-agi uses synchronous completions by default.
+        Set `ALT_AGI_AGENT_INVOCATION_MODE=async` to use this path instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunRequest'
+      responses:
+        '202':
+          description: Run accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunCreated'
+        '401':
+          description: Unauthorized
+
+  /v1/runs/{run_id}:
+    get:
+      operationId: getRunStatus
+      summary: Poll async run status
+      description: |
+        Poll the status of an async skill run. Status transitions:
+        `started → running → completed | failed | cancelled`.
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Run status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatus'
+        '404':
+          description: Run not found
+
+  /v1/runs/{run_id}/events:
+    get:
+      operationId: streamRunEvents
+      summary: Stream async run events via SSE
+      description: |
+        Server-Sent Events stream for a running skill task. Events include:
+        `tool.started`, `tool.completed`, `message.delta`, `run.completed`,
+        `run.failed`. Connect with `Accept: text/event-stream`.
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          description: Run not found
+
+  /v1/runs/{run_id}/stop:
+    post:
+      operationId: stopRun
+      summary: Stop an async run
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Run cancelled
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Bearer token — set via ALT_AGI_AGENT_API_KEY in alt-agi config
+
+  schemas:
+    ChatCompletionRequest:
+      type: object
+      required: [model, messages]
+      properties:
+        model:
+          type: string
+          description: |
+            Model name the gateway exposes. Configure via ALT_AGI_AGENT_MODEL.
+            For Hermes: "hermes-agent".
+          example: hermes-agent
+        messages:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Message'
+          description: |
+            Message history. The last user message triggers skill invocation
+            when its content begins with /{skill-name}.
+        max_tokens:
+          type: integer
+          description: Maximum tokens in the response (agent summary, not records)
+          default: 1024
+        stream:
+          type: boolean
+          default: false
+          description: If true, stream tokens via SSE (not used by alt-agi's adapter)
+
+    Message:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant]
+        content:
+          type: string
+          description: |
+            For skill invocation: MUST begin with /{skill-name} followed by
+            space-separated key=value arguments.
+            Example: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
+
+    ChatCompletionResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          example: chatcmpl-abc123
+        object:
+          type: string
+          enum: [chat.completion]
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Choice'
+        usage:
+          $ref: '#/components/schemas/Usage'
+
+    Choice:
+      type: object
+      properties:
+        index:
+          type: integer
+        message:
+          $ref: '#/components/schemas/Message'
+        finish_reason:
+          type: string
+          enum: [stop, length, tool_calls]
+
+    Usage:
+      type: object
+      properties:
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+
+    RunRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: string
+          description: |
+            Skill invocation string. MUST begin with /{skill-name}.
+            Example: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
+        model:
+          type: string
+          description: Model name the gateway exposes
+          example: hermes-agent
+
+    RunCreated:
+      type: object
+      required: [run_id, status]
+      properties:
+        run_id:
+          type: string
+          description: Unique run identifier for polling and SSE subscription
+          example: run_abc123
+        status:
+          type: string
+          enum: [started]
+
+    RunStatus:
+      type: object
+      required: [run_id, status]
+      properties:
+        run_id:
+          type: string
+        status:
+          type: string
+          enum: [started, running, completed, failed, cancelled]
+        output:
+          type: string
+          description: Agent response text (only present when status=completed)
+        error:
+          type: string
+          description: Error message (only present when status=failed)

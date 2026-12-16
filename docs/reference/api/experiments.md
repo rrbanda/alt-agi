@@ -5,7 +5,7 @@ description: Create and record results for A/B strategy experiments with falsifi
 
 # Experiments
 
-The experiments API manages improvement hypotheses with predeclared acceptance criteria. The Hermes `strategy-optimization` skill publishes `ExperimentSpecification` records; results are recorded after evaluation against historical data.
+The experiments API manages improvement hypotheses with predeclared acceptance criteria. The agent tier `strategy-optimization` skill publishes `ExperimentSpecification` records; results are recorded after evaluation against historical data.
 
 ---
 

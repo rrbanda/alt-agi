@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The only agent that uses this system is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`). Hermes calls the REST API directly via `execute_code` with httpx — there is no MCP adapter, no custom tool wrappers, no subprocess in Hermes.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`). The agent calls the REST API directly via its `terminal` tool with httpx — there is no MCP adapter, no custom tool wrappers, no subprocess in the agent.
 
 ---
 
@@ -112,9 +112,10 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_ENABLED` | `false` | No (must explicitly opt in) |
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
-| `ALT_AGI_PIPELINE_HERMES_URL` | `""` | No (optional LLM enhancement) |
-| `ALT_AGI_PIPELINE_HERMES_API_KEY` | `""` | No |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
+| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway endpoint; enables agent tier when set) |
+| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer token for agent gateway) |
+| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway exposes) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `"*"` | **Yes in production** (restrict to UI origins; never leave `*` with browser token storage) |
@@ -209,7 +210,7 @@ There is one REST API. Any authorized consumer uses it with a Bearer token.
 
 | Consumer | Pattern |
 |---|---|
-| Hermes agent | Publishes intelligence via `POST /v1/intelligence` using `execute_code` + httpx |
+| Agent harness | Publishes intelligence via `POST /v1/intelligence` using `terminal` tool + httpx |
 | ORB worker / trading backend | Reads `GET /v1/intelligence` to adjust decisions (never waits in hot path) |
 | Dashboard / UI | Reads intelligence, skill coverage, experiments for display |
 | Backend services | Calls `POST /v1/analytics/*` for deterministic math without LLM |
@@ -287,12 +288,12 @@ GET    /v1/quarantine/log
 
 ## How Hermes uses this service — decoupling model
 
-Hermes is fully decoupled from alt-agi's internals. The only integration point is the REST API.
+The agent harness is fully decoupled from alt-agi's internals. The only integration point is the REST API.
 
 ```
-Hermes agent (nousresearch/hermes-agent:stable)
+Agent harness (e.g. nousresearch/hermes-agent:stable)
     │
-    │  execute_code(Python) → httpx → REST API (:8090)
+    │  terminal tool (Python) → httpx → REST API (:8090)
     │
     ▼
 alt-agi FastAPI service
@@ -304,16 +305,16 @@ alt-agi FastAPI service
     └── /v1/experiments/*    experiment specification + results
 ```
 
-**No MCP adapter. No custom tool wrappers. No subprocess in Hermes. No Python imports from alt-agi.**
+**No MCP adapter. No custom tool wrappers. No subprocess in the agent. No Python imports from alt-agi.**
 
-### Hermes profile setup
+### Agent harness setup (Hermes reference implementation)
 
-The Hermes profile config is checked in at `hermes-profiles/maas-test/config.yaml`. Copy it to the Hermes profiles directory:
+The Hermes profile config is checked in at `agent-profiles/hermes/maas-test/config.yaml`. Copy it to the Hermes profiles directory:
 
 ```bash
 # On the machine running Hermes
 mkdir -p ~/.hermes/profiles/maas-test
-cp hermes-profiles/maas-test/config.yaml ~/.hermes/profiles/maas-test/config.yaml
+cp agent-profiles/hermes/maas-test/config.yaml ~/.hermes/profiles/maas-test/config.yaml
 
 # Create a .env in the profile directory for credentials
 cat > ~/.hermes/profiles/maas-test/.env << 'EOF'
@@ -373,14 +374,14 @@ hermes --profile maas-test
 # "Evaluate performance for the past 20 sessions and generate any improvement hypotheses"
 ```
 
-### Autonomous pipeline vs Hermes — which runs when
+### Autonomous pipeline vs agent — which runs when
 
 | Mode | What runs | When |
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
 | `PIPELINE_ENABLED=true` | Deterministic pipeline only | Gate fires in ~30s, `model_id=deterministic` |
-| `LLM_API_URL=<url>` set | Pipeline + LLM enhancement (async) | Gate fires in 30s; LLM fetches data, parses typed JSON, supersedes Tier 1 records |
-| Hermes prompted manually | Hermes only | Gate gets LLM intelligence; timing unpredictable |
+| `AGENT_URL=<url>` set | Pipeline + agent tier (async) | Deterministic fires in ~30s; agent invokes skills via gateway, supersedes Tier 1 records |
+| Agent prompted manually | Agent only | Gate gets agent intelligence; timing unpredictable |
 
 ### Nemotron Decision model — deterministic tier enhancement
 
@@ -494,7 +495,7 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 ## What NOT to do
 
 - Do not give the agent direct DuckDB access or write raw SQL — use the REST API
-- Do not add an MCP adapter — Hermes calls REST directly via execute_code
+- Do not add an MCP adapter — the agent calls REST directly via its terminal tool
 - Do not share the trading PostgreSQL database — alt-agi uses DuckDB only
 - Do not import from alt-backend Python modules — only HTTP API calls
 - Do not submit broker orders or modify the trading strategy

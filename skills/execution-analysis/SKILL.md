@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, execution, slippage, fill-ratio, latency]
     category: finance
     related_skills: [portfolio-analysis, performance-evaluation]

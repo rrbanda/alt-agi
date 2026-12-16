@@ -23,7 +23,7 @@ async def pipeline_status(_auth=Depends(require_token)) -> dict:
         "pipeline_enabled": settings.PIPELINE_ENABLED,
         "poll_interval_seconds": settings.PIPELINE_POLL_INTERVAL_SECONDS,
         "max_runtime_seconds": settings.PIPELINE_MAX_RUNTIME_SECONDS,
-        "hermes_enhancement": bool(settings.PIPELINE_HERMES_URL),
+        "agent_tier_enabled": bool(settings.AGENT_URL),
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
     }
     return status

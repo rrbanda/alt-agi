@@ -72,16 +72,15 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 
 ---
 
-## LLM provider
+## Agent tier
 
-The LLM provider tier is optional. When configured, it enhances deterministic pipeline output with agentic analysis and publishes superseding intelligence records.
+The agent tier is optional. When configured, it sends skill slash-commands to the agent gateway after the deterministic run. The agent auto-loads SKILL.md files, executes them via its terminal tool, and publishes superseding intelligence records with richer analysis.
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_LLM_PROVIDER` | `str` | `hermes` | LLM provider name. Supported: `hermes`, `openai`, `anthropic`, `ollama`. | Change only if you're using a non-Hermes LLM. |
-| `ALT_AGI_LLM_API_URL` | `str` | `""` | Base URL of the LLM API endpoint (OpenAI-compatible). | Required to enable LLM enhancement. |
-| `ALT_AGI_LLM_API_KEY` | `str` | `""` | API key for the LLM endpoint. | Required when the endpoint requires auth. |
-| `ALT_AGI_LLM_MODEL` | `str` | `""` | Model identifier (e.g., `gpt-4o`, `claude-sonnet-4-5`, `hermes`). | Required when the endpoint serves multiple models. |
+| `ALT_AGI_AGENT_URL` | `str` | `""` | Base URL of the agent gateway endpoint (e.g. `http://agent:8642`). | Required to enable the agent tier. |
+| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer token for the agent gateway. | Required when the gateway requires auth. |
+| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the agent gateway exposes (e.g. `hermes-agent`). | Change only when using a non-Hermes agent gateway. |
 
 ---
 
@@ -119,10 +118,11 @@ ALT_AGI_API_URL=https://agi.your-domain.example.com
 # Optional — pipeline
 # ALT_AGI_PIPELINE_ENABLED=true
 # ALT_AGI_PIPELINE_INSTALLATION_ID=prod-runner-01
-# ALT_AGI_LLM_PROVIDER=openai
-# ALT_AGI_LLM_API_URL=https://api.openai.com/v1
-# ALT_AGI_LLM_API_KEY=<your openai key>
-# ALT_AGI_LLM_MODEL=gpt-4o
+
+# Optional — agent tier (requires a running agent gateway)
+# ALT_AGI_AGENT_URL=http://agent:8642
+# ALT_AGI_AGENT_API_KEY=<your agent gateway key>
+# ALT_AGI_AGENT_MODEL=hermes-agent
 ```
 
 > [!CAUTION]

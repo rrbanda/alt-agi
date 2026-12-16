@@ -1,7 +1,8 @@
 """Deterministic skill implementations for the autonomous pipeline.
 
-These run without an LLM. They produce intelligence records that can later be
-superseded by Hermes if LLM enhancement is enabled (PIPELINE_HERMES_URL).
+These run without an LLM — math-only analytics using Python and the REST API.
+They produce Tier 1 intelligence records that can later be superseded by the
+agent tier when ALT_AGI_AGENT_URL is configured.
 
 All functions call alt-agi's own REST API internally — they are not shortcuts
 that bypass validation. This means provenance, idempotency, and evidence chains

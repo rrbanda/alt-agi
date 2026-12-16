@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, portfolio, exposure, concentration, risk]
     category: finance
     related_skills: [execution-analysis, performance-evaluation]

@@ -133,7 +133,7 @@ Response: one point per trading session (deduplicated — latest record per date
       "session_date": "2026-09-15",
       "typed_output_type": "MarketRegimeAssessment",
       "typed_output": { "direction": "BULLISH", "volatility": "NORMAL", ... },
-      "model_id": "hermes",
+      "model_id": "publishers/prelude-maas/models/glm-53-flash",
       "recorded_at": "2026-09-15T09:36:04Z"
     },
     ...
@@ -335,7 +335,7 @@ export ALT_AGI_API_TOKEN=$(openssl rand -hex 32)
 echo "VITE_ALT_AGI_TOKEN=${ALT_AGI_API_TOKEN}" >> .env.local
 ```
 
-There is currently one API token per service instance. All consumers (dashboard, strategy, Hermes) share the same token. Rotate via service restart with the new `ALT_AGI_API_TOKEN` value.
+There is currently one API token per service instance. All consumers (dashboard, strategy, agent harness) share the same token. Rotate via service restart with the new `ALT_AGI_API_TOKEN` value.
 
 ---
 

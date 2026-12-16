@@ -134,7 +134,7 @@ async def trading_ready(
             "expired": expired,
             "fixture": is_fixture,
             "model_id": model_id or "deterministic",
-            "hermes_enriched": not is_deterministic,
+            "agent_enriched": not is_deterministic,
             "as_of": rec.get("as_of"),
             "valid_until": rec.get("valid_until"),
         }
@@ -142,8 +142,8 @@ async def trading_ready(
             blockers.append(f"RANKING_NOT_COMPLETE: status={status}")
         if expired:
             blockers.append("RANKING_EXPIRED — pipeline must rerun to refresh")
-        if is_deterministic and settings.PIPELINE_HERMES_URL:
-            notes.append("Ranking is deterministic floor — Hermes enrichment has not arrived yet")
+        if is_deterministic and settings.AGENT_URL:
+            notes.append("Ranking is deterministic floor — agent tier enrichment has not arrived yet")
     else:
         checks["candidate_ranking"] = {"ok": False}
         blockers.append(
@@ -182,12 +182,12 @@ async def trading_ready(
     # 6. Pipeline configuration notes (informational — ORB worker config not visible from here)
     checks["pipeline_config"] = {
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
-        "hermes_enabled": bool(settings.PIPELINE_HERMES_URL),
+        "agent_enabled": bool(settings.AGENT_URL),
     }
-    if settings.PIPELINE_HERMES_URL:
-        notes.append("Hermes LLM enhancement configured — gate will use enriched ranking when available")
+    if settings.AGENT_URL:
+        notes.append("Agent tier configured — gate will use enriched ranking when available")
     else:
-        notes.append("Hermes not configured — gate uses deterministic ranking only")
+        notes.append("Agent tier not configured — gate uses deterministic ranking only")
     notes.append(
         "ORB worker gate status (AUTONOMOUS_APPROVED, Alpaca keys, PostgreSQL) — "
         "check alt-backend GET /api/v1/health/ready"

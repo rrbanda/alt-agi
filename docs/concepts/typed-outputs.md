@@ -7,13 +7,13 @@ description: All 16 typed output types with field tables — what each means, wh
 
 Every intelligence record carries a `typed_output` field — a strongly-typed object validated against a Pydantic model at write time. The `typed_output_type` field tells consumers which schema to expect. Schemas are exported as JSON Schema files in `contracts/v1/`.
 
-There are 16 typed output types. Some are produced by the pipeline; some are produced by Hermes; some are published by backend consumers feeding data back into the intelligence loop.
+There are 16 typed output types. Some are produced by the pipeline; some are produced by the agent tier; some are published by backend consumers feeding data back into the intelligence loop.
 
 ---
 
 ## MarketRegimeAssessment
 
-**Published by:** market-regime skill (deterministic Tier 1 always; Hermes Tier 2 when configured)  
+**Published by:** market-regime skill (deterministic Tier 1 always; agent tier when configured)  
 **Use:** read before every session to know whether conditions favor the strategy
 
 | Field | Meaning |
@@ -49,7 +49,7 @@ There are 16 typed output types. Some are produced by the pipeline; some are pro
 
 ## CatalystAssessment
 
-**Published by:** catalyst-research skill (deterministic Tier 1; Hermes Tier 2)  
+**Published by:** catalyst-research skill (deterministic Tier 1; agent tier)  
 **Use:** check before trading a symbol — a negative catalyst on the same day changes the risk profile
 
 | Field | Meaning |
@@ -89,7 +89,7 @@ There are 16 typed output types. Some are produced by the pipeline; some are pro
 
 ## CandidateRanking
 
-**Published by:** opportunity-ranking skill (deterministic Tier 1; Hermes Tier 2)  
+**Published by:** opportunity-ranking skill (deterministic Tier 1; agent tier)  
 **Use:** reorder the candidate list before position sizing; use `contextual_rank` not `baseline_rank`
 
 | Field | Meaning |
@@ -132,7 +132,7 @@ There are 16 typed output types. Some are produced by the pipeline; some are pro
 
 ## PortfolioContext
 
-**Published by:** portfolio-context skill (Hermes; or backend consumer feeding back account state)  
+**Published by:** portfolio-context skill (agent tier; or backend consumer feeding back account state)  
 **Use:** understand current account exposure before adding new positions
 
 | Field | Meaning |
@@ -165,7 +165,7 @@ There are 16 typed output types. Some are produced by the pipeline; some are pro
 
 ## StrategyProfileRecommendation
 
-**Published by:** strategy-profile skill (Hermes; generated from experiment results)  
+**Published by:** strategy-profile skill (agent tier; generated from experiment results)  
 **Use:** apply a different strategy configuration when market conditions change
 
 | Field | Meaning |
@@ -175,7 +175,7 @@ There are 16 typed output types. Some are produced by the pipeline; some are pro
 | `profile_config_digest` | SHA-256 of the profile config (tamper detection) |
 | `applicability_conditions` | list of conditions under which this profile applies |
 | `experiment_result_id` | links to the ExperimentResult that justified this recommendation |
-| `rationale` | Hermes's reasoning in plain English |
+| `rationale` | Agent's reasoning in plain English |
 
 Cannot be published with `status: INSUFFICIENT_DATA` — requires a complete evidence base.
 
@@ -195,7 +195,7 @@ Cannot be published with `status: INSUFFICIENT_DATA` — requires a complete evi
 
 ## ExecutionProfileRecommendation
 
-**Published by:** execution-profile skill (Hermes; generated from slippage analysis)  
+**Published by:** execution-profile skill (agent tier; generated from slippage analysis)  
 **Use:** adjust order type, timing, or size limits based on execution quality analysis
 
 Same fields as `StrategyProfileRecommendation`. The distinction is semantic: strategy profiles adjust *what* to trade; execution profiles adjust *how* to execute.
@@ -204,7 +204,7 @@ Same fields as `StrategyProfileRecommendation`. The distinction is semantic: str
 
 ## ExperimentSpecification
 
-**Published by:** performance-evaluation skill (Hermes; from hypothesis generation)  
+**Published by:** performance-evaluation skill (agent tier; from hypothesis generation)  
 **Use:** track proposed strategy improvements; link results back to this spec
 
 | Field | Meaning |
@@ -250,7 +250,7 @@ Same fields as `StrategyProfileRecommendation`. The distinction is semantic: str
 
 ## IntelligenceConsumptionEvent
 
-**Published by:** the trading backend (ORB worker) — not by alt-agi or Hermes  
+**Published by:** the trading backend (ORB worker) — not by alt-agi or the agent tier  
 **Use:** audit trail — was intelligence applied, ignored, or used for shadow comparison?
 
 | Field | Meaning |
@@ -317,7 +317,7 @@ This record type closes the feedback loop: by recording what intelligence was ap
 
 ## PerformanceEvaluation
 
-**Published by:** performance-evaluation skill (deterministic or Hermes; runs post-session)  
+**Published by:** performance-evaluation skill (deterministic or agent tier; runs post-session)  
 **Use:** track strategy health over rolling sessions; detect performance degradation
 
 | Field | Meaning |
@@ -354,7 +354,7 @@ This record type closes the feedback loop: by recording what intelligence was ap
 
 ## TradeSignal
 
-**Published by:** opportunity-ranking or signal-generation skill (Hermes)  
+**Published by:** opportunity-ranking or signal-generation skill (agent tier)  
 **Use:** consume directly in an execution engine — no interpretation of CandidateRanking needed
 
 | Field | Meaning |
@@ -368,7 +368,7 @@ This record type closes the feedback loop: by recording what intelligence was ap
 | `signal_expires_at` | UTC datetime after which this signal is stale |
 | `candidate_snapshot_id` | links to the candidates snapshot |
 | `ranking_intelligence_id` | links to the CandidateRanking that generated this signal |
-| `rationale` | Hermes's plain-English justification |
+| `rationale` | Agent's plain-English justification |
 
 ```json
 {
@@ -389,7 +389,7 @@ This record type closes the feedback loop: by recording what intelligence was ap
 
 ## PositionSizeRecommendation
 
-**Published by:** position-sizing skill (deterministic or Hermes; alongside TradeSignal)  
+**Published by:** position-sizing skill (deterministic or agent tier; alongside TradeSignal)  
 **Use:** consume max_shares/max_notional directly — no sizing math in the execution engine
 
 | Field | Meaning |

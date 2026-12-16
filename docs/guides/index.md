@@ -27,14 +27,14 @@ Build a monitoring UI on top of alt-agi. Covers the single-call session dashboar
 
 ### [Pipeline Setup](pipeline-setup.md)
 
-Enable and configure the autonomous three-skill pipeline. Covers shadow mode vs active mode, the deterministic 3-skill chain, all four LLM provider configs (Hermes, OpenAI, Anthropic, Ollama), Nemotron catalyst classification, circuit breaker tuning, and monitoring pipeline runs.
+Enable and configure the autonomous three-skill pipeline. Covers shadow mode vs active mode, the deterministic 3-skill chain, the agent tier configuration, Nemotron catalyst classification, circuit breaker tuning, and monitoring pipeline runs.
 
-**Use this if:** You want intelligence published automatically on each session, with or without LLM enhancement.
+**Use this if:** You want intelligence published automatically on each session, with or without agent tier enrichment.
 
 ---
 
 ### [Skill Development](skill-development.md)
 
-Write a custom Hermes skill that publishes a new typed output type. Covers the SKILL.md frontmatter schema (including the ≤60-character description constraint), the standard httpx pattern, registering a new typed output in 4 steps, and testing a skill locally without Hermes.
+Write a custom agent skill that publishes a new typed output type. Covers the SKILL.md frontmatter schema (including the ≤60-character description constraint), the standard httpx pattern, registering a new typed output in 4 steps, and testing a skill standalone.
 
 **Use this if:** You want to extend alt-agi with custom intelligence beyond the 8 built-in skills.

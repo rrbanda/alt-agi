@@ -57,7 +57,7 @@ Every intelligence record carries a list of `EvidenceEntry` objects. Each entry 
 
 ## Supersession pattern
 
-When Hermes runs after the deterministic pipeline, it publishes a new record with `supersedes_id` pointing to the deterministic one. This is how the two-tier system works without deleting or overwriting records.
+When the agent tier runs after the deterministic pipeline, it publishes a new record with `supersedes_id` pointing to the deterministic one. This is how the two-tier system works without deleting or overwriting records.
 
 **Tier 1 record (deterministic):**
 ```json
@@ -76,12 +76,12 @@ When Hermes runs after the deterministic pipeline, it publishes a new record wit
 }
 ```
 
-**Tier 2 record (Hermes):**
+**Tier 2 record (agent tier):**
 ```json
 {
-  "intelligence_id": "intel-regime-2024-01-15-llm",
+  "intelligence_id": "intel-regime-2024-01-15-agent",
   "skill_name": "market-regime",
-  "model_id": "hermes",
+  "model_id": "publishers/prelude-maas/models/glm-53-flash",
   "as_of": "2024-01-15T14:35:00Z",
   "valid_until": "2024-01-15T23:59:59Z",
   "typed_output": {
@@ -98,13 +98,13 @@ When Hermes runs after the deterministic pipeline, it publishes a new record wit
 }
 ```
 
-After this write, the default query returns only the Hermes record. The deterministic record is still in DuckDB and visible via `GET /v1/intelligence/history`.
+After this write, the default query returns only the agent tier record. The deterministic record is still in DuckDB and visible via `GET /v1/intelligence/history`.
 
 The strategy engine doesn't need to know which tier produced the record it reads. It queries by `skill_name` and gets the best available record for that moment.
 
 ## Expiry and purge
 
-**`valid_until`** is set by the producer. The deterministic pipeline sets it to end of the trading day (23:59 ET). Hermes skills typically set it to 4–6 hours. When `valid_until` passes, the record stops appearing in default queries automatically — no job or cron needed.
+**`valid_until`** is set by the producer. The deterministic pipeline sets it to end of the trading day (23:59 ET). Agent tier skills typically set it to 4–6 hours. When `valid_until` passes, the record stops appearing in default queries automatically — no job or cron needed.
 
 **Retention and purge** — `POST /v1/db/purge` deletes records that are both expired and older than the retention window. The retention windows:
 
@@ -137,7 +137,7 @@ The write layer enforces strong idempotency rules:
 - **Same `intelligence_id`, same content** → returns `{"status": "exists"}` with HTTP 200. Safe to retry.
 - **Same `intelligence_id`, different content** → returns HTTP 409 ConflictError. The record is not modified. The caller must use a new ID.
 
-This means pipeline runs can be retried safely. If Hermes crashes mid-run and restarts, re-publishing the same record with the same content is a no-op, not a data corruption.
+This means pipeline runs can be retried safely. If the agent crashes mid-run and restarts, re-publishing the same record with the same content is a no-op, not a data corruption.
 
 `recorded_at` is always assigned by the server at write time. Clients cannot set it. This prevents any possibility of clock skew in the audit trail.
 

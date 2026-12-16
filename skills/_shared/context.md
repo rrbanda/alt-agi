@@ -2,7 +2,7 @@
 
 ## How skills call alt-agi
 
-All skills interact with the alt-agi REST API using `execute_code` with httpx.
+All skills interact with the alt-agi REST API using the agent's `terminal` tool with httpx.
 Never write raw DuckDB queries or SQL — all database access goes through REST endpoints.
 Never call yfinance, SEC EDGAR, or Marketaux directly — use the `/v1/market-data/` proxy endpoints.
 
@@ -198,8 +198,8 @@ invalid structure returns HTTP 422 with the specific validation error. Fix the f
 
 **model_id convention:**
 - Deterministic pipeline records: `"deterministic"`
-- Hermes LLM records: the full model identifier from MAAS, e.g. `"publishers/prelude-maas/models/glm-53-flash"`
-- Do not use `"unknown"`, `"hermes"`, or vague strings — model_id is used for attribution and audit
+- Agent tier records: the full model identifier from the provider, e.g. `"publishers/prelude-maas/models/glm-53-flash"` — set via `ALT_AGI_MODEL_ID` env var
+- Do not use `"unknown"`, `"hermes"`, `"agent"`, or vague strings — model_id is used for attribution and audit
 
 ## Replay limitations (backend orb_replay.py, commit d3c53dd)
 

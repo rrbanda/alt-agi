@@ -14,7 +14,7 @@ graph TB
     SE["Strategy Engine\n(ORB worker / any algo)"]
     AGI["alt-agi :8090"]
     DET["Tier 1 — Deterministic Pipeline\nmarket-regime · catalyst-research\nopportunity-ranking\n~25s, always fires"]
-    LLM["Tier 2 — LLM Agent\nHermes / OpenAI / Anthropic / Ollama\nasync, supersedes Tier 1"]
+    LLM["Tier 2 — Agent Tier\nany OpenAI-compatible agent gateway\nasync, supersedes Tier 1"]
     DB[("DuckDB\nintelligence · snapshots\nexperiments · quarantine")]
     MD["Market Data Proxies\nYahoo Finance · SEC EDGAR\nMarketaux · TickerTrace"]
 
@@ -33,7 +33,7 @@ graph TB
 
 **Deterministic pipeline** — three skills (market-regime, catalyst-research, opportunity-ranking) run in sequence using only math and public data. No LLM required. Completes in roughly 25 seconds. Always fires when `PIPELINE_ENABLED=true`.
 
-**LLM agent (Hermes or any OpenAI-compatible provider)** — not optional for the full product value. The deterministic tier covers 3 of 8 skills. The remaining 5 skills — portfolio analysis, execution analysis, performance evaluation, strategy optimization, and quantitative research — only produce output when an LLM is configured. For the core ORB use case (market regime + catalyst + ranking), the deterministic tier is a functional baseline. For the full intelligence layer, the LLM tier is required. Its output supersedes the deterministic record via `supersedes_id`; the strategy engine always reads the latest non-superseded, non-expired record.
+**Agent tier (any pluggable agent harness)** — not optional for the full product value. The deterministic tier covers 3 of 8 skills. The remaining 5 skills — portfolio analysis, execution analysis, performance evaluation, strategy optimization, and quantitative research — only produce output when an agent gateway is configured. For the core ORB use case (market regime + catalyst + ranking), the deterministic tier is a functional baseline. For the full intelligence layer, the agent tier is required. Its output supersedes the deterministic record via `supersedes_id`; the strategy engine always reads the latest non-superseded, non-expired record.
 
 **DuckDB** — embedded analytics database. Runs inside the FastAPI process on a named Podman volume. The strategy engine reads from it via the REST API; nothing talks to DuckDB directly.
 
@@ -68,15 +68,15 @@ Of the 8 skills, 3 are fully covered by the deterministic tier. The remaining 5 
 | `quantitative-research` | ❌ No output | ✅ Required | `ExperimentResult` |
 
 > [!NOTE]
-> `ALT_AGI_PIPELINE_ENABLED=true` runs only the deterministic tier. Setting `ALT_AGI_LLM_API_URL` enables LLM enhancement for all 8 skills. The service starts and runs without an LLM provider — but 5 skills produce no intelligence records until one is configured.
+> `ALT_AGI_PIPELINE_ENABLED=true` runs only the deterministic tier. Setting `ALT_AGI_AGENT_URL` enables the agent tier for all 8 skills. The service starts and runs without an agent gateway — but 5 skills produce no intelligence records until one is configured.
 
 ## The two-tier guarantee
 
 The strategy gate — the moment your trading code decides whether to act — must never block waiting for an LLM.
 
-Tier 1 (deterministic) is the guarantee. It runs on a fixed schedule, uses only math and cached public data, and produces a typed `MarketRegimeAssessment`, `CatalystAssessment`, and `CandidateRanking` in roughly 25 seconds. If Hermes is unavailable, misconfigured, or slow, Tier 1 intelligence is still there.
+Tier 1 (deterministic) is the guarantee. It runs on a fixed schedule, uses only math and cached public data, and produces a typed `MarketRegimeAssessment`, `CatalystAssessment`, and `CandidateRanking` in roughly 25 seconds. If the agent tier is unavailable, misconfigured, or slow, Tier 1 intelligence is still there.
 
-Tier 2 (Hermes) is a best-effort enhancement. It fires asynchronously after Tier 1 completes. If it succeeds, it publishes a new intelligence record with `supersedes_id` pointing to the Tier 1 record. The strategy engine reads whichever non-superseded, non-expired record exists when it queries — usually Tier 2 by the time the trading session opens, but Tier 1 if Hermes hasn't finished yet.
+Tier 2 (agent) is a best-effort enhancement. It fires asynchronously after Tier 1 completes. If it succeeds, it publishes a new intelligence record with `supersedes_id` pointing to the Tier 1 record. The strategy engine reads whichever non-superseded, non-expired record exists when it queries — usually Tier 2 by the time the trading session opens, but Tier 1 if the agent hasn't finished yet.
 
 ```mermaid
 sequenceDiagram
@@ -90,7 +90,7 @@ sequenceDiagram
     D->>DB: 09:25 publish MarketRegimeAssessment<br/>[model_id=deterministic]
     D-->>L: trigger async (non-blocking)
     S->>DB: 09:28 GET /v1/intelligence → Tier 1 record
-    L->>DB: 09:35 publish MarketRegimeAssessment<br/>[model_id=hermes, supersedes_id=det-id]
+    L->>DB: 09:35 publish MarketRegimeAssessment<br/>[model_id=publishers/prelude-maas/models/glm-53-flash, supersedes_id=det-id]
     S->>DB: 09:40 GET /v1/intelligence → Tier 2 record
 ```
 

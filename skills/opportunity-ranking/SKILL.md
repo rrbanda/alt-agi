@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, ranking, candidates, contextual-ranking, ORB]
     category: finance
     related_skills: [market-regime, catalyst-research, quantitative-research]

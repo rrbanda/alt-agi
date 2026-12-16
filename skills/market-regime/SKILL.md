@@ -6,7 +6,7 @@ author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
-  hermes:
+  agent:
     tags: [trading, market-analysis, volatility, breadth, opening-range]
     category: finance
     related_skills: [catalyst-research, opportunity-ranking]
@@ -152,10 +152,10 @@ source_type = "PUBLIC_OBSERVATION" if regime_inputs.get("spy_available") else "P
 r = httpx.post(f"{BASE}/v1/intelligence",
                json={
                    "intelligence_id": f"market-regime-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')}",
-                   "producer_run_id": "hermes-market-regime",
+                   "producer_run_id": f"agent-market-regime-{session_date}",
                    "skill_name": "market-regime",
                    "skill_version": "1.1.0",
-                   "model_id": os.environ.get("ALT_AGI_MODEL_ID", "hermes"),
+                   "model_id": os.environ.get("ALT_AGI_MODEL_ID", "agent"),
                    "context": {
                        "installation_id": os.environ.get("ALT_AGI_INSTALLATION_ID", ""),
                        "environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),

@@ -196,7 +196,7 @@ Historical time series of `typed_output` values for a skill, deduplicated by ses
 {
   "series": [
     {"date": "2024-01-02", "value": "BULLISH", "model_id": "deterministic"},
-    {"date": "2024-01-03", "value": "NEUTRAL", "model_id": "hermes-glm-53"},
+    {"date": "2024-01-03", "value": "NEUTRAL", "model_id": "publishers/prelude-maas/models/glm-53-flash"},
     {"date": "2024-01-04", "value": "BULLISH", "model_id": "deterministic"}
   ]
 }
