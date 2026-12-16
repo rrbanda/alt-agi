@@ -30,7 +30,9 @@ router = APIRouter(prefix="/v1/session", tags=["session"])
 
 
 def _today_utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Name kept for merge-friendliness; returns the US/Eastern session date.
+    from alt_agi.market_calendar import session_date_et  # noqa: PLC0415
+    return session_date_et()
 
 
 def _round_decimals(obj: Any, dp: int = 4) -> Any:

@@ -28,6 +28,7 @@ import httpx
 
 from alt_agi.adapters.agent_harness import invoke_skill
 from alt_agi.config import settings
+from alt_agi.market_calendar import is_trading_day, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
 from alt_agi import events as event_bus
@@ -65,6 +66,9 @@ async def _auto_import_if_needed(today: str) -> None:
     global _last_auto_import_date
     if _last_auto_import_date == today:
         return  # already imported for this session date
+
+    if not is_trading_day(today):
+        return  # weekend / NYSE holiday — alt-backend has no session to export
 
     if not settings.BACKEND_BASE_URL:
         logger.debug("pipeline: auto-import skipped — BACKEND_BASE_URL not configured")
@@ -157,8 +161,8 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
         return  # already scanned today
 
     now_et = datetime.now(_ET)
-    if now_et.weekday() >= 5:
-        return  # weekend — no session
+    if not is_trading_day(now_et):
+        return  # weekend or NYSE holiday — no session
     window_start = now_et.replace(hour=8,  minute=0,  second=0, microsecond=0)
     window_end   = now_et.replace(hour=9,  minute=28, second=0, microsecond=0)
     if not (window_start <= now_et <= window_end):
@@ -256,7 +260,11 @@ async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Session dates are US/Eastern trading days, never UTC dates.
+    today = session_date_et()
+    if not is_trading_day(today):
+        logger.debug("pipeline: %s is not an NYSE trading day — skipping poll", today)
+        return
     base = settings.API_URL
     token = settings.API_TOKEN
     headers = {"Authorization": f"Bearer {token}"}
@@ -682,7 +690,9 @@ async def _trigger_agent_enhancement(
 
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
     """Manually trigger the pipeline — called by POST /v1/pipeline/trigger."""
-    today = session_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Manual trigger is explicit operator intent, so it is allowed on any date;
+    # the default is today's US/Eastern session date.
+    today = session_date or session_date_et()
     base = settings.API_URL
     token = settings.API_TOKEN
     headers = {"Authorization": f"Bearer {token}"}

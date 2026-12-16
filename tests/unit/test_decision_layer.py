@@ -197,3 +197,34 @@ async def test_missing_atr_earns_no_credit_and_atr_is_price_normalized():
     order = [x["symbol"] for x in sorted(r["rankings"], key=lambda x: x["contextual_rank"])]
     # $5.0M (PRICEY) > $2.5M (NOATR) > $1.0M (CHEAP)
     assert order == ["PRICEY", "NOATR", "CHEAP"]
+
+
+def test_earnings_due_next_trading_day_skips_holiday():
+    """Session Thu 2026-12-24: next session is Mon 2026-12-28 (Christmas Fri + weekend)."""
+    runner = DeterministicSkillRunner(
+        base_url="http://unused", token="t",
+        strategy_context={"strategy_id": "ALT-ORB-01", "environment": "paper",
+                          "source_type": "PUBLIC_OBSERVATION", "installation_id": "x",
+                          "session_date": "2026-12-24"},
+        session_date="2026-12-24", timeout=1.0,
+    )
+    earnings = {"AMD": "2026-12-28", "NVDA": "2026-12-25"}
+
+    def fake_get(path, params=None):
+        if path == "/v1/intelligence":
+            return {"items": []}
+        if path == "/v1/market-data/sec-filings":
+            return {"available": True, "filings": []}
+        if path == "/v1/market-data/earnings-calendar":
+            return {"results": [{"symbol": s, "available": True, "earnings_date": d}
+                                for s, d in earnings.items()]}
+        raise AssertionError(path)
+
+    with patch.object(runner, "_get", side_effect=fake_get), \
+         patch.object(runner, "_post", side_effect=lambda p, b: b) as post, \
+         patch("alt_agi.adapters.marketaux.MarketauxAdapter.news_for_symbols_sync",
+               return_value={"available": False, "articles": []}):
+        runner.run_catalyst_research(["AMD", "NVDA"])
+    cats = {c["symbol"]: c for c in post.call_args[0][1]["typed_output"]["catalysts"]}
+    assert cats["AMD"]["status"] == "CONFLICTING"      # earnings before next trading session
+    assert cats["NVDA"]["status"] != "CONFLICTING"     # Dec 25 is a holiday, not "next session"

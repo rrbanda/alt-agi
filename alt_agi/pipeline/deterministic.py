@@ -684,9 +684,9 @@ class DeterministicSkillRunner:
                     earnings_dates[res["symbol"]] = res["earnings_date"]
         except Exception as exc:
             limitations.append(f"Earnings calendar unavailable: {type(exc).__name__}")
-        next_session = session_dt + timedelta(days=1)
-        while next_session.weekday() >= 5:
-            next_session += timedelta(days=1)
+        # "Next session" = next NYSE trading day (skips weekends AND holidays).
+        from alt_agi.market_calendar import next_trading_day  # noqa: PLC0415
+        next_session = next_trading_day(session_dt.date())
         earnings_due_dates = {self._session_date, next_session.strftime(_SESSION_DATE_FMT)}
 
         # Build per-symbol news lookup: symbol → list of articles
