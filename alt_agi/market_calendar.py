@@ -17,7 +17,7 @@ holiday rules:
 
 Unscheduled closures (national days of mourning, weather) cannot be computed and
 are listed in ``SPECIAL_CLOSURES``. Early-close half days (1:00 pm ET) are still
-trading days and are not modelled here.
+trading days; see ``nyse_early_closes`` / ``session_close_et`` at the bottom.
 
 "Session date" throughout alt-agi means the US/Eastern calendar date — never the
 UTC date. Between 19:00/20:00 ET and midnight ET the UTC date is already the next
@@ -151,3 +151,57 @@ def session_date_et(now: datetime | None = None) -> str:
     if current.tzinfo is None:
         raise ValueError("session_date_et requires a timezone-aware datetime")
     return current.astimezone(ET).strftime(SESSION_DATE_FMT)
+
+
+# ── Early closes and derivatives calendar ────────────────────────────────────
+#
+# NYSE closes at 1:00 pm ET on:
+#   - the day after Thanksgiving (always a Friday trading day);
+#   - Christmas Eve (Dec 24) when it is a trading day (not a weekend, not the
+#     observed Christmas holiday);
+#   - July 3 when it is a trading day (not a weekend, not the observed
+#     Independence Day holiday).
+# Verified against published NYSE calendars 2018–2026 (e.g. 2026-11-27 and
+# 2026-12-24 are early closes; 2026-07-03 is the observed holiday, so no early
+# close that week).
+
+REGULAR_CLOSE_ET = (16, 0)
+EARLY_CLOSE_ET = (13, 0)
+
+
+@lru_cache(maxsize=64)
+def nyse_early_closes(year: int) -> frozenset[date]:
+    days: set[date] = set()
+    days.add(_nth_weekday(year, 11, 3, 4) + timedelta(days=1))  # day after Thanksgiving
+    for d in (date(year, 12, 24), date(year, 7, 3)):
+        if is_trading_day(d):
+            days.add(d)
+    return frozenset(d for d in days if is_trading_day(d))
+
+
+def is_early_close(d: date | datetime | str) -> bool:
+    dd = _as_date(d)
+    return dd in nyse_early_closes(dd.year)
+
+
+def session_close_et(d: date | datetime | str) -> datetime | None:
+    """Scheduled close (ET-aware datetime) for a trading day; None on non-trading days."""
+    dd = _as_date(d)
+    if not is_trading_day(dd):
+        return None
+    hh, mm = EARLY_CLOSE_ET if is_early_close(dd) else REGULAR_CLOSE_ET
+    return datetime(dd.year, dd.month, dd.day, hh, mm, tzinfo=ET)
+
+
+def monthly_opex_date(year: int, month: int) -> date:
+    """Standard monthly equity-option expiration: third Friday, or the preceding
+    trading day when that Friday is an exchange holiday (e.g. Good Friday)."""
+    d = _nth_weekday(year, month, 4, 3)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def is_quarterly_expiration_month(month: int) -> bool:
+    """Mar/Jun/Sep/Dec — triple witching and S&P / Nasdaq-100 quarterly rebalances."""
+    return month in (3, 6, 9, 12)

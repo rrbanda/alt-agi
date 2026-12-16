@@ -1,0 +1,145 @@
+{
+ "events": [
+  {
+   "description": "&lt;p&gt;Meeting of December 8-9&lt;/p&gt;",
+   "title": "FOMC Minutes",
+   "time": "2:00 p.m.",
+   "month": "2026-12",
+   "days": "30",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Meeting of October 27-28&lt;/p&gt;",
+   "title": "FOMC Minutes",
+   "time": "2:00 p.m.",
+   "month": "2026-11",
+   "days": "18",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Meeting of September 15-16&lt;/p&gt;",
+   "title": "FOMC Minutes",
+   "time": "2:00 p.m.",
+   "month": "2026-10",
+   "days": "7",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Meeting of July 28-29&lt;/p&gt;",
+   "title": "FOMC Minutes",
+   "time": "2:00 p.m.",
+   "month": "2026-08",
+   "days": "19",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Meeting of June 16-17&lt;/p&gt;",
+   "title": "FOMC Minutes",
+   "time": "2:00 p.m.",
+   "month": "2026-07",
+   "days": "8",
+   "type": "FOMC"
+  },
+  {
+   "link": "https://www.federalreserve.gov/live-broadcast.htm",
+   "title": "FOMC Press Conference",
+   "time": "2:30 p.m.",
+   "month": "2026-12",
+   "days": "9",
+   "type": "FOMC"
+  },
+  {
+   "link": "https://www.federalreserve.gov/live-broadcast.htm",
+   "title": "FOMC Press Conference",
+   "time": "2:30 p.m.",
+   "month": "2026-10",
+   "days": "28",
+   "type": "FOMC"
+  },
+  {
+   "link": "https://www.federalreserve.gov/live-broadcast.htm",
+   "title": "FOMC Press Conference",
+   "time": "2:30 p.m.",
+   "month": "2026-09",
+   "days": "16",
+   "type": "FOMC"
+  },
+  {
+   "link": "https://www.federalreserve.gov/live-broadcast.htm",
+   "title": "FOMC Press Conference",
+   "time": "2:30 p.m.",
+   "month": "2026-07",
+   "days": "29",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;&lt;a href=&quot;https://www.youtube.com/federalreserve&quot;&gt;YouTube&lt;/a&gt;&lt;/p&gt;",
+   "link": "https://www.federalreserve.gov/live-broadcast.htm",
+   "title": "FOMC Press Conference",
+   "time": "2:30 p.m.",
+   "month": "2026-06",
+   "days": "17",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Two-day meeting, December 8 - 9&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;",
+   "title": "FOMC Meeting",
+   "time": "2:00 p.m.",
+   "month": "2026-12",
+   "days": "9",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Two-day meeting, October 27 - 28&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;",
+   "title": "FOMC Meeting",
+   "time": "2:00 p.m.",
+   "month": "2026-10",
+   "days": "28",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Two-day meeting, September 15 - 16&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;",
+   "title": "FOMC Meeting",
+   "time": "2:00 p.m.",
+   "month": "2026-09",
+   "days": "16",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Two-day meeting, July 28 - 29&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;",
+   "title": "FOMC Meeting",
+   "time": "2:00 p.m.",
+   "month": "2026-07",
+   "days": "29",
+   "type": "FOMC"
+  },
+  {
+   "description": "&lt;p&gt;Two-day meeting, June 16 - 17&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;",
+   "title": "FOMC Meeting",
+   "time": "2:00 p.m.",
+   "month": "2026-06",
+   "days": "17",
+   "type": "FOMC"
+  },
+  {
+   "description": "Monetary Policy and Supervision and Regulation",
+   "live": "https://www.youtube.com/watch?v=NHMgQdgGyRM",
+   "location": "At the Yale CEO Summit, New York, N.Y. ",
+   "title": "Speech - Vice Chair for Supervision Michelle W. Bowman",
+   "time": "9:00 a.m.",
+   "month": "2026-12",
+   "days": "16",
+   "type": "Speeches"
+  },
+  {
+   "description": "Opening Remarks (via pre-recorded video)",
+   "location": "At the Financial Stability Board Modernisation Virtual Outreach (Virtual)",
+   "title": "Speech - Vice Chair for Supervision Michelle W. Bowman",
+   "time": "7:00 a.m.",
+   "month": "2026-12",
+   "days": "15",
+   "type": "Speeches"
+  }
+ ],
+ "announcement": []
+}

@@ -246,7 +246,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
     (4, "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
      _migration_4_market_wide_and_pit),
-    # 5 is reserved for eligibility/alerting work — merge it before deploying past v4.
+    # 5 intentionally unused (the eligibility/alerting work needed no schema change).
     (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
 ]
 

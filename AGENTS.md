@@ -31,6 +31,8 @@ alt_agi/
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
+│   ├── event_risk.py     # GET /v1/market-data/{event-calendar,eligibility}
+│   ├── ops.py            # GET /v1/ops/freshness — expected premarket records vs ET deadlines
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   └── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — UI dashboard + SSE
@@ -49,6 +51,10 @@ alt_agi/
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
 ├── adapters/
 │   ├── backend.py              # BackendAdapter — HTTP client for alt-backend intelligence-export API
+│   ├── econ_calendar.py        # Fed (calendar.json + FOMC page), BLS/BEA iCal, Census — macro release dates (12h cache)
+│   ├── nasdaq_public.py        # Nasdaq earnings calendar (BMO/AMC), split calendar, Nasdaq Trader halts RSS
+│   ├── public_http.py          # fetch() with timeout + per-provider Prometheus counters; TTLCache (short fail TTL)
+│   ├── yahoo_events.py         # yfinance earnings timing fallback + recent splits/dividends
 │   ├── fixture.py              # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
 │   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
 │   ├── nemotron_decision.py    # NemotronDecisionAdapter — Nemotron 3.5 Decision 8B POST /v1/systemone (optional)
@@ -69,9 +75,13 @@ alt_agi/
 │   └── verify_migration.py   # Field-by-field migration verification
 ├── pipeline/
 │   ├── __init__.py
-│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
+│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking,
+│   │                     # premarket-scan, event-calendar, eligibility (no LLM)
+│   ├── event_risk.py     # build_event_calendar(), build_eligibility() — injectable EventProviders
 │   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, LLM enhancement (fetches data → structured prompt → parse JSON → publish)
-├── market_calendar.py # NYSE holidays (algorithmic), is_trading_day, next_trading_day, session_date_et
+├── market_calendar.py # NYSE holidays + early closes (algorithmic), is_trading_day, session_close_et, monthly_opex_date, session_date_et
+├── observability.py   # altagi_* Prometheus metrics (provider counters, freshness gauges, pipeline/kill-switch/backup collector)
+├── ops/freshness.py   # freshness evaluation + 60s monitor loop that refreshes gauges
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
@@ -125,6 +135,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_LOG_LEVEL` | `INFO` | No |
 | `ALT_AGI_MARKETAUX_API_TOKEN` | `""` | No (unprefixed `MARKETAUX_API_TOKEN` also accepted) |
 | `ALT_AGI_SEC_EDGAR_USER_AGENT` | `""` | No (unprefixed `SEC_EDGAR_USER_AGENT` also accepted) |
+| `ALT_AGI_BLS_USER_AGENT` | `""` | No (contact UA for the BLS release iCal; falls back to SEC UA; empty → CPI/PPI/NFP dates skipped) |
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | No (purge eligibility window for intelligence records) |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | No (purge eligibility window for snapshots) |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
@@ -190,6 +201,7 @@ Key invariants enforced by `duckdb_repositories.py`:
 **Core models:** `StrategyContext`, `SourceSnapshot`, `IntelligenceRecord`, `EvidenceEntry`
 
 **Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s; optional `tier: approved|doubtful`), `ExecutionAnalysis` (contains `ExecutionOrderMetrics`; same field names as `POST /v1/analytics/execution` + `evidence_ids`), `PremktScanResult`, `PerformanceEvaluation`, `TradeSignal`, `PositionSizeRecommendation`, `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
+**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s), `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`, `EventCalendar` (contains `MarketEvent`s, `SymbolEarningsEvent`s), `EligibilityAssessment` (contains `SymbolEligibility`s)
 
 **Payload models:** `CandidateEntry`, `CandidatesPayload`, `UniverseSymbol`, `UniversePayload` (UNIVERSE snapshot from alt-backend), `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
 
@@ -351,6 +363,9 @@ GET    /v1/market-data/news                  ← Marketaux proxy, 5-min cache
 GET    /v1/market-data/etf-flow              ← TickerTrace ETF institutional flow (free, no key)
 GET    /v1/market-data/gap-scanner           ← TradingView gap scanner (ORB candidate pre-filter)
 GET    /v1/market-data/sector-uptrend        ← % sectors in confirmed uptrend (Price > SMA50 > SMA200)
+GET    /v1/market-data/event-calendar        ← EventCalendar for a session (published record or live=true)
+GET    /v1/market-data/eligibility           ← EligibilityAssessment for a session (published or live=true)
+GET    /v1/ops/freshness                     ← expected premarket records vs ET deadlines (OK/LATE/MISSING/...)
 GET    /v1/db/stats                          ← row counts, file size, alert status, retention config
 POST   /v1/db/purge                          ← data lifecycle purge (dry_run=true default)
 POST   /v1/db/checkpoint                     ← flush WAL, write clean checkpoint file
@@ -546,6 +561,56 @@ alt-backend reader (:8000)                    alt-agi (:8090)
 The import endpoint verifies `is_production_deployment: true` before importing — rejects test databases.
 The backend reader uses PostgreSQL role `alt_paper_reader` (read-only).
 The ORB worker uses PostgreSQL role `alt_paper_executor` (write).
+
+---
+
+## Event calendar & eligibility contract (premarket, log-only for the worker)
+
+Both are `PUBLIC_OBSERVATION` intelligence records published by the deterministic
+pipeline under environment `public` (one per ET session date; refreshes supersede).
+Read them with the convenience endpoints (flat, no isolation parameters needed) or
+`GET /v1/intelligence?typed_output_type=EventCalendar&session_date=...`.
+
+**`EventCalendar`** — published 08:00–09:28 ET (deadline 09:00; skill `event-calendar`).
+Waits for the premarket scan until 08:45, then publishes regardless; the 09:15+ slot
+supersedes it only if the late re-scan added symbols.
+`GET /v1/market-data/event-calendar?session_date=YYYY-MM-DD[&live=true&symbols=A,B]`
+- `market_events[]`: `event_type` ∈ FOMC_DECISION (14:00), FOMC_MINUTES, FOMC_PRESS_CONFERENCE,
+  CPI / PPI / EMPLOYMENT_SITUATION (08:30), RETAIL_SALES, GDP, PCE, MONTHLY_OPEX,
+  QUARTERLY_OPEX (triple witching), INDEX_REBALANCE (S&P/Nasdaq-100, effective after close),
+  EARLY_CLOSE (13:00); `scheduled_at` (UTC), `time_et`, `importance` HIGH|MEDIUM|LOW,
+  `during_regular_session`, `source`, `source_url`, `retrieved_at`.
+- `earnings[]` (scan symbols only): `timing` BMO|AMC|DURING_MARKET|UNKNOWN,
+  `affects_session_open` = BMO/UNKNOWN today or AMC on the previous trading day.
+- Flags: `is_early_close`, `session_close_et`, `high_importance_in_session`,
+  `high_importance_premarket`; `sources[]` lists every source with `available` / `error`.
+- Sources: federalreserve.gov `json/calendar.json` + FOMC calendar page, BLS release
+  iCal (needs `ALT_AGI_BLS_USER_AGENT`), BEA release iCal, Census indicator calendar,
+  Nasdaq earnings calendar (yfinance fallback), computed NYSE rules (`market_calendar.py`).
+
+**`EligibilityAssessment`** — published 09:15–09:28 ET after the late re-scan (skill
+`eligibility`; re-published whenever the scan record it assessed is superseded).
+`GET /v1/market-data/eligibility?session_date=YYYY-MM-DD[&live=true&symbols=A,B]`
+- per symbol: `eligible`, `reasons[]`, `halt_status` HALTED|RESUMED_TODAY|NOT_HALTED|UNKNOWN
+  (Nasdaq Trader halts RSS), `corporate_actions[]` (Nasdaq split calendar + yfinance
+  splits/dividends, `sessions_from_session_date`), `split_within_2_sessions`,
+  `liquidity_tier` TIER_1 (≥$500M ADV) / TIER_2 (≥$100M) / TIER_3 (≥$20M) / ILLIQUID / UNKNOWN,
+  `avg_dollar_volume`, `price`, `data_complete`.
+- Blocking reasons (`eligible=false`): `HALTED`, `SPLIT_WITHIN_2_SESSIONS`, `PRICE_BELOW_MIN` (<$5),
+  `ILLIQUID`. Informational: `RESUMED_TODAY_AFTER_HALT`, `EX_DIVIDEND_TODAY`,
+  `HALT_STATUS_UNKNOWN`, `CORPORATE_ACTIONS_UNKNOWN`, `LIQUIDITY_UNKNOWN`.
+- `status=INSUFFICIENT_DATA` when the halts feed was unavailable.
+
+**Worker adoption (not yet done — alt-backend unchanged):** read both at the ~09:25
+freeze; log `eligible=false` symbols and `high_importance_in_session` /
+`affects_session_open` alongside the decision attribution. A missing or stale record
+must fail open (trade baseline), exactly like the other intelligence types.
+
+**Freshness:** `GET /v1/ops/freshness?session_date=` reports each expected premarket
+record (regime 08:55, event calendar 09:00, scan + late re-scan 09:28, eligibility 09:28,
+ranking ≤5 min after each CANDIDATES snapshot) as OK | LATE | DEGRADED | MISSING |
+PENDING | NOT_EXPECTED | NOT_A_SESSION. Prometheus gauges + alert rules:
+`deploy/alerts/alt-agi.rules.yml`, documented in `docs/deployment/monitoring.md`.
 
 ---
 

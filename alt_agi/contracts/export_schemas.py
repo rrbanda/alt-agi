@@ -17,6 +17,7 @@ from alt_agi.contracts.core import (
     PremktScanResult, PerformanceEvaluation,
     TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
     StrategyContext, EvidenceEntry,
+    EventCalendar, EligibilityAssessment,
 )
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
@@ -39,6 +40,8 @@ _MODELS = {
     "trade_signal": TradeSignal,
     "position_size_recommendation": PositionSizeRecommendation,
     "execution_analysis": ExecutionAnalysis,
+    "event_calendar": EventCalendar,
+    "eligibility_assessment": EligibilityAssessment,
 }
 
 

@@ -53,12 +53,15 @@ from alt_agi.api.risk import router as risk_router, load_halt_state
 from alt_agi.api.audit import router as audit_router, AdminAuditMiddleware
 from alt_agi.api.backup import router as backup_router
 from alt_agi.api.extractors import router as extractors_router
+from alt_agi.api.event_risk import router as event_risk_router
+from alt_agi.api.ops import router as ops_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
 )
 from alt_agi.api.ratelimit import heavy_analytics_limit, market_data_limit, validate_limits
 from alt_agi.storage import backup as backup_mod
 from alt_agi.pipeline import runner as pipeline_runner
+from alt_agi.ops import freshness as freshness_mod
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -127,6 +130,9 @@ async def lifespan(app: FastAPI):
             settings.BACKUP_SCHEDULE_TIME_ET,
         ))
 
+    # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
+    freshness_task = asyncio.create_task(freshness_mod.run_monitor(get_duck))
+
     pipeline_task = None
     if settings.PIPELINE_ENABLED:
         pipeline_task = asyncio.create_task(pipeline_runner.run_forever())
@@ -138,7 +144,7 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    for task in (pipeline_task, backup_task):
+    for task in (pipeline_task, backup_task, freshness_task):
         if task is not None:
             task.cancel()
             try:
@@ -245,3 +251,5 @@ app.include_router(risk_router)
 app.include_router(audit_router)
 app.include_router(extractors_router)
 app.include_router(backup_router)
+app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
+app.include_router(ops_router)

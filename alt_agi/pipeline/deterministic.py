@@ -1768,6 +1768,176 @@ class DeterministicSkillRunner:
         )
         return result
 
+    # ── Event calendar & eligibility (premarket, PUBLIC_OBSERVATION) ───────────
+
+    def _latest_public(self, typed_output_type: str) -> dict[str, Any] | None:
+        items = self._get("/v1/intelligence", params={
+            "typed_output_type": typed_output_type,
+            "strategy_id": self._ctx.get("strategy_id", ""),
+            "session_date": self._session_date,
+            "exclude_expired": "true",
+            "limit": "1",
+        }).get("items") or []
+        return items[0] if items else None
+
+    def _session_valid_until(self, now: datetime) -> str:
+        sess = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
+        eod = sess.replace(hour=16, minute=30, tzinfo=_ET_TZ).astimezone(timezone.utc)
+        return _isoformat(eod if eod > now else now + timedelta(hours=10))
+
+    def _source_evidence(self, skill: str, sources: list[dict[str, Any]], as_of: datetime) -> list[dict[str, Any]]:
+        evidence, seen = [], set()
+        for src in sources:
+            if not src.get("available") or not src.get("retrieved_at"):
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", src["name"].lower()).strip("-")[:48]
+            eid = f"ev-{skill}-{self._session_date}-{slug}"
+            if eid in seen:
+                continue
+            seen.add(eid)
+            observed = min(datetime.fromisoformat(src["retrieved_at"]), as_of)
+            evidence.append({
+                "evidence_id": eid, "source": src["name"],
+                "source_reference": src.get("url") or "computed",
+                "observed_at": _isoformat(observed), "available_at": _isoformat(observed),
+                "description": f"{src['name']} read at {src['retrieved_at']}",
+            })
+        return evidence
+
+    def run_event_calendar(self, refresh: bool = False, providers: Any = None) -> dict[str, Any]:
+        """Publish the session's EventCalendar (macro events + scan-symbol earnings).
+
+        Idempotent per session date. ``refresh=True`` (late-scan slot) supersedes the
+        existing record only when the latest premarket scan has symbols it did not check.
+        """
+        from alt_agi.pipeline.event_risk import build_event_calendar  # noqa: PLC0415
+
+        existing = self._latest_public("EventCalendar")
+        scan = self._latest_public("PremktScanResult")
+        symbols = [c.get("symbol") for c in ((scan or {}).get("typed_output") or {}).get("candidates", [])
+                   if c.get("symbol")]
+        if existing is not None:
+            checked = set(((existing.get("typed_output") or {}).get("symbols_checked")) or [])
+            missing = set(symbols) - checked
+            if existing.get("status") == "COMPLETE" and not (refresh and missing) and not (symbols and not checked):
+                return {"created": False, "existing": existing}
+            symbols = sorted(checked | set(symbols))
+
+        typed, limitations, macro_ok = build_event_calendar(
+            self._session_date, symbols, _now_utc(), providers=providers,
+        )
+        now = _now_utc()
+        status = "COMPLETE" if macro_ok else "INSUFFICIENT_DATA"
+        if existing is not None and not macro_ok and existing.get("status") != "COMPLETE":
+            # Sources still down: do not stack identical INSUFFICIENT_DATA records every poll.
+            return {"created": False, "existing": existing, "status": existing.get("status")}
+        base_id = _intel_id("event-calendar", self._session_date)
+        supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "event-calendar") else None
+        n_high = sum(1 for e in typed["market_events"] if e["importance"] == "HIGH")
+        record = {
+            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "supersedes_id": supersedes,
+            "producer_run_id": f"pipeline-runner-{self._session_date}",
+            "skill_name": "event-calendar",
+            "skill_version": "1.0.0",
+            "model_id": "deterministic",
+            "context": self._ctx,
+            "input_snapshot_ids": [],
+            "as_of": _isoformat(now),
+            "valid_until": self._session_valid_until(now),
+            "status": status,
+            "evidence": self._source_evidence("event-calendar", typed["sources"], now),
+            "findings": [{
+                "finding": (f"{len(typed['market_events'])} market events ({n_high} HIGH), "
+                            f"{len(typed['earnings'])} scan-symbol earnings reports."),
+            }],
+            "metrics": {
+                "market_event_count": len(typed["market_events"]),
+                "high_importance_count": n_high,
+                "earnings_count": len(typed["earnings"]),
+                "symbols_checked": len(typed["symbols_checked"]),
+                "high_importance_in_session": typed["high_importance_in_session"],
+                "is_early_close": typed["is_early_close"],
+            },
+            "typed_output": typed,
+            "typed_output_type": "EventCalendar",
+            "summary": (
+                f"Event calendar {self._session_date}: "
+                + (", ".join(f"{e['event_type']}@{e['time_et']}" for e in typed["market_events"]) or "no market events")
+                + f"; earnings for {len(typed['earnings'])} scan symbols."
+            ),
+            "limitations": limitations,
+        }
+        result = self._post("/v1/intelligence", record)
+        logger.info("pipeline: event-calendar published session=%s events=%d earnings=%d status=%s",
+                    self._session_date, len(typed["market_events"]), len(typed["earnings"]), status)
+        return {**result, "status": status}
+
+    def run_eligibility(self, providers: Any = None) -> dict[str, Any]:
+        """Publish EligibilityAssessment for the latest premarket scan (log-only for the worker).
+
+        Re-runs (superseding) whenever the scan record it assessed has been superseded.
+        Returns {"skipped": ...} without publishing when no scan exists yet.
+        """
+        from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
+
+        scan = self._latest_public("PremktScanResult")
+        if scan is None or scan.get("status") != "COMPLETE":
+            return {"created": False, "skipped": "no COMPLETE premarket scan for session"}
+        existing = self._latest_public("EligibilityAssessment")
+        if existing is not None and existing.get("status") == "COMPLETE" and (
+            (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
+        ):
+            return {"created": False, "existing": existing}
+
+        rows = (scan.get("typed_output") or {}).get("candidates", [])
+        typed, limitations, halts_ok = build_eligibility(
+            self._session_date, rows, _now_utc(), providers=providers,
+            scan_intelligence_id=scan.get("intelligence_id"),
+        )
+        now = _now_utc()
+        status = "COMPLETE" if halts_ok else "INSUFFICIENT_DATA"
+        if existing is not None and not halts_ok and (
+            (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
+        ):
+            # Halts feed still down for the same scan: keep the existing record.
+            return {"created": False, "existing": existing, "status": existing.get("status")}
+        base_id = _intel_id("eligibility", self._session_date)
+        supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "eligibility") else None
+        blocked = [s["symbol"] for s in typed["symbols"] if not s["eligible"]]
+        record = {
+            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "supersedes_id": supersedes,
+            "producer_run_id": f"pipeline-runner-{self._session_date}",
+            "skill_name": "eligibility",
+            "skill_version": "1.0.0",
+            "model_id": "deterministic",
+            "context": self._ctx,
+            "input_snapshot_ids": [],
+            "as_of": _isoformat(now),
+            "valid_until": self._session_valid_until(now),
+            "status": status,
+            "evidence": self._source_evidence("eligibility", typed["sources"], now),
+            "findings": [{"finding": f"{typed['eligible_count']} eligible, {typed['ineligible_count']} ineligible "
+                                     f"of {len(typed['symbols'])} scan symbols.", "ineligible": blocked[:50]}],
+            "metrics": {
+                "symbol_count": len(typed["symbols"]),
+                "eligible_count": typed["eligible_count"],
+                "ineligible_count": typed["ineligible_count"],
+                "halted_count": sum(1 for s in typed["symbols"] if s["halt_status"] == "HALTED"),
+                "split_flag_count": sum(1 for s in typed["symbols"] if s["split_within_2_sessions"]),
+            },
+            "typed_output": typed,
+            "typed_output_type": "EligibilityAssessment",
+            "summary": (f"Eligibility {self._session_date}: {typed['eligible_count']}/{len(typed['symbols'])} "
+                        f"eligible; blocked: {', '.join(blocked[:10]) or 'none'}."),
+            "limitations": limitations,
+        }
+        result = self._post("/v1/intelligence", record)
+        logger.info("pipeline: eligibility published session=%s eligible=%d/%d status=%s",
+                    self._session_date, typed["eligible_count"], len(typed["symbols"]), status)
+        return {**result, "status": status}
+
 
 def _classify_regime(
     analytics: dict[str, Any],

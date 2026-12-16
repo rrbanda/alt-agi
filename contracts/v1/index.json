@@ -3,6 +3,8 @@
   "schemas": {
     "candidate_ranking": "bd6b70ac96c03b4d",
     "catalyst_assessment": "6ec2bbf149148b4f",
+    "eligibility_assessment": "6becaac09c2dab76",
+    "event_calendar": "3033e72765913a10",
     "execution_analysis": "83bb6155ef56d522",
     "execution_profile_recommendation": "4978e14755a1b553",
     "experiment_result": "9b26c685fb3fa90c",

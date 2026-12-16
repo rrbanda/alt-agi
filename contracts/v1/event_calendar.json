@@ -1,0 +1,342 @@
+{
+  "$defs": {
+    "EarningsTiming": {
+      "enum": [
+        "BMO",
+        "AMC",
+        "DURING_MARKET",
+        "UNKNOWN"
+      ],
+      "title": "EarningsTiming",
+      "type": "string"
+    },
+    "EventImportance": {
+      "enum": [
+        "HIGH",
+        "MEDIUM",
+        "LOW"
+      ],
+      "title": "EventImportance",
+      "type": "string"
+    },
+    "EventSourceStatus": {
+      "description": "Per-source fetch outcome \u2014 makes gaps in the calendar explicit.",
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieved At"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "name",
+        "available"
+      ],
+      "title": "EventSourceStatus",
+      "type": "object"
+    },
+    "MarketEvent": {
+      "description": "A market-wide scheduled event on the session date (times in ET).",
+      "properties": {
+        "during_regular_session": {
+          "title": "During Regular Session",
+          "type": "boolean"
+        },
+        "event_id": {
+          "title": "Event Id",
+          "type": "string"
+        },
+        "event_type": {
+          "$ref": "#/$defs/MarketEventType"
+        },
+        "importance": {
+          "$ref": "#/$defs/EventImportance"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "scheduled_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scheduled At"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "time_et": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Et"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "event_type",
+        "title",
+        "importance",
+        "during_regular_session",
+        "source",
+        "retrieved_at"
+      ],
+      "title": "MarketEvent",
+      "type": "object"
+    },
+    "MarketEventType": {
+      "enum": [
+        "FOMC_DECISION",
+        "FOMC_MINUTES",
+        "FOMC_PRESS_CONFERENCE",
+        "CPI",
+        "PPI",
+        "EMPLOYMENT_SITUATION",
+        "RETAIL_SALES",
+        "GDP",
+        "PCE",
+        "MONTHLY_OPEX",
+        "QUARTERLY_OPEX",
+        "INDEX_REBALANCE",
+        "EARLY_CLOSE"
+      ],
+      "title": "MarketEventType",
+      "type": "string"
+    },
+    "SymbolEarningsEvent": {
+      "description": "An earnings report relevant to the session for one scan symbol.",
+      "properties": {
+        "affects_session_open": {
+          "title": "Affects Session Open",
+          "type": "boolean"
+        },
+        "eps_forecast": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eps Forecast"
+        },
+        "fiscal_quarter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fiscal Quarter"
+        },
+        "report_date": {
+          "title": "Report Date",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        },
+        "timing": {
+          "$ref": "#/$defs/EarningsTiming"
+        }
+      },
+      "required": [
+        "symbol",
+        "report_date",
+        "timing",
+        "affects_session_open",
+        "source",
+        "retrieved_at"
+      ],
+      "title": "SymbolEarningsEvent",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed output \u2014 event/calendar risk for one ET session date (premarket).",
+  "properties": {
+    "earnings": {
+      "items": {
+        "$ref": "#/$defs/SymbolEarningsEvent"
+      },
+      "title": "Earnings",
+      "type": "array"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "high_importance_in_session": {
+      "title": "High Importance In Session",
+      "type": "boolean"
+    },
+    "high_importance_premarket": {
+      "title": "High Importance Premarket",
+      "type": "boolean"
+    },
+    "is_early_close": {
+      "title": "Is Early Close",
+      "type": "boolean"
+    },
+    "is_trading_day": {
+      "title": "Is Trading Day",
+      "type": "boolean"
+    },
+    "market_events": {
+      "items": {
+        "$ref": "#/$defs/MarketEvent"
+      },
+      "title": "Market Events",
+      "type": "array"
+    },
+    "methodology_id": {
+      "default": "event-calendar-v1",
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "session_close_et": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Session Close Et"
+    },
+    "session_date": {
+      "title": "Session Date",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/EventSourceStatus"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "symbols_checked": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Symbols Checked",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_date",
+    "generated_at",
+    "is_trading_day",
+    "is_early_close",
+    "session_close_et",
+    "market_events",
+    "earnings",
+    "symbols_checked",
+    "high_importance_in_session",
+    "high_importance_premarket",
+    "sources"
+  ],
+  "title": "EventCalendar",
+  "type": "object",
+  "x_schema_version": "v1"
+}

@@ -39,6 +39,7 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "TradeSignal",
     "PositionSizeRecommendation",
     "ExecutionAnalysis",
+    "EventCalendar", "EligibilityAssessment",
     "",
 }
 
@@ -178,6 +179,8 @@ def _build_validators() -> None:
         "PositionSizeRecommendation": PositionSizeRecommendation,
         "ExecutionAnalysis": ExecutionAnalysis,
     })
+    from alt_agi.contracts.core import EligibilityAssessment, EventCalendar  # noqa: PLC0415
+    _TYPED_OUTPUT_VALIDATORS.update({"EventCalendar": EventCalendar, "EligibilityAssessment": EligibilityAssessment})
 
 
 def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: list[str]) -> None:
