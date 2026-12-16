@@ -49,6 +49,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "agent_eval: end-to-end agent skill tests (require live alt-agi server)",
     "requires_hermes: subset of agent_eval that calls hermes -z (skipped when Hermes unavailable)",
+    "backend_integration: workflow tests simulating exact alt-backend integration call patterns",
 ]
 
 [dependency-groups]
