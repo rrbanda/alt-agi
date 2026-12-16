@@ -28,8 +28,6 @@ dependencies = [
     "structlog>=26.0",
     # Prometheus metrics scrape endpoint
     "prometheus-fastapi-instrumentator>=7.0",
-    # Rate limiting — token bucket per consumer token
-    "slowapi>=0.1.9",
     # Moving-window rate limits for upstream-provider fan-out endpoints (alt_agi/api/ratelimit.py)
     "limits>=3.0",
 ]

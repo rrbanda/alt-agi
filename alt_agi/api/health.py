@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -14,8 +15,16 @@ router = APIRouter()
 
 @router.get("/health")
 async def health() -> dict:
+    """Unauthenticated liveness check — cheap: a SELECT 1 bounded to 2 seconds.
+
+    If the DuckDB writer thread is busy (e.g. a large backup export) the probe still
+    answers promptly with status=degraded instead of hanging the liveness probe.
+    """
     db = get_duck()
-    db_ok = await db.ready()
+    try:
+        db_ok = await asyncio.wait_for(db.ready(), timeout=2.0)
+    except asyncio.TimeoutError:
+        db_ok = False
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ready" if db_ok else "unavailable",

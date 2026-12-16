@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid as _uuid
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI, Request as _FastAPIRequest
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as _Request
@@ -35,7 +36,7 @@ structlog.configure(
     logger_factory=structlog.stdlib.LoggerFactory(),
     cache_logger_on_first_use=True,
 )
-from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
+from alt_agi.storage.duckdb_database import DuckDatabase, get_duck, set_duck
 from alt_agi.api.health import router as health_router
 from alt_agi.api.skills import router as skills_router
 from alt_agi.api.snapshots import router as snapshots_router
@@ -48,7 +49,14 @@ from alt_agi.api.market_data import router as market_data_router
 from alt_agi.api.db_admin import router as db_admin_router
 from alt_agi.api.pipeline import router as pipeline_router
 from alt_agi.api.session import router as session_router
-from alt_agi.api.risk import router as risk_router
+from alt_agi.api.risk import router as risk_router, load_halt_state
+from alt_agi.api.audit import router as audit_router, AdminAuditMiddleware
+from alt_agi.api.backup import router as backup_router
+from alt_agi.api.auth import (
+    LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
+)
+from alt_agi.api.ratelimit import heavy_analytics_limit, market_data_limit, validate_limits
+from alt_agi.storage import backup as backup_mod
 from alt_agi.pipeline import runner as pipeline_runner
 
 logging.basicConfig(
@@ -59,22 +67,41 @@ logger = logging.getLogger(__name__)
 
 
 def _validate_startup_config() -> None:
-    """Log warnings for missing optional config and raise for critical invariants."""
+    """Refuse unsafe production configuration; warn on risky non-production config."""
+    try:
+        tokens = configured_tokens()
+    except TokenConfigError as exc:
+        raise RuntimeError(f"Invalid token configuration: {exc}") from None
+    validate_limits()
+
+    if settings.API_TOKEN:
+        logger.warning(
+            "config: ALT_AGI_API_TOKEN is DEPRECATED (single shared full-access token, principal=%s). "
+            "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.", LEGACY_PRINCIPAL,
+        )
+
+    origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+    defaults_in_use = known_default_tokens_in_use() if tokens else []
+
     if settings.ENVIRONMENT == "production":
-        if not settings.API_TOKEN:
-            raise RuntimeError(
-                "ALT_AGI_API_TOKEN is required when ENVIRONMENT=production. "
-                "Set a strong token to protect the API."
-            )
-        if settings.CORS_ORIGINS in ("*", ""):
-            logger.warning(
-                "config: ALT_AGI_CORS_ORIGINS is not set for production — "
-                "set it to your dashboard origin, e.g. https://dashboard.example.com"
-            )
-    if not settings.API_TOKEN and settings.ENVIRONMENT not in ("test", "fixture", "development"):
-        logger.warning("config: ALT_AGI_API_TOKEN is empty — API is unauthenticated")
+        problems = []
+        if not tokens:
+            problems.append("no API token configured (set ALT_AGI_API_TOKENS or ALT_AGI_API_TOKEN)")
+        if defaults_in_use:
+            problems.append(f"known default/placeholder token in use for: {', '.join(defaults_in_use)}")
+        if "*" in origins:
+            problems.append('ALT_AGI_CORS_ORIGINS="*" is not allowed in production')
+        if problems:
+            raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+        if not origins:
+            logger.info("config: ALT_AGI_CORS_ORIGINS empty — browser cross-origin access blocked")
+    elif defaults_in_use:
+        logger.warning("config: known default token in use for %s — never use in production",
+                       ", ".join(defaults_in_use))
+    if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
+        logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
     if not settings.SEC_EDGAR_USER_AGENT:
-        logger.warning("config: SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
+        logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
     if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
         logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
 
@@ -88,6 +115,16 @@ async def lifespan(app: FastAPI):
     logger.info(
         "Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url
     )
+    # Restore the persisted kill-switch state (a halted system stays halted).
+    halt_state = await load_halt_state(db, force=True)
+    logger.info("risk: trading_allowed=%s (restored from DuckDB)", halt_state["trading_allowed"])
+
+    backup_task = None
+    if settings.BACKUP_SCHEDULE_ENABLED and settings.db_url != ":memory:":
+        backup_task = asyncio.create_task(backup_mod.run_backup_schedule(
+            get_duck, settings.BACKUP_DIR, settings.BACKUP_RETENTION_COUNT,
+            settings.BACKUP_SCHEDULE_TIME_ET,
+        ))
 
     pipeline_task = None
     if settings.PIPELINE_ENABLED:
@@ -100,13 +137,16 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    for task in (pipeline_task, backup_task):
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     if pipeline_task is not None:
-        pipeline_task.cancel()
-        try:
-            await pipeline_task
-        except asyncio.CancelledError:
-            pass
         logger.info("Intelligence pipeline stopped")
+    pipeline_runner.shutdown_executor()
 
     db.close()
     logger.info("Intelligence API stopped")
@@ -117,20 +157,21 @@ app = FastAPI(
     version="0.2.0",
     description="Agentic Intelligence Engine — DuckDB persistence, LLM-agnostic intelligence layer",
     lifespan=lifespan,
+    docs_url="/docs" if settings.DOCS_ENABLED else None,
+    redoc_url="/redoc" if settings.DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
 )
 
-# Rate limiting — token bucket per request IP, applied to analytics and write endpoints
-from slowapi import Limiter, _rate_limit_exceeded_handler  # noqa: PLC0415, E402
-from slowapi.util import get_remote_address  # noqa: PLC0415, E402
-from slowapi.errors import RateLimitExceeded  # noqa: PLC0415, E402
+# Rate limiting — per-principal limits on upstream-provider fan-out endpoints only.
+# Applied as router dependencies below (see alt_agi/api/ratelimit.py).
 
-limiter = Limiter(key_func=get_remote_address)
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-
-# Prometheus metrics — scrape at GET /metrics
+# Prometheus metrics — GET /metrics. Requires a read-scope token unless
+# ALT_AGI_METRICS_PUBLIC=true (scraper on a trusted network).
 from prometheus_fastapi_instrumentator import Instrumentator  # noqa: PLC0415, E402
-Instrumentator().instrument(app).expose(app, include_in_schema=True, tags=["observability"])
+Instrumentator().instrument(app).expose(
+    app, include_in_schema=True, tags=["observability"],
+    dependencies=[] if settings.METRICS_PUBLIC else [Depends(require_token)],
+)
 
 # CORS — allow browser-based UIs to call the API
 # Configure ALT_AGI_CORS_ORIGINS to restrict to specific origins in production.
@@ -152,11 +193,22 @@ app.add_middleware(
 )
 
 
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
+
+def _safe_request_id(raw: str | None) -> str:
+    """Echo a client X-Request-ID only if it is short and log/header safe."""
+    if raw and _REQUEST_ID_RE.match(raw):
+        return raw
+    return _uuid.uuid4().hex[:16]
+
+
 class _RequestIDMiddleware(BaseHTTPMiddleware):
     """Log every HTTP request with timing; attach X-Request-ID for correlation."""
     async def dispatch(self, request: _Request, call_next):
         structlog.contextvars.clear_contextvars()
-        request_id = request.headers.get("X-Request-ID", str(_uuid.uuid4())[:8])
+        request_id = _safe_request_id(request.headers.get("X-Request-ID"))
+        request.state.request_id = request_id
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             method=request.method,
@@ -172,19 +224,22 @@ class _RequestIDMiddleware(BaseHTTPMiddleware):
         return response
 
 
+app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(_RequestIDMiddleware)
 
 app.include_router(health_router)
-app.include_router(skills_router)
+app.include_router(skills_router, dependencies=[Depends(require_token)])
 app.include_router(snapshots_router)
 app.include_router(intelligence_router)
 app.include_router(premarket_router)
-app.include_router(analytics_router)
+app.include_router(analytics_router, dependencies=[Depends(heavy_analytics_limit)])
 app.include_router(experiments_router)
 app.include_router(imports_router)
 app.include_router(quarantine_router)
-app.include_router(market_data_router)
+app.include_router(market_data_router, dependencies=[Depends(market_data_limit)])
 app.include_router(db_admin_router)
 app.include_router(pipeline_router)
 app.include_router(session_router)
 app.include_router(risk_router)
+app.include_router(audit_router)
+app.include_router(backup_router)

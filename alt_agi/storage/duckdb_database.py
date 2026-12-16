@@ -152,12 +152,20 @@ class DuckDatabase:
                     if "already exists" not in str(e).lower():
                         raise
 
+    def _init_ops_schema(self) -> None:
+        # Security/ops tables (kill switch, audit trails) live in storage/ops_store.py,
+        # independent of the intelligence schema above.
+        from alt_agi.storage.ops_store import init_ops_schema  # noqa: PLC0415
+        assert self._conn is not None
+        init_ops_schema(self._conn)
+
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
     def connect(self) -> None:
         """Open DuckDB connection and initialise schema. Call from thread pool."""
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb connected path=%s", self._path)
 
     def _reconnect(self) -> None:
@@ -170,6 +178,7 @@ class DuckDatabase:
             pass
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb reconnected path=%s", self._path)
 
     def close(self) -> None:
