@@ -611,6 +611,9 @@ async def create_intelligence(
                 "model_id": body.get("model_id", ""),
                 "summary": body.get("summary", ""),
                 "session_date": _session_date,
+                # For per-principal environment filtering of the SSE stream
+                "source_type": (body.get("context") or {}).get("source_type", ""),
+                "environment": (body.get("context") or {}).get("environment", ""),
             },
             strategy_id=_strategy_id,
         )
@@ -625,6 +628,8 @@ async def create_intelligence(
                     "typed_output_type": body.get("typed_output_type", ""),
                     "model_id": body.get("model_id", ""),
                     "session_date": _session_date,
+                    "source_type": (body.get("context") or {}).get("source_type", ""),
+                    "environment": (body.get("context") or {}).get("environment", ""),
                 },
                 strategy_id=_strategy_id,
             )

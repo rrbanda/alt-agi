@@ -171,3 +171,18 @@ async def test_stream_replays_from_last_event_id_header():
     assert '"n": 2' in replayed[0] and '"n": 3' in replayed[1]
     assert (await it.__anext__()).startswith("retry:")
     await it.aclose()
+
+
+def test_sse_visibility_filters_account_events_for_restricted_principals():
+    """A paper-only principal must not receive LIVE_ACTUAL intelligence events."""
+    from alt_agi.api.auth import Principal
+
+    paper_only = Principal("alt-ui", frozenset({"read"}), environments=frozenset({"paper"}))
+    unrestricted = Principal("dash", frozenset({"read"}))
+    live_ev = {"data": {"source_type": "LIVE_ACTUAL", "environment": "live"}}
+    paper_ev = {"data": {"source_type": "PAPER_ACTUAL", "environment": "paper"}}
+    public_ev = {"data": {"source_type": "PUBLIC_OBSERVATION", "environment": "public"}}
+    assert not paper_only.can_access_record(live_ev["data"]["source_type"], live_ev["data"]["environment"])
+    assert paper_only.can_access_record(paper_ev["data"]["source_type"], paper_ev["data"]["environment"])
+    assert paper_only.can_access_record(public_ev["data"]["source_type"], public_ev["data"]["environment"])
+    assert unrestricted.can_access_record("LIVE_ACTUAL", "live")

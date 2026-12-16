@@ -397,6 +397,17 @@ async def session_stream(
         except ValueError:
             resume_from = None
 
+    principal = _auth
+
+    def _visible(event: dict) -> bool:
+        """Environment-restricted principals only see intelligence events for records
+        they could read (PUBLIC always; account-scoped only in allowed environments)."""
+        data = event.get("data") or {}
+        if not isinstance(data, dict) or "source_type" not in data:
+            return True
+        can = getattr(principal, "can_access_record", None)
+        return can is None or can(data.get("source_type"), data.get("environment"))
+
     async def generate():
         q = event_bus.subscribe(strategy_id=strategy_id, event_types=etypes_list)
         if q is None:
@@ -409,6 +420,8 @@ async def session_stream(
             etypes_frozen = frozenset(etypes_list) if etypes_list else None
             for missed in event_bus.history_since(resume_from, strategy_id, etypes_frozen):
                 last_sent = max(last_sent, missed["id"])
+                if not _visible(missed):
+                    continue
                 yield (
                     f"id: {missed['id']}\n"
                     f"event: {missed['type']}\n"
@@ -430,6 +443,8 @@ async def session_stream(
                     if event["id"] <= last_sent:
                         continue  # already delivered via replay
                     last_sent = event["id"]
+                    if not _visible(event):
+                        continue
                     yield (
                         f"id: {event['id']}\n"
                         f"event: {event['type']}\n"
