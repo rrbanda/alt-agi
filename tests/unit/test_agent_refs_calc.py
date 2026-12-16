@@ -114,3 +114,42 @@ def test_calc_evaluates_whitelisted_expressions():
 def test_calc_rejects_unsafe_or_invalid(expr):
     with pytest.raises(CalcError):
         evaluate(expr, {"r": [0.01, 0.02]})
+
+
+@pytest.mark.parametrize("expr", [
+    "round(1, 1e400)", "round(r[0], 1e309)", "round(1e308, -1e400)", "9" * 400 + " + 1",
+    "abs(1e400)", "max(1e400, 1)", "round(1, -1e400)",
+])
+def test_calc_overflow_and_value_errors_become_calc_errors(expr):
+    with pytest.raises(CalcError):
+        evaluate(expr, {"r": [0.01, 0.02]})
+
+
+def test_calc_fuzz_raises_only_calc_error():
+    import random
+    rng = random.Random(20261216)
+    atoms = ["0", "1", "-1", "1e400", "1e308", "1e-308", "9" * 330, "0.5", "r[0]", "r[-1]",
+             "len(r)", "x", "1e16", "-1e16", "17"]
+    funcs = ["abs", "sqrt", "round", "sum", "min", "max", "mean", "median", "stdev", "len"]
+    ops = ["+", "-", "*", "/", "//", "%", "**"]
+
+    def gen(depth: int) -> str:
+        roll = rng.random()
+        if depth == 0 or roll < 0.3:
+            return rng.choice(atoms)
+        if roll < 0.65:
+            return f"({gen(depth - 1)} {rng.choice(ops)} {gen(depth - 1)})"
+        fn = rng.choice(funcs)
+        if fn in ("sum", "mean", "median", "stdev", "len"):
+            return f"{fn}(r)" if rng.random() < 0.5 else f"{fn}({gen(depth - 1)})"
+        if fn in ("round", "min", "max"):
+            return f"{fn}({gen(depth - 1)}, {gen(depth - 1)})"
+        return f"{fn}({gen(depth - 1)})"
+
+    for _ in range(3000):
+        expr = gen(4)
+        try:
+            value, _consts = evaluate(expr, {"r": [0.01, -0.02, 1e308], "x": -3.0})
+        except CalcError:
+            continue
+        assert isinstance(value, float)

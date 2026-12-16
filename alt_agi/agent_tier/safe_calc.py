@@ -117,7 +117,10 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
                 raise CalcError("only numeric constants are allowed")
-            return float(node.value)
+            try:
+                return float(node.value)
+            except OverflowError:
+                raise CalcError("numeric constant too large") from None
         if isinstance(node, ast.Name):
             if node.id not in variables:
                 raise CalcError(f"unknown name {node.id!r} — bind it in variables")
@@ -132,7 +135,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
                     raise CalcError(f"exponent larger than {MAX_EXPONENT}")
                 try:
                     return a ** b
-                except (OverflowError, ZeroDivisionError) as exc:
+                except (OverflowError, ZeroDivisionError, ValueError) as exc:
                     raise CalcError(f"power: {exc}") from None
             fn = _BINOPS.get(type(node.op))
             if fn is None:
@@ -141,6 +144,8 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
                 return fn(a, b)
             except ZeroDivisionError:
                 raise CalcError("division by zero") from None
+            except (OverflowError, ValueError) as exc:
+                raise CalcError(f"arithmetic: {exc}") from None
         if isinstance(node, ast.Subscript):
             target = ev(node.value)
             if not isinstance(target, list):
@@ -165,7 +170,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
                 return FUNCTIONS[node.func.id](*args)
             except CalcError:
                 raise
-            except (TypeError, ValueError, statistics.StatisticsError) as exc:
+            except (TypeError, ValueError, ArithmeticError, statistics.StatisticsError) as exc:
                 raise CalcError(f"{node.func.id}(): {exc}") from None
         raise CalcError(f"{type(node).__name__} is not allowed")
 
