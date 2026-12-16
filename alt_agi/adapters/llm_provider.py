@@ -67,8 +67,15 @@ def resolve_llm_config(settings) -> tuple[str, str, str]:
     return base_url, api_key, model
 
 
-async def call_llm(base_url: str, api_key: str, model: str, prompt: str, timeout: float = 120) -> dict:
-    """POST a single prompt to the chat/completions endpoint.
+async def call_llm(
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    timeout: float = 120,
+    system_prompt: str | None = None,
+) -> dict:
+    """POST a prompt to the chat/completions endpoint.
 
     Returns the full response dict. Raises on HTTP error.
     Compatible with OpenAI, Hermes, Anthropic (via shim), and Ollama.
@@ -79,9 +86,14 @@ async def call_llm(base_url: str, api_key: str, model: str, prompt: str, timeout
     if api_key:
         hdrs["Authorization"] = f"Bearer {api_key}"
 
+    messages: list[dict[str, str]] = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": prompt})
+
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
     }
 
     async with httpx.AsyncClient(timeout=timeout) as client:
