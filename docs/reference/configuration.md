@@ -1,3 +1,8 @@
+---
+title: Configuration
+description: All environment variables for alt-agi with defaults, types, and when to set them.
+---
+
 # Configuration Reference
 
 All settings use the `ALT_AGI_` prefix and can be set via environment variables or a `.env` file in the working directory. Settings are loaded at startup by `pydantic-settings` and are immutable for the lifetime of the process.
@@ -120,4 +125,13 @@ ALT_AGI_API_URL=https://agi.your-domain.example.com
 # ALT_AGI_LLM_MODEL=gpt-4o
 ```
 
+> [!CAUTION]
+> Never commit `ALT_AGI_API_TOKEN` or any secret to git. Use a `.env` file (add `.env` to `.gitignore`) or a secrets manager. Rotating a leaked token requires a service restart.
+
 **Security:** Never commit `.env` to git. Add `.env` to `.gitignore`.
+
+## Next steps
+
+- [Production Deployment](../deployment/production.md) — Podman Compose runbook with TLS and volume setup
+- [Error Codes](error-codes.md) — HTTP status codes and validation error formats
+- [Monitoring](../deployment/monitoring.md) — Prometheus scrape config uses the API token for authentication

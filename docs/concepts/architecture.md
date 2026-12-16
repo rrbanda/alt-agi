@@ -1,3 +1,8 @@
+---
+title: Architecture
+description: How the two-tier intelligence model works, why DuckDB is embedded, and the single-writer constraint.
+---
+
 # Architecture
 
 alt-agi is a FastAPI REST service that provides typed, evidence-backed intelligence to any algorithmic trading strategy. It never submits orders, never reads broker credentials, and has no opinion about what trades you take. Its job is to answer one question well: *what does the market look like right now, for this strategy, in this environment?*
@@ -56,9 +61,8 @@ Third, it's simple to operate. `POST /v1/db/checkpoint` flushes the WAL and writ
 
 The tradeoff is **single-writer**. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, a `ThreadPoolExecutor(max_workers=1)` serializes all database operations. This means:
 
-- **Never run more than one uvicorn worker.** `--workers 2` will fail: the second worker dies with a DuckDB IOException on startup.
-- **Never mount the same volume on two containers simultaneously.** The second container will fail to open the file.
-- **Horizontal scaling is not supported.** alt-agi is a single-instance service. Scale vertically, or partition by strategy.
+> [!CAUTION]
+> Never run more than one uvicorn worker against the same DuckDB file. `--workers 2` will fail — the second worker crashes with a DuckDB IOException on startup. Never mount the same volume on two containers simultaneously. Horizontal scaling is not supported; scale vertically or partition by strategy.
 
 ## The two-tier guarantee
 
@@ -89,6 +93,8 @@ Tier 2 (Hermes) is a best-effort enhancement. It fires asynchronously after Tier
 
 ---
 
-**Next:** [Intelligence Lifecycle](intelligence-lifecycle.md) — how records are created, superseded, expired, and purged.
+## Next steps
 
-**Related:** [Strategy Integration Guide](../guides/strategy-integration.md) — how your strategy engine consumes intelligence without blocking the hot path.
+- [Intelligence Lifecycle](intelligence-lifecycle.md) — how records move from PUBLISHED to EXPIRED to SUPERSEDED to PURGED
+- [Source Isolation](source-isolation.md) — why LIVE_ACTUAL and PAPER_ACTUAL intelligence never mix
+- [Pipeline Setup](../guides/pipeline-setup.md) — enable the autonomous pipeline and add LLM enhancement

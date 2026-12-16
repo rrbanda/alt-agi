@@ -1,3 +1,8 @@
+---
+title: Typed Outputs
+description: All 16 typed output types with field tables — what each means, which skill produces it, and example JSON.
+---
+
 # Typed Outputs
 
 Every intelligence record carries a `typed_output` field — a strongly-typed object validated against a Pydantic model at write time. The `typed_output_type` field tells consumers which schema to expect. Schemas are exported as JSON Schema files in `contracts/v1/`.
@@ -434,6 +439,8 @@ python -m alt_agi.contracts.export_schemas
 
 ---
 
-**Next:** [Strategy Integration Guide](../guides/strategy-integration.md) — building a strategy that consumes typed outputs correctly.
+## Next steps
 
-**Reference:** [contracts/v1/](../../contracts/v1/) — exported JSON Schemas for all 16 typed output types.
+- [Strategy Integration](../guides/strategy-integration.md) — build a strategy that consumes typed outputs correctly
+- [Skill Development](../guides/skill-development.md) — write a custom skill that produces a new typed output type
+- [API Reference](../reference/api.md) — query intelligence by `typed_output_type` parameter

@@ -1,8 +1,16 @@
+---
+title: Dashboard Integration
+description: How to build a real-time dashboard using SSE streaming, timeseries, and skill coverage endpoints.
+---
+
 # How to Build a Dashboard on alt-agi
 
 This guide covers building a real-time dashboard (React, Svelte, Vue, or plain HTML) that shows intelligence state, skill coverage, session P&L, and historical charts — all from alt-agi's REST API and SSE stream.
 
 **Prerequisites:** Service running with `ALT_AGI_CORS_ORIGINS` configured for your dashboard origin. See [Step 7](#step-7--cors-configuration) first if you haven't done that yet.
+
+> [!NOTE]
+> Set `ALT_AGI_CORS_ORIGINS` to your dashboard origin in production (e.g. `https://dashboard.example.com`). The default is empty, which blocks all cross-origin browser requests.
 
 ---
 
@@ -331,9 +339,8 @@ There is currently one API token per service instance. All consumers (dashboard,
 
 ---
 
-## Related
+## Next steps
 
-- [Guide: Strategy Integration](strategy-integration.md)
-- [Guide: Pipeline Setup](pipeline-setup.md)
-- [Concepts: Intelligence Lifecycle](../concepts/intelligence-lifecycle.md)
-- [Reference: API](../reference/api.md)
+- [API Reference — Session](../reference/api.md) — full session, SSE, and timeseries endpoint reference
+- [Monitoring](../deployment/monitoring.md) — Prometheus scrape config and Grafana dashboard panels
+- [Configuration](../reference/configuration.md) — CORS origins and production token setup

@@ -1,8 +1,16 @@
+---
+title: Strategy Integration
+description: How to wire any algorithmic trading strategy to consume alt-agi intelligence without blocking the order path.
+---
+
 # How to Integrate a Trading Strategy with alt-agi
 
 This guide walks you through wiring any algorithmic trading strategy (ORB, momentum, mean-reversion, pairs) to alt-agi's intelligence layer. By the end you'll have a strategy that reads typed intelligence, fails open when it's unavailable, and publishes its own observations back for analysis.
 
 **Prerequisites:** Service running and reachable. See [quickstart](../quickstart.md) if not. You'll need `httpx` installed (`pip install httpx`).
+
+> [!TIP]
+> Always fail open. If intelligence is unavailable or stale, your strategy should proceed with its baseline behavior — not wait or block. Waiting for intelligence in the order path defeats the purpose of the two-tier design.
 
 ---
 
@@ -338,9 +346,8 @@ See also: `../concepts/typed-outputs.md` for `PositionSizeRecommendation` (intel
 
 ---
 
-## Related
+## Next steps
 
-- [Concepts: Intelligence Lifecycle](../concepts/intelligence-lifecycle.md)
-- [Concepts: Source Isolation](../concepts/source-isolation.md)
-- [Reference: Configuration](../reference/configuration.md)
-- [Guide: Dashboard Integration](dashboard-integration.md)
+- [Dashboard Integration](dashboard-integration.md) — add a real-time dashboard over the intelligence layer
+- [Configuration](../reference/configuration.md) — set environment variables for production deployment
+- [API Reference](../reference/api.md) — complete endpoint reference for intelligence, risk, and analytics

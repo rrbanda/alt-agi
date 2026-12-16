@@ -1,3 +1,8 @@
+---
+title: Source Isolation
+description: How LIVE_ACTUAL, PAPER_ACTUAL, and PUBLIC_OBSERVATION source types are isolated at retrieval time.
+---
+
 # Source Isolation
 
 Every piece of data in alt-agi — snapshots, intelligence records, evidence entries — carries a `source_type` label. This isn't metadata for display. It's an enforcement boundary: the database query layer uses it to prevent intelligence from one environment from contaminating another.
@@ -32,7 +37,8 @@ Hypothetical allocation calculations — what the strategy *would have* done und
 
 Test data written by integration tests or development scripts. Always excluded from every operational query. Even `GET /v1/intelligence?strategy_id=...` without any fixture filter will never return `SYNTHETIC_FIXTURE` records.
 
-**Common mistake:** writing development data as `SYNTHETIC_FIXTURE` and then wondering why it doesn't appear in queries. `SYNTHETIC_FIXTURE` is a one-way label — once written, it's only retrievable by explicitly passing `exclude_fixtures=false` on an admin endpoint.
+> [!NOTE]
+> `SYNTHETIC_FIXTURE` is a one-way label. Once written, it only appears when explicitly passing `exclude_fixtures=false` on an admin call. Never use it for data you intend to retrieve in normal operation.
 
 ### QUARANTINED_FIXTURE
 
@@ -56,6 +62,9 @@ The isolation rules are enforced by `IntelligenceRepo.list()` in the database la
 
 ## Why this matters
 
+> [!WARNING]
+> Never publish `LIVE_ACTUAL` observations with `environment=paper` or vice versa. Source isolation is enforced at the DB query layer, but only if `source_type` is set correctly at write time. Mislabeled data bypasses the isolation boundary and can contaminate environment-specific intelligence.
+
 Without source isolation, a paper trading strategy running on the same instance as a live strategy could read live-account intelligence and make decisions based on live execution fills. That's a data contamination problem: paper results would no longer reflect a realistic paper-only scenario.
 
 Conversely, a live strategy should never make decisions based on intelligence derived from paper simulations — the fill quality, slippage, and account constraints are different.
@@ -74,6 +83,8 @@ The enforcement is at the database query level, not the API level, because API-l
 
 ---
 
-**Next:** [Typed Outputs](typed-outputs.md) — the 16 typed output schemas that intelligence records carry.
+## Next steps
 
-**Related:** [Strategy Integration Guide](../guides/strategy-integration.md) — how to query intelligence with the right environment scope.
+- [Typed Outputs](typed-outputs.md) — the 16 typed output schemas intelligence records carry
+- [Intelligence Lifecycle](intelligence-lifecycle.md) — how records are written, superseded, and purged
+- [Strategy Integration](../guides/strategy-integration.md) — how to query intelligence with the correct environment scope

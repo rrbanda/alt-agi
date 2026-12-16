@@ -1,3 +1,8 @@
+---
+title: Quickstart
+description: Get alt-agi running and publish your first intelligence record in under 5 minutes.
+---
+
 # Quickstart
 
 Get alt-agi running and publishing your first intelligence record in under 5 minutes.
@@ -160,22 +165,10 @@ curl -s "http://localhost:8090/v1/market-data/regime-inputs?days=10" | jq .
 
 ## 8. Explore in Swagger UI
 
-Open **http://localhost:8090/docs** to explore and call all 43 endpoints interactively.
+> [!TIP]
+> Open **http://localhost:8090/docs** to explore and call all 56 endpoints interactively in the browser. No curl required.
 
 ReDoc reference: **http://localhost:8090/redoc**
-
----
-
-## Next steps
-
-| Task | Where to look |
-|---|---|
-| Full system description | `AGENTS.md` |
-| Reference consumer pattern | `examples/reference_consumer.py` |
-| Running in production | See **Production configuration** below |
-| Adding Hermes LLM enhancement | `AGENTS.md` → "Hermes profile setup" |
-| Adding a new skill | `CONTRIBUTING.md` → "Adding a skill" |
-| Containerized deployment | `compose.dev.yaml` → `podman compose -f compose.dev.yaml up -d` |
 
 ---
 
@@ -193,4 +186,13 @@ ALT_AGI_LOG_LEVEL=INFO
 
 Run behind a TLS-terminating reverse proxy (Caddy or nginx). Never expose port 8090 directly on the internet.
 
-Do not run more than one uvicorn worker (`--workers 1`). DuckDB file locking prevents multiple processes from opening the same database file.
+> [!WARNING]
+> Never run more than one uvicorn worker (`--workers 1`). DuckDB file locking prevents multiple processes from opening the same database file — the second worker will crash on startup with a DuckDB IOException.
+
+---
+
+## Next steps
+
+- [Architecture](concepts/architecture.md) — understand the two-tier model and why DuckDB is embedded
+- [Strategy Integration](guides/strategy-integration.md) — wire your execution engine to consume intelligence
+- [Configuration](reference/configuration.md) — set environment variables for production

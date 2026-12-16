@@ -1,3 +1,8 @@
+---
+title: Intelligence Lifecycle
+description: How an intelligence record moves from PUBLISHED to EXPIRED to SUPERSEDED to PURGED.
+---
+
 # Intelligence Lifecycle
 
 An intelligence record isn't just a snapshot of an opinion. It's a timestamped, evidence-linked assertion with a defined validity window, an audit trail, and a supersession chain. Understanding this lifecycle is essential for building a strategy that trusts the data it consumes.
@@ -126,6 +131,10 @@ curl -X POST http://localhost:8090/v1/db/purge?dry_run=false \
 
 ## Idempotency
 
+> [!NOTE]
+> Same `intelligence_id` + same content → HTTP 200 (`{"status": "exists"}`). Safe to retry.
+> Same `intelligence_id` + different content → HTTP 409 ConflictError. The record is never silently overwritten; use a new ID.
+
 The write layer enforces strong idempotency rules:
 
 - **Same `intelligence_id`, same content** → returns `{"status": "exists"}` with HTTP 200. Safe to retry.
@@ -137,6 +146,8 @@ This means pipeline runs can be retried safely. If Hermes crashes mid-run and re
 
 ---
 
-**Next:** [Source Isolation](source-isolation.md) — why `LIVE_ACTUAL` and `PAPER_ACTUAL` intelligence never mix.
+## Next steps
 
-**Related:** [Database Admin API](../reference/api.md#database-admin) — purge, checkpoint, and stats endpoints.
+- [Source Isolation](source-isolation.md) — why LIVE_ACTUAL and PAPER_ACTUAL intelligence never mix
+- [Strategy Integration](../guides/strategy-integration.md) — how to consume intelligence without blocking the order path
+- [API Reference](../reference/api.md) — purge, checkpoint, and stats endpoints under Database Admin

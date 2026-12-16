@@ -1,8 +1,16 @@
+---
+title: Skill Development
+description: Write custom Hermes skills that publish typed intelligence records via the REST API.
+---
+
 # How to Write a Custom Skill
 
 Skills are the intelligence producers in alt-agi. Each skill is a directory containing a `SKILL.md` file (Hermes loads it as a tool) and Python code that calls the REST API to fetch data, run analytics, and publish a typed intelligence record.
 
 This guide walks through creating a new skill from scratch, publishing a custom typed output, and testing it without Hermes.
+
+> [!CAUTION]
+> The `description` field in `SKILL.md` must be **≤60 characters**. It is injected directly into Hermes's system prompt token budget. Longer descriptions cause silent truncation and skill selection failures — Hermes may never load your skill.
 
 ---
 
@@ -334,9 +342,8 @@ The built-in skills in `skills/` follow these patterns. Read them before writing
 
 ---
 
-## Related
+## Next steps
 
-- [Guide: Pipeline Setup](pipeline-setup.md)
-- [Reference: Typed Outputs](../concepts/typed-outputs.md)
-- [Reference: API](../reference/api.md)
-- `skills/_shared/context.md` — shared context loaded into every Hermes session
+- [Typed Outputs](../concepts/typed-outputs.md) — reference for all 16 typed output schemas your skill can publish
+- [API Reference](../reference/api.md) — intelligence write endpoint details and validation rules
+- [Pipeline Setup](pipeline-setup.md) — integrate your skill into the autonomous pipeline

@@ -1,8 +1,16 @@
+---
+title: Pipeline Setup
+description: Configure the autonomous deterministic pipeline and optional LLM enhancement with any OpenAI-compatible provider.
+---
+
 # How to Set Up the Autonomous Pipeline
 
 alt-agi includes a background pipeline that runs intelligence skills on a schedule. This guide explains how to enable it, configure the right mode for your situation, and add LLM enhancement.
 
 **Start in shadow mode** — verify the deterministic pipeline produces reasonable output before enabling LLM enhancement.
+
+> [!WARNING]
+> Do not enable `PIPELINE_ENABLED=true` in `active_paper` mode until shadow mode has validated the deterministic pipeline output for at least one full week of sessions. Gate decisions in `active_paper` mode directly affect submitted quantities.
 
 ---
 
@@ -215,8 +223,8 @@ Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
 
 ---
 
-## Related
+## Next steps
 
-- [Guide: Skill Development](skill-development.md)
-- [Reference: Configuration](../reference/configuration.md)
-- [Deployment: Production](../deployment/production.md)
+- [Skill Development](skill-development.md) — write custom skills that publish into the pipeline
+- [API Reference — Pipeline](../reference/api.md) — status, runs, and manual trigger endpoints
+- [Monitoring](../deployment/monitoring.md) — track pipeline run frequency and latency in Grafana

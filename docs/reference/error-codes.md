@@ -1,3 +1,8 @@
+---
+title: Error Codes
+description: HTTP status codes, validation error envelope, and how to fix common errors returned by the API.
+---
+
 # Error Codes Reference
 
 All API errors follow a consistent structure. Use the HTTP status code to route errors; use the `detail` body for diagnostics and retry logic.
@@ -150,3 +155,11 @@ A missing or invalid token returns:
 ```
 
 In `development` environment, auth is required when `API_TOKEN` is non-empty. In `test`/`fixture` environment, auth is never required.
+
+---
+
+## Next steps
+
+- [API Reference](api.md) — full endpoint listing with parameter tables and response shapes
+- [Configuration](configuration.md) — set `ALT_AGI_API_TOKEN` and `ALT_AGI_ENVIRONMENT`
+- [Strategy Integration](../guides/strategy-integration.md) — handle 409 ConflictError and 503 gracefully in your client
