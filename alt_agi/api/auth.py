@@ -5,8 +5,12 @@ Scopes are hierarchical — ``admin`` ⊇ ``write`` ⊇ ``read``.
 Token sources
 -------------
 - ``ALT_AGI_API_TOKENS`` (preferred): JSON list of
-  ``{"name": "orb-worker", "token_sha256": "<hex>", "scopes": ["read"]}``
+  ``{"name": "orb-worker", "token_sha256": "<hex>", "scopes": ["read"],
+  "environments": ["paper"]}``
   (``"token": "<plaintext>"`` is accepted instead of ``token_sha256``).
+  ``environments`` is optional: absent → unrestricted (backward compatible); a
+  non-empty list of environment names (``paper``, ``live``, ...) restricts which
+  account environments the principal may read or write (see "Environment access").
 - ``ALT_AGI_API_TOKEN`` (legacy): one shared token with full ``admin`` access.
   Still honoured; a deprecation warning is logged at startup.
 
@@ -35,6 +39,23 @@ The resolved ``Principal`` is attached to ``request.state.principal``. Admin
 requests (allowed or denied) are flagged on ``request.state.admin_audit`` and
 persisted by ``alt_agi.api.audit.AdminAuditMiddleware``.
 
+Environment access (principals with an ``environments`` list)
+-------------------------------------------------------------
+- A request whose ``environment`` query parameter names an environment outside the
+  list → 403 ``ENVIRONMENT_FORBIDDEN`` (central check in ``require_token``; endpoints
+  whose ``environment`` defaults to ``paper`` call ``enforce_environment`` explicitly).
+  ``environment=public`` is always allowed; an omitted environment already returns
+  PUBLIC_OBSERVATION only.
+- ``exclude_fixtures=false`` without an ``environment`` → 403 (it would span every
+  environment's research rows).
+- By-id reads (GET /v1/intelligence/{id}, /v1/snapshots/{id}) and writes
+  (POST /v1/intelligence, /v1/snapshots) are checked against the record's
+  environment: PUBLIC_OBSERVATION is always allowed, any other record needs its
+  environment in the list — so LIVE_ACTUAL is never returned to a principal whose
+  list excludes ``live``.
+- Principals without a list (and the legacy token) are unrestricted. Recommended:
+  ``hermes`` → ``["paper"]``, ``alt-ui`` → ``["paper"]``.
+
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
 """
@@ -60,15 +81,31 @@ _RANK = {s: i for i, s in enumerate(SCOPES)}
 LEGACY_PRINCIPAL = "legacy-api-token"
 
 
+PUBLIC_ENVIRONMENT = "public"
+
+
 @dataclass(frozen=True)
 class Principal:
     name: str
     scopes: frozenset[str]
     authenticated: bool = True
+    # None → unrestricted; otherwise the account environments this principal may access.
+    environments: frozenset[str] | None = None
 
     def has(self, scope: str) -> bool:
         need = _RANK[scope]
         return any(_RANK[s] >= need for s in self.scopes)
+
+    def can_access_environment(self, environment: str | None) -> bool:
+        if self.environments is None or not environment or environment == PUBLIC_ENVIRONMENT:
+            return True
+        return environment in self.environments
+
+    def can_access_record(self, source_type: str | None, environment: str | None) -> bool:
+        """PUBLIC_OBSERVATION always; any other record needs its environment allowed."""
+        if self.environments is None or source_type == "PUBLIC_OBSERVATION":
+            return True
+        return bool(environment) and environment in self.environments
 
 
 @dataclass(frozen=True)
@@ -76,6 +113,7 @@ class _TokenEntry:
     name: str
     digest: bytes
     scopes: frozenset[str]
+    environments: frozenset[str] | None = None
 
 
 class TokenConfigError(ValueError):
@@ -132,7 +170,16 @@ def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
                     raise TokenConfigError(
                         f"ALT_AGI_API_TOKENS['{name}'].token_sha256 must be 64 hex chars"
                     )
-            entries.append(_TokenEntry(name, digest, frozenset(scopes)))
+            envs = item.get("environments")
+            if envs is not None:
+                if (not isinstance(envs, list) or not envs
+                        or any(not isinstance(e, str) or not e.strip() for e in envs)):
+                    raise TokenConfigError(
+                        f"ALT_AGI_API_TOKENS['{name}'].environments must be a non-empty list of "
+                        "environment names (e.g. [\"paper\"])"
+                    )
+                envs = frozenset(e.strip() for e in envs)
+            entries.append(_TokenEntry(name, digest, frozenset(scopes), envs))
     if legacy:
         entries.append(_TokenEntry(LEGACY_PRINCIPAL, _sha256(legacy), frozenset({"admin"})))
     return tuple(entries)
@@ -157,7 +204,7 @@ def authenticate(token: str) -> Principal | None:
             match = entry
     if match is None:
         return None
-    return Principal(match.name, match.scopes)
+    return Principal(match.name, match.scopes, environments=match.environments)
 
 
 _ADMIN_POST_EXACT = {
@@ -236,6 +283,39 @@ def _enforce(request: Request, principal: Principal, scope: str) -> None:
         )
 
 
+def _environment_forbidden(principal: Principal, what: str) -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail={"error": "ENVIRONMENT_FORBIDDEN", "principal": principal.name,
+                "allowed_environments": sorted(principal.environments or ()),
+                "detail": what},
+    )
+
+
+def enforce_environment(principal: Principal | None, environment: str | None) -> None:
+    """403 when ``principal`` may not access ``environment`` (requested scope)."""
+    if isinstance(principal, Principal) and not principal.can_access_environment(environment):
+        raise _environment_forbidden(principal, f"environment {environment!r} is not allowed for this principal")
+
+
+def enforce_record_access(principal: Principal | None, source_type: str | None,
+                          environment: str | None) -> None:
+    """403 when ``principal`` may not read/write a record of this source_type/environment."""
+    if isinstance(principal, Principal) and not principal.can_access_record(source_type, environment):
+        raise _environment_forbidden(
+            principal, f"{source_type} record in environment {environment!r} is not allowed for this principal")
+
+
+def _enforce_environment_query(request: Request, principal: Principal) -> None:
+    if principal.environments is None:
+        return
+    env = request.query_params.get("environment")
+    enforce_environment(principal, env)
+    if not env and request.query_params.get("exclude_fixtures", "").lower() == "false":
+        raise _environment_forbidden(
+            principal, "exclude_fixtures=false requires an explicit environment for this principal")
+
+
 async def require_token(request: Request) -> Principal:
     """Authenticate and enforce the scope required by the central policy."""
     scope = required_scope(request.method, request.url.path)
@@ -246,6 +326,7 @@ async def require_token(request: Request) -> Principal:
     if scope == "admin":
         request.state.admin_audit.update(actor=principal.name, authenticated=principal.authenticated)
     _enforce(request, principal, scope)
+    _enforce_environment_query(request, principal)
     return principal
 
 

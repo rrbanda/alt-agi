@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import StreamingResponse
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.storage.duckdb_database import get_duck, get_generation_registry
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
 from alt_agi.pipeline import runner as pipeline_runner
@@ -83,6 +83,7 @@ async def session_today(
     Example:
         GET /v1/session/today?strategy_id=ALT-ORB-01&environment=paper
     """
+    enforce_environment(_auth, environment)
     db = get_duck()
     today = _today_utc()
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -217,6 +218,7 @@ async def session_history(
     Allows a dashboard to browse historical sessions — click a date,
     get the market regime, catalyst assessments, and rankings for that day.
     """
+    enforce_environment(_auth, environment)
     db = get_duck()
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -483,6 +485,7 @@ async def session_dates(
     Only dates with at least one COMPLETE, operational (environment-isolated,
     non-fixture) intelligence record are included.
     """
+    enforce_environment(_auth, environment)
     db = get_duck()
     intel_repo = IntelligenceRepo(db)
     dates = await intel_repo.complete_session_dates(

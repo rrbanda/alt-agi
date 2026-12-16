@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from pydantic import ValidationError
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.config import settings
 from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
@@ -446,6 +446,11 @@ async def create_intelligence(
             f"source_type={body_ctx.get('source_type')!r}"
         ]})
 
+    # Principals with an environments list may only write records they could read.
+    enforce_record_access(getattr(request.state, "principal", None),
+                          (body.get("context") or {}).get("source_type"),
+                          (body.get("context") or {}).get("environment"))
+
     # Verify referenced snapshots exist and check cross-scope strategy_id
     snap_ids = body.get("input_snapshot_ids", [])
     if snap_ids:
@@ -753,6 +758,8 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     row = await repo.get_by_id(intelligence_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
+    ctx = row.get("context") or {}
+    enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     return row
 
 

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.config import settings
 from alt_agi.market_calendar import session_date_et
 from alt_agi.pipeline import runner as pipeline_runner
@@ -61,6 +61,7 @@ async def trading_ready(
     Returns HTTP 200 with ready=false when blocked — not a 503 — so callers can
     read the blockers list rather than handling an exception.
     """
+    enforce_environment(_auth, environment)
     db = get_duck()
     now = datetime.now(timezone.utc)
     today = session_date_et(now)

@@ -24,7 +24,7 @@ We ask that you:
 | Property | Current state |
 |---|---|
 | Mechanism | Bearer token in the `Authorization` header |
-| Token config | `ALT_AGI_API_TOKENS`: JSON list of `{name, token_sha256 \| token, scopes}`. Storing SHA-256 digests is recommended |
+| Token config | `ALT_AGI_API_TOKENS`: JSON list of `{name, token_sha256 \| token, scopes, environments?}`. Storing SHA-256 digests is recommended; `environments` (e.g. `["paper"]`) restricts which account environments a principal may read/write |
 | Scopes | `read` < `write` < `admin` (nested) |
 | Legacy | `ALT_AGI_API_TOKEN` still works as a single full-access (admin) token. **Deprecated**: a warning is logged at startup |
 | Comparison | SHA-256 of the presented token, compared with `hmac.compare_digest` against every configured digest |

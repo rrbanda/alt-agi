@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import forbid_agent_principal
 from alt_agi.contracts.core import SnapshotType, SourceSnapshot
 from alt_agi.storage.duckdb_database import get_duck
@@ -104,6 +104,8 @@ async def create_snapshot(
 ) -> dict:
     forbid_agent_principal(_auth, "snapshots (observations)")
     errors = _validate_snapshot(body)
+    _ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    enforce_record_access(_auth, _ctx.get("source_type"), _ctx.get("environment"))
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
@@ -210,4 +212,6 @@ async def get_snapshot(snapshot_id: str, _auth=Depends(require_token)) -> dict:
     row = await repo.get_by_id(snapshot_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
+    ctx = row.get("context") or {}
+    enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     return row
