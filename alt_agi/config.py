@@ -53,6 +53,10 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("ALT_AGI_SEC_EDGAR_USER_AGENT", "SEC_EDGAR_USER_AGENT"),
     )
+    # BLS rejects anonymous scripted clients; its policy asks for a User-Agent with contact
+    # details. Used for the BLS release-schedule iCal (CPI/PPI/NFP dates in EventCalendar).
+    # Falls back to SEC_EDGAR_USER_AGENT; when both are empty the BLS source is skipped.
+    BLS_USER_AGENT: str = ""
     YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
 
     # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated

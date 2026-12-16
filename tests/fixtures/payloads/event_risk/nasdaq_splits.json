@@ -1,0 +1,61 @@
+{
+ "data": {
+  "asOf": "Wed, Dec 16, 2026",
+  "headers": {
+   "symbol": "SYMBOL",
+   "name": "COMPANY",
+   "ratio": "RATIO",
+   "executionDate": "EFFECTIVE DATE"
+  },
+  "rows": [
+   {
+    "symbol": "IRE",
+    "name": "Tidal Trust II Defiance Daily Target 2X Long IREN ETF",
+    "ratio": "1 : 30",
+    "executionDate": "12/22/2026"
+   },
+   {
+    "symbol": "GLTR",
+    "name": "abrdn Physical Precious Metals Basket Shares ETF",
+    "ratio": "10 : 1",
+    "executionDate": "12/21/2026"
+   },
+   {
+    "symbol": "QNME",
+    "name": "Quanome Technologies, Inc.",
+    "ratio": "1:50",
+    "executionDate": "12/21/2026"
+   },
+   {
+    "symbol": "FBYDP",
+    "name": "Falcon's Beyond Global, Inc.",
+    "ratio": "2%",
+    "executionDate": "12/18/2026"
+   },
+   {
+    "symbol": "MEGL",
+    "name": "Magic Empire Global Limited",
+    "ratio": "1:100",
+    "executionDate": "12/17/2026"
+   },
+   {
+    "symbol": "DPU",
+    "name": "Nexpu Ltd.",
+    "ratio": "1:50",
+    "executionDate": "12/17/2026"
+   },
+   {
+    "symbol": "PMAX",
+    "name": "Powell Max Limited",
+    "ratio": "1:4",
+    "executionDate": "12/17/2026"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

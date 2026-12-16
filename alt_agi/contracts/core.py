@@ -656,6 +656,190 @@ class PositionSizeRecommendation(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+# ── Event calendar & eligibility (premarket, PUBLIC_OBSERVATION) ─────────────
+
+def _aware_utc(v: datetime | None) -> datetime | None:
+    if v is None:
+        return v
+    if v.tzinfo is None:
+        raise ValueError("timestamps must be timezone-aware")
+    return v.astimezone(timezone.utc)
+
+
+class EventImportance(str, Enum):
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+
+
+class MarketEventType(str, Enum):
+    FOMC_DECISION = "FOMC_DECISION"
+    FOMC_MINUTES = "FOMC_MINUTES"
+    FOMC_PRESS_CONFERENCE = "FOMC_PRESS_CONFERENCE"
+    CPI = "CPI"
+    PPI = "PPI"
+    EMPLOYMENT_SITUATION = "EMPLOYMENT_SITUATION"
+    RETAIL_SALES = "RETAIL_SALES"
+    GDP = "GDP"
+    PCE = "PCE"
+    MONTHLY_OPEX = "MONTHLY_OPEX"
+    QUARTERLY_OPEX = "QUARTERLY_OPEX"        # triple witching (Mar/Jun/Sep/Dec)
+    INDEX_REBALANCE = "INDEX_REBALANCE"      # S&P 500 / Nasdaq-100 quarterly, effective after close
+    EARLY_CLOSE = "EARLY_CLOSE"
+
+
+class EarningsTiming(str, Enum):
+    BMO = "BMO"                      # before market open
+    AMC = "AMC"                      # after market close
+    DURING_MARKET = "DURING_MARKET"
+    UNKNOWN = "UNKNOWN"
+
+
+class EventSourceStatus(BaseModel):
+    """Per-source fetch outcome — makes gaps in the calendar explicit."""
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    url: str | None = None
+    available: bool
+    retrieved_at: datetime | None = None
+    error: str | None = None
+
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class MarketEvent(BaseModel):
+    """A market-wide scheduled event on the session date (times in ET)."""
+    model_config = ConfigDict(frozen=True)
+
+    event_id: str
+    event_type: MarketEventType
+    title: str
+    scheduled_at: datetime | None = None     # UTC instant; None for all-day items
+    time_et: str | None = None               # "08:30" ET, None for all-day items
+    importance: EventImportance
+    during_regular_session: bool             # inside 09:30–close on the session date
+    source: str
+    source_url: str | None = None
+    retrieved_at: datetime                   # point-in-time: when the source was read
+
+    _tz = field_validator("scheduled_at", "retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class SymbolEarningsEvent(BaseModel):
+    """An earnings report relevant to the session for one scan symbol."""
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    report_date: str                         # YYYY-MM-DD ET
+    timing: EarningsTiming
+    # True when the report moves today's open: BMO today, or AMC on the previous
+    # trading day. AMC today reports after the ORB worker is flat.
+    affects_session_open: bool
+    fiscal_quarter: str | None = None
+    eps_forecast: str | None = None
+    source: str
+    source_url: str | None = None
+    retrieved_at: datetime
+
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class EventCalendar(BaseModel):
+    """Typed output — event/calendar risk for one ET session date (premarket)."""
+    model_config = ConfigDict(frozen=True)
+
+    session_date: str                        # YYYY-MM-DD ET
+    generated_at: datetime
+    is_trading_day: bool
+    is_early_close: bool
+    session_close_et: str | None             # "16:00", "13:00", None on non-trading days
+    market_events: list[MarketEvent]
+    earnings: list[SymbolEarningsEvent]
+    symbols_checked: list[str]
+    high_importance_in_session: bool         # any HIGH event during regular hours
+    high_importance_premarket: bool          # any HIGH event 04:00–09:30 ET (e.g. 08:30 CPI)
+    sources: list[EventSourceStatus]
+    methodology_id: str = "event-calendar-v1"
+
+    _tz = field_validator("generated_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class HaltStatus(str, Enum):
+    HALTED = "HALTED"
+    RESUMED_TODAY = "RESUMED_TODAY"
+    NOT_HALTED = "NOT_HALTED"
+    UNKNOWN = "UNKNOWN"
+
+
+class LiquidityTier(str, Enum):
+    TIER_1 = "TIER_1"        # avg dollar volume >= $500M
+    TIER_2 = "TIER_2"        # >= $100M
+    TIER_3 = "TIER_3"        # >= $20M
+    ILLIQUID = "ILLIQUID"    # < $20M
+    UNKNOWN = "UNKNOWN"
+
+
+class CorporateActionType(str, Enum):
+    SPLIT = "SPLIT"
+    REVERSE_SPLIT = "REVERSE_SPLIT"
+    STOCK_DIVIDEND = "STOCK_DIVIDEND"
+    DIVIDEND = "DIVIDEND"
+
+
+class CorporateAction(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    action_type: CorporateActionType
+    ex_date: str                              # YYYY-MM-DD
+    ratio: str | None = None
+    value: float | None = None
+    sessions_from_session_date: int | None = None   # signed trading-day distance
+    source: str
+    retrieved_at: datetime
+
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class SymbolEligibility(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    eligible: bool
+    reasons: list[str]                        # machine-readable codes, e.g. HALTED, SPLIT_WITHIN_2_SESSIONS
+    halt_status: HaltStatus
+    halt_reason_code: str | None = None
+    halted_at: datetime | None = None
+    resumption_trade_at: datetime | None = None
+    corporate_actions: list[CorporateAction] = Field(default_factory=list)
+    split_within_2_sessions: bool = False
+    liquidity_tier: LiquidityTier
+    avg_dollar_volume: float | None = None
+    price: float | None = None
+    data_complete: bool
+
+    _tz = field_validator("halted_at", "resumption_trade_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
+class EligibilityAssessment(BaseModel):
+    """Typed output — per-symbol tradability for the premarket scan universe.
+
+    Log-only for the ORB worker until it adopts the contract (see AGENTS.md).
+    """
+    model_config = ConfigDict(frozen=True)
+
+    session_date: str
+    generated_at: datetime
+    scan_intelligence_id: str | None = None
+    symbols: list[SymbolEligibility]
+    eligible_count: int
+    ineligible_count: int
+    sources: list[EventSourceStatus]
+    policy_version: str = "eligibility-v1"
+
+    _tz = field_validator("generated_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
 # ── Consumption and feedback ──────────────────────────────────────────────────
 
 class ConsumptionResult(str, Enum):

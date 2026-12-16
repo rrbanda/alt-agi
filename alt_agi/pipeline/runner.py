@@ -38,6 +38,7 @@ from alt_agi.market_calendar import is_trading_day, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
 from alt_agi import events as event_bus
+from alt_agi import observability
 
 logger = logging.getLogger(__name__)
 
@@ -266,12 +267,14 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
         if isinstance(result, Exception):
             raise result
         _last_premarket_scan_date = slot_key
+        observability.mark_job_success("premarket_scan")
         logger.info(
             "pipeline: premarket-scan complete session=%s created=%s intelligence_id=%s",
             today, result.get("created", True),
             result.get("intelligence_id") or (result.get("existing") or {}).get("intelligence_id"),
         )
     except Exception as exc:
+        observability.mark_job_failure("premarket_scan")
         logger.warning("pipeline: premarket-scan failed (non-critical): %s", exc)
         # Do NOT set _last_premarket_scan_date — allow retry on next poll cycle
 
@@ -314,13 +317,86 @@ async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> 
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(get_executor(), runner.run_market_regime)
         _last_premarket_regime_date = today
+        observability.mark_job_success("premarket_regime")
         logger.info(
             "pipeline: premarket market-regime session=%s created=%s",
             today, result.get("created", True),
         )
     except Exception as exc:
+        observability.mark_job_failure("premarket_regime")
         logger.warning("pipeline: premarket market-regime failed (retry next poll): %s", exc)
 
+
+_last_event_calendar_key: str | None = None   # "<date>:early" / "<date>:late"
+
+
+async def _run_event_calendar_if_needed(today: str, base: str, token: str) -> None:
+    """Publish the EventCalendar premarket (08:00–09:28 ET, deadline 09:00).
+
+    Early slot waits for the premarket scan (so scan symbols get earnings timing)
+    but publishes regardless from 08:45 to meet the 09:00 deadline. The late slot
+    (09:15+) refreshes it only if the late re-scan added symbols.
+    """
+    global _last_event_calendar_key
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    start = now_et.replace(hour=8, minute=0, second=0, microsecond=0)
+    end = now_et.replace(hour=9, minute=28, second=0, microsecond=0)
+    if not (start <= now_et <= end):
+        return
+    slot = "late" if now_et >= now_et.replace(hour=9, minute=15, second=0, microsecond=0) else "early"
+    if _last_event_calendar_key in (f"{today}:{slot}", f"{today}:late"):
+        return
+    scan_ready = _last_premarket_scan_date is not None and _last_premarket_scan_date.startswith(today)
+    if slot == "early" and not scan_ready and now_et < now_et.replace(hour=8, minute=45, second=0, microsecond=0):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            get_executor(), functools.partial(runner.run_event_calendar, refresh=(slot == "late")),
+        )
+        if result.get("status") == "COMPLETE" or (result.get("existing") or {}).get("status") == "COMPLETE":
+            _last_event_calendar_key = f"{today}:{slot}"   # INSUFFICIENT_DATA → retry next poll
+        observability.mark_job_success("event_calendar")
+        logger.info("pipeline: event-calendar session=%s slot=%s created=%s",
+                    today, slot, result.get("created", True))
+    except Exception as exc:
+        observability.mark_job_failure("event_calendar")
+        logger.warning("pipeline: event-calendar failed (retry next poll): %s", exc)
+
+
+async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
+    """Publish EligibilityAssessment after the late re-scan (09:15–09:28 ET).
+
+    Idempotent on the scan record id, so calling every poll in the window only
+    publishes when a new (superseding) scan appears.
+    """
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    if not (now_et.replace(hour=9, minute=15, second=0, microsecond=0)
+            <= now_et <= now_et.replace(hour=9, minute=28, second=0, microsecond=0)):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(get_executor(), runner.run_eligibility)
+        if result.get("skipped"):
+            return
+        observability.mark_job_success("eligibility")
+        if result.get("created") is not False:
+            logger.info("pipeline: eligibility published session=%s status=%s", today, result.get("status"))
+    except Exception as exc:
+        observability.mark_job_failure("eligibility")
+        logger.warning("pipeline: eligibility failed (retry next poll): %s", exc)
 
 async def run_forever() -> None:
     """Main background loop — runs until cancelled by lifespan shutdown."""
@@ -388,6 +464,8 @@ async def _poll_and_run() -> None:
     await _auto_import_if_needed(today)
     await _run_premarket_scan_if_needed(today, base, token)
     await _run_premarket_regime_if_needed(today, base, token)
+    await _run_event_calendar_if_needed(today, base, token)
+    await _run_eligibility_if_needed(today, base, token)
 
     try:
         snapshots = await _list_candidate_snapshots(base, headers, today)
@@ -690,6 +768,7 @@ async def _run_pipeline_for_snapshot(
         run_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
         _pipeline_status["last_run_session"] = session_date
         _pipeline_status["last_run_result"] = "complete"
+        observability.mark_job_success("snapshot_chain")
 
         logger.info(
             "pipeline: skill chain complete snap=%s elapsed=%.1fs "
@@ -728,6 +807,7 @@ async def _run_pipeline_for_snapshot(
             )
 
     except (TimeoutError, Exception) as exc:
+        observability.mark_job_failure("snapshot_chain")
         # Always clear generation registry on any failure path
         complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
         complete_generation(strategy_id, session_date, "CatalystAssessment")
