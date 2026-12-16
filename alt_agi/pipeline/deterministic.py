@@ -858,10 +858,13 @@ class DeterministicSkillRunner:
                     symbol_data[sym] = future.result()
                 except Exception as exc:
                     logger.debug("pipeline: SEC EDGAR fetch failed symbol=%s: %s", sym, exc)
+                    from alt_agi.adapters.data_errors import error_from_exception  # noqa: PLC0415
                     symbol_data[sym] = {
                         "available": False,
                         "filings": [],
                         "limitations": [str(exc)],
+                        "data_errors": [error_from_exception("sec-edgar", exc, absence="filings",
+                                                             symbol=sym)],
                     }
 
         session_dt = datetime.strptime(
@@ -881,6 +884,12 @@ class DeterministicSkillRunner:
         news_available = news_result.get("available", False)
         if not news_available and news_result.get("limitations"):
             limitations.extend(news_result["limitations"])
+        # A news provider that failed (timeout / rate limit / bad payload) cannot tell us
+        # "there was no news" — only a deliberately unconfigured provider is "not assessed".
+        from alt_agi.adapters.data_errors import is_unavailable  # noqa: PLC0415
+        news_errors = list(news_result.get("data_errors") or [])
+        news_failed = is_unavailable(news_result) and not (
+            news_errors and all(e.get("reason") == "not_configured" for e in news_errors))
 
         # Build per-symbol news lookup: symbol → list of articles
         sym_set = set(symbols)
@@ -895,6 +904,10 @@ class DeterministicSkillRunner:
             data = symbol_data.get(sym, {})
             filings = data.get("filings", [])
             edgar_available = data.get("available", False)
+            # data_errors = the EDGAR request failed; available=False alone = no CIK (an answer)
+            edgar_failed = bool(data.get("data_errors"))
+            for err in data.get("data_errors") or []:
+                limitations.append(f"{sym}: {err.get('message')}")
             sym_articles = news_by_symbol.get(sym, [])
             extractor_inputs[sym] = (filings, sym_articles)
 
@@ -1005,10 +1018,19 @@ class DeterministicSkillRunner:
                     catalyst_type=catalyst_type,
                     catalyst_confidence=catalyst_confidence,
                 ))
+            elif edgar_failed or news_failed:
+                # Nothing found, but a source failed: absence cannot be concluded.
+                failed = [name for name, bad in (("SEC EDGAR", edgar_failed), ("news", news_failed)) if bad]
+                catalysts.append(_catalyst_item(
+                    sym, "UNKNOWN", None, [],
+                    f"No catalyst found in the sources that answered; {' and '.join(failed)} "
+                    "unavailable — a data gap, not evidence that there was no catalyst",
+                ))
             else:
+                news_note = "" if news_available else " (news provider not configured — news not assessed)"
                 catalysts.append(_catalyst_item(
                     sym, "NONE_FOUND", None, [],
-                    "No SEC filings in past 5 trading days and no confirming news",
+                    "No SEC filings in past 5 trading days and no confirming news" + news_note,
                     catalyst_type="NONE",
                     catalyst_confidence=1.0,
                 ))

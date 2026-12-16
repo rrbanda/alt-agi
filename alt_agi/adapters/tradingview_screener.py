@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from alt_agi.adapters.data_errors import data_error, error_from_exception, with_errors
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,11 +102,12 @@ def _run_scan_sync(
     try:
         from tradingview_screener import Query, col  # noqa: PLC0415
     except ImportError:
-        return {
+        return with_errors({
             "available": False,
             "results": [],
             "limitations": ["TRADINGVIEW_SCREENER_NOT_INSTALLED: pip install tradingview-screener"],
-        }
+        }, [data_error("tradingview", "unavailable", "tradingview-screener is not installed",
+                       retryable=False, absence="gappers or movers", reason="not_installed")])
 
     phase = phase or current_session_phase()
     gap_field = "premarket_change" if phase == "premarket" else "gap"
@@ -203,11 +206,11 @@ def _run_scan_sync(
 
     except Exception as exc:
         logger.debug("TradingView scan failed: %s", exc)
-        return {
+        return with_errors({
             "available": False,
             "results": [],
             "limitations": [f"TRADINGVIEW_SCREENER_ERROR: {type(exc).__name__}: {exc}"],
-        }
+        }, [error_from_exception("tradingview", exc, absence="gappers or movers")])
 
 
 def clean_scan_rows(
@@ -317,5 +320,6 @@ class TradingViewScreenerAdapter:
             result["returned"] = len(kept)
             result.setdefault("limitations", []).append(f"SCAN_ROWS_DROPPED: {dropped}")
 
-        _CACHE[cache_key] = (now, result)
+        if result.get("available", True):
+            _CACHE[cache_key] = (now, result)   # never cache a failure as "no movers"
         return {**result, "cache_age_seconds": 0}

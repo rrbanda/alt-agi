@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 import httpx
 
+from alt_agi.adapters.data_errors import error_from_exception, with_errors
 from alt_agi.config import settings
 
 logger = logging.getLogger(__name__)
@@ -57,21 +58,23 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
                 data = resp.json()
             except ValueError as parse_exc:
                 logger.warning("TickerTrace %s returned non-JSON: %s", path, parse_exc)
-                result = {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]}
-                _CACHE[cache_key] = (now, result)
-                return {**result, "cache_age_seconds": 0}
+                # not cached: a malformed answer is a provider fault, retry next call
+                return with_errors(
+                    {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"],
+                     "cache_age_seconds": 0},
+                    [error_from_exception("tickertrace", parse_exc, absence="institutional flows")])
     except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
         logger.debug("TickerTrace %s failed: %s", path, exc)
-        return {
+        return with_errors({
             "available": False,
             "limitations": [f"TICKERTRACE_UNAVAILABLE: {type(exc).__name__}: {exc}"],
-        }
+        }, [error_from_exception("tickertrace", exc, absence="institutional flows")])
     except Exception as exc:
         logger.debug("TickerTrace %s error: %s", path, exc)
-        return {
+        return with_errors({
             "available": False,
             "limitations": [f"TICKERTRACE_ERROR: {exc}"],
-        }
+        }, [error_from_exception("tickertrace", exc, absence="institutional flows")])
 
     result = {
         "available": True,

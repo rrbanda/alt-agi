@@ -43,6 +43,16 @@ class FetchResult:
     status_code: int | None = None
     text: str = ""
     error: str | None = None
+    # unavailable | timeout | rate_limited (adapters add "invalid" for parse failures)
+    error_kind: str | None = None
+
+    def data_error(self, provider: str, *, absence: str = "scheduled events") -> dict[str, Any] | None:
+        """Typed data error for a failed fetch (adapters/data_errors.py), else None."""
+        if self.ok:
+            return None
+        from alt_agi.adapters.data_errors import data_error  # noqa: PLC0415
+        return data_error(provider, self.error_kind or "unavailable",  # type: ignore[arg-type]
+                          self.error or "request failed", absence=absence)
 
     def json(self) -> Any:
         import json  # noqa: PLC0415
@@ -68,11 +78,14 @@ def fetch(
         )
     except Exception as exc:  # network error, timeout, DNS
         observability.record_provider_call(provider, ok=False)
-        return FetchResult(False, url, retrieved_at, error=f"{type(exc).__name__}: {str(exc)[:120]}")
+        kind = "timeout" if isinstance(exc, httpx.TimeoutException) else "unavailable"
+        return FetchResult(False, url, retrieved_at, error=f"{type(exc).__name__}: {str(exc)[:120]}",
+                           error_kind=kind)
     if resp.status_code != 200:
         observability.record_provider_call(provider, ok=False)
         return FetchResult(False, url, retrieved_at, status_code=resp.status_code,
-                           error=f"HTTP {resp.status_code}")
+                           error=f"HTTP {resp.status_code}",
+                           error_kind="rate_limited" if resp.status_code == 429 else "unavailable")
     observability.record_provider_call(provider, ok=True)
     return FetchResult(True, url, retrieved_at, status_code=200, text=resp.text)
 
