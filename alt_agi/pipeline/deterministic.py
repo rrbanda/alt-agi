@@ -575,6 +575,38 @@ class DeterministicSkillRunner:
         resp.raise_for_status()
         return resp.json()
 
+    def _publish_fixed_id(self, record: dict[str, Any]) -> dict[str, Any]:
+        """POST a record whose intelligence_id is fixed per session (regime, catalysts).
+
+        The idempotency read uses exclude_expired, so once the session's record has
+        expired (4h) a re-run misses it and its POST with the same id conflicts (409).
+        On 409 the record is re-published under ``<id>-r<unix_ts>``, superseding the
+        existing (expired) record when it is in the same (strategy, environment, skill)
+        scope — the same pattern as the event-calendar / premarket-scan refresh.
+        """
+        try:
+            return self._post("/v1/intelligence", record)
+        except httpx.HTTPStatusError as exc:
+            if exc.response is None or exc.response.status_code != 409:
+                raise
+        base_id = record["intelligence_id"]
+        supersedes = record.get("supersedes_id")
+        try:
+            prev = self._get(f"/v1/intelligence/{base_id}")
+        except Exception:
+            prev = None
+        if isinstance(prev, dict):
+            pctx, rctx = prev.get("context") or {}, record.get("context") or {}
+            if (prev.get("skill_name") == record.get("skill_name")
+                    and pctx.get("strategy_id") == rctx.get("strategy_id")
+                    and pctx.get("environment") == rctx.get("environment")):
+                supersedes = base_id
+        fresh = {**record, "intelligence_id": f"{base_id}-r{int(_now_utc().timestamp())}",
+                 "supersedes_id": supersedes}
+        logger.info("pipeline: %s exists with different content (expired) — publishing %s "
+                    "superseding %s", base_id, fresh["intelligence_id"], supersedes)
+        return self._post("/v1/intelligence", fresh)
+
     # ── Market regime ──────────────────────────────────────────────────────────
 
     def run_market_regime(self) -> dict[str, Any]:
@@ -763,7 +795,7 @@ class DeterministicSkillRunner:
             ],
         }
 
-        result = self._post("/v1/intelligence", record)
+        result = self._publish_fixed_id(record)
         logger.info(
             "pipeline: market-regime published session=%s created=%s",
             self._session_date, result.get("created"),
@@ -1058,7 +1090,7 @@ class DeterministicSkillRunner:
             ],
         }
 
-        result = self._post("/v1/intelligence", record)
+        result = self._publish_fixed_id(record)
         logger.info(
             "pipeline: catalyst-research published session=%s created=%s",
             self._session_date, result.get("created"),
