@@ -138,7 +138,7 @@ async def seed_deterministic_regime(
         "valid_until": _future(4),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic: BULLISH+TRENDING+NORMAL."],
+        "findings": [{"finding": "Deterministic: BULLISH+TRENDING+NORMAL.", "evidence_ids": []}],
         "metrics": {"spy_gap_pct": 0.69},
         "typed_output_type": "MarketRegimeAssessment",
         "typed_output": {
@@ -183,7 +183,7 @@ async def seed_deterministic_catalyst(
         "valid_until": _future(4),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Keyword classification — agent may supersede."],
+        "findings": [{"finding": "Keyword classification — agent may supersede.", "evidence_ids": []}],
         "metrics": {"confirmed_count": 1},
         "typed_output_type": "CatalystAssessment",
         "typed_output": {
@@ -237,7 +237,7 @@ async def seed_deterministic_ranking(
         "valid_until": _future(4),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic ranking. Agent may supersede."],
+        "findings": [{"finding": "Deterministic ranking. Agent may supersede.", "evidence_ids": []}],
         "metrics": {"ranked_count": 2},
         "typed_output_type": "CandidateRanking",
         "typed_output": {
@@ -296,7 +296,7 @@ async def seed_agent_ranking(
         "valid_until": _future(4),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Agent-enhanced ranking with qualitative reasoning."],
+        "findings": [{"finding": "Agent-enhanced ranking with qualitative reasoning.", "evidence_ids": []}],
         "metrics": {"ranked_count": 2},
         "supersedes_id": supersedes_id,
         "typed_output_type": "CandidateRanking",

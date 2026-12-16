@@ -171,6 +171,8 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 f"{base}/v1/intelligence",
                 params={
                     "typed_output_type": "PremktScanResult",
+                    "strategy_id": "ALT-ORB-01",
+                    "environment": settings.ENVIRONMENT,  # same context the scan is written under
                     "session_date": today,
                     "exclude_expired": "true",
                     "limit": "1",
@@ -252,6 +254,33 @@ async def run_forever() -> None:
         await asyncio.sleep(settings.PIPELINE_POLL_INTERVAL_SECONDS)
 
 
+# CANDIDATES snapshots are account-scoped (PAPER_ACTUAL / LIVE_ACTUAL), and
+# GET /v1/snapshots only returns them when the matching environment is requested.
+_TRADING_ENVIRONMENTS = ("paper", "live")
+
+
+async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_date: str) -> list[dict]:
+    """CANDIDATES snapshots for a session across trading environments (fixtures excluded)."""
+    snapshots: list[dict] = []
+    seen: set[str] = set()
+    async with httpx.AsyncClient(timeout=15) as client:
+        for env in _TRADING_ENVIRONMENTS:
+            resp = await client.get(
+                f"{base}/v1/snapshots",
+                params={"snapshot_type": "CANDIDATES", "session_date": session_date,
+                        "environment": env, "limit": "10"},
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"snapshots list returned HTTP {resp.status_code}")
+            for snap in resp.json().get("items", []):
+                # PUBLIC_OBSERVATION snapshots appear under every environment — keep once
+                if snap.get("snapshot_id") not in seen:
+                    seen.add(snap.get("snapshot_id"))
+                    snapshots.append(snap)
+    return snapshots
+
+
 async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
@@ -265,16 +294,7 @@ async def _poll_and_run() -> None:
     await _run_premarket_scan_if_needed(today, base, token)
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{base}/v1/snapshots",
-                params={"snapshot_type": "CANDIDATES", "session_date": today, "limit": "10"},
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                logger.debug("pipeline: snapshots list returned %d", resp.status_code)
-                return
-            snapshots = resp.json().get("items", [])
+        snapshots = await _list_candidate_snapshots(base, headers, today)
     except Exception as exc:
         logger.debug("pipeline: failed to fetch snapshots: %s", exc)
         return
@@ -435,21 +455,21 @@ async def _run_pipeline_for_snapshot(
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
 
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_started",
                 {"snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "market-regime", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "catalyst-research", "snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass  # event publish failure must never affect the pipeline
 
@@ -466,23 +486,23 @@ async def _run_pipeline_for_snapshot(
 
         # Notify UI of parallel step completions
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "market-regime", "snapshot_id": snap_id,
                  "status": "error" if isinstance(regime_result, Exception) else "ok"},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "catalyst-research", "snapshot_id": snap_id,
                  "status": "error" if isinstance(catalyst_result, Exception) else "ok"},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "opportunity-ranking", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
 
@@ -562,26 +582,26 @@ async def _run_pipeline_for_snapshot(
         )
 
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "opportunity-ranking", "snapshot_id": snap_id,
                  "status": run_entry["steps"].get("opportunity_ranking", {}).get("status"),
                  "completeness": run_entry["steps"].get("opportunity_ranking", {}).get("completeness")},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_complete",
                 {"snapshot_id": snap_id, "session_date": session_date,
                  "elapsed_seconds": round(elapsed, 1), "steps": run_entry["steps"]},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
 
         # Optional: fire agent tier — non-blocking, best-effort.
         # Agent loads SKILL.md, runs Python via terminal tool, publishes superseding records.
         if settings.AGENT_URL:
-            asyncio.create_task(
+            event_bus.spawn(
                 _trigger_agent_enhancement(
                     snap_id, session_date, strategy_id,
                     candidates=candidates,
@@ -595,11 +615,11 @@ async def _run_pipeline_for_snapshot(
         complete_generation(strategy_id, session_date, "CandidateRanking")
         elapsed = time.monotonic() - start
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_error",
                 {"snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
         if isinstance(exc, TimeoutError):
@@ -688,18 +708,7 @@ async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {token}"}
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{base}/v1/snapshots",
-                params={"snapshot_type": "CANDIDATES", "session_date": today, "limit": "10"},
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                return {
-                    "triggered": False,
-                    "reason": f"snapshots list returned HTTP {resp.status_code}",
-                }
-            snapshots = resp.json().get("items", [])
+        snapshots = await _list_candidate_snapshots(base, headers, today)
     except Exception as exc:
         return {"triggered": False, "reason": f"snapshots list failed: {exc}"}
 
@@ -709,7 +718,7 @@ async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
             "reason": f"no CANDIDATES snapshots for session={today}",
         }
 
-    asyncio.create_task(_poll_and_run())
+    event_bus.spawn(_poll_and_run())
     return {
         "triggered": True,
         "session_date": today,

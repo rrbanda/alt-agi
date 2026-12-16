@@ -165,7 +165,7 @@ async def test_intelligence_unknown_snapshot_reference(client):
         "input_snapshot_ids": ["snapshot-that-does-not-exist"],
         "as_of": _now(),
         "valid_until": _future(),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -205,7 +205,7 @@ async def test_intelligence_valid_until_before_as_of(client):
         "input_snapshot_ids": [],
         "as_of": now,
         "valid_until": past,  # before as_of
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -263,7 +263,7 @@ async def test_intelligence_unsupported_typed_output_type(client):
         "skill_name": "market-regime",
         "as_of": _now(),
         "valid_until": _future(),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "context": VALID_CONTEXT,
         "input_snapshot_ids": [],
         "evidence": [],
@@ -301,7 +301,7 @@ async def test_intelligence_conflict_detection(client):
         "input_snapshot_ids": [snap_id],
         "as_of": _now(),
         "valid_until": _future(),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -430,7 +430,7 @@ async def test_intelligence_future_evidence_rejected(client):
         "input_snapshot_ids": [snap_id],
         "as_of": as_of,
         "valid_until": _future(4),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [{
             "evidence_id": "ev-future-001",
             "source": "test",
@@ -507,7 +507,7 @@ async def test_history_endpoint_returns_all_records(client):
         "input_snapshot_ids": [snap_id],
         "as_of": _now(),
         "valid_until": _future(1),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -515,9 +515,10 @@ async def test_history_endpoint_returns_all_records(client):
         "typed_output_type": "MarketRegimeAssessment",
         "summary": "history test",
     })
-    # history endpoint should include SYNTHETIC_FIXTURE records
+    # history endpoint includes SYNTHETIC_FIXTURE records when the audit flag is set
     resp = await client.get("/v1/intelligence/history", params={
         "skill_name": "market-regime",
+        "exclude_fixtures": "false",
         "limit": 50,
     })
     assert resp.status_code == 200
@@ -551,7 +552,7 @@ async def test_skill_coverage_endpoint(client):
         "input_snapshot_ids": [snap_id],
         "as_of": _now(),
         "valid_until": _future(2),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -593,7 +594,7 @@ async def test_conflict_409_different_content(client):
         "input_snapshot_ids": [snap_id],
         "as_of": _past(),
         "valid_until": _future(2),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -638,7 +639,7 @@ async def test_history_excludes_later_recorded_from_earlier_as_of(client):
         "input_snapshot_ids": [snap_id],
         "as_of": _past(3),
         "valid_until": _future(24),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},

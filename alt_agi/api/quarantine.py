@@ -3,6 +3,11 @@
 Snapshots and intelligence records that fail provenance verification
 are reclassified and excluded from operational consumption without deletion.
 Historical audit is preserved.
+
+Quarantining a snapshot cascades: every intelligence record that cites it in
+``input_snapshot_ids`` is derived from bad input, so it is reclassified as
+QUARANTINED_FIXTURE in the same transaction and gets its own quarantine_log
+entry (original source_type preserved, reason references the snapshot).
 """
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ async def _quarantine_record(
     reason: str,
     original_source_type: str,
     note: str = "",
-) -> None:
+) -> dict[str, Any]:
     db = get_duck()
 
     def _do():
@@ -41,24 +46,44 @@ async def _quarantine_record(
             ).fetchone()
             if existing:
                 db._db.execute("ROLLBACK")
-                return "already_quarantined"
+                return {"result": "already_quarantined", "cascaded_intelligence_ids": []}
 
+            now = _now_utc()
             db._db.execute(
                 "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
-                [record_id, record_type, reason, _now_utc(), original_source_type, note],
+                [record_id, record_type, reason, now, original_source_type, note],
             )
+            cascaded: list[str] = []
             if record_type == "snapshot":
                 db._db.execute(
                     "UPDATE snapshots SET source_type='QUARANTINED_FIXTURE' WHERE snapshot_id=?",
                     [record_id],
                 )
+                dependents = db._db.execute(
+                    """SELECT intelligence_id, source_type FROM intelligence
+                       WHERE source_type <> 'QUARANTINED_FIXTURE'
+                         AND list_contains(from_json(input_snapshot_ids, '["VARCHAR"]'), ?)""",
+                    [record_id],
+                ).fetchall()
+                for intel_id, intel_source_type in dependents:
+                    db._db.execute(
+                        "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
+                        [intel_id],
+                    )
+                    db._db.execute(
+                        "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
+                        [intel_id, "intelligence",
+                         f"CITES_QUARANTINED_SNAPSHOT {record_id}: {reason}",
+                         now, intel_source_type, note],
+                    )
+                    cascaded.append(intel_id)
             elif record_type == "intelligence":
                 db._db.execute(
                     "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
                     [record_id],
                 )
             db._db.execute("COMMIT")
-            return "quarantined"
+            return {"result": "quarantined", "cascaded_intelligence_ids": cascaded}
         except Exception:
             try:
                 db._db.execute("ROLLBACK")
@@ -96,14 +121,15 @@ async def quarantine_snapshot(
     if orig is None:
         raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
 
-    result = await _quarantine_record(
+    outcome = await _quarantine_record(
         snapshot_id, "snapshot", reason, orig, note
     )
     return {
         "snapshot_id": snapshot_id,
-        "result": result,
+        "result": outcome["result"],
         "original_source_type": orig,
         "new_source_type": "QUARANTINED_FIXTURE",
+        "cascaded_intelligence_ids": outcome["cascaded_intelligence_ids"],
     }
 
 

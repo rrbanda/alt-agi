@@ -3,8 +3,12 @@
 Design:
 - Each SSE client gets its own asyncio.Queue (bounded, 100 events max).
 - Events are published to all matching subscribers.
-- Dead subscribers (full queues) are pruned on each publish.
+- Slow subscribers (full queues) are pruned on publish and flagged ``dropped`` so
+  their stream terminates with a ``resync`` event instead of heartbeating forever;
+  the client reconnects with Last-Event-ID and replays from the ring buffer.
 - Last 50 events are kept in a ring buffer for reconnect replay (Last-Event-ID).
+- ``publish_nowait`` is synchronous (no fire-and-forget task to lose); ``spawn``
+  keeps strong references to genuine background tasks until they finish.
 - No external broker needed — single-process DuckDB model matches single-process event bus.
 """
 from __future__ import annotations
@@ -21,12 +25,22 @@ logger = logging.getLogger(__name__)
 _EVENT_HISTORY: deque[dict[str, Any]] = deque(maxlen=50)
 _event_counter = itertools.count(1)
 
+class SubscriberQueue(asyncio.Queue):
+    """Per-subscriber queue. ``dropped`` is set when the bus evicts it as too slow."""
+
+    def __init__(self, maxsize: int = 0) -> None:
+        super().__init__(maxsize=maxsize)
+        self.dropped = False
+
+
 _subscribers: set[tuple[asyncio.Queue, str | None, frozenset[str] | None]] = set()
+_background_tasks: set[asyncio.Task] = set()
 _MAX_SUBSCRIBERS = 100
 _QUEUE_SIZE = 100
 
 _EVENT_TYPES = frozenset({
     "intelligence_published",
+    "intelligence_superseded",
     "pipeline_started",
     "pipeline_step_started",
     "pipeline_step_complete",
@@ -71,15 +85,19 @@ def _matches(
     return True
 
 
-async def publish(
+def publish_nowait(
     event_type: str,
     data: dict[str, Any],
     strategy_id: str | None = None,
-) -> None:
-    """Publish an event to all matching subscribers."""
+) -> dict[str, Any] | None:
+    """Publish an event to all matching subscribers synchronously.
+
+    Delivery is a non-blocking ``put_nowait`` per subscriber, so there is no
+    need to wrap this in a task. Returns the event, or None if the type is unknown.
+    """
     if event_type not in _EVENT_TYPES:
         logger.warning("Unknown event type: %s", event_type)
-        return
+        return None
 
     event = _make_event(event_type, data, strategy_id)
     dead: set = set()
@@ -92,9 +110,35 @@ async def publish(
             q.put_nowait(event)
         except asyncio.QueueFull:
             dead.add(sub)
-            logger.debug("SSE subscriber queue full — dropping")
+            if isinstance(q, SubscriberQueue):
+                q.dropped = True
+            logger.warning("SSE subscriber queue full — dropping slow subscriber")
 
     _subscribers.difference_update(dead)
+    return event
+
+
+async def publish(
+    event_type: str,
+    data: dict[str, Any],
+    strategy_id: str | None = None,
+) -> None:
+    """Async wrapper around :func:`publish_nowait` (kept for existing callers)."""
+    publish_nowait(event_type, data, strategy_id)
+
+
+def spawn(coro: Any) -> asyncio.Task:
+    """Create a background task and hold a strong reference until it completes."""
+    task = asyncio.get_running_loop().create_task(coro)
+    _background_tasks.add(task)
+
+    def _done(t: asyncio.Task) -> None:
+        _background_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            logger.warning("background task failed: %s", t.exception())
+
+    task.add_done_callback(_done)
+    return task
 
 
 def subscribe(
@@ -105,7 +149,7 @@ def subscribe(
     if len(_subscribers) >= _MAX_SUBSCRIBERS:
         logger.warning("SSE subscriber limit (%d) reached", _MAX_SUBSCRIBERS)
         return None
-    q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_SIZE)
+    q = SubscriberQueue(maxsize=_QUEUE_SIZE)
     etypes = frozenset(event_types) if event_types else None
     _subscribers.add((q, strategy_id, etypes))
     return q

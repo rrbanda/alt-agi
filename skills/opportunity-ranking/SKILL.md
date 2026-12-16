@@ -109,7 +109,8 @@ Skip only if an agent-quality record exists. If only a deterministic Tier 1 rank
 ### 1. Load CANDIDATES snapshot
 ```python
 r = httpx.get(f"{BASE}/v1/snapshots",
-              params={"snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
+              params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                      "snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
 snapshot = r.json().get("items", [{}])[0]
 candidate_content_digest = snapshot.get("content_digest", "")
@@ -119,11 +120,13 @@ Verify `candidate_content_digest` matches any previously published ranking to de
 ### 2. Retrieve contextual intelligence
 ```python
 r_regime = httpx.get(f"{BASE}/v1/intelligence",
-                     params={"typed_output_type": "MarketRegimeAssessment",
+                     params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                             "typed_output_type": "MarketRegimeAssessment",
                              "strategy_id": strategy_id, "exclude_expired": "true"},
                      headers=HEADERS, timeout=15)
 r_catalyst = httpx.get(f"{BASE}/v1/intelligence",
-                       params={"typed_output_type": "CatalystAssessment",
+                       params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                               "typed_output_type": "CatalystAssessment",
                                "strategy_id": strategy_id, "exclude_expired": "true"},
                        headers=HEADERS, timeout=15)
 regime_record = r_regime.json().get("items", [None])[0]

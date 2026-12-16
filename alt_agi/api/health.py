@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from alt_agi.api.auth import require_token
 from alt_agi.config import settings
 from alt_agi.pipeline import runner as pipeline_runner
+from alt_agi.contracts.core import SCHEMA_VERSION as CONTRACT_SCHEMA_VERSION
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
 
@@ -15,10 +16,12 @@ router = APIRouter()
 async def health() -> dict:
     db = get_duck()
     db_ok = await db.ready()
+    schema_version = await db.current_schema_version() if db_ok else None
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ready" if db_ok else "unavailable",
-        "schema_version": "v1",
+        "schema_version": schema_version,  # DuckDB metadata.schema_version (migrations applied)
+        "contract_version": CONTRACT_SCHEMA_VERSION,
         "db_engine": "duckdb",
     }
 
@@ -79,6 +82,8 @@ async def trading_ready(
         snapshot_type="CANDIDATES",
         strategy_id=strategy_id,
         session_date=today,
+        environment=environment,
+        exclude_fixtures=True,
         limit=1,
     )
     if snaps:
@@ -154,7 +159,9 @@ async def trading_ready(
     premarket_records = await intel_repo.list(
         skill_name="premarket-scan",
         strategy_id=strategy_id,
+        environment=environment,
         session_date=today,
+        exclude_fixtures=True,
         limit=1,
     )
     if premarket_records:

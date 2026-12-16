@@ -57,6 +57,8 @@ def test_premarket_scan_supersedes_broken_record():
     runner = _make_runner()
     junk = [{"symbol": f"OTC{i}", "close": 0.0001, "gap_pct": 9900.0} for i in range(10)]
     existing = {"intelligence_id": "premarket-scan-2026-12-16", "status": "COMPLETE",
+                "skill_name": "premarket-scan",
+                "context": {"strategy_id": "ALT-ORB-01", "environment": "test"},
                 "typed_output": {"candidates": junk}}
     good = [{"symbol": "PLAY", "close": 6.05, "gap_pct": 7.2, "gap_basis": "premarket_change"}]
     with patch.object(runner, "_get", return_value={"items": [existing]}), \
@@ -68,6 +70,50 @@ def test_premarket_scan_supersedes_broken_record():
     assert body["supersedes_id"] == "premarket-scan-2026-12-16"
     assert body["intelligence_id"] != "premarket-scan-2026-12-16"
     assert [c["symbol"] for c in body["typed_output"]["candidates"]] == ["PLAY"]
+
+
+def test_premarket_scan_does_not_supersede_across_environments():
+    """alt-agi rejects cross-environment supersession, so the runner must not link
+    to a broken record written under another environment — but still uses a fresh id."""
+    runner = _make_runner()
+    junk = [{"symbol": f"OTC{i}", "close": 0.0001, "gap_pct": 9900.0} for i in range(10)]
+    existing = {"intelligence_id": "premarket-scan-2024-01-02", "status": "COMPLETE",
+                "skill_name": "premarket-scan",
+                "context": {"strategy_id": "ALT-ORB-01", "environment": "production"},
+                "typed_output": {"candidates": junk}}
+    good = [{"symbol": "PLAY", "close": 6.05, "gap_pct": 7.2, "gap_basis": "premarket_change"}]
+    with patch.object(runner, "_get", return_value={"items": [existing]}), \
+         patch.object(runner, "_post", return_value={"intelligence_id": "new"}) as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": good, "total_matching": 1}):
+        runner.run_premarket_scan()
+    body = post.call_args[0][1]
+    assert body["supersedes_id"] is None
+    assert body["intelligence_id"] != "premarket-scan-2024-01-02"
+
+
+def test_runner_reads_are_scoped_to_its_environment():
+    """Pipeline GETs on isolated read paths carry the environment it writes under."""
+    runner = _make_runner()
+    runner._ctx = {**runner._ctx, "environment": "paper"}
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"items": []}
+
+    def _fake_get(url, headers=None, params=None, timeout=None):
+        captured[url] = params
+        return _Resp()
+
+    with patch("alt_agi.pipeline.deterministic.httpx.get", side_effect=_fake_get):
+        runner._get("/v1/intelligence", params={"typed_output_type": "CandidateRanking"})
+        runner._get("/v1/market-data/regime-inputs", params={"days": "10"})
+    assert captured["http://localhost:9999/v1/intelligence"]["environment"] == "paper"
+    assert "environment" not in captured["http://localhost:9999/v1/market-data/regime-inputs"]
 
 
 def test_premarket_scan_refuses_to_publish_when_filters_broken():

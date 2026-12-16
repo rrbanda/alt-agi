@@ -72,15 +72,18 @@ HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
 strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
 r_ranking = httpx.get(f"{BASE}/v1/intelligence",
-    params={"typed_output_type": "CandidateRanking", "strategy_id": strategy_id,
+    params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+            "typed_output_type": "CandidateRanking", "strategy_id": strategy_id,
             "exclude_expired": "false", "limit": "1"},
     headers=HEADERS, timeout=15)
 r_catalyst = httpx.get(f"{BASE}/v1/intelligence",
-    params={"typed_output_type": "CatalystAssessment", "strategy_id": strategy_id,
+    params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+            "typed_output_type": "CatalystAssessment", "strategy_id": strategy_id,
             "exclude_expired": "false", "limit": "1"},
     headers=HEADERS, timeout=15)
 r_regime = httpx.get(f"{BASE}/v1/intelligence",
-    params={"typed_output_type": "MarketRegimeAssessment", "strategy_id": strategy_id,
+    params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+            "typed_output_type": "MarketRegimeAssessment", "strategy_id": strategy_id,
             "exclude_expired": "false", "limit": "1"},
     headers=HEADERS, timeout=15)
 
@@ -99,7 +102,8 @@ print(json.dumps({"rankings_loaded": len(rankings), "top3": [r["symbol"] for r i
 ### Step 2 — Load trade outcomes
 ```python
 r_outcomes = httpx.get(f"{BASE}/v1/snapshots",
-    params={"snapshot_type": "TRADE_OUTCOME", "strategy_id": strategy_id, "limit": "5"},
+    params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+            "snapshot_type": "TRADE_OUTCOME", "strategy_id": strategy_id, "limit": "5"},
     headers=HEADERS, timeout=15)
 outcome_snapshots = r_outcomes.json().get("items", [])
 print(json.dumps({"outcome_snapshots": len(outcome_snapshots)}))

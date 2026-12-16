@@ -17,7 +17,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import StreamingResponse
 
 from alt_agi.api.auth import require_token
@@ -133,6 +133,8 @@ async def session_today(
         snapshot_type="CANDIDATES",
         strategy_id=strategy_id,
         session_date=today,
+        environment=environment,
+        exclude_fixtures=True,
         limit=1,
     )
     candidates_summary: dict[str, Any] = {"available": False}
@@ -262,6 +264,8 @@ async def session_history(
         snapshot_type="CANDIDATES",
         strategy_id=strategy_id,
         session_date=session_date,
+        environment=environment,
+        exclude_fixtures=True,
         limit=1,
     )
     candidates_summary: dict = {"available": False}
@@ -317,6 +321,8 @@ _SSE_OPENAPI_EXTRA = {
                             "- `pipeline_step_complete`: `{step, status, snapshot_id, strategy_id, ts}` — step is market-regime|catalyst-research|opportunity-ranking\n"
                             "- `pipeline_complete`: `{snapshot_id, session_date, elapsed_seconds, steps, strategy_id, ts}`\n"
                             "- `pipeline_error`: `{snapshot_id, error, elapsed_seconds, strategy_id, ts}`\n"
+                            "- `intelligence_superseded`: `{intelligence_id, supersedes_id, skill_name, typed_output_type, model_id, session_date}`\n"
+                            "- `resync`: `{reason, last_event_id}` — subscriber was too slow and was dropped; the stream ends. Reconnect with Last-Event-ID.\n"
                             "- `generation_started`: `{typed_output_type, producer, snapshot_id, started_at, strategy_id, ts}`\n"
                             "- `generation_complete`: `{typed_output_type, strategy_id, ts}`\n"
                             "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history"
@@ -346,6 +352,10 @@ async def session_stream(
                     "generation_started, generation_complete",
     ),
     last_event_id: int | None = Query(None, alias="Last-Event-ID", description="Resume from event ID"),
+    last_event_id_header: str | None = Header(
+        None, alias="Last-Event-ID",
+        description="Standard SSE reconnect header (sent automatically by EventSource)",
+    ),
     _auth=Depends(require_token),
 ) -> StreamingResponse:
     """Server-Sent Events stream for real-time session updates.
@@ -354,8 +364,11 @@ async def session_stream(
     when intelligence is published, pipeline steps complete, or generation
     state changes — no polling required.
 
-    Reconnect: pass ?Last-Event-ID=<id> to replay missed events from the
-    in-memory ring buffer (last 50 events).
+    Reconnect: the Last-Event-ID header (sent automatically by EventSource) or
+    ?Last-Event-ID=<id> replays missed events from the in-memory ring buffer
+    (last 50 events). A subscriber that falls more than 100 events behind is
+    dropped: it receives a final `resync` event and the stream closes, so the
+    client reconnects and replays instead of silently missing events.
 
     Event types:
     - intelligence_published: new typed intelligence record stored
@@ -373,6 +386,12 @@ async def session_stream(
         es.addEventListener('intelligence_published', e => console.log(JSON.parse(e.data)))
     """
     etypes_list = [t.strip() for t in event_types.split(",")] if event_types else None
+    resume_from = last_event_id
+    if resume_from is None and last_event_id_header:
+        try:
+            resume_from = int(last_event_id_header.strip())
+        except ValueError:
+            resume_from = None
 
     async def generate():
         q = event_bus.subscribe(strategy_id=strategy_id, event_types=etypes_list)
@@ -380,10 +399,12 @@ async def session_stream(
             yield 'event: error\ndata: {"message": "Connection limit reached (100 max)"}\n\n'
             return
 
+        last_sent = resume_from or 0
         try:
             # Replay missed events on reconnect
             etypes_frozen = frozenset(etypes_list) if etypes_list else None
-            for missed in event_bus.history_since(last_event_id, strategy_id, etypes_frozen):
+            for missed in event_bus.history_since(resume_from, strategy_id, etypes_frozen):
+                last_sent = max(last_sent, missed["id"])
                 yield (
                     f"id: {missed['id']}\n"
                     f"event: {missed['type']}\n"
@@ -394,8 +415,17 @@ async def session_stream(
             yield "retry: 3000\n\n"
 
             while True:
+                if getattr(q, "dropped", False):
+                    # Evicted as too slow: end the stream so the client reconnects
+                    # with Last-Event-ID instead of heartbeating with no events.
+                    payload = {"reason": "subscriber_too_slow", "last_event_id": last_sent}
+                    yield f"event: resync\ndata: {json.dumps(payload)}\n\n"
+                    return
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=15.0)
+                    if event["id"] <= last_sent:
+                        continue  # already delivered via replay
+                    last_sent = event["id"]
                     yield (
                         f"id: {event['id']}\n"
                         f"event: {event['type']}\n"
@@ -448,31 +478,14 @@ async def session_dates(
 
     Returns dates in descending order (most recent first). The UI can call this
     once to know which dates are available before calling /history for details.
-    Only dates with at least one COMPLETE intelligence record are included.
+    Only dates with at least one COMPLETE, operational (environment-isolated,
+    non-fixture) intelligence record are included.
     """
     db = get_duck()
     intel_repo = IntelligenceRepo(db)
-
-    rows = await intel_repo.list(
-        strategy_id=strategy_id,
-        environment=environment,
-        exclude_expired=False,
-        exclude_fixtures=True,
-        limit=500,  # fetch enough to find distinct dates
+    dates = await intel_repo.complete_session_dates(
+        strategy_id=strategy_id, environment=environment, limit=limit,
     )
-
-    # Extract distinct session dates from the records
-    seen: set[str] = set()
-    dates: list[str] = []
-    for rec in rows:
-        sd = rec.get("session_date") or rec.get("as_of", "")[:10]
-        if sd and sd not in seen:
-            seen.add(sd)
-            dates.append(sd)
-        if len(dates) >= limit:
-            break
-
-    dates.sort(reverse=True)
 
     return {
         "strategy_id": strategy_id,

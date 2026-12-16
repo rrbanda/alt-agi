@@ -23,7 +23,7 @@ alt_agi/
 │   ├── analytics.py      # POST /v1/analytics/{market,ranking,portfolio,execution,performance}
 │   ├── auth.py           # Bearer token enforcement (requires ALT_AGI_API_TOKEN in production)
 │   ├── experiments.py    # POST/GET /v1/experiments and /{id}/results
-│   ├── health.py         # GET /health → {status, database, schema_version, db_engine}
+│   ├── health.py         # GET /health → {status, database, schema_version (int, DuckDB migrations), contract_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
@@ -56,8 +56,9 @@ alt_agi/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
-│   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, WAL mode
-│   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo — idempotent, ConflictError→409
+│   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
+│   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, versioned migrations (MIGRATIONS)
+│   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
 ├── pipeline/
@@ -135,11 +136,22 @@ DuckDB is embedded — it runs inside the FastAPI process, not as a separate ser
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
 
+Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_database.py` is the frozen
+version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g. `ALTER TABLE ... ADD
+COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Existing files upgrade in place;
+a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
+
 Key invariants enforced by `duckdb_repositories.py`:
-- Same ID + same content → idempotent ("exists")
-- Same ID + different content → HTTP 409 ConflictError
+- Same ID + same content → idempotent ("exists"); same ID + different content → HTTP 409 ConflictError.
+  "Content" is a server-computed SHA-256 over every client-supplied field (timestamps normalised to UTC),
+  stored in `intelligence.content_digest` / `snapshots.canonical_digest` / `experiments.content_digest` /
+  `experiment_results.content_digest`. A client snapshot `content_digest` is kept verbatim as the
+  producer's domain digest (alt-backend's candidate digest) and folded into the canonical hash — it is
+  never trusted for idempotency.
+- Intelligence records are immutable; revise by publishing a new id with `supersedes_id`
 - `recorded_at` is always server-assigned (never from client)
 - Timestamps stored as TIMESTAMPTZ (native UTC)
+- Purge never deletes experiments, quarantine_log or QUARANTINED_FIXTURE rows; retention 0 = disabled
 
 ---
 
@@ -169,13 +181,17 @@ All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥
 | `SYNTHETIC_FIXTURE` | Test/development data — always excluded from operational retrieval |
 | `QUARANTINED_FIXTURE` | Mislabeled data — preserved for audit, excluded from all retrieval |
 
-Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
-- `LIVE_ACTUAL` intelligence is only consumable when `environment=live`
-- `PAPER_ACTUAL` intelligence is only consumable when `environment=paper`
-- `PUBLIC_OBSERVATION` (market regime, catalysts) is shareable — always returned when querying with any `environment=` parameter, regardless of which environment the pipeline wrote the record under
-- `HISTORICAL_REPLAY` and `SHADOW_SIMULATION` are research-only; excluded by `exclude_fixtures=True` (the default)
-- `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` are always excluded by the `exclude_fixtures` filter
-- Pass `exclude_fixtures=false` explicitly to retrieve research/fixture source types (admin/audit use only)
+Retrieval isolation rules (`isolation_clause()` in `duckdb_repositories.py`, applied to every read path:
+`/v1/intelligence`, `/history`, `/export`, `/v1/premarket-scan`, `/v1/snapshots`, `/v1/session/*`,
+`/health/trading-ready`, `/v1/analytics/timeseries`):
+- `LIVE_ACTUAL` is returned only when `environment=live` is requested
+- `PAPER_ACTUAL` is returned only when `environment=paper` is requested
+- `PUBLIC_OBSERVATION` (market regime, catalysts, premarket scan) is always returned
+- **No `environment` → only `PUBLIC_OBSERVATION` (fail closed)**; list responses carry an `isolation` field saying so
+- `HISTORICAL_REPLAY`, `SHADOW_SIMULATION`, `SYNTHETIC_FIXTURE`, `QUARANTINED_FIXTURE` only with `exclude_fixtures=false`
+- Supersession: a record is hidden only by a superseder visible under the same isolation; a
+  non-operational superseder can never hide an operational record
+- Quarantining a snapshot also quarantines every intelligence record citing it in `input_snapshot_ids`
 
 ---
 
@@ -193,7 +209,12 @@ Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
 10. INSUFFICIENT_DATA records cannot publish StrategyProfileRecommendation or ExecutionProfileRecommendation
 11. COMPLETE CandidateRanking requires valid typed_output dict with candidate_snapshot_id
 12. Backend import with `is_production_deployment: false` → 422 PROVENANCE_REJECTED
-13. `context.source_type` must be a valid SourceType (enforced at write time on intelligence records)
+13. `context.source_type` is required and must be a valid SourceType
+14. `LIVE_ACTUAL` requires `context.environment=live`; `PAPER_ACTUAL` requires `paper` (intelligence and snapshots)
+15. `supersedes_id` must exist and share strategy_id, environment and skill_name
+16. COMPLETE records require non-null `typed_output`; bodies are validated through `IntelligenceRecord` / `SourceSnapshot` (findings must be objects, metrics finite)
+17. `input_snapshot_ids` may not cite a quarantined snapshot
+18. Experiments: tz-aware `created_at`; results need a valid `source_type` and finite metrics; same id + different content → 409
 
 ---
 

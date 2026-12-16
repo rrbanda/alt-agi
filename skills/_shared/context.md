@@ -78,15 +78,27 @@ print(json.dumps(results, indent=2))
   - Returns: articles list; available=False with limitation note if MARKETAUX_API_TOKEN absent
 
 ### Intelligence store
-- `POST /v1/snapshots` — Publish a snapshot
-- `GET  /v1/snapshots` — List snapshots (params: snapshot_type, session_date, source_type, strategy_id)
+
+**Always pass `environment`** (`paper` or `live`, from `ALT_AGI_ENVIRONMENT`, default `paper`)
+on every read. Isolation is enforced server-side: PAPER_ACTUAL records/snapshots are returned
+only for `environment=paper`, LIVE_ACTUAL only for `environment=live`, PUBLIC_OBSERVATION always.
+**Without `environment` only PUBLIC_OBSERVATION is returned** (fail closed — the response's
+`isolation` field says so). Research/fixture types need `exclude_fixtures=false`.
+
+- `POST /v1/snapshots` — Publish a snapshot (`content_digest` optional; the server computes the canonical digest)
+- `GET  /v1/snapshots` — List snapshots (params: environment, snapshot_type, session_date, source_type, strategy_id, exclude_fixtures)
 - `GET  /v1/snapshots/{id}` — Get snapshot by ID
 - `POST /v1/intelligence` — Publish a typed intelligence record (**typed_output Pydantic-validated**)
+  - `context.source_type` is required; LIVE_ACTUAL requires `context.environment=live`, PAPER_ACTUAL requires `paper`
+  - `status=COMPLETE` requires a non-null `typed_output`; `findings` must be objects (`{"finding": ..., "evidence_ids": [...]}`)
+  - Records are immutable: re-POSTing the same `intelligence_id` with any change returns 409.
+    To revise, publish a new id with `supersedes_id` — the superseded record must exist and share
+    strategy_id, environment and skill_name (422 otherwise)
 - `GET  /v1/intelligence` — List records
-  - params: skill_name, typed_output_type, strategy_id, environment, session_date,
-             exclude_expired (default true), exclude_fixtures (default true)
+  - params: environment, skill_name, typed_output_type, strategy_id, session_date,
+             exclude_expired (default true), exclude_fixtures (default true), exclude_superseded (default true)
 - `GET  /v1/intelligence/{id}` — Get record by ID
-- `GET  /v1/intelligence/history` — Historical audit (all records, no expiry filter)
+- `GET  /v1/intelligence/history` — Historical audit (no expiry filter; params: environment, exclude_fixtures)
 - `GET  /v1/intelligence/skill-coverage` — Record counts per skill (params: strategy_id required)
 - `GET  /v1/intelligence/generating` — Active generation entries (TTL=120s); distinguish 'in-progress' from 'never ran'
 
