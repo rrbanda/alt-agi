@@ -90,7 +90,7 @@ sequenceDiagram
     D->>DB: 09:25 publish MarketRegimeAssessment<br/>[model_id=deterministic]
     D-->>L: trigger async (non-blocking)
     S->>DB: 09:28 GET /v1/intelligence → Tier 1 record
-    L->>DB: 09:35 publish MarketRegimeAssessment<br/>[model_id=publishers/prelude-maas/models/glm-53-flash, supersedes_id=det-id]
+    L->>DB: 09:35 publish MarketRegimeAssessment<br/>[model_id=&lt;your-model-id&gt;, supersedes_id=det-id]
     S->>DB: 09:40 GET /v1/intelligence → Tier 2 record
 ```
 

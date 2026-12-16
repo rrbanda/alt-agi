@@ -71,7 +71,7 @@ services:
 
   # ── 3. Hermes agent (opt-in) ────────────────────────────────────────────────
   # Connects to alt-agi via host network (127.0.0.1:8090).
-  # Requires MAAS_API_KEY and ALT_AGI_API_TOKEN.
+  # Requires LLM_API_KEY (for the backing LLM) and ALT_AGI_API_TOKEN.
   # Start with: podman-compose --profile hermes up -d hermes
   hermes:
     image: nousresearch/hermes-agent:stable
@@ -84,7 +84,9 @@ services:
     environment:
       HERMES_UID: ${HERMES_UID:-1000}
       HERMES_GID: ${HERMES_GID:-1000}
-      MAAS_API_KEY: ${MAAS_API_KEY}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_MODEL: ${LLM_MODEL:-hermes-agent}
       ALT_AGI_API_URL: ${ALT_AGI_API_URL:-http://127.0.0.1:8090}
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN}
       ALT_AGI_STRATEGY_ID: ${ALT_AGI_STRATEGY_ID:-ALT-ORB-01}

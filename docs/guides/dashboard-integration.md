@@ -133,7 +133,7 @@ Response: one point per trading session (deduplicated — latest record per date
       "session_date": "2026-09-15",
       "typed_output_type": "MarketRegimeAssessment",
       "typed_output": { "direction": "BULLISH", "volatility": "NORMAL", ... },
-      "model_id": "publishers/prelude-maas/models/glm-53-flash",
+      "model_id": "<your-model-id>",
       "recorded_at": "2026-09-15T09:36:04Z"
     },
     ...

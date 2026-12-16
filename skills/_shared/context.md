@@ -198,7 +198,7 @@ invalid structure returns HTTP 422 with the specific validation error. Fix the f
 
 **model_id convention:**
 - Deterministic pipeline records: `"deterministic"`
-- Agent tier records: the full model identifier from the provider, e.g. `"publishers/prelude-maas/models/glm-53-flash"` — set via `ALT_AGI_MODEL_ID` env var
+- Agent tier records: the full model identifier from the provider (e.g. `"gpt-4o"`, `"llama-3.1-70b-instruct"`) — the value passed as `ALT_AGI_AGENT_MODEL` to alt-agi, forwarded as `model_id` in intelligence records
 - Do not use `"unknown"`, `"hermes"`, `"agent"`, or vague strings — model_id is used for attribution and audit
 
 ## Replay limitations (backend orb_replay.py, commit d3c53dd)

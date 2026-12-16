@@ -200,7 +200,7 @@ services:
   # ── 6. Agent harness ────────────────────────────────────────────────────────
   # Pluggable intelligence agent. Runs skills against alt-agi via REST (terminal tool + httpx).
   # Reference implementation: Hermes (NousResearch). Any OpenAI-compatible agent gateway works.
-  # Requires MAAS_API_KEY and ALT_AGI_API_TOKEN.
+  # Requires LLM_API_KEY (for the backing LLM) and ALT_AGI_API_TOKEN.
   # Then start: podman compose -f compose.dev.yaml --profile agent up -d agent
   agent:
     image: nousresearch/hermes-agent:stable
@@ -210,11 +210,13 @@ services:
     volumes:
       - agent-data:/opt/data
       - ./skills:/workspace/skills:ro    # skill discovery: agent loads SKILL.md from here
-      - ./agent-profiles/hermes/maas-test:/etc/hermes/profiles/maas-test:ro
+      - ./agent-profiles/hermes/default:/etc/hermes/profiles/default:ro
     environment:
       HERMES_UID: ${HERMES_UID:-1000}
       HERMES_GID: ${HERMES_GID:-1000}
-      MAAS_API_KEY: ${MAAS_API_KEY}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_MODEL: ${LLM_MODEL:-hermes-agent}
       ALT_AGI_API_URL: http://127.0.0.1:8090
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
       ALT_AGI_STRATEGY_ID: ${ALT_AGI_STRATEGY_ID:-ALT-ORB-01}

@@ -120,20 +120,23 @@ The agent resolves `/market-regime` → `skills/market-regime/SKILL.md`, execute
 
 ## Step 5 — Set up the agent harness (Hermes reference implementation)
 
-The Hermes profile config lives at `agent-profiles/hermes/maas-test/config.yaml`. Copy it to the Hermes profiles directory:
+The Hermes profile config lives at `agent-profiles/hermes/default/config.yaml`. Copy it to the Hermes profiles directory:
 
 ```bash
 # On the machine running Hermes
-mkdir -p ~/.hermes/profiles/maas-test
-cp agent-profiles/hermes/maas-test/config.yaml ~/.hermes/profiles/maas-test/config.yaml
+mkdir -p ~/.hermes/profiles/default
+cp agent-profiles/hermes/default/config.yaml ~/.hermes/profiles/default/config.yaml
 
 # Create a .env in the profile directory for credentials
-cat > ~/.hermes/profiles/maas-test/.env << 'EOF'
-MAAS_API_KEY=<your-maas-api-key>
+# LLM_BASE_URL: any OpenAI-compatible endpoint (e.g. https://api.openai.com/v1,
+#               a local vLLM or Ollama server, or any other compatible gateway)
+cat > ~/.hermes/profiles/default/.env << 'EOF'
+LLM_API_KEY=<your-llm-api-key>
+LLM_BASE_URL=<your-openai-compatible-base-url>
+LLM_MODEL=<your-model-id>
 ALT_AGI_API_URL=http://127.0.0.1:8090
 ALT_AGI_API_TOKEN=<your-alt-agi-token>
 ALT_AGI_STRATEGY_ID=ALT-ORB-01
-ALT_AGI_MODEL_ID=publishers/prelude-maas/models/glm-53-flash
 EOF
 ```
 

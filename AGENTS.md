@@ -309,16 +309,19 @@ alt-agi FastAPI service
 
 ### Agent harness setup (Hermes reference implementation)
 
-The Hermes profile config is checked in at `agent-profiles/hermes/maas-test/config.yaml`. Copy it to the Hermes profiles directory:
+The Hermes profile config is checked in at `agent-profiles/hermes/default/config.yaml`. Copy it to the Hermes profiles directory:
 
 ```bash
 # On the machine running Hermes
-mkdir -p ~/.hermes/profiles/maas-test
-cp agent-profiles/hermes/maas-test/config.yaml ~/.hermes/profiles/maas-test/config.yaml
+mkdir -p ~/.hermes/profiles/default
+cp agent-profiles/hermes/default/config.yaml ~/.hermes/profiles/default/config.yaml
 
 # Create a .env in the profile directory for credentials
-cat > ~/.hermes/profiles/maas-test/.env << 'EOF'
-MAAS_API_KEY=<your-maas-api-key>
+# LLM_BASE_URL: any OpenAI-compatible endpoint (e.g. https://api.openai.com/v1)
+cat > ~/.hermes/profiles/default/.env << 'EOF'
+LLM_API_KEY=<your-llm-api-key>
+LLM_BASE_URL=<your-openai-compatible-base-url>
+LLM_MODEL=<your-model-id>
 ALT_AGI_API_URL=http://127.0.0.1:8090
 ALT_AGI_API_TOKEN=<your-alt-agi-token>
 ALT_AGI_STRATEGY_ID=ALT-ORB-01
@@ -329,7 +332,7 @@ EOF
 # Bind-mount this repo's skills/ directory to /workspace/skills in the Hermes container
 ```
 
-In compose.dev.yaml this is handled via volume mount — the `hermes` service bind-mounts `./skills:/workspace/skills`.
+In compose.dev.yaml this is handled via volume mount — the `agent` service bind-mounts `./skills:/workspace/skills`.
 
 ### Standard skill pattern — every skill uses exactly this
 
@@ -364,8 +367,8 @@ Skills are loaded by Hermes based on description match to the task prompt. See `
 ### How to run Hermes manually against a session
 
 ```bash
-# Start Hermes with the maas-test profile
-hermes --profile maas-test
+# Start Hermes with the default profile
+hermes --profile default
 
 # Prompt examples:
 # "Assess today's market regime for ALT-ORB-01 and publish the intelligence record"

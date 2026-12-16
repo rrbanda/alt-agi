@@ -81,7 +81,7 @@ When the agent tier runs after the deterministic pipeline, it publishes a new re
 {
   "intelligence_id": "intel-regime-2024-01-15-agent",
   "skill_name": "market-regime",
-  "model_id": "publishers/prelude-maas/models/glm-53-flash",
+  "model_id": "<your-model-id>",
   "as_of": "2024-01-15T14:35:00Z",
   "valid_until": "2024-01-15T23:59:59Z",
   "typed_output": {

@@ -128,7 +128,7 @@ def run_test() -> dict:
         f"Publish a MarketRegimeAssessment using publish_intelligence with exactly: "
         f"intelligence_id='{expected_intel_id}', "
         f"skill_name='market-regime', typed_output_type='MarketRegimeAssessment', "
-        f"status='COMPLETE', model_id='publishers/prelude-maas/models/glm-53-flash', "
+        f"status='COMPLETE', model_id=os.environ.get('LLM_MODEL', 'unknown'), "
         f"context={{installation_id:int-test-install, environment:test, "
         f"account_ref:int-test-account, strategy_id:ALT-ORB-01, strategy_version:1.0.0, "
         f"config_digest:int-test-digest, data_feed:iex, source_type:SYNTHETIC_FIXTURE}}, "
@@ -139,7 +139,7 @@ def run_test() -> dict:
 
     print(f"Invoking Hermes (timeout={HERMES_TIMEOUT}s)...")
     hermes_cmd = [
-        "hermes", "-p", "maas-test",
+        "hermes", "-p", "default",
         "--in", "/Users/raghurambanda/alt-agi",
         "-z", objective,
     ]
