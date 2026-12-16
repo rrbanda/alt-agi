@@ -168,9 +168,30 @@ curl http://127.0.0.1:8090/health
 ```
 
 Interactive API explorer (live when running):
-- **http://127.0.0.1:8090/redoc** — clean reference docs, all 40 endpoints including SSE schema
+- **http://127.0.0.1:8090/redoc** — clean reference docs, all 56 endpoints including SSE schema
 - **http://127.0.0.1:8090/docs** — Swagger UI, call endpoints from the browser
 - **http://127.0.0.1:8090/openapi.json** — OpenAPI 3.1.0 spec for code generation
+
+---
+
+## Documentation
+
+| Section | Description |
+|---|---|
+| [Quickstart](docs/quickstart.md) | Up and running in 5 minutes |
+| [Architecture](docs/concepts/architecture.md) | Two-tier model, DuckDB constraints, data flow |
+| [Intelligence lifecycle](docs/concepts/intelligence-lifecycle.md) | Publish → supersede → expire → purge |
+| [Source isolation](docs/concepts/source-isolation.md) | LIVE_ACTUAL vs PAPER_ACTUAL vs PUBLIC_OBSERVATION |
+| [Typed outputs](docs/concepts/typed-outputs.md) | All 16 output types with field reference |
+| [Strategy integration guide](docs/guides/strategy-integration.md) | Connect any execution engine |
+| [Dashboard integration guide](docs/guides/dashboard-integration.md) | SSE, timeseries, skill coverage |
+| [Pipeline setup guide](docs/guides/pipeline-setup.md) | Autonomous pipeline + LLM provider config |
+| [Skill development guide](docs/guides/skill-development.md) | Write custom Hermes skills |
+| [Configuration reference](docs/reference/configuration.md) | All env vars with defaults |
+| [API reference](docs/reference/api.md) | All 56 endpoints grouped by domain |
+| [Error codes](docs/reference/error-codes.md) | HTTP status codes, validation envelope |
+| [Production deployment](docs/deployment/production.md) | Podman Compose, TLS, backup |
+| [Monitoring](docs/deployment/monitoring.md) | Prometheus, Grafana, alerting |
 
 ---
 
@@ -181,12 +202,12 @@ uv pip install -e ".[dev]"
 uv run pytest tests/ -v
 ```
 
-**191 tests pass, 0 failures:**
+**252 tests pass, 0 failures:**
 
 | Category | Count | What they test |
 |---|---|---|
 | `tests/contract/` | 57 | Pydantic validation, API contract enforcement, schema drift, skill structure |
-| `tests/unit/` | 88 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, GARCH, FTD, distribution day, sector uptrend, event bus |
+| `tests/unit/` | 149 | Analytics math: ATR, RSI, MACD, Bollinger, Sortino, Calmar, VaR, IR, GARCH, FTD, distribution day, sector uptrend, Nemotron decision adapter, event bus |
 | `tests/integration/` | 46 | Full API lifecycle, typed_output validation, superseded record filtering, purge deletion, session dashboard, db-admin, pipeline, market-data, SSE, CORS |
 
 Tests use in-memory DuckDB — no external services required.
@@ -457,7 +478,7 @@ curl -s "http://127.0.0.1:8090/v1/market-data/economic-calendar?days=30" \
 
 ## Intelligence contracts
 
-14 Pydantic models exported as JSON Schemas to `contracts/v1/` with SHA-256 hashes. Schema drift detected automatically by `tests/contract/test_schema_drift.py`.
+16 Pydantic models exported as JSON Schemas to `contracts/v1/` with SHA-256 hashes. Schema drift detected automatically by `tests/contract/test_schema_drift.py`.
 
 Key typed output types:
 - `MarketRegimeAssessment` — BULLISH/BEARISH/NEUTRAL + TRENDING/RANGING + LOW/NORMAL/HIGH vol
@@ -512,9 +533,16 @@ ALT_AGI_STRATEGY_ID=ALT-ORB-01            # used by Hermes skills and pipeline r
 ALT_AGI_PIPELINE_ENABLED=false
 ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS=30
 ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90
-ALT_AGI_PIPELINE_HERMES_URL=
-ALT_AGI_PIPELINE_HERMES_API_KEY=
 ALT_AGI_PIPELINE_INSTALLATION_ID=pipeline-runner-01
+# Optional Nemotron Decision model (catalyst classification inside deterministic tier)
+ALT_AGI_PIPELINE_NEMOTRON_URL=
+ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD=0.75
+
+# LLM enhancement — any OpenAI-compatible provider (Hermes, OpenAI, Anthropic, Ollama)
+ALT_AGI_LLM_PROVIDER=hermes        # hermes | openai | anthropic | ollama
+ALT_AGI_LLM_API_URL=               # provider base URL (overrides provider default)
+ALT_AGI_LLM_API_KEY=               # provider API key
+ALT_AGI_LLM_MODEL=                 # model name (required for openai/anthropic/ollama)
 
 # Data retention
 ALT_AGI_INTEL_RETENTION_DAYS=90
