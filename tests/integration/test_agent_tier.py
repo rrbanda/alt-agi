@@ -384,8 +384,8 @@ async def test_mcp_experiment_lifecycle(db, client):
         assert not res.isError, res.content
         exp_id = res.structuredContent["experiment_id"]
         res = await sess.call_tool("publish_experiment_result", {
-            "experiment_id": exp_id, "baseline_metrics": {"expectancy_gross": 1.0},
-            "variant_metrics": {"expectancy_gross": 1.2}, "sample_size": 60,
+            "experiment_id": exp_id, "baseline_metrics": {"expectancy_gross": {"given": 1.0}},
+            "variant_metrics": {"expectancy_gross": {"given": 1.2}}, "sample_size": 60,
             "evidence_ids": [ev_id]})
         assert not res.isError, res.content
         exp = (await client.get(f"/v1/experiments/{exp_id}", headers=H(READ_TOK))).json()
@@ -657,3 +657,116 @@ async def test_run_with_ungrounded_record_is_unverified(db, monkeypatch):
     assert row["verified"] is False
     assert "ungrounded" in row["error"] and "empty grounded_in" in row["error"]
     assert row["runtime"]["evidence_entries"] == 1
+
+
+# ── compute by reference ─────────────────────────────────────────────────────
+
+async def _seed_perf_snapshot(client, snap_id: str = "snap-perf-1") -> None:
+    from tests.integration.test_data_integrity import _snap
+    payload = {"closed_trades": [{"gross_pnl": "120", "net_pnl": "118", "costs_known": True},
+                                 {"gross_pnl": "-80", "net_pnl": "-82", "costs_known": True}],
+               "daily_returns": [0.01, -0.004, 0.006, -0.002, 0.003]}
+    r = await client.post("/v1/snapshots", json=_snap(snap_id, snapshot_type="PERFORMANCE", payload=payload),
+                          headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+
+
+async def test_get_performance_resolves_returns_by_reference(db, client):
+    run_id = await _activate(skill="performance-evaluation")
+    await _seed_perf_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        snap = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        res = await sess.call_tool("get_performance", {
+            "performance_snapshot_id": "snap-perf-1",
+            "returns": {"ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]"}})
+        assert not res.isError, res.content
+        out = res.structuredContent
+        assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
+                "from": "ref"} in out["inputs"]
+        assert any(i["name"] == "trades" and i["from"] == "snapshot" for i in out["inputs"])
+        assert out["given_inputs"] == []
+        # the same returns given as literals are accepted but flagged as NOT derived
+        res = await sess.call_tool("get_performance", {
+            "performance_snapshot_id": "snap-perf-1", "returns": {"given": [-0.004, 0.006, -0.002, 0.003]}})
+        given = res.structuredContent
+        assert given["given_inputs"] and "not derived" in given["given_inputs"][0]
+        assert given["analytics"] == out["analytics"]       # same numbers, different provenance
+        # bare numbers are not an input form
+        res = await sess.call_tool("get_performance", {"performance_snapshot_id": "snap-perf-1",
+                                                       "returns": [0.01, 0.02]})
+        assert res.isError
+        res = await sess.call_tool("get_performance", {"performance_snapshot_id": "snap-perf-1",
+                                                       "returns": {"ref": "ev_forged_1_0000"}})
+        assert res.isError and "unknown evidence id" in res.content[0].text
+    from alt_agi.agent_tier.evidence import ledger
+    rows = await ledger().list_for_run(run_id)
+    perf = rows[1]
+    assert perf["tool"] == "get_performance"
+    assert perf["derived_from"] == ["snap-perf-1", snap["evidence_id"]]
+    assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
+            "from": "ref"} in perf["inputs"]
+    # a debrief citing the literal-input result renders that flag into its evidence
+    from alt_agi.agent_tier.evidence import render_evidence
+    from datetime import timezone
+    rendered = render_evidence(rows[2], datetime.now(timezone.utc))
+    assert "AGENT-GIVEN inputs (not derived): returns" in rendered["description"]
+
+
+async def test_calc_tool_records_result_as_evidence(db, client):
+    run_id = await _activate(skill="performance-evaluation")
+    await _seed_perf_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        snap = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        res = await sess.call_tool("calc", {
+            "expression": "mean(r) * 252",
+            "variables": {"r": {"ref": snap["evidence_id"], "path": "payload.daily_returns"}}})
+        assert not res.isError, res.content
+        out = res.structuredContent
+        assert out["result"] == pytest.approx((0.01 - 0.004 + 0.006 - 0.002 + 0.003) / 5 * 252)
+        assert out["given_inputs"] == [] and out["evidence_id"].startswith("ev_")
+        res = await sess.call_tool("calc", {"expression": "r[0] * 1.37",
+                                            "variables": {"r": {"ref": snap["evidence_id"],
+                                                                "path": "payload.daily_returns"}}})
+        assert any("expression constants" in g for g in res.structuredContent["given_inputs"])
+        res = await sess.call_tool("calc", {"expression": "__import__('os')", "variables": {}})
+        assert res.isError and "calc refused" in res.content[0].text
+        # the calc result can itself be cited in a debrief
+        pub = await sess.call_tool("publish_session_debrief", {
+            "session_date": "2026-12-15", "summary": "s",
+            "observations": [{"statement": "annualised mean return from the recorded series",
+                              "grounded_in": [out["evidence_id"]]}]})
+        assert not pub.isError, pub.content
+    rows = await ledger_rows(run_id)
+    calc_row = next(r for r in rows if r["evidence_id"] == out["evidence_id"])
+    assert calc_row["source"] == "alt-agi:calc" and calc_row["derived_from"] == [snap["evidence_id"]]
+
+
+async def ledger_rows(run_id):
+    from alt_agi.agent_tier.evidence import ledger
+    return await ledger().list_for_run(run_id)
+
+
+async def test_experiment_result_metrics_by_reference(db, client):
+    run_id = await _activate(skill="quantitative-research")
+    await _seed_perf_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        snap = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        ev = snap["evidence_id"]
+        exp_id = (await sess.call_tool("create_experiment", {
+            "hypothesis": "h", "observed_problem": "p", "proposed_change": "c",
+            "evaluation_metrics": ["net_pnl"], "acceptance_criteria": ["a"],
+            "supporting_evidence": [ev]})).structuredContent["experiment_id"]
+        res = await sess.call_tool("publish_experiment_result", {
+            "experiment_id": exp_id, "sample_size": 2, "evidence_ids": [ev],
+            "baseline_metrics": {"net_pnl": {"ref": ev, "path": "payload.closed_trades[1].net_pnl"}},
+            "variant_metrics": {"net_pnl": {"given": 5.0}}})
+        assert not res.isError, res.content
+    exp = (await client.get(f"/v1/experiments/{exp_id}", headers=H(READ_TOK))).json()
+    result = exp["results"][0]["result"] if "result" in exp["results"][0] else exp["results"][0]
+    assert result["baseline_metrics"] == {"net_pnl": -82.0}          # resolved server-side
+    assert {"name": "baseline_metrics.net_pnl", "ref": ev, "path": "payload.closed_trades[1].net_pnl",
+            "from": "ref"} in result["inputs"]
+    assert any(i["name"] == "variant_metrics.net_pnl" and i["from"] == "given" for i in result["inputs"])
+    assert any("agent-supplied literals" in lim and "variant_metrics.net_pnl" in lim
+               for lim in result["limitations"])
+    assert run_id

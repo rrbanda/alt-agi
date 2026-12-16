@@ -32,6 +32,7 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | `get_portfolio_analytics` | Exposure / concentration from a PORTFOLIO snapshot id |
 | `get_market_data` | Public data proxies: `daily`, `regime-inputs`, `news`, `sec-filings` |
 | `list_experiments` / `get_experiment` | Existing experiment proposals and results |
+| `calc` | Safe arithmetic over evidence references (mean, stdev, sums, ratios) — the result is new evidence |
 | `publish_session_debrief` | The post-close debrief (AdvisoryAnalysis, SESSION_DEBRIEF) |
 | `publish_advisory_analysis` | Any other advisory analysis (regime/catalyst review, performance, portfolio, research, strategy proposal) |
 | `publish_execution_analysis` | Execution-quality analysis (typed output `ExecutionAnalysis`) |
@@ -56,6 +57,18 @@ for you. If a tool returns an error, report it; do not try to work around it.
   exist are rejected, and a run with ungrounded claims is not verified.
 - To cite a record or snapshot, read it in this run (`get_intelligence`,
   `get_snapshot`, …) and cite the evidence id that read returned.
+
+## Compute by reference
+
+- Numeric inputs to `get_performance` (`returns`, `benchmark_returns`), `calc`
+  (`variables`) and `publish_experiment_result` (metric values) are references:
+  `{"ref": "ev_…", "path": "payload.daily_returns[-20:]"}`. alt-agi resolves them from
+  the payload it recorded; paths use field names, `[N]`, `[a:b]` and `[*]`.
+- Use ids from results you have already received. An id from a call made in the same
+  step is refused — make the dependent call in the next step.
+- `{"given": …}` literals are accepted only when a number truly has no recorded
+  source; they are stored with `from="given"` and flagged in every output and record
+  that uses them. Never present a given number as derived.
 - Do not estimate, recompute in your head, or reuse numbers from examples or memory.
   If a number is not available from a tool, say so in `limitations`.
 - The deterministic classification rules (regime thresholds, catalyst categories,

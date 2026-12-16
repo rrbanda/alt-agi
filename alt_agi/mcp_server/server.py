@@ -37,6 +37,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, field_validator
 
+from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
 from alt_agi.contracts.advisory import AdvisoryKind, Hypothesis, Observation
 from alt_agi.contracts.core import SnapshotType
 
@@ -334,59 +335,133 @@ async def _snapshot_payload(ctx: Context, snapshot_id: str, expected: str) -> di
     return payload if isinstance(payload, dict) else {}
 
 
+async def _ref_floor() -> tuple[str | None, int]:
+    """(active run id, last ledger seq at call start) — later ids are same-step results."""
+    from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
+    from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
+    run = current_run()
+    if run is None:
+        return None, 0
+    return run.run_id, await ledger().max_seq(run.run_id)
+
+
+async def _resolve(named: dict[str, InputRef | None]) -> tuple[dict, list[dict], list[str]]:
+    run_id, floor = await _ref_floor()
+    try:
+        return await resolve_inputs(named, run_id=run_id, floor_seq=floor)
+    except RefError as exc:
+        raise ToolError(f"input reference refused: {exc}") from None
+
+
+def _snapshot_input(name: str, snapshot_id: str, path: str) -> dict[str, Any]:
+    return {"name": name, "ref": f"snapshot:{snapshot_id}", "path": path, "from": "snapshot"}
+
+
+REF_HELP = ('{"ref": "ev_...", "path": "payload.returns[-20:]"} resolved server-side from this run\'s '
+            'evidence ledger; {"given": [...]} is accepted but recorded from=given and flagged as NOT derived')
+
+
 @mcp.tool(description=(
     "Deterministic performance statistics (win rate, expectancy, drawdown, Modified Dietz; Sortino/"
     "VaR/Calmar/IR when a return series is given) computed from a PERFORMANCE snapshot. Numbers come "
-    "from the stored snapshot — never type them in."))
+    "from the stored snapshot — never type them in. returns / benchmark_returns are evidence "
+    "references: " + REF_HELP + ". The output lists every input with its origin."))
 async def get_performance(
     ctx: Context,
     performance_snapshot_id: str = Field(max_length=200),
-    returns: list[float] | None = Field(default=None, max_length=2000,
-                                        description="Optional period returns (decimal) for risk ratios"),
-    benchmark_returns: list[float] | None = Field(default=None, max_length=2000),
+    returns: InputRef | None = Field(default=None, description="Period returns (decimal) for risk ratios"),
+    benchmark_returns: InputRef | None = None,
 ) -> dict[str, Any]:
+    values, ref_inputs, derived = await _resolve({"returns": returns, "benchmark_returns": benchmark_returns})
     p = await _snapshot_payload(ctx, performance_snapshot_id, "PERFORMANCE")
     body: dict[str, Any] = {
         "trades": [{"gross_pnl": str(t.get("gross_pnl", "0")), "net_pnl": t.get("net_pnl"),
                     "costs_known": bool(t.get("costs_known"))} for t in p.get("closed_trades", [])],
     }
+    inputs = [_snapshot_input("trades", performance_snapshot_id, "payload.closed_trades")]
     for k in ("equity_start", "equity_end", "deposits", "withdrawals"):
         if p.get(k) is not None:
             body[k] = str(p[k])
-    if returns:
-        body["returns"] = [str(r) for r in returns]
-    if benchmark_returns:
-        body["benchmark_returns"] = [str(r) for r in benchmark_returns]
+            inputs.append(_snapshot_input(k, performance_snapshot_id, f"payload.{k}"))
+    try:
+        for name in ("returns", "benchmark_returns"):
+            if name in values:
+                body[name] = [str(v) for v in as_numbers(name, values[name])]
+    except RefError as exc:
+        raise ToolError(f"input reference refused: {exc}") from None
+    inputs += ref_inputs
     out = {"snapshot_id": performance_snapshot_id,
-           "analytics": await _call(ctx, "POST", "/v1/analytics/performance", body=body)}
-    return await _record_evidence("get_performance", {"performance_snapshot_id": performance_snapshot_id},
+           "analytics": await _call(ctx, "POST", "/v1/analytics/performance", body=body),
+           "inputs": inputs, "given_inputs": given_flags(inputs)}
+    return await _record_evidence("get_performance", {"performance_snapshot_id": performance_snapshot_id,
+                                                      "returns": returns and returns.model_dump(exclude_none=True),
+                                                      "benchmark_returns": benchmark_returns
+                                                      and benchmark_returns.model_dump(exclude_none=True)},
                                   out, source="alt-agi:analytics/performance",
                                   source_reference=performance_snapshot_id,
-                                  derived_from=[performance_snapshot_id])
+                                  derived_from=[performance_snapshot_id, *derived], inputs=inputs)
 
 
 @mcp.tool(description="Deterministic execution-quality metrics (fill ratio, slippage, rejections) from an EXECUTIONS snapshot.")
 async def get_execution_analytics(ctx: Context, executions_snapshot_id: str = Field(max_length=200)) -> dict[str, Any]:
     p = await _snapshot_payload(ctx, executions_snapshot_id, "EXECUTIONS")
+    inputs = [_snapshot_input("orders", executions_snapshot_id, "payload.orders")]
     out = {"snapshot_id": executions_snapshot_id,
            "analytics": await _call(ctx, "POST", "/v1/analytics/execution",
-                                    body={"orders": p.get("orders", [])})}
+                                    body={"orders": p.get("orders", [])}),
+           "inputs": inputs, "given_inputs": []}
     return await _record_evidence("get_execution_analytics", {"executions_snapshot_id": executions_snapshot_id},
                                   out, source="alt-agi:analytics/execution",
                                   source_reference=executions_snapshot_id,
-                                  derived_from=[executions_snapshot_id])
+                                  derived_from=[executions_snapshot_id], inputs=inputs)
 
 
 @mcp.tool(description="Deterministic exposure / concentration metrics from a PORTFOLIO snapshot.")
 async def get_portfolio_analytics(ctx: Context, portfolio_snapshot_id: str = Field(max_length=200)) -> dict[str, Any]:
     p = await _snapshot_payload(ctx, portfolio_snapshot_id, "PORTFOLIO")
+    inputs = [_snapshot_input("positions", portfolio_snapshot_id, "payload.positions"),
+              _snapshot_input("equity", portfolio_snapshot_id, "payload.account_equity")]
     out = {"snapshot_id": portfolio_snapshot_id,
            "analytics": await _call(ctx, "POST", "/v1/analytics/portfolio", body={
-               "positions": p.get("positions", []), "equity": p.get("account_equity") or 0})}
+               "positions": p.get("positions", []), "equity": p.get("account_equity") or 0}),
+           "inputs": inputs, "given_inputs": []}
     return await _record_evidence("get_portfolio_analytics", {"portfolio_snapshot_id": portfolio_snapshot_id},
                                   out, source="alt-agi:analytics/portfolio",
                                   source_reference=portfolio_snapshot_id,
-                                  derived_from=[portfolio_snapshot_id])
+                                  derived_from=[portfolio_snapshot_id], inputs=inputs)
+
+
+@mcp.tool(description=(
+    "Safe arithmetic over recorded evidence: bind variables to evidence references (" + REF_HELP +
+    ") and evaluate an expression with + - * / // % ** (exponent <= 16), [i] / [a:b] on lists and "
+    "abs, sqrt, round, len, sum, min, max, mean, median, stdev. No other syntax. The result is "
+    "recorded as new evidence (cite its evidence_id); numeric constants other than unit constants "
+    "(0, 1, 2, 100, 252, 365, 10000) are recorded as agent-given and flagged."))
+async def calc(
+    ctx: Context,
+    expression: str = Field(min_length=1, max_length=500, description="e.g. mean(r[-20:]) * 252"),
+    variables: dict[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,31}$")], InputRef] = Field(
+        default_factory=dict, max_length=10),
+) -> dict[str, Any]:
+    from alt_agi.agent_tier.safe_calc import UNIT_CONSTANTS, CalcError, evaluate  # noqa: PLC0415
+    values, inputs, derived = await _resolve(dict(variables))
+    try:
+        bound = {k: (as_numbers(k, v) if isinstance(v, list) else as_numbers(k, v)[0])
+                 for k, v in values.items()}
+        result, constants = evaluate(expression, bound)
+    except (CalcError, RefError) as exc:
+        raise ToolError(f"calc refused: {exc}") from None
+    flagged = sorted({c for c in constants if c not in UNIT_CONSTANTS})
+    if flagged:
+        inputs = [*inputs, {"name": "expression constants", "value": flagged, "from": "given",
+                            "flag": "agent-supplied literal (from=given) — not derived from recorded evidence"}]
+    out = {"expression": expression, "result": result, "inputs": inputs,
+           "given_inputs": given_flags(inputs)}
+    return await _record_evidence("calc", {"expression": expression,
+                                           "variables": {k: v.model_dump(exclude_none=True)
+                                                         for k, v in variables.items()}},
+                                  out, source="alt-agi:calc", source_reference=expression[:200],
+                                  derived_from=derived, inputs=inputs)
 
 
 @mcp.tool(description="List experiment specifications.")
@@ -594,8 +669,9 @@ async def publish_experiment_result(
     ctx: Context,
     experiment_id: str = Field(max_length=200),
     source_type: Literal["HISTORICAL_REPLAY", "SHADOW_SIMULATION", "PAPER_ACTUAL"] = "HISTORICAL_REPLAY",
-    baseline_metrics: dict[str, float] = Field(max_length=50),
-    variant_metrics: dict[str, float] = Field(max_length=50),
+    baseline_metrics: dict[str, InputRef] = Field(
+        max_length=50, description="metric name -> " + REF_HELP),
+    variant_metrics: dict[str, InputRef] = Field(max_length=50, description="metric name -> reference"),
     sample_size: int = Field(ge=0),
     acceptance_met: bool | None = None,
     is_bar_modeled: bool = True,
@@ -607,9 +683,27 @@ async def publish_experiment_result(
 ) -> ResultPublished:
     run = _active_run()
     result_id = f"res-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
+    named = {f"baseline_metrics.{k}": v for k, v in baseline_metrics.items()}
+    named |= {f"variant_metrics.{k}": v for k, v in variant_metrics.items()}
+    values, inputs, _derived = await _resolve(named)
+    try:
+        metrics = {n: as_numbers(n, v) for n, v in values.items()}
+    except RefError as exc:
+        raise ToolError(f"input reference refused: {exc}") from None
+    bad = [n for n, v in metrics.items() if len(v) != 1]
+    if bad:
+        raise ToolError(f"metrics must resolve to a single number: {bad}")
+    base = {k: metrics[f"baseline_metrics.{k}"][0] for k in baseline_metrics}
+    variant = {k: metrics[f"variant_metrics.{k}"][0] for k in variant_metrics}
+    given = given_flags(inputs)
+    if given:
+        additional_limitations = [*additional_limitations,
+                                  f"{len(given)} metric value(s) were agent-supplied literals (from=given), "
+                                  "not read from a recorded evaluation: "
+                                  + ", ".join(i["name"] for i in inputs if i["from"] == "given")]
     res = await _call(ctx, "POST", f"/v1/experiments/{experiment_id}/results", body={
         "result_id": result_id, "experiment_id": experiment_id, "source_type": source_type,
-        "baseline_metrics": baseline_metrics, "variant_metrics": variant_metrics,
+        "baseline_metrics": base, "variant_metrics": variant, "inputs": inputs,
         "sample_size": sample_size, "acceptance_met": acceptance_met,
         "is_bar_modeled": is_bar_modeled, "out_of_sample": out_of_sample,
         "additional_limitations": additional_limitations, "evidence_ids": list(evidence_ids),
@@ -622,6 +716,6 @@ async def publish_experiment_result(
 TOOL_NAMES = (
     "get_session_summary", "list_intelligence", "get_intelligence", "list_snapshots", "get_snapshot",
     "get_performance", "get_execution_analytics", "get_portfolio_analytics", "list_experiments",
-    "get_experiment", "get_market_data", "publish_advisory_analysis", "publish_session_debrief",
+    "get_experiment", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
     "publish_execution_analysis", "create_experiment", "publish_experiment_result",
 )
