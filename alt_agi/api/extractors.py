@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.api.auth import require_scope
+from alt_agi.api.provenance import forbid_agent_principal
 from alt_agi.extractors.store import ExtractorRunConflict, ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
@@ -56,6 +57,7 @@ async def list_tasks(_p=Depends(require_scope("read"))) -> dict:
 
 @router.post("/runs", status_code=201)
 async def record_run(body: ExtractorRunIn, _p=Depends(require_scope("write"))) -> dict:
+    forbid_agent_principal(_p, "extractor runs")
     row = body.model_dump()
     if body.valid and body.parsed is None:
         raise HTTPException(422, detail="valid runs must include parsed output")

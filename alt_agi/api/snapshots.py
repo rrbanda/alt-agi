@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
 from alt_agi.api.auth import require_token
+from alt_agi.api.provenance import forbid_agent_principal
 from alt_agi.contracts.core import SourceSnapshot
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
@@ -105,6 +106,7 @@ async def create_snapshot(
     request: Request,
     _auth=Depends(require_token),
 ) -> dict:
+    forbid_agent_principal(_auth, "snapshots (observations)")
     errors = _validate_snapshot(body)
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})

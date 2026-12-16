@@ -123,4 +123,6 @@ async def test_scopes_read_can_audit_but_not_write(client, scoped):  # noqa: F81
     assert (await client.get("/v1/extractors/runs")).status_code == 401
     assert (await client.get("/v1/extractors/runs", headers=H(READ_TOK))).status_code == 200
     assert (await client.post("/v1/extractors/runs", json=_row(), headers=H(READ_TOK))).status_code == 403
-    assert (await client.post("/v1/extractors/runs", json=_row(), headers=H(WRITE_TOK))).status_code == 201
+    # WRITE_TOK is the "hermes" agent principal: agents never record extractor runs
+    assert (await client.post("/v1/extractors/runs", json=_row(), headers=H(WRITE_TOK))).status_code == 403
+    assert (await client.post("/v1/extractors/runs", json=_row(), headers=H(ADMIN_TOK))).status_code == 201

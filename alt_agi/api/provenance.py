@@ -14,7 +14,10 @@
    other principal (worker, researcher, agent, even admin) gets 403: these records are
    shared with every strategy / consumed by the ORB worker, so they must come from the
    pipeline's identity. Operators correct a bad record by quarantining it.
-5. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
+5. Agent principals never write observations: POST /v1/snapshots and
+   POST /v1/extractors/runs return 403 for them (``forbid_agent_principal``). Agent
+   inputs are read from snapshots the backend / pipeline recorded.
+6. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
    active run) as producer_run_id — another principal cannot borrow the agent's run.
 
 The "deterministic" claim itself is restricted to DETERMINISTIC_PRODUCERS in
@@ -23,6 +26,8 @@ api/intelligence.py.
 from __future__ import annotations
 
 from typing import Any
+
+from fastapi import HTTPException
 
 from alt_agi.config import settings
 
@@ -66,6 +71,18 @@ def agent_principals() -> set[str]:
 
 def is_agent_principal(name: str | None) -> bool:
     return bool(name) and name in agent_principals()
+
+
+def forbid_agent_principal(principal: Any, what: str) -> None:
+    """403 when an agent principal attempts an observation write (rule 5)."""
+    name = getattr(principal, "name", None)
+    if is_agent_principal(name):
+        raise HTTPException(status_code=403, detail={
+            "error": "AGENT_WRITE_FORBIDDEN", "principal": name,
+            "detail": f"agent principals may not write {what}; agents publish advisory "
+                      "intelligence only (via the MCP tools) and read observations recorded "
+                      "by the backend/pipeline",
+        })
 
 
 async def provenance_errors(
