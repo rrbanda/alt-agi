@@ -50,7 +50,8 @@ def test_analyst_upgrade_news():
 def test_analyst_downgrade_news():
     articles = [{"title": "TSLA Downgrade to Underperform", "description": "analyst cuts rating",
                  "symbols": ["TSLA"], "published_at": "2024-01-02T09:00:00Z"}]
-    assert _ctype([], articles) == "ANALYST_ACTION"
+    # A downgrade is bearish for a long-only gap-up entry — never a positive catalyst
+    assert _ctype([], articles) == "BEARISH_NEWS"
 
 
 def test_fda_approval_news():
@@ -128,9 +129,13 @@ def test_all_types_present():
         assert t in CATALYST_BOOST_BY_TYPE, f"Missing type: {t}"
 
 
-def test_all_boosts_non_negative():
+def test_boost_signs_match_catalyst_direction():
+    from alt_agi.pipeline.deterministic import NEGATIVE_CATALYST_TYPES
     for t, b in CATALYST_BOOST_BY_TYPE.items():
-        assert b >= 0.0, f"{t} has negative boost {b}"
+        if t in NEGATIVE_CATALYST_TYPES:
+            assert b < 0.0, f"{t} must be a penalty, got {b}"
+        else:
+            assert b >= 0.0, f"{t} has negative boost {b}"
 
 
 # ── Marketaux sync adapter ────────────────────────────────────────────────────

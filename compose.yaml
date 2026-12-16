@@ -3,7 +3,7 @@
 # Startup order:
 #   1. alt-agi        (self-contained, starts immediately)
 #   2. alt-backend    (needs alpharadar-basic-observe-db already running)
-#   3. hermes         (opt-in via --profile hermes, host network, connects to alt-agi)
+#   3. hermes         (opt-in via --profile hermes, bridge network, connects to alt-agi)
 #   4. altoguarda-orb-worker is managed separately — NOT in this file
 #
 # Before starting:
@@ -32,16 +32,38 @@ services:
       - "127.0.0.1:8090:8090"
     volumes:
       - alt-agi-data:/data
+    # Hardened runtime: only /data (volume) and /tmp (tmpfs) are writable.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     environment:
       ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-production}
-      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN}
+      # No default secrets. Production refuses to start without a token, with a
+      # known default token, or with CORS "*". Prefer scoped tokens:
+      #   ALT_AGI_API_TOKENS='[{"name":"orb-worker","token_sha256":"<hex>","scopes":["read"]},
+      #                        {"name":"hermes","token_sha256":"<hex>","scopes":["write"]},
+      #                        {"name":"pipeline","token_sha256":"<hex>","scopes":["write"]},
+      #                        {"name":"operator","token_sha256":"<hex>","scopes":["admin"]}]'
+      ALT_AGI_API_TOKENS: ${ALT_AGI_API_TOKENS:-}
+      ALT_AGI_PIPELINE_API_TOKEN: ${ALT_AGI_PIPELINE_API_TOKEN:-}
+      # Deprecated single full-access token (still honoured, logs a warning)
+      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-}
       ALT_AGI_DB_PATH: /data/intelligence.duckdb
+      ALT_AGI_BACKUP_DIR: /data/backups
+      ALT_AGI_BACKUP_RETENTION_COUNT: ${ALT_AGI_BACKUP_RETENTION_COUNT:-7}
+      ALT_AGI_BACKUP_SCHEDULE_ENABLED: ${ALT_AGI_BACKUP_SCHEDULE_ENABLED:-true}
+      ALT_AGI_METRICS_PUBLIC: ${ALT_AGI_METRICS_PUBLIC:-false}
+      ALT_AGI_RATE_LIMIT_ENABLED: ${ALT_AGI_RATE_LIMIT_ENABLED:-true}
       ALT_AGI_BACKEND_BASE_URL: ${ALT_AGI_BACKEND_BASE_URL:-http://alt-backend:8000}
       ALT_AGI_BACKEND_READ_TOKEN: ${ALT_AGI_BACKEND_READ_TOKEN:-}
       ALT_AGI_LOG_LEVEL: ${ALT_AGI_LOG_LEVEL:-INFO}
-      SEC_EDGAR_USER_AGENT: ${SEC_EDGAR_USER_AGENT:-}
-      MARKETAUX_API_TOKEN: ${MARKETAUX_API_TOKEN:-}
-      ALT_AGI_CORS_ORIGINS: ${ALT_AGI_CORS_ORIGINS:-*}
+      ALT_AGI_SEC_EDGAR_USER_AGENT: ${ALT_AGI_SEC_EDGAR_USER_AGENT:-}
+      ALT_AGI_MARKETAUX_API_TOKEN: ${ALT_AGI_MARKETAUX_API_TOKEN:-}
+      # Empty = block browser cross-origin calls. "*" is refused in production.
+      ALT_AGI_CORS_ORIGINS: ${ALT_AGI_CORS_ORIGINS:-}
       ALT_AGI_PIPELINE_ENABLED: ${ALT_AGI_PIPELINE_ENABLED:-false}
       ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS: ${ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS:-30}
       ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS: ${ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS:-90}
@@ -57,7 +79,7 @@ services:
       ALT_AGI_DB_ALERT_ROW_THRESHOLD: ${ALT_AGI_DB_ALERT_ROW_THRESHOLD:-100000}
     healthcheck:
       test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
       interval: 30s
       timeout: 10s
       start_period: 15s
@@ -70,25 +92,29 @@ services:
   # Do NOT start it from this compose — start it from the trading stack.
 
   # ── 3. Hermes agent (opt-in) ────────────────────────────────────────────────
-  # Connects to alt-agi via host network (127.0.0.1:8090).
-  # Requires LLM_API_KEY (for the backing LLM) and ALT_AGI_API_TOKEN.
+  # Connects to alt-agi over the shared bridge network (http://alt-agi:8090).
+  # Mounts ONLY ./skills (read-only) and its profile — never the repo root, which
+  # would expose .env. Uses its own write-scope token (ALT_AGI_HERMES_TOKEN), not
+  # an admin token: it can publish intelligence but cannot halt trading or purge.
   # Start with: podman-compose --profile hermes up -d hermes
   hermes:
     image: nousresearch/hermes-agent:stable
     container_name: hermes
     restart: unless-stopped
-    network_mode: host
     volumes:
       - hermes-data:/opt/data
-      - .:/workspace:ro
+      - ./skills:/workspace/skills:ro
+      - ./agent-profiles/hermes/default:/etc/hermes/profiles/default:ro
+    security_opt:
+      - no-new-privileges:true
     environment:
       HERMES_UID: ${HERMES_UID:-1000}
       HERMES_GID: ${HERMES_GID:-1000}
-      LLM_API_KEY: ${LLM_API_KEY}
-      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-hermes-agent}
-      ALT_AGI_API_URL: ${ALT_AGI_API_URL:-http://127.0.0.1:8090}
-      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN}
+      ALT_AGI_API_URL: ${ALT_AGI_API_URL:-http://alt-agi:8090}
+      ALT_AGI_API_TOKEN: ${ALT_AGI_HERMES_TOKEN:-}
       ALT_AGI_STRATEGY_ID: ${ALT_AGI_STRATEGY_ID:-ALT-ORB-01}
     profiles: ["hermes"]
     depends_on:

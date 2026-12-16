@@ -6,7 +6,7 @@ alt-agi exposes a Prometheus metrics endpoint and structured JSON logs for aggre
 
 ## Prometheus scrape configuration
 
-The metrics endpoint is at `GET /metrics`. It requires the same Bearer token as other endpoints.
+The metrics endpoint is at `GET /metrics`. By default it requires a token with `read` scope (give the scraper its own read-only entry in `ALT_AGI_API_TOKENS`). If the scraper cannot send a Bearer token and reaches alt-agi only over a trusted network, set `ALT_AGI_METRICS_PUBLIC=true` to expose it without auth.
 
 ```yaml
 scrape_configs:

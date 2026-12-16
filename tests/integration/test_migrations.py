@@ -81,13 +81,14 @@ async def test_v1_file_upgrades_in_place_without_data_loss(tmp_path):
     db = DuckDatabase(path)
     await asyncio.get_running_loop().run_in_executor(None, db.connect)
     try:
-        assert db.schema_version == LATEST_SCHEMA_VERSION == 2
-        assert await db.current_schema_version() == 2
+        assert db.schema_version == LATEST_SCHEMA_VERSION >= 3
+        assert await db.current_schema_version() == LATEST_SCHEMA_VERSION
 
         def _cols(table):
             return {r[0] for r in db._db.execute(f"DESCRIBE {table}").fetchall()}
 
         assert "content_digest" in _cols("intelligence")
+        assert "produced_by" in _cols("intelligence")
         assert "canonical_digest" in _cols("snapshots")
         assert "content_digest" in _cols("experiments")
         assert "content_digest" in _cols("experiment_results")
@@ -129,7 +130,7 @@ async def test_v1_file_upgrades_in_place_without_data_loss(tmp_path):
     db2 = DuckDatabase(path)
     db2.connect()
     try:
-        assert db2.schema_version == 2
+        assert db2.schema_version == LATEST_SCHEMA_VERSION
         count = db2._db.execute("SELECT COUNT(*) FROM intelligence").fetchone()[0]
         assert count == 2
     finally:

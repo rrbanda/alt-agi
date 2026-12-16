@@ -80,7 +80,8 @@ async def market_analytics(body: dict[str, Any], _auth=Depends(require_token)) -
 async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     """Rank candidates deterministically.
 
-    Input: {candidates: [...], weights: {feature: weight}}
+    Input: {candidates: [...], weights: {feature: weight},
+            normalization: "percentile" (default, outlier-robust) | "minmax"}
     Default feature extractors: relative_volume, atr (inverted for sizing), or_volume.
     """
     candidates = body.get("candidates", [])
@@ -141,7 +142,10 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
         "spy_gap_match": lambda c: float(c.get("spy_gap_match") or 0),
     }
 
-    ranked = rnk.rank_candidates(candidates, weights, extractors)
+    normalization = body.get("normalization", "percentile")
+    if normalization not in ("percentile", "minmax"):
+        raise HTTPException(status_code=422, detail="normalization must be 'percentile' or 'minmax'")
+    ranked = rnk.rank_candidates(candidates, weights, extractors, normalization=normalization)
     return {"rankings": ranked, "candidate_count": len(ranked)}
 
 

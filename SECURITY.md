@@ -2,12 +2,16 @@
 
 ## Responsible disclosure
 
-If you discover a security vulnerability in alt-agi, please **do not open a public GitHub issue**. Instead:
+If you find a security vulnerability in alt-agi, **do not open a public GitHub issue,
+discussion or pull request.** Report it privately instead:
 
-1. Open a GitHub issue with the title prefix `[SECURITY]` — this signals to maintainers that it is sensitive
-2. Alternatively, contact the maintainer directly via GitHub
+1. Use GitHub's private vulnerability reporting: open the repository's **Security** tab,
+   then **Report a vulnerability**. Only the maintainers see the report.
+2. If that is not available to you, contact the maintainer directly through their GitHub
+   profile and ask for a private channel. Do not include exploit details in public places.
 
-Maintainers will acknowledge within **48 hours** and provide a timeline for a fix. We will credit reporters in the release notes unless you prefer to remain anonymous.
+Maintainers will acknowledge the report within **48 hours** and give a timeline for a fix.
+Reporters are credited in the release notes unless they prefer to stay anonymous.
 
 We ask that you:
 - Give us reasonable time to fix the issue before public disclosure
@@ -15,19 +19,46 @@ We ask that you:
 
 ---
 
-## Current authentication model
-
-alt-agi uses a single static Bearer token (`ALT_AGI_API_TOKEN`) that gates all endpoints equally.
+## Authentication and authorization model
 
 | Property | Current state |
 |---|---|
-| Auth mechanism | Static Bearer token in `Authorization` header |
-| Token scope | Single scope — all endpoints, all operations |
-| Token rotation | Requires service restart |
-| Per-consumer isolation | Not available — all consumers share one token |
-| Audit logging | None — reads and writes are not logged per-consumer |
+| Mechanism | Bearer token in the `Authorization` header |
+| Token config | `ALT_AGI_API_TOKENS`: JSON list of `{name, token_sha256 \| token, scopes}`. Storing SHA-256 digests is recommended |
+| Scopes | `read` < `write` < `admin` (nested) |
+| Legacy | `ALT_AGI_API_TOKEN` still works as a single full-access (admin) token. **Deprecated**: a warning is logged at startup |
+| Comparison | SHA-256 of the presented token, compared with `hmac.compare_digest` against every configured digest |
+| Principal | The token's `name`. It is attached to `request.state.principal` and recorded as the actor in audit trails |
+| Unauthenticated | Only `GET /health`. `/metrics` is unauthenticated only if `ALT_AGI_METRICS_PUBLIC=true`. `/docs`, `/redoc` and `/openapi.json` are served only if `ALT_AGI_DOCS_ENABLED=true` (the default) |
+| Test mode | When `ALT_AGI_ENVIRONMENT` is `test` or `fixture`, auth is skipped |
 
-This is intentional for the initial release. RBAC (scoped tokens for read-only dashboards vs write-capable agents) is on the roadmap.
+**Endpoint → scope policy** (defined in one place, `alt_agi/api/auth.py::required_scope`):
+
+| Scope | Endpoints |
+|---|---|
+| `read` | Every `GET`, plus `POST /v1/analytics/*`. Analytics endpoints only compute over the request body: nothing is persisted and there are no side effects |
+| `write` | `POST /v1/intelligence`, `/v1/snapshots`, `/v1/experiments[/{id}/results]` |
+| `admin` | `POST /v1/db/{purge,checkpoint,backup}`, `/v1/quarantine/*`, `/v1/pipeline/trigger`, `/v1/risk/{halt,reinstate}`, `/v1/import/*`, `GET /v1/audit/admin`, `GET /v1/db/backups` |
+
+**Audit trails** (DuckDB tables, append-only, never purged):
+- `admin_audit_log`: every admin-scope request, allowed or denied, with the actor, method, path, query and body params, status, request ID and client IP. Read it with `GET /v1/audit/admin`
+- `risk_halt_events`: every kill-switch HALT and REINSTATE, with the authenticated actor. Read it with `GET /v1/risk/halt-events`
+
+**Kill switch:** the halt state is persisted and restored at startup, so a halted
+system stays halted across restarts. If the state cannot be read, `GET /v1/risk/status`
+returns `503`. Consumers must treat any non-200 response as HALTED.
+
+**Startup refusal (production):** alt-agi will not start if no token is configured,
+if a known default or placeholder token is in use (for example `altagi-dev-token`),
+or if `ALT_AGI_CORS_ORIGINS` contains `*`. Invalid `ALT_AGI_API_TOKENS` JSON stops
+startup in every environment.
+
+**Upstream protection:** each principal has a rate limit on `/v1/market-data/*` and
+on the GARCH performance analytics endpoint. The limits are configurable and can be
+switched off with `ALT_AGI_RATE_LIMIT_ENABLED=false`.
+
+**Request IDs:** a client-supplied `X-Request-ID` is echoed and logged only if it
+matches `[A-Za-z0-9._:-]{1,64}`. Any other value is replaced with a generated ID.
 
 ---
 
@@ -37,9 +68,10 @@ Before exposing alt-agi to a network:
 
 **Authentication**
 
-- [ ] Set `ALT_AGI_API_TOKEN` to a strong random value (at least 32 bytes, base64-encoded)
-- [ ] Set `ALT_AGI_ENVIRONMENT=production` — this enforces auth even when the token is set
-- [ ] Never use an empty `ALT_AGI_API_TOKEN` in production
+- [ ] Configure `ALT_AGI_API_TOKENS` with one entry per consumer and the least scope it needs: ORB worker and dashboard `read`, agent and pipeline `write`, operator `admin`. Store `token_sha256`, not plaintext
+- [ ] Remove the legacy `ALT_AGI_API_TOKEN` once every consumer has its own token
+- [ ] Set `ALT_AGI_ENVIRONMENT=production` to turn on the startup refusals above
+- [ ] Rotate a token by adding the new entry, restarting, moving the consumer over, then removing the old entry
 
 **Network**
 
@@ -91,9 +123,8 @@ server {
 
 | Limitation | Impact | Planned mitigation |
 |---|---|---|
-| Single static token | All consumers share one credential; a leaked token grants full access | Scoped tokens (RBAC) on roadmap |
-| No per-consumer audit log | Cannot determine which consumer read which record | Access log table on roadmap |
-| No token rotation without restart | Token rotation requires a service restart | Token rotation endpoint on roadmap |
-| CORS `*` default (now changed) | Was `*` prior to v0.3.0; now defaults to empty (block all cross-origin) | Closed |
-| No rate limiting on read endpoints by default | A runaway consumer can degrade the service | Rate limiting added in v0.3.0 for analytics endpoints |
+| Token changes need a restart | Rotation means add new entry → restart → migrate → remove old entry | Hot reload of the token file |
+| Reads are not audited per consumer | Only admin actions are recorded; reads go to the structured access log only | Optional read-audit sampling |
+| Audit tables are append-only by convention | No code path updates or deletes them, but someone with direct file access could | Periodic off-host export of backups |
+| Rate limits are in memory | Counters reset on restart (acceptable for upstream protection) | None planned |
 | DuckDB single-writer | Cannot scale horizontally; one uvicorn worker only | Alternative backend (Postgres) is a future option |

@@ -45,6 +45,7 @@ def _now_utc_str() -> str:
 
 
 _ET = ZoneInfo("America/New_York")
+_FULL_SET_LIMIT = 3000   # fetch-all for local ranking; matching sets after floors are far smaller
 
 SessionPhase = Literal["premarket", "regular"]
 
@@ -71,8 +72,20 @@ def _run_scan_sync(
     exchanges: list[str],
     phase: SessionPhase | None = None,
     min_premarket_volume: int = 10_000,
+    min_atr: float = 0.0,
+    min_premarket_dollar_volume: float = 0.0,
+    sort_by: Literal["gap", "premarket_rvol"] = "gap",
 ) -> dict[str, Any]:
     """Synchronous TradingView scan — called in thread executor.
+
+    sort_by="premarket_rvol" (premarket phase): rank by premarket volume ÷ 10-day
+        average daily volume — the best pre-open proxy for opening-range RVOL,
+        which is the primary ORB selection feature (Zarattini et al., SSRN 4729284).
+        The gap is then only a floor (min_gap_pct). TradingView cannot sort on a
+        ratio, so the full filtered set is fetched and sorted locally before
+        `limit` is applied.
+    min_premarket_dollar_volume: premarket shares × premarket price floor
+        (applied locally — TradingView cannot filter on a product).
 
     phase="premarket": today's gap = premarket_change (premarket last vs prior
         close), filtered by premarket_volume. relative_volume is returned as None
@@ -95,6 +108,7 @@ def _run_scan_sync(
 
     phase = phase or current_session_phase()
     gap_field = "premarket_change" if phase == "premarket" else "gap"
+    local_rank = sort_by == "premarket_rvol" and phase == "premarket"
 
     try:
         # Query.where() REPLACES the filter list on each call (it does not append),
@@ -108,6 +122,8 @@ def _run_scan_sync(
             col("close") >= min_price,
             col("average_volume_10d_calc") >= min_volume,
         ]
+        if min_atr > 0:
+            filters.append(col("ATR") >= min_atr)
         if min_gap_pct > 0:
             filters.append(col(gap_field) >= min_gap_pct)
         if phase == "premarket":
@@ -124,10 +140,12 @@ def _run_scan_sync(
                 "average_volume_10d_calc", "market_cap_basic",
                 "EMA20", "EMA50", "RSI", "ATR",
                 "premarket_close", "premarket_change", "premarket_gap", "premarket_volume",
+                "sector",
             )
             .where(*filters)
             .order_by(gap_field, ascending=False)
-            .limit(limit)
+            # Local sorting/filtering needs the whole filtered set; otherwise TradingView's limit applies.
+            .limit(_FULL_SET_LIMIT if (local_rank or min_premarket_dollar_volume > 0) else limit)
         )
 
         count, raw = q.get_scanner_data()
@@ -156,7 +174,21 @@ def _run_scan_sync(
                 "premarket_change_pct": _safe_float(row.get("premarket_change")),
                 "premarket_gap_pct":    _safe_float(row.get("premarket_gap")),
                 "premarket_volume":     _safe_float(row.get("premarket_volume")),
+                "sector":               (str(row.get("sector")) if row.get("sector") not in (None, "") and str(row.get("sector")) != "nan" else None),
             })
+            r = results[-1]
+            pm_vol, pm_px, adv = r["premarket_volume"], r["premarket_close"] or r["close"], r["avg_volume_10d"]
+            r["premarket_dollar_volume"] = pm_vol * pm_px if pm_vol is not None and pm_px else None
+            r["premarket_rvol"] = pm_vol / adv if pm_vol is not None and adv else None
+
+        if min_premarket_dollar_volume > 0:
+            results = [
+                r for r in results
+                if (r.get("premarket_dollar_volume") or 0) >= min_premarket_dollar_volume
+            ]
+        if local_rank:
+            results.sort(key=lambda r: r.get("premarket_rvol") or 0.0, reverse=True)
+        results = results[:limit]
 
         return {
             "available": True,
@@ -165,6 +197,7 @@ def _run_scan_sync(
             "returned": len(results),
             "session_phase": phase,
             "gap_basis": gap_field,
+            "sorted_by": "premarket_rvol" if local_rank else gap_field,
             "limitations": [],
         }
 

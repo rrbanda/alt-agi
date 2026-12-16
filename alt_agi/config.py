@@ -1,7 +1,22 @@
 from __future__ import annotations
 
 import os
+
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Tokens that have appeared in checked-in compose files / docs. Production refuses them.
+KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset({
+    "altagi-dev-token",
+    "changeme",
+    "change-me",
+    "placeholder-set-agent-api-key",
+    "your-alt-agi-token",
+    "<your-alt-agi-token>",
+    "test",
+    "token",
+    "secret",
+})
 
 
 class Settings(BaseSettings):
@@ -11,14 +26,53 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8090
     DB_PATH: str = "/data/intelligence.duckdb"
+    # Legacy single shared token — full (admin) access. Deprecated: use API_TOKENS.
     API_TOKEN: str = ""
+    # Scoped tokens (JSON list). Each entry: {"name": str, "scopes": ["read"|"write"|"admin"],
+    # and exactly one of "token" (plaintext) or "token_sha256" (hex digest, preferred)}.
+    # Scopes are hierarchical: admin ⊇ write ⊇ read.
+    API_TOKENS: str = ""
+    # Token the in-process pipeline uses to call this API (needs write). Falls back to API_TOKEN.
+    PIPELINE_API_TOKEN: str = ""
+    # Principal names (from ALT_AGI_API_TOKENS) allowed to publish model_id="deterministic".
+    # Consumers treat deterministic records as the decision of record, so the claim must
+    # be tied to the pipeline's identity rather than asserted by any writer.
+    DETERMINISTIC_PRODUCERS: str = "pipeline,legacy-api-token,anonymous-test"
     API_URL: str = "http://localhost:8090"
     BACKEND_BASE_URL: str = ""
     BACKEND_READ_TOKEN: str = ""
     HTTP_TIMEOUT_SECONDS: float = 15.0
     LOG_LEVEL: str = "INFO"
-    MARKETAUX_API_TOKEN: str = ""
-    SEC_EDGAR_USER_AGENT: str = ""
+    # Canonical names carry the ALT_AGI_ prefix; the unprefixed names are accepted for
+    # backwards compatibility with older compose files.
+    MARKETAUX_API_TOKEN: str = Field(
+        default="",
+        validation_alias=AliasChoices("ALT_AGI_MARKETAUX_API_TOKEN", "MARKETAUX_API_TOKEN"),
+    )
+    SEC_EDGAR_USER_AGENT: str = Field(
+        default="",
+        validation_alias=AliasChoices("ALT_AGI_SEC_EDGAR_USER_AGENT", "SEC_EDGAR_USER_AGENT"),
+    )
+    YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
+
+    # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated
+    # (only for a scraper on a trusted network — the port is bound to 127.0.0.1 in kube).
+    METRICS_PUBLIC: bool = False
+    # Interactive API docs (/docs, /redoc, /openapi.json). They describe the API surface but
+    # expose no data; disable on internet-reachable deployments.
+    DOCS_ENABLED: bool = True
+
+    # Rate limits protect UPSTREAM providers (Yahoo/SEC ban abusive IPs), not alt-agi itself.
+    # Per authenticated principal, moving window, "limits" syntax (e.g. "300/minute").
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_MARKET_DATA: str = "300/minute"       # /v1/market-data/* (cached 5 min upstream)
+    RATE_LIMIT_HEAVY_ANALYTICS: str = "60/minute"    # POST /v1/analytics/performance (GARCH)
+
+    # Backups — DuckDB EXPORT DATABASE into timestamped dirs on the data volume.
+    BACKUP_DIR: str = "/data/backups"
+    BACKUP_RETENTION_COUNT: int = 7
+    BACKUP_SCHEDULE_ENABLED: bool = True
+    BACKUP_SCHEDULE_TIME_ET: str = "16:30"      # daily, after the 16:00 ET close (trading days)
 
     # Data retention windows (days). Set to 0 to disable category from automatic purge.
     INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
@@ -33,6 +87,9 @@ class Settings(BaseSettings):
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
     PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
     PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
+    # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
+    # occupy the default executor used by API request handlers.
+    PIPELINE_EXECUTOR_WORKERS: int = 4
 
     # Agent harness — pluggable tier-2 intelligence via any OpenAI-compatible agent gateway.
     # Set AGENT_URL to enable the agent tier. The agent auto-loads SKILL.md files from its
@@ -53,6 +110,10 @@ class Settings(BaseSettings):
     @property
     def require_auth(self) -> bool:
         return self.ENVIRONMENT not in ("test", "fixture")
+
+    @property
+    def pipeline_token(self) -> str:
+        return self.PIPELINE_API_TOKEN or self.API_TOKEN
 
     @property
     def db_url(self) -> str:

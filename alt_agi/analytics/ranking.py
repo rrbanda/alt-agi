@@ -23,6 +23,35 @@ def min_max_normalize(values: Sequence[float | Decimal], *, invert: bool = False
     return normed
 
 
+def percentile_normalize(values: Sequence[float | Decimal], *, invert: bool = False) -> list[Decimal]:
+    """Rank-percentile normalize to [0, 1] (ties share their average rank).
+
+    Robust to outliers: one extreme value cannot compress every other candidate
+    toward 0 the way min-max does. No variance → zero contribution (as min-max).
+    """
+    if not values:
+        return []
+    vals = [_d(v) for v in values]
+    n = len(vals)
+    if n == 1 or min(vals) == max(vals):
+        return [_d("0.0")] * n
+    order = sorted(range(n), key=lambda i: vals[i])
+    ranks = [Decimal(0)] * n
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and vals[order[j + 1]] == vals[order[i]]:
+            j += 1
+        avg = _d(i + j) / 2          # average 0-based rank for the tie group
+        for k in range(i, j + 1):
+            ranks[order[k]] = avg
+        i = j + 1
+    normed = [r / _d(n - 1) for r in ranks]
+    if invert:
+        normed = [_d(1) - x for x in normed]
+    return normed
+
+
 def weighted_score(features: dict[str, Decimal], weights: dict[str, Decimal]) -> Decimal:
     """Dot product of feature values and weights. Missing features score 0.
 
@@ -49,6 +78,7 @@ def rank_candidates(
     candidates: list[dict[str, Any]],
     weights: dict[str, Decimal],
     feature_extractors: dict[str, Any],
+    normalization: str = "percentile",
 ) -> list[dict[str, Any]]:
     """Rank candidates deterministically.
 
@@ -88,7 +118,8 @@ def rank_candidates(
                 norms = [_d("0.5")] * len(vals)
             else:
                 # Normalize only finite values; NaN slots become 0.0 (no contribution)
-                valid_norms = min_max_normalize(valid_vals, invert=abs(float(weights.get(feat, 0))) > 0 and invert)
+                normalize = percentile_normalize if normalization == "percentile" else min_max_normalize
+                valid_norms = normalize(valid_vals, invert=abs(float(weights.get(feat, 0))) > 0 and invert)
                 valid_iter = iter(valid_norms)
                 norms = [_d("0.0") if nan else next(valid_iter) for nan in nan_mask]
         except Exception:

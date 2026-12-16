@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from alt_agi.api.auth import require_token
+from alt_agi.config import settings
 from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
@@ -397,6 +398,21 @@ async def create_intelligence(
     context = body.get("context", {})
     intel_repo = _intel_repo()
 
+    # Provenance is server-assigned from the authenticated principal, never trusted
+    # from the body. Only configured deterministic producers may claim "deterministic".
+    principal = getattr(request.state, "principal", None)
+    producer = getattr(principal, "name", None) or "unknown"
+    producer_is_admin = bool(principal is not None and principal.has("admin"))
+    deterministic_producers = {
+        p.strip() for p in settings.DETERMINISTIC_PRODUCERS.split(",") if p.strip()
+    }
+    claimed_model = body.get("model_id", "deterministic") or "deterministic"
+    if claimed_model == "deterministic" and producer not in deterministic_producers:
+        raise HTTPException(status_code=403, detail=(
+            f"principal {producer!r} may not publish model_id='deterministic' "
+            f"(reserved for: {sorted(deterministic_producers)})"
+        ))
+
     # Supersession must stay within one scope: same strategy, environment and skill.
     supersedes_id = body.get("supersedes_id")
     if supersedes_id:
@@ -418,6 +434,14 @@ async def create_intelligence(
                             f"supersedes_id {supersedes_id!r} has {field}={target[field]!r}; "
                             f"a record may only supersede one with the same {field} ({mine!r})"
                         )
+                # A producer may only supersede its own records (admin excepted), so an
+                # LLM agent's token cannot hide the deterministic decision of record.
+                owner = target.get("produced_by")
+                if owner and owner != producer and not producer_is_admin:
+                    sup_errors.append(
+                        f"supersedes_id {supersedes_id!r} was produced by {owner!r}; "
+                        f"principal {producer!r} may only supersede its own records"
+                    )
         if sup_errors:
             raise HTTPException(status_code=422, detail={"errors": sup_errors})
 
@@ -449,6 +473,7 @@ async def create_intelligence(
         "summary": body.get("summary", ""),
         "limitations": body.get("limitations", []),
         "supersedes_id": body.get("supersedes_id"),
+        "produced_by": producer,
     }
 
     try:

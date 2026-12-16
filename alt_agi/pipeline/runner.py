@@ -17,9 +17,12 @@ Design:
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
+import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -28,6 +31,10 @@ import httpx
 
 from alt_agi.adapters.agent_harness import invoke_skill
 from alt_agi.config import settings
+
+# Environment label for PUBLIC_OBSERVATION records that are not tied to an account
+PUBLIC_DATA_ENVIRONMENT = "public"
+from alt_agi.market_calendar import is_trading_day, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
 from alt_agi import events as event_bus
@@ -37,8 +44,34 @@ logger = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 _last_auto_import_date: str | None = None      # prevents duplicate imports per session day
 _last_premarket_scan_date: str | None = None   # prevents duplicate pre-market scans per day
+_last_premarket_regime_date: str | None = None  # one premarket regime per session day
 
 _run_log: deque[dict[str, Any]] = deque(maxlen=100)
+
+# Dedicated, bounded executor for pipeline skill execution. Provider calls that hang
+# (yfinance, SEC, TradingView) occupy at most PIPELINE_EXECUTOR_WORKERS threads here and
+# can never starve the default executor that API request handlers use.
+_executor: ThreadPoolExecutor | None = None
+_executor_lock = threading.Lock()
+
+
+def get_executor() -> ThreadPoolExecutor:
+    global _executor
+    with _executor_lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(
+                max_workers=max(1, settings.PIPELINE_EXECUTOR_WORKERS),
+                thread_name_prefix="pipeline",
+            )
+        return _executor
+
+
+def shutdown_executor() -> None:
+    global _executor
+    with _executor_lock:
+        if _executor is not None:
+            _executor.shutdown(wait=False, cancel_futures=True)
+            _executor = None
 _pipeline_status: dict[str, Any] = {
     "enabled": False,
     "running": False,
@@ -65,6 +98,9 @@ async def _auto_import_if_needed(today: str) -> None:
     global _last_auto_import_date
     if _last_auto_import_date == today:
         return  # already imported for this session date
+
+    if not is_trading_day(today):
+        return  # weekend / NYSE holiday — alt-backend has no session to export
 
     if not settings.BACKEND_BASE_URL:
         logger.debug("pipeline: auto-import skipped — BACKEND_BASE_URL not configured")
@@ -153,16 +189,20 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
     instead of using ADV top-30. Falls back gracefully if TradingView is unavailable.
     """
     global _last_premarket_scan_date
-    if _last_premarket_scan_date == today:
-        return  # already scanned today
-
     now_et = datetime.now(_ET)
-    if now_et.weekday() >= 5:
-        return  # weekend — no session
+    if not is_trading_day(now_et):
+        return  # weekend or NYSE holiday — no session
     window_start = now_et.replace(hour=8,  minute=0,  second=0, microsecond=0)
+    late_start   = now_et.replace(hour=9,  minute=15, second=0, microsecond=0)
     window_end   = now_et.replace(hour=9,  minute=28, second=0, microsecond=0)
     if not (window_start <= now_et <= window_end):
         return  # outside pre-market scan window
+    # Two slots: an early scan (08:00–09:14) and a late refresh (09:15–09:28) that
+    # supersedes it with post-08:30 premarket data for the worker's ~09:25 freeze.
+    slot = "late" if now_et >= late_start else "early"
+    slot_key = f"{today}:{slot}"
+    if _last_premarket_scan_date in (slot_key, f"{today}:late"):
+        return  # this slot (or the late refresh) already done today
 
     # Quick idempotency check via API — avoid re-running if another process already published
     try:
@@ -172,7 +212,7 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 params={
                     "typed_output_type": "PremktScanResult",
                     "strategy_id": "ALT-ORB-01",
-                    "environment": settings.ENVIRONMENT,  # same context the scan is written under
+                    "environment": PUBLIC_DATA_ENVIRONMENT,  # same context the scan is written under
                     "session_date": today,
                     "exclude_expired": "true",
                     "limit": "1",
@@ -185,10 +225,11 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 prev = items[0]
                 prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
                 prev_min_price = float((prev.get("metrics") or {}).get("min_price") or 5.0)
+                prev_slot = (prev.get("metrics") or {}).get("scan_slot", "early")
                 if prev.get("status") == "COMPLETE" and not scan_filters_look_broken(
                     prev_candidates, min_price=prev_min_price,
-                ):
-                    _last_premarket_scan_date = today
+                ) and (slot == "early" or prev_slot == "late"):
+                    _last_premarket_scan_date = f"{today}:{prev_slot}"
                     logger.debug("pipeline: premarket-scan already published session=%s", today)
                     return
                 # Existing record fails the quality gate — fall through; the
@@ -200,7 +241,9 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
     try:
         ctx = {
             "installation_id": settings.PIPELINE_INSTALLATION_ID,
-            "environment": settings.ENVIRONMENT,
+            # Public market data has no trading environment. settings.ENVIRONMENT is
+            # the *service* deployment mode (production/development), not paper/live.
+            "environment": PUBLIC_DATA_ENVIRONMENT,
             "account_ref": "",
             "strategy_id": "ALT-ORB-01",
             "strategy_version": "1.1.0",
@@ -217,10 +260,12 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
             timeout=30.0,
         )
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, runner.run_premarket_scan)
+        result = await loop.run_in_executor(
+            get_executor(), functools.partial(runner.run_premarket_scan, refresh=(slot == "late")),
+        )
         if isinstance(result, Exception):
             raise result
-        _last_premarket_scan_date = today
+        _last_premarket_scan_date = slot_key
         logger.info(
             "pipeline: premarket-scan complete session=%s created=%s intelligence_id=%s",
             today, result.get("created", True),
@@ -229,6 +274,52 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
     except Exception as exc:
         logger.warning("pipeline: premarket-scan failed (non-critical): %s", exc)
         # Do NOT set _last_premarket_scan_date — allow retry on next poll cycle
+
+
+def _public_ctx(today: str) -> dict[str, Any]:
+    return {
+        "installation_id": settings.PIPELINE_INSTALLATION_ID,
+        "environment": PUBLIC_DATA_ENVIRONMENT,
+        "account_ref": "",
+        "strategy_id": "ALT-ORB-01",
+        "strategy_version": "1.1.0",
+        "config_digest": "",
+        "session_date": today,
+        "data_feed": "public",
+        "source_type": "PUBLIC_OBSERVATION",
+    }
+
+
+async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> None:
+    """Publish the market regime before the open (08:00–09:28 ET).
+
+    The ORB worker reads the regime at session start (~08:55 ET); producing it only
+    after the 09:35 candidate snapshot meant the worker never saw it. The 09:35
+    pipeline run refreshes this record with the opening gap (superseding it).
+    """
+    global _last_premarket_regime_date
+    if _last_premarket_regime_date == today:
+        return
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    if not (now_et.replace(hour=8, minute=0, second=0, microsecond=0)
+            <= now_et <= now_et.replace(hour=9, minute=28, second=0, microsecond=0)):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(get_executor(), runner.run_market_regime)
+        _last_premarket_regime_date = today
+        logger.info(
+            "pipeline: premarket market-regime session=%s created=%s",
+            today, result.get("created", True),
+        )
+    except Exception as exc:
+        logger.warning("pipeline: premarket market-regime failed (retry next poll): %s", exc)
 
 
 async def run_forever() -> None:
@@ -285,13 +376,18 @@ async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Session dates are US/Eastern trading days, never UTC dates.
+    today = session_date_et()
+    if not is_trading_day(today):
+        logger.debug("pipeline: %s is not an NYSE trading day — skipping poll", today)
+        return
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     await _auto_import_if_needed(today)
     await _run_premarket_scan_if_needed(today, base, token)
+    await _run_premarket_regime_if_needed(today, base, token)
 
     try:
         snapshots = await _list_candidate_snapshots(base, headers, today)
@@ -407,6 +503,10 @@ async def _run_pipeline_for_snapshot(
         )
         logger.info("pipeline: Nemotron Decision adapter configured url=%s", settings.PIPELINE_NEMOTRON_URL)
 
+    # Hard deadline shared by every skill in this run: once it passes, the runners
+    # refuse to publish (see DeterministicSkillRunner._post), so a result computed by a
+    # thread that outlived the circuit breaker is discarded instead of written.
+    deadline = start + settings.PIPELINE_MAX_RUNTIME_SECONDS
     runner = DeterministicSkillRunner(
         base_url=base,
         token=token,
@@ -415,6 +515,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
     runner_paper = DeterministicSkillRunner(
         base_url=base,
@@ -424,6 +525,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
 
     payload = snap.get("payload", {})
@@ -473,11 +575,22 @@ async def _run_pipeline_for_snapshot(
         except Exception:
             pass  # event publish failure must never affect the pipeline
 
-        regime_fut = loop.run_in_executor(None, runner.run_market_regime)
-        catalyst_fut = loop.run_in_executor(None, runner.run_catalyst_research, symbols)
-        regime_result, catalyst_result = await asyncio.gather(
-            regime_fut, catalyst_fut, return_exceptions=True
-        )
+        pool = get_executor()
+        regime_fut = loop.run_in_executor(pool, runner.run_market_regime)
+        catalyst_fut = loop.run_in_executor(pool, runner.run_catalyst_research, symbols)
+        # Bounded by the overall deadline: on timeout the threads may keep running, but
+        # the shared deadline makes them refuse to publish, and we stop waiting here.
+        try:
+            regime_result, catalyst_result = await asyncio.wait_for(
+                asyncio.gather(regime_fut, catalyst_fut, return_exceptions=True),
+                timeout=max(deadline - time.monotonic(), 0.1),
+            )
+        except asyncio.TimeoutError:
+            runner.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during market-regime/catalyst-research"
+            ) from None
 
         complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
         complete_generation(strategy_id, session_date, "CatalystAssessment")
@@ -540,14 +653,20 @@ async def _run_pipeline_for_snapshot(
         _check_circuit_breaker()
         register_generation(strategy_id, session_date, "CandidateRanking",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
-        remaining_budget = settings.PIPELINE_MAX_RUNTIME_SECONDS - (time.monotonic() - start)
-        ranking_timeout = max(remaining_budget - 2.0, 25.0)  # at least 25s regardless of budget
-        ranking_result = await asyncio.wait_for(
-            loop.run_in_executor(
-                None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
-            ),
-            timeout=ranking_timeout,
-        )
+        ranking_timeout = max(deadline - time.monotonic(), 0.1)
+        try:
+            ranking_result = await asyncio.wait_for(
+                loop.run_in_executor(
+                    pool, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
+                ),
+                timeout=ranking_timeout,
+            )
+        except asyncio.TimeoutError:
+            runner_paper.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during opportunity-ranking"
+            ) from None
         complete_generation(strategy_id, session_date, "CandidateRanking")
 
         if isinstance(ranking_result, Exception):
@@ -702,9 +821,11 @@ async def _trigger_agent_enhancement(
 
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
     """Manually trigger the pipeline — called by POST /v1/pipeline/trigger."""
-    today = session_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Manual trigger is explicit operator intent, so it is allowed on any date;
+    # the default is today's US/Eastern session date.
+    today = session_date or session_date_et()
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     try:

@@ -123,23 +123,13 @@ server {
 
 ## 5. Health checks
 
-Two health endpoints are available. Use both for different purposes:
+| Endpoint | Auth | What it checks | Use for |
+|---|---|---|---|
+| `GET /health` | none | `SELECT 1` on DuckDB, capped at 2 s (`status: degraded` if the writer thread is busy) | Liveness probe / container healthcheck |
+| `GET /health/trading-ready` | read scope | DB, pipeline state, today's (US/Eastern) CANDIDATES snapshot and CandidateRanking | Readiness dashboards, pre-open checks |
+| `GET /metrics` | read scope (or none with `ALT_AGI_METRICS_PUBLIC=true`) | Prometheus metrics | Scraper |
 
-| Endpoint | Purpose | Use for |
-|---|---|---|
-| `GET /health` | Full check: database query + schema version | Container `healthcheck` |
-| `GET /health/trading-ready` | Lightweight: no DB query | Load balancer liveness probe |
-
-**Compose healthcheck:**
-
-```yaml
-healthcheck:
-  test: ["CMD", "curl", "-f", "http://localhost:8090/health/trading-ready"]
-  interval: 30s
-  timeout: 5s
-  retries: 3
-  start_period: 10s
-```
+`/health` is the only endpoint that is always unauthenticated. It returns no data.
 
 ---
 
@@ -161,23 +151,9 @@ Run this:
 
 ## 7. Backup strategy
 
-DuckDB is a file. After checkpointing, copy the file:
-
-```bash
-# 1. Checkpoint to flush WAL
-curl -X POST http://localhost:8090/v1/db/checkpoint \
-  -H "Authorization: Bearer $ALT_AGI_API_TOKEN"
-
-# 2. Copy the database file (safe while service is running post-checkpoint)
-podman run --rm \
-  -v alt-agi-data:/data:ro \
-  -v /backup:/backup \
-  alpine cp /data/intelligence.duckdb /backup/intelligence-$(date +%Y%m%d).duckdb
-```
-
-The `.duckdb` file is a complete, self-contained backup. No dump or export step needed.
-
-**Retention:** Keep at least 7 days of daily backups. DuckDB files compress well (~70% with gzip).
+Do not copy the live `.duckdb` file. Use the in-process backup
+(`POST /v1/db/backup`, which also runs daily after the close by default) and the
+offline restore procedure in [Backup and restore](backup-restore.md).
 
 ---
 

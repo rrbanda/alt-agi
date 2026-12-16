@@ -187,10 +187,16 @@ def _migration_2_content_digests(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_supersedes ON intelligence (supersedes_id)")
 
 
+def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
+    """Server-assigned provenance: the authenticated principal that wrote each record."""
+    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
+    (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -271,12 +277,20 @@ class DuckDatabase:
         assert self._conn is not None
         self.schema_version = apply_schema(self._conn)
 
+    def _init_ops_schema(self) -> None:
+        # Security/ops tables (kill switch, audit trails) live in storage/ops_store.py,
+        # independent of the intelligence schema above.
+        from alt_agi.storage.ops_store import init_ops_schema  # noqa: PLC0415
+        assert self._conn is not None
+        init_ops_schema(self._conn)
+
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
     def connect(self) -> None:
         """Open DuckDB connection and initialise schema. Call from thread pool."""
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb connected path=%s", self._path)
 
     def _reconnect(self) -> None:
@@ -289,6 +303,7 @@ class DuckDatabase:
             pass
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb reconnected path=%s", self._path)
 
     def close(self) -> None:

@@ -1,9 +1,11 @@
+import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
 
 from alt_agi.api.auth import require_token
 from alt_agi.config import settings
+from alt_agi.market_calendar import session_date_et
 from alt_agi.pipeline import runner as pipeline_runner
 from alt_agi.contracts.core import SCHEMA_VERSION as CONTRACT_SCHEMA_VERSION
 from alt_agi.storage.duckdb_database import get_duck
@@ -14,9 +16,22 @@ router = APIRouter()
 
 @router.get("/health")
 async def health() -> dict:
+    """Unauthenticated liveness check — cheap: a SELECT 1 bounded to 2 seconds.
+
+    If the DuckDB writer thread is busy (e.g. a large backup export) the probe still
+    answers promptly with status=degraded instead of hanging the liveness probe.
+    """
     db = get_duck()
-    db_ok = await db.ready()
-    schema_version = await db.current_schema_version() if db_ok else None
+    try:
+        db_ok = await asyncio.wait_for(db.ready(), timeout=2.0)
+    except asyncio.TimeoutError:
+        db_ok = False
+    schema_version = None
+    if db_ok:
+        try:
+            schema_version = await asyncio.wait_for(db.current_schema_version(), timeout=2.0)
+        except asyncio.TimeoutError:
+            db_ok = False
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ready" if db_ok else "unavailable",
@@ -47,8 +62,8 @@ async def trading_ready(
     read the blockers list rather than handling an exception.
     """
     db = get_duck()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     now = datetime.now(timezone.utc)
+    today = session_date_et(now)
     blockers: list[str] = []
     notes: list[str] = []
     checks: dict = {}

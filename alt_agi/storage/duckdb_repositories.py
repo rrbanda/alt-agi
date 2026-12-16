@@ -141,7 +141,7 @@ _INTEL_COLS = [
     "session_date", "data_feed", "source_type", "input_snapshot_ids",
     "as_of", "valid_until", "status", "evidence", "findings", "metrics",
     "typed_output", "typed_output_type", "summary", "limitations",
-    "supersedes_id", "recorded_at", "content_digest",
+    "supersedes_id", "recorded_at", "content_digest", "produced_by",
 ]
 
 
@@ -394,6 +394,7 @@ class IntelligenceRepo:
                     "supersedes_id": row.get("supersedes_id"),
                     "recorded_at": _now_utc(),
                     "content_digest": content_digest,
+                    "produced_by": row.get("produced_by"),   # server-assigned; not in the digest
                 }
                 db.execute(_insert_sql("intelligence", _INTEL_COLS), [values[c] for c in _INTEL_COLS])
                 db.execute("COMMIT")
@@ -413,7 +414,7 @@ class IntelligenceRepo:
         """Return the scope columns used to validate supersession, or None."""
         def _do():
             return self._db._db.execute(
-                "SELECT strategy_id, environment, skill_name, source_type "
+                "SELECT strategy_id, environment, skill_name, source_type, produced_by "
                 "FROM intelligence WHERE intelligence_id=?",
                 [intelligence_id],
             ).fetchone()
@@ -421,7 +422,8 @@ class IntelligenceRepo:
         r = await self._db.run_async(_do)
         if r is None:
             return None
-        return {"strategy_id": r[0], "environment": r[1], "skill_name": r[2], "source_type": r[3]}
+        return {"strategy_id": r[0], "environment": r[1], "skill_name": r[2],
+                "source_type": r[3], "produced_by": r[4]}
 
     def _make_intel_response(self, row: tuple) -> dict[str, Any]:
         d = _row_to_dict(row, _INTEL_COLS)

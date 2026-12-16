@@ -89,7 +89,8 @@ class SecEdgarAdapter:
         """Retrieve recent SEC filings for a CIK.
 
         Returns list of filing dicts with: accession_no, form, filed_at, description,
-        items (8-K item numbers; 2.02 = Results of Operations, i.e. earnings).
+        items (8-K item numbers; 2.02 = Results of Operations, i.e. earnings),
+        accepted_at (EDGAR acceptance timestamp — when the filing became public).
         """
         try:
             data = await self._get(f"{_COMPANY_BASE}/submissions/CIK{cik.zfill(10)}.json")
@@ -104,6 +105,7 @@ class SecEdgarAdapter:
         accessions = recent.get("accessionNumber", [])
         descriptions = recent.get("primaryDocDescription", [])
         items_field = recent.get("items", [])  # 8-K item numbers, e.g. "2.02,9.01"
+        accepted_field = recent.get("acceptanceDateTime", [])  # e.g. "2026-12-16T07:02:11.000Z"
 
         # Scan the full recent list: frequent filers (Form 4s) can push the
         # matching forms far down, so no positional cap before the form filter.
@@ -121,6 +123,7 @@ class SecEdgarAdapter:
                     it.strip() for it in (items_field[i] if i < len(items_field) else "").split(",")
                     if it.strip()
                 ],
+                "accepted_at": accepted_field[i] if i < len(accepted_field) else None,
                 "source": "SEC_EDGAR",
                 "cik": cik,
             })
