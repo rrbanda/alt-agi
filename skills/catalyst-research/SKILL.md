@@ -80,9 +80,27 @@ r = httpx.get(f"{BASE}/v1/intelligence",
               params={"typed_output_type": "CatalystAssessment",
                       "strategy_id": strategy_id, "exclude_expired": "true"},
               headers=HEADERS, timeout=15)
-existing = r.json().get("items", [])
+records = r.json().get("items", [])
+
+agent_records = [rec for rec in records if rec.get("model_id", "") != "deterministic"]
+tier1_record  = next((rec for rec in records if rec.get("model_id") == "deterministic"), None)
+
+if agent_records:
+    print(json.dumps({"status": "skipped", "reason": "agent-quality catalyst record exists",
+                      "record_id": agent_records[0].get("intelligence_id")}))
+    exit(0)
+
+supersedes_id = tier1_record.get("intelligence_id") if tier1_record else None
+tier1_catalysts = (tier1_record.get("typed_output") or {}).get("catalysts", []) if tier1_record else []
+# tier1_catalysts contains deterministic keyword-match results.
+# The agent reads ACTUAL 8-K text to determine if catalysts are material.
+# Key upgrade: determine if an EARNINGS_SURPRISE is priced in, if an analyst upgrade
+# is from a credible source, if regulatory news has ORB-day relevance.
+print(json.dumps({"status": "proceeding", "supersedes_id": supersedes_id,
+                  "tier1_catalyst_count": len(tier1_catalysts),
+                  "tier1_symbols": [c.get("symbol") for c in tier1_catalysts]}))
 ```
-If a valid record exists for today's session, report it and stop.
+Skip only if an agent-quality (non-deterministic) record already exists. If only a deterministic keyword-match record exists, proceed — read actual filing text and supersede it.
 
 ### 2. Load CANDIDATES snapshot
 ```python
@@ -182,9 +200,24 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                    "findings": [...],  # one finding per catalyst with evidence_ids
                    "metrics": {"symbols_researched": len(candidate_symbols)},
                    "typed_output": {
-                       "catalysts": [...]  # CatalystItem per symbol
+                       "catalysts": [
+                           # Each CatalystItem includes a "reasoning" field with agent's text analysis:
+                           # {
+                           #   "symbol": "NVDA",
+                           #   "status": "CONFLICTING",
+                           #   "category": "EARNINGS",
+                           #   "factual_summary": "8-K filed 2026-12-10 referencing Q3 earnings",
+                           #   "reasoning": "Filing Item 4.02 confirms earnings disclosure, not Item 9.01 exhibit.
+                           #                 Consensus EPS was $0.81; filing states $0.89 — beat. However,
+                           #                 guidance was lowered for Q4. Net effect: mixed. CONFLICTING maintained
+                           #                 due to earnings proximity (1 trading day).",
+                           #   "source_reference": "...",
+                           #   "evidence_ids": ["ev-nvda-8k"]
+                           # }
+                       ]
                    },
                    "typed_output_type": "CatalystAssessment",
+                   "supersedes_id": supersedes_id,  # links to Tier 1 deterministic record
                    "summary": "3 of 5 candidates have material catalysts; NVDA CONFLICTING (earnings in 2 days)",
                    "limitations": [],
                },
@@ -192,6 +225,21 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                timeout=30)
 print(r.json())
 ```
+
+## Agent-tier enhancement — reading actual filing text
+
+The deterministic tier uses keyword matching. The agent tier must go further:
+
+1. For each CONFIRMED or CONFLICTING catalyst symbol, fetch filing details via
+   `GET /v1/market-data/sec-filings?symbol=SYM&forms=8-K&max_results=3`
+2. Read the actual `description` field text and determine:
+   - Is this an earnings disclosure or administrative exhibit (Item 9.01)? Item 9.01 is an exhibit attachment, not a material disclosure — reclassify as FILING_ONLY if so.
+   - If earnings: is the result above/below/in-line with market consensus? State what you found in the text.
+   - For analyst actions: is the firm tier-1 (Goldman Sachs, Morgan Stanley, JPMorgan, BofA, Citi, Wells Fargo)? Tier-1 upgrades carry more weight than boutique initiations.
+   - For regulatory news: is this ORB-day relevant (imminent ruling, enforcement action today) or a long-running process (multi-month investigation)?
+3. Update `catalyst_status` and `factual_summary` fields based on text reasoning.
+4. Add a `"reasoning"` field to each CatalystItem documenting your analysis.
+5. Where the tier1 keyword classification was wrong (e.g. Item 9.01 classified as EARNINGS_SURPRISE), correct it and note the override in reasoning.
 
 ## Evidence Requirements
 

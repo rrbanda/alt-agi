@@ -126,6 +126,131 @@ _CATALYST_TYPE_OPTIONS = [
     "SECTOR_CATALYST", "FILING_ONLY", "NEWS_ONLY", "NONE",
 ]
 
+# Regime multipliers for ATR-based return projection.
+# Maps (direction, structure) → expected follow-through multiplier (× ATR%).
+# BULLISH+TRENDING: strongest index tailwind; BEARISH+RANGING: worst environment for ORB gaps.
+_REGIME_RETURN_MULT: dict[tuple[str, str], float] = {
+    ("BULLISH", "TRENDING"): 1.30,
+    ("BULLISH", "RANGING"): 0.90,
+    ("BULLISH", "UNKNOWN"): 1.00,
+    ("NEUTRAL", "TRENDING"): 1.00,
+    ("NEUTRAL", "RANGING"): 0.80,
+    ("NEUTRAL", "UNKNOWN"): 0.90,
+    ("BEARISH", "TRENDING"): 0.70,
+    ("BEARISH", "RANGING"): 0.60,
+    ("BEARISH", "UNKNOWN"): 0.65,
+    ("UNKNOWN", "UNKNOWN"): 0.90,
+}
+
+# Volatility factor for ATR-based stop distance estimation.
+# HIGH volatility → wider natural stop (OR range tends to be larger).
+_VOL_STOP_FACTOR: dict[str, float] = {
+    "HIGH": 0.50, "NORMAL": 0.35, "LOW": 0.25, "UNKNOWN": 0.35,
+}
+
+
+def _predicted_return_pct(
+    atr: float | None,
+    or_open: float | None,
+    regime_direction: str,
+    regime_structure: str,
+    catalyst_boost: float,
+) -> float | None:
+    """ATR-based expected return for ORB breakout follow-through (% of entry).
+
+    Not a forecast. A contextual baseline for position sizing: 'if the gap
+    follows through, how far does it historically travel given this regime?'
+    For the backend consumer, divide by risk_estimate_pct to get the R:R ratio.
+    """
+    if not atr or not or_open or or_open <= 0:
+        return None
+    atr_pct = atr / or_open * 100.0
+    regime_mult = _REGIME_RETURN_MULT.get(
+        (regime_direction, regime_structure),
+        _REGIME_RETURN_MULT.get(("UNKNOWN", "UNKNOWN"), 0.9),
+    )
+    # Catalyst amplifies expected return proportionally (not additively).
+    # Hard cap: strong catalyst in great regime can at most 2× the ATR expectation.
+    catalyst_mult = min(1.0 + max(0.0, catalyst_boost * 0.6), 2.0)
+    return round(atr_pct * regime_mult * catalyst_mult, 4)
+
+
+def _risk_estimate_pct(
+    atr: float | None,
+    or_open: float | None,
+    or_low: float | None,
+    regime_volatility: str,
+) -> float | None:
+    """Stop distance as % of entry — natural stop for ORB is OR-low.
+
+    When OR-low is available, uses actual spread. Falls back to ATR fraction
+    with volatility adjustment. Backend consumer sets hard stop at this distance.
+    """
+    if not or_open or or_open <= 0:
+        return None
+    if or_low and or_low > 0 and or_open > or_low:
+        return round((or_open - or_low) / or_open * 100.0, 4)
+    if atr and atr > 0:
+        factor = _VOL_STOP_FACTOR.get(regime_volatility, 0.35)
+        return round(atr / or_open * factor * 100.0, 4)
+    return None
+
+
+def _tail_scenarios(
+    vix: float | None,
+    realized_vol_ann: float | None,
+) -> list[dict[str, Any]]:
+    """Generate tail risk scenarios from VIX and realized vol.
+
+    Returns a list of {scenario, trigger, prob_estimate, description} dicts.
+    Probabilities are order-of-magnitude signals, not calibrated forecasts.
+    The agent tier can refine these when macro context elevates specific risks.
+    """
+    scenarios: list[dict[str, Any]] = []
+    try:
+        if vix is not None:
+            vix_f = float(vix)
+            if vix_f > 30:
+                prob = round(min(0.15, (vix_f - 30) / 100 + 0.05), 4)
+                scenarios.append({
+                    "scenario": "elevated_tail_risk",
+                    "trigger": f"VIX={vix_f:.1f} > 30",
+                    "prob_estimate": prob,
+                    "description": (
+                        "Elevated VIX indicates heightened market stress. "
+                        "ORB gaps are more likely to reverse intraday. "
+                        "Consider reducing position size or skipping session."
+                    ),
+                })
+            elif vix_f > 20:
+                prob = round(min(0.07, (vix_f - 20) / 200 + 0.02), 4)
+                scenarios.append({
+                    "scenario": "moderate_tail_risk",
+                    "trigger": f"VIX={vix_f:.1f} > 20",
+                    "prob_estimate": prob,
+                    "description": (
+                        "Moderate VIX elevation. Gap continuation probabilities "
+                        "slightly reduced versus low-VIX baseline."
+                    ),
+                })
+        if realized_vol_ann is not None:
+            rv = float(realized_vol_ann)
+            if rv > 0.30:
+                prob = round(min(0.12, (rv - 0.30) * 0.5), 4)
+                scenarios.append({
+                    "scenario": "vol_spike_continuation",
+                    "trigger": f"realized_vol_ann={rv:.2f} > 0.30",
+                    "prob_estimate": prob,
+                    "description": (
+                        "High realized volatility increases probability of intraday "
+                        "reversal during OR formation. ATR-based stops may be hit "
+                        "before breakout confirms."
+                    ),
+                })
+    except (TypeError, ValueError):
+        pass
+    return scenarios
+
 
 def _classify_catalyst_type(
     filings: list[dict],
@@ -319,6 +444,10 @@ class DeterministicSkillRunner:
         as_of = _isoformat(now)
         valid_until = _isoformat(now + timedelta(hours=4))
 
+        vix_close_val = regime_inputs.get("vix_latest_close")
+        rv_ann_val = analytics.get("spy_realized_vol_annualized")
+        tail_scenarios_list = _tail_scenarios(vix_close_val, rv_ann_val)
+
         record = {
             "intelligence_id": _intel_id("market-regime", self._session_date),
             "producer_run_id": f"pipeline-runner-{self._session_date}",
@@ -378,6 +507,8 @@ class DeterministicSkillRunner:
                 "observation_window_days": 10,
                 "quantitative_features": analytics,
                 "evidence_ids": [evidence_id],
+                "tail_scenarios": tail_scenarios_list,
+                "orb_implications": "",  # populated by agent tier when AGENT_URL is configured
             },
             "typed_output_type": "MarketRegimeAssessment",
             "summary": (
@@ -385,10 +516,11 @@ class DeterministicSkillRunner:
                 f"SPY data: {'available' if spy_available else 'UNAVAILABLE'}. "
                 f"Window: 10 confirmed daily closes through "
                 f"{regime_inputs.get('spy_latest_date', 'unknown')}. "
+                f"Tail scenarios: {len(tail_scenarios_list)}. "
                 f"These are observations; whether regime persists into today's session is an inference."
             ),
             "limitations": limitations + [
-                "DETERMINISTIC: no LLM reasoning applied — Hermes may supersede this record",
+                "DETERMINISTIC: math-only — agent tier may supersede with qualitative synthesis",
                 "WINDOW: 10-day realized vol; intraday conditions may differ from daily regime",
                 "TIMING: pre-session estimate — opening gap not yet confirmed from live OR data",
             ],
@@ -681,7 +813,7 @@ class DeterministicSkillRunner:
                 f"CONFLICTING (earnings proximity): {n_conflicting}, "
                 f"NONE_FOUND: {n_none}. "
                 f"Source: SEC EDGAR 8-K/10-Q (past 5 days). "
-                f"No LLM applied — Hermes may supersede."
+                f"Keyword classification — agent tier may supersede with text reasoning."
             ),
             "limitations": limitations + [
                 "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
@@ -912,9 +1044,21 @@ class DeterministicSkillRunner:
         # Matches the ALT_AGI_GATE_THRESHOLD=0.50 default in alt-backend's
         # IntelligenceConsumer — both sides must use the same fraction.
         _gate_threshold = 0.50
-        rankings = [
-            {
-                "symbol": r.get("symbol", ""),
+
+        # Build a lookup from enriched candidates for ATR and OR data.
+        enriched_lookup = {c["symbol"]: c for c in enriched}
+
+        rankings = []
+        for r in raw_rankings:
+            sym = r.get("symbol", "")
+            ec = enriched_lookup.get(sym, {})
+            atr_val = float(ec.get("atr") or 0) or None
+            or_open_val = float(ec.get("or_open") or 0) or None
+            or_low_val = float(ec.get("or_low") or 0) or None
+            cat_boost = float(ec.get("catalyst_boost") or 0)
+
+            rankings.append({
+                "symbol": sym,
                 "baseline_rank": r.get("baseline_rank", 0),
                 "contextual_rank": r.get("contextual_rank", 0),
                 "tier": (
@@ -923,10 +1067,17 @@ class DeterministicSkillRunner:
                     else "doubtful"
                 ),
                 "feature_contributions": r.get("feature_contributions", {}),
-                "evidence_ids": catalyst_evidence_ids.get(r.get("symbol", ""), []),
-            }
-            for r in raw_rankings
-        ]
+                "evidence_ids": catalyst_evidence_ids.get(sym, []),
+                # ATR-based projections for downstream position sizing and stop placement.
+                # predicted_return_pct: expected gain if OR breakout follows through.
+                # risk_estimate_pct:    natural stop distance (OR-low or ATR fraction).
+                "predicted_return_pct": _predicted_return_pct(
+                    atr_val, or_open_val, regime_direction, regime_structure, cat_boost
+                ),
+                "risk_estimate_pct": _risk_estimate_pct(
+                    atr_val, or_open_val, or_low_val, regime_volatility
+                ),
+            })
 
         expected = len(enriched)
         actual = len(rankings)
@@ -1119,7 +1270,7 @@ class DeterministicSkillRunner:
                 f"SPY: {spy_direction}. "
                 f"Regime: {regime_direction} {regime_structure} {regime_volatility}. "
                 f"Catalyst boosts: {boosted_syms}. Conflicts: {conflicting_syms}. "
-                f"Hermes may supersede with LLM-enhanced analysis."
+                f"Agent tier may supersede with enriched analysis and refined projections."
             ),
             "limitations": [
                 "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",

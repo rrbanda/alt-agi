@@ -1,14 +1,14 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "candidate_ranking": "6a9c3339154ab39d",
+    "candidate_ranking": "4d310e82858129d6",
     "catalyst_assessment": "74233db5036e9ce3",
     "execution_profile_recommendation": "4978e14755a1b553",
     "experiment_result": "9b26c685fb3fa90c",
     "experiment_specification": "34bfcacabc45b139",
     "intelligence_consumption_event": "490a7bf64c6c56bb",
     "intelligence_record": "79acded4c3e06525",
-    "market_regime_assessment": "24f717d070efebc3",
+    "market_regime_assessment": "6fda39e7300781d6",
     "performance_evaluation": "324bf8f43e642953",
     "portfolio_context": "fd610776ebef88f2",
     "position_size_recommendation": "5223299ef9badc7c",

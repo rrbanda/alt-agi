@@ -19,6 +19,34 @@
       "title": "MarketStructure",
       "type": "string"
     },
+    "TailScenario": {
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "prob_estimate": {
+          "title": "Prob Estimate",
+          "type": "number"
+        },
+        "scenario": {
+          "title": "Scenario",
+          "type": "string"
+        },
+        "trigger": {
+          "title": "Trigger",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scenario",
+        "trigger",
+        "prob_estimate",
+        "description"
+      ],
+      "title": "TailScenario",
+      "type": "object"
+    },
     "VolatilityLevel": {
       "enum": [
         "LOW",
@@ -54,6 +82,11 @@
       "title": "Observation Window Days",
       "type": "integer"
     },
+    "orb_implications": {
+      "default": "",
+      "title": "Orb Implications",
+      "type": "string"
+    },
     "quantitative_features": {
       "additionalProperties": true,
       "title": "Quantitative Features",
@@ -61,6 +94,13 @@
     },
     "structure": {
       "$ref": "#/$defs/MarketStructure"
+    },
+    "tail_scenarios": {
+      "items": {
+        "$ref": "#/$defs/TailScenario"
+      },
+      "title": "Tail Scenarios",
+      "type": "array"
     },
     "volatility": {
       "$ref": "#/$defs/VolatilityLevel"

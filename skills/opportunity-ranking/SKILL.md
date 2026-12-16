@@ -71,7 +71,7 @@ Skip when:
 
 ## Procedure
 
-### 1. Load CANDIDATES snapshot
+### 0. Check for existing agent-quality ranking
 ```python
 import httpx, os, json
 BASE = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
@@ -79,6 +79,33 @@ HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
            "Content-Type": "application/json"}
 strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
+r = httpx.get(f"{BASE}/v1/intelligence",
+              params={"typed_output_type": "CandidateRanking",
+                      "strategy_id": strategy_id, "exclude_expired": "true"},
+              headers=HEADERS, timeout=15)
+records = r.json().get("items", [])
+
+agent_records = [rec for rec in records if rec.get("model_id", "") != "deterministic"]
+tier1_record  = next((rec for rec in records if rec.get("model_id") == "deterministic"), None)
+
+if agent_records:
+    print(json.dumps({"status": "skipped", "reason": "agent-quality ranking exists",
+                      "record_id": agent_records[0].get("intelligence_id")}))
+    exit(0)
+
+supersedes_id = tier1_record.get("intelligence_id") if tier1_record else None
+tier1_rankings = (tier1_record.get("typed_output") or {}).get("rankings", []) if tier1_record else []
+# tier1_rankings already contains predicted_return_pct and risk_estimate_pct from the
+# deterministic pipeline. The agent can refine these based on catalyst reasoning,
+# and add reasoning strings explaining why candidates were promoted/demoted.
+print(json.dumps({"status": "proceeding", "supersedes_id": supersedes_id,
+                  "tier1_ranked_count": len(tier1_rankings),
+                  "tier1_top3": [r.get("symbol") for r in tier1_rankings[:3]]}))
+```
+Skip only if an agent-quality record exists. If only a deterministic Tier 1 ranking exists, proceed — enrich it and publish with `supersedes_id`.
+
+### 1. Load CANDIDATES snapshot
+```python
 r = httpx.get(f"{BASE}/v1/snapshots",
               params={"snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
@@ -163,9 +190,29 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                        "ranking_method_version": "1.0.0",
                        "feature_definition_version": "1.0.0",
                        "completeness": "COMPLETE",
-                       "rankings": rankings["rankings"],
+                       "rankings": [
+                           # Each entry carries Tier 1 projections (from deterministic pipeline)
+                           # plus agent reasoning. Refine predicted_return_pct/risk_estimate_pct
+                           # when catalyst analysis provides stronger conviction.
+                           # {
+                           #   "symbol": "NVDA",
+                           #   "baseline_rank": 3,
+                           #   "contextual_rank": 1,
+                           #   "feature_contributions": {...},
+                           #   "evidence_ids": ["ev-nvda-8k"],
+                           #   "predicted_return_pct": 2.4,   # Tier 1 value; agent may adjust
+                           #   "risk_estimate_pct": 0.8,      # OR-low stop distance
+                           #   "reasoning": "NVDA promoted from baseline 3 to contextual 1.
+                           #                 CONFIRMED EARNINGS catalyst (8-K, beat on EPS).
+                           #                 Agent text analysis confirms material disclosure,
+                           #                 not Item 9.01 exhibit. predicted_return_pct raised
+                           #                 from 2.0 to 2.4 due to catalyst conviction."
+                           # }
+                           ...  # populate from rankings["rankings"] + agent reasoning
+                       ],
                    },
                    "typed_output_type": "CandidateRanking",
+                   "supersedes_id": supersedes_id,  # links to Tier 1 deterministic record
                    # ... full record fields
                },
                headers=HEADERS, timeout=30)

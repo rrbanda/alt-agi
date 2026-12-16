@@ -33,6 +33,30 @@
           "title": "Feature Contributions",
           "type": "object"
         },
+        "predicted_return_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Predicted Return Pct"
+        },
+        "risk_estimate_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Risk Estimate Pct"
+        },
         "symbol": {
           "title": "Symbol",
           "type": "string"

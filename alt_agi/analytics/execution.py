@@ -1,4 +1,4 @@
-"""Execution analytics — slippage, fill ratios, latency, outcome summaries.
+"""Execution analytics — slippage, fill ratios, latency, outcome summaries, market impact.
 
 Signed slippage convention:
   BUY:  adverse = fill_price > reference_price (paid more than expected)
@@ -7,6 +7,7 @@ Signed slippage convention:
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -57,6 +58,42 @@ def cumulative_fill(cumulative_filled_qty: Decimal) -> Decimal:
     Incremental fills must NOT be summed independently.
     """
     return cumulative_filled_qty
+
+
+def market_impact_estimate_bps(
+    participation_rate: float,
+    daily_volatility_pct: float,
+    k: float = 0.5,
+) -> Decimal:
+    """Square-root market impact model — estimated cost in basis points.
+
+    Impact = k × σ × √(participation_rate) × 10000 bps.
+
+    Calibrated to US equities (Almgren-Chriss variant). Use for pre-trade
+    sizing decisions during the OR window (09:30–09:45 ET), where liquidity
+    is concentrated in the opening print. For ADV < 500K, actual impact
+    will typically exceed this estimate.
+
+    Args:
+        participation_rate:    shares_to_trade / avg_daily_volume (e.g. 0.005 = 0.5% ADV)
+        daily_volatility_pct:  daily σ as a decimal (e.g. 0.02 = 2% daily vol).
+                               ATR / price is an acceptable proxy.
+        k:                     impact constant (~0.5 for liquid US equities).
+
+    Returns:
+        Estimated adverse market impact in basis points (always non-negative).
+
+    Raises:
+        ValueError: if daily_volatility_pct ≤ 0 or participation_rate < 0.
+    """
+    if daily_volatility_pct <= 0:
+        raise ValueError("daily_volatility_pct must be positive")
+    if participation_rate < 0:
+        raise ValueError("participation_rate must be non-negative")
+    if participation_rate == 0:
+        return Decimal("0")
+    raw = k * daily_volatility_pct * math.sqrt(participation_rate) * 10000
+    return Decimal(str(round(raw, 2)))
 
 
 def order_outcome_summary(orders: list[dict[str, Any]]) -> dict[str, Any]:

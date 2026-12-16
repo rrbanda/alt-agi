@@ -136,14 +136,36 @@ async def portfolio_analytics(body: dict[str, Any], _auth=Depends(require_token)
 
 @router.post("/execution")
 async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
-    """Compute execution quality metrics from order records."""
+    """Compute execution quality metrics and optional pre-trade market impact estimate.
+
+    Optional pre-trade impact (square-root model):
+        participation_rate:   shares_to_trade / avg_daily_volume (float, e.g. 0.005)
+        daily_volatility_pct: daily sigma as decimal (e.g. 0.02 for 2% daily vol).
+                              ATR / price is an acceptable proxy.
+        impact_k:             model constant (default 0.5, US equities)
+    """
     orders = body.get("orders", [])
     summary = exc_.order_outcome_summary(orders)
-    # Serialize Decimal
-    return {
+    result = {
         k: str(v) if isinstance(v, Decimal) else v
         for k, v in summary.items()
     }
+
+    participation_rate = body.get("participation_rate")
+    daily_vol = body.get("daily_volatility_pct")
+    if participation_rate is not None and daily_vol is not None:
+        try:
+            impact = exc_.market_impact_estimate_bps(
+                float(participation_rate),
+                float(daily_vol),
+                k=float(body.get("impact_k", 0.5)),
+            )
+            result["market_impact_estimate_bps"] = str(impact)
+        except (ValueError, Exception) as exc:
+            result["market_impact_estimate_bps"] = None
+            result["market_impact_error"] = str(exc)
+
+    return result
 
 
 @router.post("/performance")

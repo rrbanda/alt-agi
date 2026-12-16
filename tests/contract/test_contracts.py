@@ -10,7 +10,7 @@ from alt_agi.contracts.core import (
     StrategyContext, SourceType, SourceSnapshot, SnapshotType, DataQuality,
     IntelligenceRecord, IntelligenceStatus, EvidenceEntry,
     MarketRegimeAssessment, MarketDirection, MarketStructure, VolatilityLevel,
-    CandidateRanking, RankingEntry, RankingCompleteness,
+    TailScenario, CandidateRanking, RankingEntry, RankingCompleteness,
     content_digest,
 )
 
@@ -130,6 +130,91 @@ def test_candidate_ranking_complete():
         ],
     )
     assert len(ranking.rankings) == 1
+
+
+def test_ranking_entry_accepts_new_projection_fields():
+    """RankingEntry accepts predicted_return_pct and risk_estimate_pct (optional)."""
+    entry = RankingEntry(
+        symbol="NVDA",
+        baseline_rank=1,
+        contextual_rank=1,
+        feature_contributions={"relative_volume": 0.8},
+        evidence_ids=[],
+        predicted_return_pct=1.85,
+        risk_estimate_pct=0.72,
+    )
+    assert entry.predicted_return_pct == 1.85
+    assert entry.risk_estimate_pct == 0.72
+
+
+def test_ranking_entry_projection_fields_default_none():
+    """RankingEntry projection fields are optional — existing code paths unchanged."""
+    entry = RankingEntry(
+        symbol="AAPL",
+        baseline_rank=2,
+        contextual_rank=2,
+        feature_contributions={},
+        evidence_ids=[],
+    )
+    assert entry.predicted_return_pct is None
+    assert entry.risk_estimate_pct is None
+
+
+def test_market_regime_assessment_accepts_tail_scenarios():
+    """MarketRegimeAssessment accepts tail_scenarios list (optional)."""
+    regime = MarketRegimeAssessment(
+        direction=MarketDirection.BEARISH,
+        structure=MarketStructure.RANGING,
+        volatility=VolatilityLevel.HIGH,
+        methodology_id="market-regime-v1",
+        methodology_version="1.0.0",
+        observation_window_days=10,
+        quantitative_features={},
+        evidence_ids=["ev-001"],
+        tail_scenarios=[
+            TailScenario(
+                scenario="elevated_tail_risk",
+                trigger="VIX=32.5 > 30",
+                prob_estimate=0.08,
+                description="Elevated VIX — ORB gaps more likely to reverse.",
+            )
+        ],
+    )
+    assert len(regime.tail_scenarios) == 1
+    assert regime.tail_scenarios[0].scenario == "elevated_tail_risk"
+    assert regime.orb_implications == ""  # empty string from deterministic tier
+
+
+def test_market_regime_assessment_tail_scenarios_default_empty():
+    """tail_scenarios defaults to empty list — backward compatible."""
+    regime = MarketRegimeAssessment(
+        direction=MarketDirection.BULLISH,
+        structure=MarketStructure.TRENDING,
+        volatility=VolatilityLevel.NORMAL,
+        methodology_id="market-regime-v1",
+        methodology_version="1.0.0",
+        observation_window_days=10,
+        quantitative_features={},
+        evidence_ids=[],
+    )
+    assert regime.tail_scenarios == []
+    assert regime.orb_implications == ""
+
+
+def test_market_regime_assessment_orb_implications_agent_set():
+    """orb_implications can be set by agent tier — non-empty string accepted."""
+    regime = MarketRegimeAssessment(
+        direction=MarketDirection.BULLISH,
+        structure=MarketStructure.TRENDING,
+        volatility=VolatilityLevel.NORMAL,
+        methodology_id="market-regime-v1",
+        methodology_version="1.0.0",
+        observation_window_days=10,
+        quantitative_features={},
+        evidence_ids=[],
+        orb_implications="Optimal ORB environment. Full position sizing recommended for approved candidates.",
+    )
+    assert "Optimal" in regime.orb_implications
 
 
 def test_content_digest_deterministic():

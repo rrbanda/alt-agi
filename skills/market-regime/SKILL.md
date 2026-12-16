@@ -68,9 +68,27 @@ r = httpx.get(f"{BASE}/v1/intelligence",
                       "strategy_id": strategy_id, "exclude_expired": "true"},
               headers=HEADERS, timeout=15)
 records = r.json().get("items", [])
-print(json.dumps(records[:2], indent=2))
+
+# Skip only if an agent-quality record already exists. If only a deterministic
+# baseline exists, proceed — we enrich it and publish with supersedes_id.
+agent_records = [rec for rec in records if rec.get("model_id", "") != "deterministic"]
+tier1_record  = next((rec for rec in records if rec.get("model_id") == "deterministic"), None)
+
+if agent_records:
+    print(json.dumps({"status": "skipped", "reason": "agent-quality record exists",
+                      "record_id": agent_records[0].get("intelligence_id")}))
+    exit(0)
+
+supersedes_id = tier1_record.get("intelligence_id") if tier1_record else None
+tier1_assessment = tier1_record.get("typed_output", {}) if tier1_record else {}
+# tier1_assessment contains: direction, structure, volatility, quantitative_features, tail_scenarios
+# Use as baseline context — the agent adds qualitative synthesis (orb_implications)
+print(json.dumps({"status": "proceeding", "supersedes_id": supersedes_id,
+                  "tier1_direction": tier1_assessment.get("direction", "UNKNOWN"),
+                  "tier1_volatility": tier1_assessment.get("volatility", "UNKNOWN"),
+                  "tier1_tail_scenarios": tier1_assessment.get("tail_scenarios", [])}))
 ```
-If a valid non-expired record exists, report it and stop.
+If an agent-quality (non-deterministic) record exists, skip. If only a deterministic Tier 1 record exists, proceed and enrich it — publish with `supersedes_id` pointing to that record.
 
 ### Step 1.5 — Fetch SPY regime inputs from Yahoo Finance (independent of MARKET snapshot)
 ```python
@@ -205,8 +223,22 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                        "observation_window_days": 10,
                        "quantitative_features": analytics,
                        "evidence_ids": ["ev-yahoo-regime-inputs", "ev-market-analytics"],
+                       # Carry forward tail_scenarios from Tier 1 (or leave empty if no Tier 1)
+                       "tail_scenarios": tier1_assessment.get("tail_scenarios", []),
+                       # Agent-tier synthesis: qualitative implication for today's ORB session.
+                       # State what BULLISH+TRENDING+NORMAL means in practice for ORB entries today,
+                       # accounting for breadth, VIX level, and any tail scenarios.
+                       "orb_implications": (
+                           "BULLISH TRENDING with NORMAL volatility is the optimal ORB environment. "
+                           "Gap-ups in this regime have historically higher follow-through probability. "
+                           # Replace with your reasoning based on actual analytics values:
+                           # e.g. breadth ratio, VIX level, tail_scenarios present/absent
+                           "Recommend full position sizing for Tier 1 approved candidates. "
+                           "Monitor for intraday reversal if opening gap exceeds 3% (high extension risk)."
+                       ),
                    },
                    "typed_output_type": "MarketRegimeAssessment",
+                   "supersedes_id": supersedes_id,  # links to Tier 1 deterministic record
                    "summary": "BULLISH TRENDING market, NORMAL volatility (PUBLIC_OBSERVATION, confirmed closes)",
                    "limitations": regime_inputs.get("limitations", []),
                },

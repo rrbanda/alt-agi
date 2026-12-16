@@ -344,6 +344,15 @@ class VolatilityLevel(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class TailScenario(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    scenario: str              # e.g. "elevated_tail_risk", "vol_spike_continuation"
+    trigger: str               # observable condition that defined this scenario
+    prob_estimate: float       # probability estimate — not a forecast, an order-of-magnitude signal
+    description: str           # plain-language implication for ORB trading
+
+
 class MarketRegimeAssessment(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -355,6 +364,12 @@ class MarketRegimeAssessment(BaseModel):
     observation_window_days: int
     quantitative_features: dict[str, Any]
     evidence_ids: list[str]
+    # Tail risk scenarios from VIX and realized vol — populated by deterministic tier,
+    # refined by agent tier when macro context elevates specific scenarios.
+    tail_scenarios: list[TailScenario] = Field(default_factory=list)
+    # Agent-tier synthesis: qualitative implication of this regime for today's ORB session.
+    # Empty string when only deterministic Tier 1 record exists.
+    orb_implications: str = ""
 
 
 class CatalystStatus(str, Enum):
@@ -402,6 +417,12 @@ class RankingEntry(BaseModel):
     contextual_rank: int
     feature_contributions: dict[str, float]
     evidence_ids: list[str]
+    # ATR-based projections for position sizing — populated by both deterministic and agent tiers.
+    # predicted_return_pct: expected gain if OR breakout follows through (regime + catalyst adjusted).
+    # risk_estimate_pct: natural stop distance as % of entry (OR-low or ATR fraction).
+    # Downstream consumers (ORB worker) use these for stop placement and Kelly sizing.
+    predicted_return_pct: float | None = None
+    risk_estimate_pct: float | None = None
 
 
 class RankingCompleteness(str, Enum):

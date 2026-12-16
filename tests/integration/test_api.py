@@ -412,6 +412,52 @@ async def test_execution_analytics_endpoint(api_client):
 
 
 @pytest.mark.asyncio
+async def test_execution_analytics_market_impact(api_client):
+    """Market impact estimate is computed when participation_rate and daily_volatility_pct provided."""
+    payload = {
+        "orders": [],
+        "participation_rate": 0.005,       # 0.5% of ADV
+        "daily_volatility_pct": 0.02,      # 2% daily vol
+    }
+    resp = await api_client.post("/v1/analytics/execution", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "market_impact_estimate_bps" in data
+    impact = float(data["market_impact_estimate_bps"])
+    # Expected: 0.5 * 0.02 * sqrt(0.005) * 10000 ≈ 7.07 bps
+    assert 5.0 < impact < 12.0
+
+
+@pytest.mark.asyncio
+async def test_execution_analytics_market_impact_zero_participation(api_client):
+    """Zero participation_rate returns zero impact."""
+    payload = {
+        "orders": [],
+        "participation_rate": 0.0,
+        "daily_volatility_pct": 0.02,
+    }
+    resp = await api_client.post("/v1/analytics/execution", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("market_impact_estimate_bps") == "0"
+
+
+@pytest.mark.asyncio
+async def test_execution_analytics_market_impact_invalid_vol(api_client):
+    """Zero daily_volatility_pct returns error field, not 500."""
+    payload = {
+        "orders": [],
+        "participation_rate": 0.005,
+        "daily_volatility_pct": 0.0,
+    }
+    resp = await api_client.post("/v1/analytics/execution", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data.get("market_impact_estimate_bps") is None
+    assert "market_impact_error" in data
+
+
+@pytest.mark.asyncio
 async def test_performance_analytics_extended_metrics(api_client):
     """Extended risk metrics (Sortino, Calmar, VaR, IR) are computed when returns provided."""
     payload = {

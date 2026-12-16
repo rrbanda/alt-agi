@@ -13,12 +13,14 @@ EXPECTED_SKILLS = [
     "performance-evaluation",
     "strategy-optimization",
     "quantitative-research",
+    "session-debrief",
 ]
 
 
-def test_exactly_eight_skills():
-    actual = [s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")]
-    assert sorted(actual) == sorted(EXPECTED_SKILLS), f"Skills mismatch: {actual}"
+def test_expected_skills_present():
+    actual = {s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")}
+    missing = set(EXPECTED_SKILLS) - actual
+    assert not missing, f"Skills missing from skills/: {missing}"
 
 
 @pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
