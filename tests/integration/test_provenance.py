@@ -87,7 +87,9 @@ async def test_agent_cannot_supersede_pipeline_record(client):  # noqa: F811
 
 async def _set_owner(intel_id: str, owner: str | None) -> None:
     from alt_agi.storage.duckdb_database import get_duck
-    get_duck()._db.execute("UPDATE intelligence SET produced_by=? WHERE intelligence_id=?", [owner, intel_id])
+    db = get_duck()  # via the single-writer executor, never a raw call on the loop thread
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE intelligence SET produced_by=? WHERE intelligence_id=?", [owner, intel_id]))
 
 
 @pytest.mark.asyncio
@@ -196,8 +198,9 @@ async def test_legacy_market_row_of_non_market_type_not_shared(client):  # noqa:
                   typed_output_type="CatalystAssessment", status="INSUFFICIENT_DATA", typed_output=None)
     assert (await client.post("/v1/intelligence", json=body, headers=H(PIPE_TOK))).status_code == 201
     from alt_agi.storage.duckdb_database import get_duck
-    get_duck()._db.execute("UPDATE intelligence SET strategy_id=? WHERE intelligence_id='old-cat'",
-                           [MARKET_WIDE_STRATEGY_ID])
+    db = get_duck()
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE intelligence SET strategy_id=? WHERE intelligence_id='old-cat'", [MARKET_WIDE_STRATEGY_ID]))
     items = (await client.get("/v1/intelligence", params={"strategy_id": "ALT-ORB-01",
                                                            "typed_output_type": "CatalystAssessment"},
                               headers=H(PIPE_TOK))).json()["items"]

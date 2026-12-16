@@ -136,7 +136,7 @@ def _advisory(intel_id: str, run_id: str | None, entry: dict | None = None, **ov
 
 async def test_migration_7_creates_agent_runs(db):
     assert LATEST_SCHEMA_VERSION >= 7
-    cols = {r[0] for r in db._db.execute("DESCRIBE agent_runs").fetchall()}
+    cols = {r[0] for r in await db.run_async(lambda: db._db.execute("DESCRIBE agent_runs").fetchall())}
     assert {"run_id", "harness_run_id", "skill", "trigger", "status", "started_at", "finished_at",
             "usage", "runtime", "tools_called", "skill_loaded", "verified", "error",
             "produced_record_ids"} <= cols
@@ -445,8 +445,12 @@ def _fake_run_skill(publish: bool, status: str = "completed", skill_loaded: bool
                 from alt_agi.storage.duckdb_database import get_duck
                 typed = {**body["typed_output"], "observations": [{"statement": "s", "grounded_in": [],
                                                                      "kind": "observation"}]}
-                get_duck()._db.execute("UPDATE intelligence SET typed_output=? WHERE intelligence_id=?",
-                                       [json.dumps(typed), body["intelligence_id"]])
+                # Through the single-writer executor like all DB access — a raw call on the
+                # event-loop thread races the writer thread ("connection is busy").
+                db = get_duck()
+                await db.run_async(lambda: db._db.execute(
+                    "UPDATE intelligence SET typed_output=? WHERE intelligence_id=?",
+                    [json.dumps(typed), body["intelligence_id"]]))
         return RunResult(run_id="run_fake1", status=status, usage={"total_tokens": 10},
                          tools_called=["skill_view", "mcp_altagi_publish_session_debrief"],
                          skill_loaded=skill_loaded, error=None if status == "completed" else "boom")
@@ -571,7 +575,7 @@ async def test_debrief_starts_once_per_day(db, monkeypatch):
 
 async def test_migration_9_creates_agent_evidence(db):
     assert LATEST_SCHEMA_VERSION >= 9
-    cols = {r[0] for r in db._db.execute("DESCRIBE agent_evidence").fetchall()}
+    cols = {r[0] for r in await db.run_async(lambda: db._db.execute("DESCRIBE agent_evidence").fetchall())}
     assert {"evidence_id", "run_id", "seq", "tool", "args", "payload", "payload_sha256", "source",
             "source_reference", "as_of", "known_at", "derived_from", "inputs"} <= cols
 
