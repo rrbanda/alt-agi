@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -40,6 +42,31 @@ _last_auto_import_date: str | None = None      # prevents duplicate imports per 
 _last_premarket_scan_date: str | None = None   # prevents duplicate pre-market scans per day
 
 _run_log: deque[dict[str, Any]] = deque(maxlen=100)
+
+# Dedicated, bounded executor for pipeline skill execution. Provider calls that hang
+# (yfinance, SEC, TradingView) occupy at most PIPELINE_EXECUTOR_WORKERS threads here and
+# can never starve the default executor that API request handlers use.
+_executor: ThreadPoolExecutor | None = None
+_executor_lock = threading.Lock()
+
+
+def get_executor() -> ThreadPoolExecutor:
+    global _executor
+    with _executor_lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(
+                max_workers=max(1, settings.PIPELINE_EXECUTOR_WORKERS),
+                thread_name_prefix="pipeline",
+            )
+        return _executor
+
+
+def shutdown_executor() -> None:
+    global _executor
+    with _executor_lock:
+        if _executor is not None:
+            _executor.shutdown(wait=False, cancel_futures=True)
+            _executor = None
 _pipeline_status: dict[str, Any] = {
     "enabled": False,
     "running": False,
@@ -219,7 +246,7 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
             timeout=30.0,
         )
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, runner.run_premarket_scan)
+        result = await loop.run_in_executor(get_executor(), runner.run_premarket_scan)
         if isinstance(result, Exception):
             raise result
         _last_premarket_scan_date = today
@@ -266,7 +293,7 @@ async def _poll_and_run() -> None:
         logger.debug("pipeline: %s is not an NYSE trading day — skipping poll", today)
         return
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     await _auto_import_if_needed(today)
@@ -395,6 +422,10 @@ async def _run_pipeline_for_snapshot(
         )
         logger.info("pipeline: Nemotron Decision adapter configured url=%s", settings.PIPELINE_NEMOTRON_URL)
 
+    # Hard deadline shared by every skill in this run: once it passes, the runners
+    # refuse to publish (see DeterministicSkillRunner._post), so a result computed by a
+    # thread that outlived the circuit breaker is discarded instead of written.
+    deadline = start + settings.PIPELINE_MAX_RUNTIME_SECONDS
     runner = DeterministicSkillRunner(
         base_url=base,
         token=token,
@@ -403,6 +434,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
     runner_paper = DeterministicSkillRunner(
         base_url=base,
@@ -412,6 +444,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
 
     payload = snap.get("payload", {})
@@ -461,11 +494,22 @@ async def _run_pipeline_for_snapshot(
         except Exception:
             pass  # event publish failure must never affect the pipeline
 
-        regime_fut = loop.run_in_executor(None, runner.run_market_regime)
-        catalyst_fut = loop.run_in_executor(None, runner.run_catalyst_research, symbols)
-        regime_result, catalyst_result = await asyncio.gather(
-            regime_fut, catalyst_fut, return_exceptions=True
-        )
+        pool = get_executor()
+        regime_fut = loop.run_in_executor(pool, runner.run_market_regime)
+        catalyst_fut = loop.run_in_executor(pool, runner.run_catalyst_research, symbols)
+        # Bounded by the overall deadline: on timeout the threads may keep running, but
+        # the shared deadline makes them refuse to publish, and we stop waiting here.
+        try:
+            regime_result, catalyst_result = await asyncio.wait_for(
+                asyncio.gather(regime_fut, catalyst_fut, return_exceptions=True),
+                timeout=max(deadline - time.monotonic(), 0.1),
+            )
+        except asyncio.TimeoutError:
+            runner.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during market-regime/catalyst-research"
+            ) from None
 
         complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
         complete_generation(strategy_id, session_date, "CatalystAssessment")
@@ -528,14 +572,20 @@ async def _run_pipeline_for_snapshot(
         _check_circuit_breaker()
         register_generation(strategy_id, session_date, "CandidateRanking",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
-        remaining_budget = settings.PIPELINE_MAX_RUNTIME_SECONDS - (time.monotonic() - start)
-        ranking_timeout = max(remaining_budget - 2.0, 25.0)  # at least 25s regardless of budget
-        ranking_result = await asyncio.wait_for(
-            loop.run_in_executor(
-                None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
-            ),
-            timeout=ranking_timeout,
-        )
+        ranking_timeout = max(deadline - time.monotonic(), 0.1)
+        try:
+            ranking_result = await asyncio.wait_for(
+                loop.run_in_executor(
+                    pool, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
+                ),
+                timeout=ranking_timeout,
+            )
+        except asyncio.TimeoutError:
+            runner_paper.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during opportunity-ranking"
+            ) from None
         complete_generation(strategy_id, session_date, "CandidateRanking")
 
         if isinstance(ranking_result, Exception):
@@ -694,7 +744,7 @@ async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
     # the default is today's US/Eastern session date.
     today = session_date or session_date_et()
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     try:

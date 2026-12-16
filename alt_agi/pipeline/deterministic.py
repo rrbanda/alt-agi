@@ -15,6 +15,8 @@ import json
 import logging
 import math
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
@@ -403,6 +405,10 @@ def _intel_id(skill: str, session_date: str, suffix: str = "") -> str:
     return base
 
 
+class PipelineDeadlineExceeded(TimeoutError):
+    """Raised instead of publishing once the pipeline circuit breaker has tripped."""
+
+
 class DeterministicSkillRunner:
     """Runs the three-skill pipeline deterministically against alt-agi's own API."""
 
@@ -415,8 +421,12 @@ class DeterministicSkillRunner:
         timeout: float = 30.0,
         nemotron: "Any | None" = None,
         nemotron_confidence_threshold: float = 0.75,
+        deadline: float | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
+        # time.monotonic() instant after which nothing may be published (circuit breaker).
+        self._deadline = deadline
+        self._cancelled = threading.Event()
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -433,7 +443,19 @@ class DeterministicSkillRunner:
         resp.raise_for_status()
         return resp.json()
 
+    def cancel(self) -> None:
+        """Stop this runner from publishing anything further (circuit breaker tripped)."""
+        self._cancelled.set()
+
+    def _check_publish_allowed(self, path: str) -> None:
+        if self._cancelled.is_set() or (
+            self._deadline is not None and time.monotonic() > self._deadline
+        ):
+            logger.warning("pipeline: discarding late publish to %s — circuit breaker deadline passed", path)
+            raise PipelineDeadlineExceeded(f"publish to {path} after circuit-breaker deadline")
+
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        self._check_publish_allowed(path)
         url = f"{self._base}{path}"
         resp = httpx.post(url, headers=self._headers, json=body, timeout=self._timeout)
         if not resp.is_success:
