@@ -83,7 +83,11 @@ _tasks: set[asyncio.Task] = set()
 
 
 def current_run() -> ActiveRun | None:
-    """The run that agent writes are attributed to (None → agent writes are refused)."""
+    """The run that agent writes are attributed to (None → agent writes are refused).
+
+    The active run is process-global, so api/provenance.py also refuses a write by any
+    non-agent principal that cites it (or any ``agr_`` run id) as producer_run_id.
+    """
     return _active
 
 

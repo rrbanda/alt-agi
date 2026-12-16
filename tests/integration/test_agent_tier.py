@@ -143,6 +143,25 @@ async def test_agent_cannot_publish_operational_types(client):
     assert "advisory typed outputs" in r.text
 
 
+async def test_non_agent_cannot_cite_agent_run_id(client):
+    run_id = await _activate("agr_activerun0001")
+    r = await client.post("/v1/intelligence", json=_advisory("borrow-1", run_id), headers=H(RESEARCH_TOK))
+    assert r.status_code == 422
+    assert "only agent principals" in r.text
+    # the active run's id is refused even when it does not look like an agr_ id
+    service._active = service.ActiveRun("custom-run-7", "session-debrief", "agent:hermes-agent", None)
+    r = await client.post("/v1/intelligence", json=_advisory("borrow-2", "custom-run-7"), headers=H(RESEARCH_TOK))
+    assert r.status_code == 422
+    # experiments follow the same rule
+    exp = {"experiment_id": "exp-borrow", "hypothesis": "h", "baseline_strategy_id": "ALT-ORB-01",
+           "created_at": "2026-12-15T21:00:00Z", "model_id": "llm-x", "producer_run_id": "agr_whatever"}
+    r = await client.post("/v1/experiments", json=exp, headers=H(RESEARCH_TOK))
+    assert r.status_code == 422
+    # an ordinary run reference is fine for a non-agent principal
+    r = await client.post("/v1/intelligence", json=_advisory("own-run", "research-run-1"), headers=H(RESEARCH_TOK))
+    assert r.status_code == 201, r.text
+
+
 async def test_agent_cannot_write_snapshots(client):
     from tests.integration.test_data_integrity import _snap
     await _activate()
