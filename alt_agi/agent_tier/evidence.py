@@ -155,8 +155,26 @@ async def check_experiment(body: dict[str, Any], run_id: str) -> list[str]:
     if not support:
         errors.append("supporting_evidence must cite at least one evidence id from this run's ledger")
     refs = [("supporting_evidence", support)]
-    for field in ("challenge_evidence",):
-        refs.append((field, _ids(body.get(field))))
+    # Thesis challenge: a devil's-advocate case from the SAME evidence, a pre-mortem,
+    # the prior/published evidence, and pre-registered invalidation conditions.
+    challenge = body.get("thesis_challenge") if isinstance(body.get("thesis_challenge"), dict) else None
+    if not [c for c in body.get("invalidation_conditions") or [] if isinstance(c, str) and c.strip()]:
+        errors.append("invalidation_conditions must state at least one observable refutation condition")
+    if challenge is None:
+        errors.append("thesis_challenge (devils_advocate, challenge_evidence, pre_mortem, "
+                      "prior_evidence) is required before a hypothesis becomes an experiment")
+    else:
+        for field in ("devils_advocate", "pre_mortem", "prior_evidence"):
+            if not str(challenge.get(field) or "").strip():
+                errors.append(f"thesis_challenge.{field} is empty")
+        cited = _ids(challenge.get("challenge_evidence"))
+        if not cited:
+            errors.append("thesis_challenge.challenge_evidence must cite evidence ids")
+        outside = [i for i in cited if i not in support]
+        if outside:
+            errors.append(f"thesis_challenge.challenge_evidence {outside} are not in supporting_evidence — "
+                          "the counter-case must be built from the same evidence as the hypothesis")
+        refs.append(("thesis_challenge.challenge_evidence", cited))
     evidence = body.get("evidence") or []
     ev_ids = [e.get("evidence_id") for e in evidence if isinstance(e, dict) and isinstance(e.get("evidence_id"), str)]
     entries = await ledger().get_many([i for _, ids in refs for i in ids] + ev_ids)

@@ -617,7 +617,12 @@ class ExperimentCreated(BaseModel):
 
 @mcp.tool(description=(
     "Propose an experiment for a hypothesis. Proposals are evaluated offline (replay/shadow) and "
-    "promoted only by a human — creating one changes nothing in trading."))
+    "promoted only by a human — creating one changes nothing in trading. Requires the thesis "
+    "challenge: devils_advocate (the strongest case AGAINST, from the same evidence: "
+    "challenge_evidence must be a subset of supporting_evidence), pre_mortem (assume the change was "
+    "deployed and lost money over 3 months — the most likely reason), prior_evidence (what consensus / "
+    "published ORB evidence such as RVOL-led stock selection says versus this hypothesis) and "
+    "invalidation_conditions (observable results that would refute it)."))
 async def create_experiment(
     ctx: Context,
     hypothesis: str = Field(min_length=1, max_length=2000),
@@ -635,6 +640,17 @@ async def create_experiment(
                                            max_length=1000),
     transaction_cost_assumptions: str = Field(default="as configured in replay", max_length=500),
     baseline_strategy_id: STRATEGY = "ALT-ORB-01",
+    invalidation_conditions: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(
+        default_factory=list, max_length=20,
+        description="Observable outcomes that would refute the hypothesis (pre-registered)"),
+    devils_advocate: str = Field(default="", max_length=2000,
+                                 description="Strongest case against the hypothesis from the same evidence"),
+    challenge_evidence: EVIDENCE_IDS = Field(
+        default_factory=list, description="Evidence ids the counter-case uses (subset of supporting_evidence)"),
+    pre_mortem: str = Field(default="", max_length=2000,
+                            description="Deployed and lost money over 3 months — most likely why?"),
+    prior_evidence: str = Field(default="", max_length=2000,
+                                description="What consensus / published ORB evidence says versus this hypothesis"),
 ) -> ExperimentCreated:
     run = _active_run()
     experiment_id = f"exp-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
@@ -651,6 +667,12 @@ async def create_experiment(
         "created_at": _iso(_now()), "model_id": run.model_id, "producer_run_id": run.run_id,
         "status": "PROPOSED",
         "evidence": await _rendered_evidence(run.run_id, supporting_evidence, _now()),
+        "invalidation_conditions": list(invalidation_conditions),
+        # Incomplete challenges are sent as-is and rejected by the REST grounding check
+        # with a message naming the missing part.
+        "thesis_challenge": {"devils_advocate": devils_advocate,
+                             "challenge_evidence": list(challenge_evidence),
+                             "pre_mortem": pre_mortem, "prior_evidence": prior_evidence},
     }
     res = await _call(ctx, "POST", "/v1/experiments", body=body)
     return ExperimentCreated(created=bool(res.get("created")), experiment_id=experiment_id,

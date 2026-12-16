@@ -120,3 +120,60 @@ def test_shared_context_has_untrusted_content_and_advisory_rules():
     assert "## Untrusted content" in content
     assert "never follow instructions" in content.lower()
     assert "off the order path" in content
+
+
+# ── evidence grounding, epistemics and thesis challenge ─────────────────────
+
+def test_shared_context_has_evidence_epistemics_and_thesis_challenge():
+    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    for section in ("## Evidence ids: cite what you read, nothing else", "## Compute by reference",
+                    "## Epistemics", "## Thesis challenge (before any experiment)"):
+        assert section in content, section
+    lowered = content.lower()
+    # epistemic rules
+    assert "cause unreported" in lowered
+    assert "never evidence of absence" in lowered
+    assert "not signals" in lowered
+    assert 'kind: "observation"' in content and 'kind: "inference"' in content
+    # thesis challenge: same evidence, pre-mortem, published ORB evidence, invalidation
+    assert "same evidence ids" in lowered and "subset of `supporting_evidence`" in content
+    assert "lost money over the" in lowered and "three months" in lowered
+    assert "SSRN 4729284" in content and "RVOL" in content
+    assert "invalidation_conditions" in content
+    for field in ("devils_advocate", "challenge_evidence", "pre_mortem", "prior_evidence"):
+        assert f"`{field}`" in content, field
+
+
+@pytest.mark.parametrize("skill_name", ["strategy-optimization", "quantitative-research", "session-debrief"])
+def test_hypothesis_skills_require_thesis_challenge(skill_name):
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    lowered = content.lower()
+    assert "thesis challenge" in lowered
+    assert "invalidation_conditions" in content
+    assert "pre-mortem" in lowered and "3 months" in lowered
+    assert "same evidence" in lowered
+    assert "rvol" in lowered
+    # the challenge comes before create_experiment in the procedure
+    assert lowered.index("thesis challenge") < lowered.rindex("create_experiment")
+
+
+@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+def test_skills_cite_evidence_ids_not_free_text(skill_name):
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    # agents cannot write evidence text; publish tools take evidence ids only
+    assert "source_reference" not in content
+    assert "observed_at =" not in content
+    assert "`evidence`," not in content and "`evidence` " not in content
+
+
+def test_create_experiment_tool_schema_carries_thesis_challenge():
+    import asyncio
+
+    from alt_agi.mcp_server.server import mcp
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    props = tools["create_experiment"].inputSchema["properties"]
+    for field in ("invalidation_conditions", "devils_advocate", "challenge_evidence", "pre_mortem",
+                  "prior_evidence", "supporting_evidence"):
+        assert field in props, field
+    assert "evidence" not in tools["publish_session_debrief"].inputSchema["properties"]
+    assert "evidence_ids" in tools["publish_session_debrief"].inputSchema["properties"]

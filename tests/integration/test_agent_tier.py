@@ -96,6 +96,20 @@ async def _ledger_entry(run_id: str, payload: dict | None = None, *, tool: str =
         known_at=datetime(2026, 12, 15, 20, 31, tzinfo=ZoneInfo("UTC")))
 
 
+def _challenge_tool(ev_id: str) -> dict:
+    """Thesis-challenge arguments for the create_experiment MCP tool."""
+    return {"invalidation_conditions": ["variant expectancy <= baseline over 60 out-of-sample sessions"],
+            "devils_advocate": "The same fills show the early stop-outs clustered on one high-VIX day.",
+            "challenge_evidence": [ev_id],
+            "pre_mortem": "The confirmation delay skipped the strongest RVOL breakouts.",
+            "prior_evidence": "Published ORB evidence favours RVOL-led selection over entry delays."}
+
+
+def _challenge_body(ev_id: str) -> dict:
+    t = _challenge_tool(ev_id)
+    return {"invalidation_conditions": t.pop("invalidation_conditions"), "thesis_challenge": t}
+
+
 def _rendered(entry: dict) -> dict:
     from datetime import timezone
 
@@ -216,8 +230,10 @@ async def test_agent_experiment_requires_active_run(client):
     r = await client.post("/v1/experiments", json={**exp, "producer_run_id": run_id}, headers=H(HERMES_TOK))
     assert r.status_code == 422 and "supporting_evidence" in r.text      # ungrounded
     entry = await _ledger_entry(run_id)
-    r = await client.post("/v1/experiments", json={**exp, "producer_run_id": run_id,
-                                                   "supporting_evidence": [entry["evidence_id"]]},
+    grounded = {**exp, "producer_run_id": run_id, "supporting_evidence": [entry["evidence_id"]]}
+    r = await client.post("/v1/experiments", json=grounded, headers=H(HERMES_TOK))
+    assert r.status_code == 422 and "thesis_challenge" in r.text and "invalidation_conditions" in r.text
+    r = await client.post("/v1/experiments", json={**grounded, **_challenge_body(entry["evidence_id"])},
                           headers=H(HERMES_TOK))
     assert r.status_code == 201, r.text
 
@@ -380,7 +396,7 @@ async def test_mcp_experiment_lifecycle(db, client):
             "hypothesis": "Confirmation filter improves expectancy",
             "observed_problem": "False OR breaks", "proposed_change": "wait 5 minutes",
             "evaluation_metrics": ["expectancy_gross"], "acceptance_criteria": ["expectancy +10%"],
-            "supporting_evidence": [ev_id]})
+            "supporting_evidence": [ev_id], **_challenge_tool(ev_id)})
         assert not res.isError, res.content
         exp_id = res.structuredContent["experiment_id"]
         res = await sess.call_tool("publish_experiment_result", {
@@ -638,7 +654,8 @@ async def test_experiment_result_requires_ledger_evidence(client):
     entry = await _ledger_entry(run_id)
     exp = {"experiment_id": "exp-g", "hypothesis": "h", "baseline_strategy_id": "ALT-ORB-01",
            "created_at": "2026-12-15T21:00:00Z", "model_id": "agent:hermes-agent",
-           "producer_run_id": run_id, "supporting_evidence": [entry["evidence_id"]]}
+           "producer_run_id": run_id, "supporting_evidence": [entry["evidence_id"]],
+           **_challenge_body(entry["evidence_id"])}
     assert (await client.post("/v1/experiments", json=exp, headers=H(HERMES_TOK))).status_code == 201
     res = {"result_id": "res-g", "source_type": "HISTORICAL_REPLAY", "baseline_metrics": {"e": 1},
            "variant_metrics": {"e": 2}, "model_id": "agent:hermes-agent", "producer_run_id": run_id}
@@ -755,7 +772,7 @@ async def test_experiment_result_metrics_by_reference(db, client):
         exp_id = (await sess.call_tool("create_experiment", {
             "hypothesis": "h", "observed_problem": "p", "proposed_change": "c",
             "evaluation_metrics": ["net_pnl"], "acceptance_criteria": ["a"],
-            "supporting_evidence": [ev]})).structuredContent["experiment_id"]
+            "supporting_evidence": [ev], **_challenge_tool(ev)})).structuredContent["experiment_id"]
         res = await sess.call_tool("publish_experiment_result", {
             "experiment_id": exp_id, "sample_size": 2, "evidence_ids": [ev],
             "baseline_metrics": {"net_pnl": {"ref": ev, "path": "payload.closed_trades[1].net_pnl"}},
@@ -769,4 +786,38 @@ async def test_experiment_result_metrics_by_reference(db, client):
     assert any(i["name"] == "variant_metrics.net_pnl" and i["from"] == "given" for i in result["inputs"])
     assert any("agent-supplied literals" in lim and "variant_metrics.net_pnl" in lim
                for lim in result["limitations"])
+    assert run_id
+
+
+# ── thesis challenge ─────────────────────────────────────────────────────────
+
+async def test_create_experiment_requires_thesis_challenge(db, client):
+    run_id = await _activate(skill="strategy-optimization")
+    await _seed_exec_snapshot(client)
+    await _seed_perf_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        other = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})
+                 ).structuredContent["evidence_id"]
+        base = {"hypothesis": "h", "observed_problem": "p", "proposed_change": "c",
+                "evaluation_metrics": ["m"], "acceptance_criteria": ["a"], "supporting_evidence": [ev]}
+        res = await sess.call_tool("create_experiment", base)
+        assert res.isError and "invalidation_conditions" in res.content[0].text
+        for missing in ("devils_advocate", "pre_mortem", "prior_evidence"):
+            args = {**base, **_challenge_tool(ev), missing: ""}
+            res = await sess.call_tool("create_experiment", args)
+            assert res.isError and f"thesis_challenge.{missing} is empty" in res.content[0].text
+        # the counter-case must use the SAME evidence as the hypothesis
+        res = await sess.call_tool("create_experiment", {**base, **_challenge_tool(other)})
+        assert res.isError and "same evidence" in res.content[0].text
+        res = await sess.call_tool("create_experiment", {**base, **_challenge_tool(ev)})
+        assert not res.isError, res.content
+        exp_id = res.structuredContent["experiment_id"]
+    spec = (await client.get(f"/v1/experiments/{exp_id}", headers=H(READ_TOK))).json()["spec"]["spec"]
+    assert spec["invalidation_conditions"] == _challenge_tool(ev)["invalidation_conditions"]
+    assert spec["thesis_challenge"]["challenge_evidence"] == [ev]
+    from alt_agi.contracts.core import ExperimentSpecification
+    model = ExperimentSpecification.model_validate({k: v for k, v in spec.items()
+                                                   if k in ExperimentSpecification.model_fields})
+    assert model.thesis_challenge.challenge_evidence == [ev] and model.invalidation_conditions
     assert run_id

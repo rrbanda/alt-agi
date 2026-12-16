@@ -44,15 +44,23 @@ shows no deterministic records for the date.
    - `get_performance(performance_snapshot_id)`
    No trades is a valid outcome — record it as an observation.
 4. **Compare.** Write observations linking decisions to outcomes, each grounded in
-   the `evidence_id`s returned by the reads above (`grounded_in`). Separate `observation` from `inference`.
-   Where you think a deterministic output was wrong, add a `disagreements` entry
-   with the evidence — this does not change the record.
-5. **Hypotheses.** At most three, each with a `test_plan`. For a hypothesis worth
-   testing, call `create_experiment` and put the returned `experiment_id` on the
-   hypothesis.
+   the `evidence_id`s returned by the reads above (`grounded_in`). Mark each as
+   `observation` or `inference`. A reason for a move needs a cited news/filing
+   record; otherwise write "cause unreported". A missing snapshot or a tool result
+   with `data_errors` is a data gap — say so in `limitations`, never "no news" or
+   "no catalyst". Indicators (RSI, ATR, RVOL, regime labels) describe past price
+   behaviour; they are not signals. Where you think a deterministic output was
+   wrong, add a `disagreements` entry with the evidence — this does not change the
+   record.
+5. **Hypotheses.** At most three, each with a `test_plan` and `grounded_in`. Before
+   any hypothesis becomes an experiment, run the **thesis challenge** from
+   `_shared/context.md` (devil's advocate from the same evidence ids, a pre-mortem —
+   "deployed, lost money over 3 months: most likely why?" —, published ORB evidence such as RVOL-led selection vs the hypothesis,
+   `invalidation_conditions`). Only if it survives, call `create_experiment` with
+   those fields and put the returned `experiment_id` on the hypothesis.
 6. **Publish.** Call `publish_session_debrief` once with `session_date`, a concise
    `summary`, `reviewed_record_ids`, `observations`, `hypotheses`, `disagreements`,
-   `open_questions`, `evidence`, `input_snapshot_ids` and `limitations`.
+   `open_questions`, `evidence_ids`, `input_snapshot_ids` and `limitations`.
 
 ## Pitfalls
 
@@ -64,8 +72,8 @@ shows no deterministic records for the date.
 ## Verification
 
 `publish_session_debrief` returns `created: true` and an `id`. alt-agi marks the run
-verified only if this skill was loaded via `skill_view` and at least one record was
-published by the run.
+verified only if this skill was loaded via `skill_view`, at least one record was
+published by the run, and every published claim cites evidence ids from this run.
 
 ## Limitations
 

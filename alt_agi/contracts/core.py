@@ -540,6 +540,20 @@ class ExecutionProfileRecommendation(ProfileRecommendation):
 
 # ── Experiment ────────────────────────────────────────────────────────────────
 
+class ThesisChallenge(BaseModel):
+    """The challenge a hypothesis must survive before it becomes an experiment.
+
+    Built from the SAME evidence as the hypothesis (``challenge_evidence`` ⊆ the
+    experiment's ``supporting_evidence``), so the counter-case cannot cherry-pick.
+    """
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    devils_advocate: str = Field(min_length=1, max_length=2000)
+    challenge_evidence: list[str] = Field(min_length=1, max_length=50)
+    pre_mortem: str = Field(min_length=1, max_length=2000)
+    prior_evidence: str = Field(min_length=1, max_length=2000)
+
+
 class ExperimentSpecification(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -559,6 +573,10 @@ class ExperimentSpecification(BaseModel):
     acceptance_criteria: list[str]
     out_of_sample_methodology: str
     created_at: datetime
+    # Observable conditions under which the hypothesis is considered refuted
+    # (pre-registered, like acceptance_criteria). Required for agent proposals.
+    invalidation_conditions: list[str] = Field(default_factory=list, max_length=20)
+    thesis_challenge: ThesisChallenge | None = None
 
     @field_validator("created_at")
     @classmethod

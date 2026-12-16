@@ -93,11 +93,52 @@ source type for you:
 
 Never label public-data analysis as paper or live, and never mix accounts.
 
-## Observation vs inference
+## Epistemics
 
-Mark each observation `kind: "observation"` (directly visible in the data) or
-`kind: "inference"` (your interpretation). One session is an anecdote: a hypothesis
-from one session is a proposal for an experiment, not a conclusion.
+- **Observation vs inference.** Mark each statement `kind: "observation"` (directly
+  visible in a cited payload) or `kind: "inference"` (your interpretation of
+  observations). An inference cites the observations' evidence ids and says what
+  would change your mind. One session is an anecdote: a hypothesis from one session
+  is a proposal for an experiment, not a conclusion.
+- **Causes need a cited source.** Never give a reason for a price move unless a news
+  or filing record you read in this run reports it — cite that evidence id. Otherwise
+  write "cause unreported". Co-occurrence (a filing on the same day) is an
+  inference, not a cause.
+- **Gaps are gaps.** A tool result with `data_errors` / `data_status` other than
+  `ok`, a missing snapshot, or an unconfigured provider is a data gap: name it in
+  `limitations` as a gap ("news provider timed out — news not assessed"). A gap is
+  never evidence of absence: not "no news", "no catalyst", "no filings" or "no movers".
+- **Indicators describe the past.** RSI, ATR, moving averages, relative volume and
+  regime labels are evidence about past price and volume behaviour, not signals and
+  not forecasts; do not write that an indicator "predicts" or "signals"
+  a move.
+
+## Thesis challenge (before any experiment)
+
+A hypothesis becomes an experiment only after it survives a challenge, recorded in
+`create_experiment` (the proposal is rejected without it):
+
+1. **Devil's advocate** (`devils_advocate`, `challenge_evidence`): the strongest case
+   that the hypothesis is wrong, built from the SAME evidence ids that support it
+   (`challenge_evidence` must be a subset of `supporting_evidence`). Look for the
+   alternative explanation the same data allows (one outlier day, regime, sample
+   size, costs, look-ahead).
+2. **Pre-mortem** (`pre_mortem`): "This change was deployed and lost money over the
+   next three months. What is the most likely reason?" Answer concretely.
+3. **Prior evidence** (`prior_evidence`): what consensus and the published ORB
+   evidence say versus the hypothesis. The reference study for US-equity ORB
+   (Zarattini, Barbon & Aziz, SSRN 4729284) attributes the edge mainly to trading
+   "stocks in play" chosen by high relative volume (RVOL-led selection), with an
+   opening-range entry and ATR-scaled stops. A hypothesis that departs from that
+   (e.g. a different selection rule, filters that drop high-RVOL names) must say why
+   it should beat that baseline — and say so plainly if it contradicts it.
+4. **Invalidation conditions** (`invalidation_conditions`): observable results, fixed
+   before any evaluation, that would refute the hypothesis (e.g. "variant expectancy
+   not above baseline on out-of-sample sessions after costs"). They sit next to the
+   pre-registered `acceptance_criteria` and are never edited after results arrive.
+
+If the challenge is stronger than the hypothesis, do not create the experiment;
+record the hypothesis and the challenge as an `open_questions` entry instead.
 
 ## Strategy defaults
 

@@ -1,4 +1,47 @@
 {
+  "$defs": {
+    "ThesisChallenge": {
+      "additionalProperties": false,
+      "description": "The challenge a hypothesis must survive before it becomes an experiment.\n\nBuilt from the SAME evidence as the hypothesis (``challenge_evidence`` \u2286 the\nexperiment's ``supporting_evidence``), so the counter-case cannot cherry-pick.",
+      "properties": {
+        "challenge_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Challenge Evidence",
+          "type": "array"
+        },
+        "devils_advocate": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Devils Advocate",
+          "type": "string"
+        },
+        "pre_mortem": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Pre Mortem",
+          "type": "string"
+        },
+        "prior_evidence": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Prior Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "devils_advocate",
+        "challenge_evidence",
+        "pre_mortem",
+        "prior_evidence"
+      ],
+      "title": "ThesisChallenge",
+      "type": "object"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "acceptance_criteria": {
@@ -51,6 +94,14 @@
       "title": "Hypothesis",
       "type": "string"
     },
+    "invalidation_conditions": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Invalidation Conditions",
+      "type": "array"
+    },
     "observed_problem": {
       "title": "Observed Problem",
       "type": "string"
@@ -76,6 +127,17 @@
       },
       "title": "Supporting Evidence",
       "type": "array"
+    },
+    "thesis_challenge": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ThesisChallenge"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "transaction_cost_assumptions": {
       "title": "Transaction Cost Assumptions",
