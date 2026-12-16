@@ -45,6 +45,8 @@ include = ["alt_agi*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# tradingview-screener is vendored (removed from PyPI); same path the image sets via PYTHONPATH
+pythonpath = ["vendor"]
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
     "agent_eval: end-to-end agent skill tests (require live alt-agi server)",
