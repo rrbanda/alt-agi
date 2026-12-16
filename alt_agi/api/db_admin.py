@@ -3,6 +3,8 @@
 Operator-only endpoints. All require authentication.
 Purge defaults to dry_run=true to prevent accidental deletion.
 Experiment records, quarantine_log and QUARANTINED_FIXTURE rows are never purged.
+Agent-tier audit (agent_runs + agent_evidence) and extractor_runs are purged on
+ALT_AGI_AGENT_AUDIT_RETENTION_DAYS.
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ async def db_stats(_auth=Depends(require_token)) -> dict:
             "intel_retention_days": settings.INTEL_RETENTION_DAYS,
             "snapshot_retention_days": settings.SNAPSHOT_RETENTION_DAYS,
             "fixture_retention_days": settings.FIXTURE_RETENTION_DAYS,
+            "agent_audit_retention_days": settings.AGENT_AUDIT_RETENTION_DAYS,
         },
     }
 
@@ -51,6 +54,7 @@ async def purge_old_data(
     intel_retention_days: int | None = Query(None, ge=1, description="Override intel retention days (>=1). Omit to use ALT_AGI_INTEL_RETENTION_DAYS."),
     snapshot_retention_days: int | None = Query(None, ge=1, description="Override snapshot retention days (>=1). Omit to use ALT_AGI_SNAPSHOT_RETENTION_DAYS."),
     fixture_retention_days: int | None = Query(None, ge=1, description="Override fixture retention days (>=1). Omit to use ALT_AGI_FIXTURE_RETENTION_DAYS."),
+    agent_audit_retention_days: int | None = Query(None, ge=1, description="Override agent/extractor audit retention days (>=1). Omit to use ALT_AGI_AGENT_AUDIT_RETENTION_DAYS."),
     _auth=Depends(require_token),
 ) -> dict:
     """Purge expired and fixture data beyond retention windows.
@@ -59,6 +63,9 @@ async def purge_old_data(
     - SYNTHETIC_FIXTURE older than fixture_retention_days
     - Intelligence records where valid_until < NOW() - intel_retention_days
     - Snapshots with recorded_at < NOW() - snapshot_retention_days
+    - Finished agent_runs (and their agent_evidence) started and finished before
+      NOW() - agent_audit_retention_days; evidence of a younger run is never purged
+    - extractor_runs with created_at < NOW() - agent_audit_retention_days
 
     Experiment records, quarantine_log and QUARANTINED_FIXTURE rows are NEVER purged
     (permanent audit trail). A configured retention of 0 disables that category;
@@ -88,6 +95,7 @@ async def purge_old_data(
     i_ret = _resolve(intel_retention_days, settings.INTEL_RETENTION_DAYS)
     s_ret = _resolve(snapshot_retention_days, settings.SNAPSHOT_RETENTION_DAYS)
     f_ret = _resolve(fixture_retention_days, settings.FIXTURE_RETENTION_DAYS)
+    a_ret = _resolve(agent_audit_retention_days, settings.AGENT_AUDIT_RETENTION_DAYS)
 
     intel_result = await purge_repo.purge_expired_intelligence(
         intel_retention_days=i_ret,
@@ -100,6 +108,8 @@ async def purge_old_data(
         dry_run=dry_run,
     )
 
+    audit_result = await purge_repo.purge_agent_audit(retention_days=a_ret, dry_run=dry_run)
+
     if not dry_run:
         # Checkpoint after a real purge so freed pages are reclaimed from disk
         await db.checkpoint()
@@ -109,11 +119,13 @@ async def purge_old_data(
         "dry_run": dry_run,
         "intelligence": intel_result,
         "snapshots": snap_result,
-        total_key: intel_result.get(total_key, 0) + snap_result.get(total_key, 0),
+        "agent_audit": audit_result,
+        total_key: sum(r.get(total_key, 0) for r in (intel_result, snap_result, audit_result)),
         "retention_used": {
             "intel_retention_days": i_ret,
             "snapshot_retention_days": s_ret,
             "fixture_retention_days": f_ret,
+            "agent_audit_retention_days": a_ret,
         },
     }
 

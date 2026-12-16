@@ -467,10 +467,7 @@ class DuckDatabase:
 
     async def table_stats(self) -> dict[str, Any]:
         """Return row counts per table and database file size."""
-        tables = [
-            "snapshots", "intelligence", "experiments",
-            "experiment_results", "quarantine_log", "metadata",
-        ]
+        tables = [*MONITORED_TABLES, "metadata"]
 
         def _do() -> dict[str, int]:
             counts: dict[str, int] = {}
@@ -499,6 +496,13 @@ class DuckDatabase:
             "path": self._path,
         }
 
+
+# Tables covered by /v1/db/stats, the row-threshold alert and the altagi_db_table_rows
+# gauge (metadata is reported by table_stats but never alerted on).
+MONITORED_TABLES = (
+    "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
+    "extractor_runs", "agent_runs", "agent_evidence",
+)
 
 _duck: DuckDatabase | None = None
 

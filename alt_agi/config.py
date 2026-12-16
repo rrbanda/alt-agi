@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
     SNAPSHOT_RETENTION_DAYS: int = 90    # operational snapshots eligible for purge after this
     FIXTURE_RETENTION_DAYS: int = 7      # SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE purge window
+    AGENT_AUDIT_RETENTION_DAYS: int = 90 # finished agent_runs (+ their agent_evidence) and extractor_runs
     DB_ALERT_ROW_THRESHOLD: int = 100000 # log WARNING when any single table exceeds this count
 
     # Autonomous pre-session pipeline

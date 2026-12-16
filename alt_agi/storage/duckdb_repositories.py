@@ -13,6 +13,8 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+import duckdb
+
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES
 from alt_agi.storage.digests import (
     experiment_digest,
@@ -1209,18 +1211,101 @@ class PurgeRepo:
 
         return await self._db.run_async(_do)
 
+    async def purge_agent_audit(self, *, retention_days: int | None = 90,
+                                dry_run: bool = True) -> dict[str, Any]:
+        """Purge agent-tier / extractor audit rows older than the retention window.
+
+        Eligibility:
+        - agent_runs that are finished (not queued/running), started before the cutoff
+          and finished (if at all) before it; their agent_evidence rows go with them.
+          Evidence of a run younger than the window is never purged.
+        - agent_evidence rows whose run row no longer exists, recorded before the cutoff.
+        - extractor_runs created before the cutoff.
+        ``retention_days=None`` disables the category. Records that cite a purged run
+        keep their rendered evidence[] (source, reference, digest); the counts of such
+        references are reported like the snapshot/intelligence purge does.
+        """
+        cutoff = self._cutoff(retention_days)
+        disabled = cutoff is None
+        runs_pred = ("status NOT IN ('queued', 'running') AND started_at < ? "
+                     "AND COALESCE(finished_at, started_at) < ?")
+        runs_sub = f"SELECT run_id FROM agent_runs WHERE {runs_pred}"
+        orphan_pred = "recorded_at < ? AND run_id NOT IN (SELECT run_id FROM agent_runs)"
+
+        def _count(sql: str, params: list[Any]) -> int:
+            return int(self._db._db.execute(sql, params).fetchone()[0])
+
+        def _do():
+            if disabled:
+                counts = {"agent_runs": 0, "agent_evidence": 0, "extractor_runs": 0}
+                breaks = {"producer_run_reference_break_count": 0,
+                          "extractor_intelligence_reference_break_count": 0}
+            else:
+                c2 = [cutoff, cutoff]
+                counts = {
+                    "agent_runs": _count(f"SELECT COUNT(*) FROM agent_runs WHERE {runs_pred}", c2),
+                    "agent_evidence": _count(
+                        f"SELECT COUNT(*) FROM agent_evidence WHERE run_id IN ({runs_sub}) "
+                        f"OR ({orphan_pred})", [*c2, cutoff]),
+                    "extractor_runs": _count(
+                        "SELECT COUNT(*) FROM extractor_runs WHERE created_at < ?", [cutoff]),
+                }
+                breaks = {
+                    "producer_run_reference_break_count": _count(
+                        f"SELECT COUNT(*) FROM intelligence WHERE producer_run_id IN ({runs_sub})", c2),
+                    "extractor_intelligence_reference_break_count": _count(
+                        "SELECT COUNT(*) FROM extractor_runs x WHERE x.created_at < ? AND EXISTS "
+                        "(SELECT 1 FROM intelligence i WHERE i.intelligence_id = x.intelligence_id)",
+                        [cutoff]),
+                }
+            total = sum(counts.values())
+            disabled_categories = ["agent_audit"] if disabled else []
+            if dry_run:
+                return {"dry_run": True, **{f"{t}_eligible": n for t, n in counts.items()},
+                        "total_eligible": total, **breaks, "deleted": 0,
+                        "disabled_categories": disabled_categories}
+            if disabled:
+                return {"dry_run": False, **{f"{t}_deleted": 0 for t in counts},
+                        "total_deleted": 0, "disabled_categories": disabled_categories}
+            c2 = [cutoff, cutoff]
+            self._db._db.execute("BEGIN")
+            try:
+                # Evidence first (it is selected through its run), then the runs.
+                self._db._db.execute(
+                    f"DELETE FROM agent_evidence WHERE run_id IN ({runs_sub}) OR ({orphan_pred})",
+                    [*c2, cutoff])
+                self._db._db.execute(f"DELETE FROM agent_runs WHERE {runs_pred}", c2)
+                self._db._db.execute("DELETE FROM extractor_runs WHERE created_at < ?", [cutoff])
+                self._db._db.execute("COMMIT")
+            except Exception:
+                try:
+                    self._db._db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            return {
+                "dry_run": False,
+                **{f"{t}_deleted": n for t, n in counts.items()},
+                "total_deleted": total,
+                "disabled_categories": [],
+            }
+
+        return await self._db.run_async(_do)
+
     async def row_count_alert_check(self, threshold: int = 100000) -> dict[str, Any]:
         """Check if any table exceeds the alert threshold. Log WARNING if so."""
         import logging as _logging
         _logger = _logging.getLogger(__name__)
 
-        tables = ["snapshots", "intelligence", "experiments",
-                  "experiment_results", "quarantine_log"]
+        from alt_agi.storage.duckdb_database import MONITORED_TABLES  # noqa: PLC0415
 
         def _do():
             counts: dict[str, int] = {}
-            for t in tables:
-                row = self._db._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()
+            for t in MONITORED_TABLES:
+                try:
+                    row = self._db._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()
+                except duckdb.CatalogException:
+                    continue  # table not created on this schema version
                 counts[t] = row[0] if row else 0
             return counts
 
