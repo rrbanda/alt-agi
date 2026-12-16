@@ -12,6 +12,26 @@ from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
+
+def run_tokens(usage: Any) -> int:
+    """Total tokens of one run from the gateway's usage object (0 when unknown).
+
+    Accepts ``total_tokens`` or the sum of input/output (``input_tokens``/``output_tokens``
+    or ``prompt_tokens``/``completion_tokens``).
+    """
+    if not isinstance(usage, dict):
+        return 0
+
+    def _n(key: str) -> int:
+        try:
+            return max(0, int(usage.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+    total = _n("total_tokens")
+    if total:
+        return total
+    return (_n("input_tokens") or _n("prompt_tokens")) + (_n("output_tokens") or _n("completion_tokens"))
+
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = (
     "completed", "failed", "cancelled", "interrupted", "timeout",
@@ -125,6 +145,22 @@ class AgentRunRepo:
                 "ORDER BY started_at DESC LIMIT ?", params
             ).fetchall()
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
+
+    async def usage_since(self, since: datetime) -> list[dict[str, Any]]:
+        """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
+        def _do():
+            return self._db._db.execute(
+                "SELECT run_id, status, usage FROM agent_runs WHERE started_at >= ?", [since]
+            ).fetchall()
+        out = []
+        for run_id, status, usage in await self._db.run_async(_do):
+            if isinstance(usage, str):
+                try:
+                    usage = json.loads(usage)
+                except ValueError:
+                    usage = {}
+            out.append({"run_id": run_id, "status": status, "usage": usage or {}})
+        return out
 
     async def exists_for(self, *, skill: str, trigger: str, session_date: str) -> bool:
         """True if a run for (skill, trigger, session_date) was already started."""

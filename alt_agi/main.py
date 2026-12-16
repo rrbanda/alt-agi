@@ -126,6 +126,10 @@ def _agent_tier_problems(tokens) -> list[str]:
             problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
     except ValueError as exc:
         problems.append(str(exc))
+    if settings.AGENT_DAILY_TOKEN_BUDGET <= 0:
+        problems.append("ALT_AGI_AGENT_DAILY_TOKEN_BUDGET must be > 0")
+    elif settings.AGENT_MAX_TOKENS_PER_RUN > settings.AGENT_DAILY_TOKEN_BUDGET:
+        problems.append("ALT_AGI_AGENT_MAX_TOKENS_PER_RUN exceeds ALT_AGI_AGENT_DAILY_TOKEN_BUDGET")
     names = agent_principals()
     agents = [e for e in tokens if e.name in names]
     writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]

@@ -151,6 +151,13 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT", "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT"),
     )
     AGENT_POLL_INTERVAL_SECONDS: int = 60
+    # Cost controls. A run (scheduled or on demand) starts only while a full per-run cap
+    # still fits in what is left of today's (ET) budget; scheduled entries that do not fit
+    # are recorded as skipped. Runs whose usage exceeds the per-run cap are flagged
+    # (runtime.over_token_cap) — verification is unaffected. Live reference: a
+    # regime-review run used ~72k tokens.
+    AGENT_DAILY_TOKEN_BUDGET: int = 400_000
+    AGENT_MAX_TOKENS_PER_RUN: int = 150_000
     # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
     # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
     # liveness (/health) never depends on it.

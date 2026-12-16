@@ -94,5 +94,7 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         raise HTTPException(status_code=422, detail=str(exc)) from None
     except service.AgentBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except service.AgentBudgetExhausted as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
     return {"run_id": run_id, "status": "queued",
             "message": "Agent run started — poll GET /v1/agent/runs/{run_id}"}

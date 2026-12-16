@@ -38,7 +38,7 @@ from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
-from alt_agi.storage.agent_runs import AgentRunRepo
+from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 
 logger = logging.getLogger(__name__)
@@ -69,6 +69,10 @@ class AgentBusy(RuntimeError):
 
 
 class UnknownSkill(ValueError):
+    pass
+
+
+class AgentBudgetExhausted(RuntimeError):
     pass
 
 
@@ -143,9 +147,44 @@ def load_skill_text(skill: str) -> str | None:
     return "".join(parts)
 
 
+# ── cost controls ────────────────────────────────────────────────────────────
+
+def _et_midnight(now_et: datetime) -> datetime:
+    return datetime.combine(now_et.date(), dtime(0, 0), tzinfo=_ET)
+
+
+async def budget_state(now_et: datetime | None = None) -> dict[str, Any]:
+    """Today's (ET) token budget: used by runs started today, remaining, and whether one
+    more run fits (a full AGENT_MAX_TOKENS_PER_RUN must fit in the remainder)."""
+    now_et = (now_et or datetime.now(_ET)).astimezone(_ET)
+    rows = await _repo().usage_since(_et_midnight(now_et))
+    used = sum(run_tokens(r["usage"]) for r in rows)
+    budget = max(0, settings.AGENT_DAILY_TOKEN_BUDGET)
+    per_run = max(0, settings.AGENT_MAX_TOKENS_PER_RUN)
+    remaining = budget - used
+    needed = min(per_run, budget) if per_run else 1
+    try:
+        from alt_agi.observability import AGENT_BUDGET_REMAINING  # noqa: PLC0415
+        AGENT_BUDGET_REMAINING.set(max(0, remaining))
+    except Exception:
+        pass
+    return {"date": now_et.date().isoformat(), "daily_budget_tokens": budget,
+            "max_tokens_per_run": per_run, "used_tokens": used, "remaining_tokens": max(0, remaining),
+            "runs_today": len(rows), "can_start_run": remaining >= needed and budget > 0}
+
+
+def _budget_reason(state: dict[str, Any]) -> str:
+    return (f"daily token budget exhausted: {state['used_tokens']} of {state['daily_budget_tokens']} "
+            f"tokens used today ({state['date']} ET); {state['remaining_tokens']} left is less than one "
+            f"run's cap of {state['max_tokens_per_run']}")
+
+
 async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
                     session_date: str | None = None) -> str:
-    """Register and launch a run (fire-and-forget). Returns the alt-agi run id."""
+    """Register and launch a run (fire-and-forget). Returns the alt-agi run id.
+
+    Raises AgentBudgetExhausted when one more run does not fit today's token budget.
+    """
     global _active
     if not settings.AGENT_URL:
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
@@ -154,6 +193,11 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
     async with _lock:
         if _active is not None:
             raise AgentBusy(f"agent run {_active.run_id} ({_active.skill}) is still active")
+        budget = await budget_state()
+        if not budget["can_start_run"]:
+            from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
+            inc_metric(AGENT_BUDGET_SKIPS, trigger=trigger)
+            raise AgentBudgetExhausted(_budget_reason(budget))
         run_id = new_run_id()
         await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
                              session_date=session_date, requested_by=requested_by)
@@ -182,15 +226,41 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
         fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
     finally:
         _active = None  # writes after this point are refused (run no longer active)
+    _account_tokens(run_id, skill, fields)
     try:
         await repo.finish(run_id, **fields)
     except Exception:
         logger.error("agent_tier: failed to record result for run %s", run_id, exc_info=True)
+    from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
+    inc_metric(AGENT_RUNS, status=str(fields.get("status") or "error"))
     _publish("agent_run_finished", {"run_id": run_id, "skill": skill,
                                     "status": fields.get("status"),
                                     "verified": fields.get("verified")})
     logger.info("agent_tier: run %s skill=%s status=%s verified=%s", run_id, skill,
                 fields.get("status"), fields.get("verified"))
+
+
+def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
+    """Record the run's token usage in runtime and flag runs over the per-run cap.
+
+    ``verified`` is not changed — a costly run can still be a correct one; the flag
+    (runtime.over_token_cap + altagi_agent_runs_over_token_cap_total) is for cost review.
+    """
+    from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS, inc_metric  # noqa: PLC0415
+    tokens = run_tokens(fields.get("usage"))
+    cap = settings.AGENT_MAX_TOKENS_PER_RUN
+    runtime = fields.get("runtime")
+    if not isinstance(runtime, dict):
+        runtime = fields["runtime"] = {}
+    runtime["tokens"] = tokens
+    runtime["token_cap"] = cap
+    runtime["over_token_cap"] = bool(cap and tokens > cap)
+    if tokens:
+        inc_metric(AGENT_TOKENS, tokens)
+    if runtime["over_token_cap"]:
+        inc_metric(AGENT_OVER_TOKEN_CAP)
+        logger.warning("agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d",
+                       run_id, skill, tokens, cap)
 
 
 async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any]:
@@ -257,6 +327,10 @@ async def status_extras() -> dict[str, Any]:
         out["schedule"] = await schedule_state()
     except Exception as exc:
         out["schedule"] = {"error": str(exc)}
+    try:
+        out["budget"] = await budget_state()
+    except Exception as exc:
+        out["budget"] = {"error": str(exc)}
     return out
 
 
@@ -375,11 +449,19 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
                                    session_date=session_date)
         except AgentBusy:
             return None  # retry next poll
+        except AgentBudgetExhausted as exc:   # raced with an on-demand run
+            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
+                                  session_date=session_date, reason=str(exc))
     return None
 
 
 async def _schedule_skip_reason(entry: ScheduleEntry, session_date: str) -> str | None:
     """Why a due scheduled entry must be skipped (recorded, not retried), or None."""
+    budget = await budget_state()
+    if not budget["can_start_run"]:
+        from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
+        inc_metric(AGENT_BUDGET_SKIPS, trigger="schedule")
+        return _budget_reason(budget)
     return None
 
 
@@ -387,6 +469,8 @@ async def _record_skipped(skill: str, args: dict[str, Any], *, session_date: str
     run_id = new_run_id()
     await _repo().create_skipped(run_id=run_id, skill=skill, trigger="schedule", args=args,
                                  session_date=session_date, requested_by="scheduler", reason=reason)
+    from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
+    inc_metric(AGENT_RUNS, status="skipped")
     _publish("agent_run_skipped", {"run_id": run_id, "skill": skill, "reason": reason})
     logger.warning("agent_tier: scheduled %s skipped for %s — %s", skill, session_date, reason)
     return run_id
