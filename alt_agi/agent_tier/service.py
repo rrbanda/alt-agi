@@ -24,6 +24,8 @@ Provenance flow
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import asyncio
 import logging
 import uuid
@@ -123,6 +125,25 @@ def new_run_id() -> str:
     return f"agr_{uuid.uuid4().hex}"
 
 
+_SKILLS_ROOT = Path(__file__).resolve().parent.parent.parent / "skills"
+
+
+def load_skill_text(skill: str) -> str | None:
+    """Reviewed skill procedure delivered inline to the agent: the skill's SKILL.md plus
+    the shared context, read from alt-agi's own repository (never from the agent).
+    Returns None if the skill file is missing (the harness then falls back to skill_view)."""
+    if not skill or "/" in skill or skill.startswith(("_", ".")):
+        return None
+    path = _SKILLS_ROOT / skill / "SKILL.md"
+    if not path.is_file():
+        return None
+    parts = [path.read_text()]
+    shared = _SKILLS_ROOT / "_shared" / "context.md"
+    if shared.is_file():
+        parts.append("\n\n<!-- shared context: skills/_shared/context.md -->\n" + shared.read_text())
+    return "".join(parts)
+
+
 async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
                     session_date: str | None = None) -> str:
     """Register and launch a run (fire-and-forget). Returns the alt-agi run id."""
@@ -154,6 +175,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
             settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
             session_ref=run_id, model=settings.AGENT_MODEL or None,
             total_timeout=settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
+            skill_text=load_skill_text(skill),
         )
         fields = await _verify(run_id, result)
     except Exception as exc:  # never let a run crash the loop
@@ -180,7 +202,8 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         "usage": result.usage,
         "runtime": {**result.runtime, "elapsed_seconds": result.elapsed_seconds,
                     "events_seen": result.events_seen, "stopped": result.stopped,
-                    "tool_errors": result.tool_errors},
+                    "tool_errors": result.tool_errors,
+                    "skill_sha256": result.skill_sha256},
         "tools_called": result.tools_called,
         "skill_loaded": result.skill_loaded,
         "produced_record_ids": produced,
@@ -200,7 +223,7 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     except Exception as exc:
         problems.append(f"gateway status check failed: {exc}")
     if not result.skill_loaded:
-        problems.append("skill_view for the skill was not observed")
+        problems.append("the skill was not delivered inline and skill_view was not observed")
     if not produced:
         problems.append("no records carry this producer_run_id")
     try:

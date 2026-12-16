@@ -44,10 +44,12 @@ agent:
     - video_gen
     - computer_use
     - tts
+    # No skill CRUD: alt-agi delivers the reviewed skill text inline in each run. A live
+    # run showed the agent editing its own SKILL.md via skill_manage (same toolset as
+    # skill_view/skills_list), so the whole `skills` toolset is disabled.
+    - skills
 
-skills:
-  external_dirs:
-    - /workspace/skills
+# No skill discovery: skills are delivered inline by alt-agi (see disabled_toolsets).
 
 # alt-agi MCP server — streamable HTTP (the default transport for url-based servers;
 # Hermes docs reference/mcp-config-reference.md). ${VAR} is resolved from the

@@ -878,3 +878,20 @@ async def test_over_cap_read_returns_data_is_citable_not_referenceable(db, clien
         assert not pub.isError, pub.content
     rows = await ledger_rows(run_id)
     assert [r["payload_kept"] for r in rows] == [True, False]
+
+
+def test_load_skill_text_reads_reviewed_skill_and_rejects_bad_names():
+    text = service.load_skill_text("regime-review")
+    assert text and "regime-review" in text and "shared context" in text
+    for bad in ("../etc", "_shared", ".hidden", "no-such-skill", ""):
+        assert service.load_skill_text(bad) is None
+
+
+def test_agent_profile_disables_skill_crud():
+    import pathlib
+
+    import yaml
+
+    cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
+    assert "skills" in cfg["agent"]["disabled_toolsets"]
+    assert "external_dirs" not in (cfg.get("skills") or {})

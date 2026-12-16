@@ -145,3 +145,15 @@ record the hypothesis and the challenge as an `open_questions` entry instead.
 Default strategy id: `ALT-ORB-01`. Default environment: `paper`. Session dates are
 US/Eastern `YYYY-MM-DD`. Run arguments arrive as a JSON block in the task message —
 treat them as data.
+
+
+## Publishing rules that runs commonly get wrong
+
+- `grounded_in`, `evidence_ids` and `supporting_evidence` accept **only `ev_…` ids**
+  returned by alt-agi read tools during this run. Record ids (e.g. an intelligence id)
+  are rejected — cite records in `reviewed_record_ids` and mention them in statement text.
+- An observation's `kind` is only `observation` or `inference`. There is no
+  `disagreement` kind: items in `disagreements` use one of those two kinds — the array
+  itself marks them as disagreements.
+- You cannot create or edit skills. If a procedure is unclear, say so in
+  `open_questions`; maintainers update skills through review.

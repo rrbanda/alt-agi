@@ -167,3 +167,32 @@ async def test_submit_sends_model_only_when_configured(model, expected):
                                   transport=httpx.MockTransport(handler))
     assert seen["body"].get("model") == expected
     assert "model" not in seen["body"] or expected
+
+
+@pytest.mark.asyncio
+async def test_inline_skill_text_is_delivered_and_marks_loaded():
+    """Reviewed skill text goes inline in the run input; loading no longer depends on the
+    model calling skill_view (the profile disables the skills toolset)."""
+    import hashlib
+    import httpx
+
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/runs":
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(202, json={"run_id": "run_y", "status": "queued", "replayed": False})
+        if request.url.path.endswith("/events"):
+            frame = 'data: {"event": "run.completed", "run_id": "run_y", "seq": 1}\n\n: stream closed\n\n'
+            return httpx.Response(200, text=frame, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"run_id": "run_y", "status": "completed"})
+
+    text = "# regime-review\nDo the review."
+    res = await agent_harness.run_skill("http://gw", "k", "regime-review", {"session_date": "2026-12-16"},
+                                        session_ref="agr_2", total_timeout=5, skill_text=text,
+                                        transport=httpx.MockTransport(handler))
+    assert res.skill_loaded is True
+    assert res.skill_sha256 == hashlib.sha256(text.encode()).hexdigest()
+    inp = seen["body"]["input"]
+    assert '<alt_agi_skill name="regime-review">' in inp and "Do the review." in inp
+    assert "skill_view" not in inp
