@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from alt_agi.api.auth import require_token
 from alt_agi.api.provenance import forbid_agent_principal
-from alt_agi.contracts.core import SourceSnapshot
+from alt_agi.contracts.core import SnapshotType, SourceSnapshot
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
@@ -21,11 +21,7 @@ from alt_agi.storage.duckdb_repositories import (
 
 router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
 
-_VALID_SNAPSHOT_TYPES = {
-    "SESSION", "MARKET", "CANDIDATES", "PORTFOLIO",
-    "EXECUTIONS", "PERFORMANCE", "NEWS", "RESEARCH",
-    "DECISION", "TRADE_OUTCOME", "UNIVERSE",
-}
+_VALID_SNAPSHOT_TYPES = {t.value for t in SnapshotType}
 _VALID_QUALITY = {"COMPLETE", "PARTIAL", "UNAVAILABLE"}
 _VALID_SOURCE_TYPES = {
     "LIVE_ACTUAL", "PAPER_ACTUAL", "HISTORICAL_REPLAY",

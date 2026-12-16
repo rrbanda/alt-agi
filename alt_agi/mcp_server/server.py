@@ -34,10 +34,13 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, field_validator
 
 from alt_agi.contracts.advisory import AdvisoryKind, Hypothesis, Observation
+from alt_agi.contracts.core import SnapshotType
 
 DATE = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD (US/Eastern)")]
 STRATEGY = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")]
 Scope = Literal["paper", "live", "public"]
+# Derived from the contract enum so new snapshot types (e.g. UNIVERSE) are never missing.
+SnapshotTypeName = Literal[tuple(t.value for t in SnapshotType)]  # type: ignore[valid-type]
 _SOURCE_TYPE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL", "public": "PUBLIC_OBSERVATION"}
 _MAX_TEXT = 4000
 
@@ -225,8 +228,7 @@ async def get_intelligence(ctx: Context, intelligence_id: str = Field(max_length
 @mcp.tool(description="List observation snapshots (CANDIDATES, EXECUTIONS, PERFORMANCE, PORTFOLIO, DECISION, ...).")
 async def list_snapshots(
     ctx: Context,
-    snapshot_type: Literal["SESSION", "MARKET", "CANDIDATES", "PORTFOLIO", "EXECUTIONS", "PERFORMANCE",
-                           "NEWS", "RESEARCH", "DECISION", "TRADE_OUTCOME"],
+    snapshot_type: SnapshotTypeName,
     session_date: DATE | None = None,
     environment: Literal["paper", "live"] = "paper",
     strategy_id: STRATEGY | None = None,

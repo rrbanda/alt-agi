@@ -265,6 +265,17 @@ async def test_mcp_lists_only_typed_tools(db):
         assert not any(n in names for n in ("http_request", "sql", "query", "execute"))
 
 
+async def test_mcp_list_snapshots_accepts_every_snapshot_type(db):
+    from alt_agi.contracts.core import SnapshotType
+    async with mcp_session(HERMES_TOK) as sess:
+        tool = next(t for t in (await sess.list_tools()).tools if t.name == "list_snapshots")
+        enum = tool.inputSchema["properties"]["snapshot_type"]["enum"]
+        assert sorted(enum) == sorted(t.value for t in SnapshotType)
+        assert "UNIVERSE" in enum
+        res = await sess.call_tool("list_snapshots", {"snapshot_type": "UNIVERSE"})
+        assert not res.isError, res.content
+
+
 async def test_mcp_write_tool_outside_run_fails(db):
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("publish_session_debrief", {"session_date": "2026-12-15", "summary": "s"})
