@@ -1,11 +1,11 @@
 ---
 title: Quickstart
-description: Get alt-agi running and publish your first intelligence record in under 5 minutes.
+description: Get alt-agi running and publish your first intelligence record in 10 minutes.
 ---
 
 # Quickstart
 
-Get alt-agi running and publishing your first intelligence record in under 5 minutes.
+Get alt-agi running and publish your first intelligence record in 10 minutes.
 
 ## Prerequisites
 
@@ -166,7 +166,7 @@ curl -s "http://localhost:8090/v1/market-data/regime-inputs?days=10" | jq .
 ## 8. Explore in Swagger UI
 
 > [!TIP]
-> Open **http://localhost:8090/docs** to explore and call all 56 endpoints interactively in the browser. No curl required.
+> Open **http://localhost:8090/docs** to explore and call every endpoint interactively in the browser. No curl required.
 
 ReDoc reference: **http://localhost:8090/redoc**
 

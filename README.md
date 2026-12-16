@@ -1,10 +1,7 @@
-<!-- Logo -->
 <p align="center">
   <h1 align="center">alt-agi</h1>
-  <p align="center">Altoguarda Agentic Intelligence Engine</p>
+  <p align="center">Intelligence layer for algorithmic trading strategies</p>
 </p>
-
-> Typed, evidence-backed intelligence for any algorithmic trading strategy across Paper and Live environments.
 
 <p align="center">
   <img alt="Build" src="https://img.shields.io/github/actions/workflow/status/rrbanda/alt-agi/ci.yml?branch=main">
@@ -14,55 +11,97 @@
 
 ---
 
-## Features
+Your trading algorithm knows how to execute. It doesn't know what the market is doing.
 
-- [x] Two-tier intelligence: deterministic (~25s, always fires) + LLM-enhanced (optional, supersedes). [Docs](docs/concepts/architecture.md)
-- [x] 16 typed output types — `MarketRegimeAssessment` → `TradeSignal` — validated at write time. [Docs](docs/concepts/typed-outputs.md)
-- [x] Evidence chain: every record traceable to source, observer, and timestamp. [Docs](docs/concepts/intelligence-lifecycle.md)
-- [x] Paper/Live environment isolation — live intelligence never contaminates paper decisions. [Docs](docs/concepts/source-isolation.md)
-- [x] LLM-agnostic: Hermes, OpenAI, Anthropic, or Ollama via one config. [Docs](docs/guides/pipeline-setup.md)
-- [x] Deterministic analytics: Sortino, Calmar, VaR, GARCH, ATR, FTD, sector breadth. [Docs](docs/reference/api/analytics.md)
-- [x] Market data proxy: Yahoo Finance, SEC EDGAR, Marketaux, TickerTrace, TradingView. [Docs](docs/reference/api/market-data.md)
-- [x] Kill switch + ATR-based Kelly position sizing. [Docs](docs/reference/api/risk.md)
-- [x] SSE real-time push stream — dashboards subscribe, no polling. [Docs](docs/guides/dashboard-integration.md)
-- [x] DuckDB embedded — no separate server, single process, WAL mode. [Docs](docs/concepts/architecture.md)
-- [x] 252 tests: contract, unit, integration — in-memory DuckDB, no external services.
+**alt-agi** answers three questions before every session opens:
+
+1. **What is the market doing today?** — trending, choppy, fear-driven, or range-bound
+2. **Which of your candidates have real catalysts?** — earnings surprise, SEC filing, analyst action, sector rotation
+3. **Which candidates should you prioritize?** — ranked by regime fit, catalyst strength, and predicted return
+
+Your strategy reads the answers from a simple API call. Intelligence is precomputed and cached — your execution path never waits for it. If alt-agi is unreachable, your strategy falls back to baseline behavior automatically.
 
 ---
 
-## Architecture
+## A day in the life
 
-```mermaid
-graph TD
-    A[Trading Backend] -->|POST snapshots/executions| B[alt-agi REST API :8090]
-    B --> C[(DuckDB /data/intelligence.duckdb)]
-    B -->|analytics| D[Deterministic Pipeline]
-    D --> C
-    E[Hermes Agent / Any LLM] -->|execute_code + httpx| B
-    B -->|GET intelligence| F[Strategy Engine]
-    B -->|SSE /v1/session/stream| G[Dashboard UI]
-    H[Yahoo Finance / SEC / Marketaux] -->|market-data proxy| B
-    B -->|POST webhooks| I[Webhook Consumers]
+```
+9:00 AM  Pipeline fires. Market data collected from Yahoo Finance, SEC EDGAR, news feeds.
+
+9:25 AM  Intelligence published:
+         Market: BULLISH · TRENDING · NORMAL volatility
+         NVDA: CONFIRMED catalyst (earnings surprise), predicted +1.8%, risk 0.8%
+         AMD:  UNVERIFIED catalyst (sector news), predicted +1.2%, risk 1.6%
+         Tail risk: VIX spike scenario (12% probability if regime breaks)
+
+9:28 AM  Your ORB worker calls GET /v1/intelligence
+         Gate opens. NVDA gets larger allocation. AMD gets reduced sizing.
+
+9:40 AM  LLM-enhanced intelligence arrives — deeper SEC filing analysis
+         Supersedes the 9:25 record. Next gate decision uses the updated view.
+
+4:30 PM  Session debrief: intelligence vs. trade outcomes compared.
+         NVDA +2.1% actual vs +1.8% predicted ✓
+         AMD  -0.4% actual vs +1.2% predicted ✗ — ranking weights adjusted.
 ```
 
 ---
 
-## Documentation
+## What it provides
 
-| | |
+**Market regime assessment** — SPY trend, realized volatility, advance/decline breadth, VIX level, follow-through day detection, sector uptrend participation. Tells you whether the market environment supports your strategy's edge.
+
+**Catalyst research** — per-symbol classification of SEC filings (8-K, earnings releases), news headlines, analyst actions. Tells you whether a gap has fundamental backing or is likely to fade.
+
+**Opportunity ranking** — your candidate list scored and ordered by contextual fit. Each entry includes predicted return, risk estimate, and the evidence chain behind the rank.
+
+**Portfolio and execution analytics** — exposure, concentration, sector weights, slippage analysis, fill quality. Gives your post-session review the numbers it needs.
+
+**Performance evaluation** — Sortino, Calmar, historical VaR, GARCH volatility forecasting, information ratio. Tracks whether intelligence-adjusted decisions outperform your baseline.
+
+**Evidence trail** — every record is traceable to its source data, the model that produced it, and the exact timestamp when it was observed. Nothing is stored silently malformed; every write is schema-validated.
+
+---
+
+## How it fits your stack
+
+```
+Your trading backend
+    │
+    ├── POST /v1/snapshots     ← publish candidates, executions, performance
+    │
+    └── GET  /v1/intelligence  ← read typed, pre-computed intelligence
+              ↑
+         alt-agi :8090
+              │
+              ├── Deterministic pipeline   (~25s, always fires, no LLM)
+              ├── Agent tier (optional)    (async, supersedes deterministic)
+              ├── Yahoo Finance / SEC EDGAR / Marketaux proxy
+              └── DuckDB (embedded, no separate server)
+```
+
+alt-agi never submits orders. It has no access to broker APIs or account credentials. It is not in your critical execution path — your strategy caches intelligence locally and refreshes it in the background.
+
+---
+
+## Two tiers, one guarantee
+
+**Tier 1 — Deterministic** fires on a fixed schedule using only math and cached public data. It always produces market regime, catalyst classification, and candidate rankings within ~25 seconds. No LLM, no external dependency beyond Yahoo Finance.
+
+**Tier 2 — Agent-enhanced** fires asynchronously after Tier 1. It reads SEC filings in full, reasons over news sentiment, and produces higher-quality intelligence. When it finishes, it supersedes the Tier 1 record. Your strategy reads whichever record exists when it queries — usually Tier 2 by the time the opening bell rings.
+
+If the agent tier is unavailable, Tier 1 intelligence is still there. The gate never blocks.
+
+---
+
+## Who this is for
+
+| Role | What you get |
 |---|---|
-| [Quickstart](docs/quickstart.md) | Up in 5 minutes |
-| [Architecture](docs/concepts/architecture.md) | How the two tiers work |
-| [Intelligence lifecycle](docs/concepts/intelligence-lifecycle.md) | Publish → supersede → expire → purge |
-| [Typed outputs](docs/concepts/typed-outputs.md) | All 16 output types with field reference |
-| [Strategy integration](docs/guides/strategy-integration.md) | Connect your execution engine |
-| [Dashboard integration](docs/guides/dashboard-integration.md) | SSE, timeseries, skill coverage |
-| [Pipeline setup](docs/guides/pipeline-setup.md) | Autonomous pipeline + LLM enhancement |
-| [Skill development](docs/guides/skill-development.md) | Write custom Hermes skills |
-| [Configuration](docs/reference/configuration.md) | All environment variables |
-| [API reference](docs/reference/api/) | 56 endpoints by domain |
-| [Production deployment](docs/deployment/production.md) | Podman, TLS, backup |
-| [Monitoring](docs/deployment/monitoring.md) | Prometheus, Grafana, alerting |
+| **Systematic trader / quant** | Your strategy adapts to market conditions. No manual regime assessment. |
+| **Fund manager** | Auditable evidence trail for every intelligence-adjusted decision. |
+| **Trading backend engineer** | Clean REST API — publish observations, read intelligence, never wait in the hot path. |
+| **Researcher** | Experiment framework to test hypothesis variants, track results, and compare strategies. |
 
 ---
 
@@ -71,15 +110,44 @@ graph TD
 ```bash
 git clone https://github.com/rrbanda/alt-agi.git && cd alt-agi
 uv sync
-uv run alt-agi serve
-# API: http://127.0.0.1:8090 | Docs: http://127.0.0.1:8090/redoc
+ALT_AGI_ENVIRONMENT=test ALT_AGI_DB_PATH=:memory: uv run alt-agi serve
+# API: http://127.0.0.1:8090 | Swagger UI: http://127.0.0.1:8090/docs
 ```
+
+→ [10-minute quickstart with curl examples](docs/quickstart.md)
 
 ---
 
-## Contributing
+## Documentation
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test instructions, and the pull request checklist.
+| | |
+|---|---|
+| [Quickstart](docs/quickstart.md) | Up in 10 minutes, first intelligence record published |
+| [Architecture](docs/concepts/architecture.md) | Two-tier model, trading day timeline, DuckDB constraints |
+| [Intelligence lifecycle](docs/concepts/intelligence-lifecycle.md) | Publish → supersede → expire → purge |
+| [Typed outputs](docs/concepts/typed-outputs.md) | All 12 output types with field reference |
+| [Source isolation](docs/concepts/source-isolation.md) | Paper and live intelligence never mix |
+| [Strategy integration](docs/guides/strategy-integration.md) | Wire your execution engine |
+| [Dashboard integration](docs/guides/dashboard-integration.md) | Real-time SSE push stream |
+| [Pipeline setup](docs/guides/pipeline-setup.md) | Autonomous pipeline + LLM enhancement |
+| [Skill development](docs/guides/skill-development.md) | Write custom agent skills |
+| [Configuration](docs/reference/configuration.md) | All environment variables |
+| [Production deployment](docs/deployment/production.md) | Podman, TLS, backup |
+
+---
+
+## Capabilities
+
+- **12 typed output types** — schema-validated at write time, every field typed and meaningful
+- **Two-tier intelligence** — deterministic baseline (~25s) + LLM-enhanced (async, supersedes)
+- **Paper / Live isolation** — live intelligence never contaminates paper decisions, enforced at the database layer
+- **Kill switch + position sizing** — ATR-based Kelly sizing and trading halt signal for risk-aware execution
+- **Full market data proxy** — Yahoo Finance, SEC EDGAR, Marketaux, TickerTrace ETF flow, TradingView gap scanner
+- **Real-time SSE stream** — dashboards subscribe to intelligence events without polling
+- **Experiment framework** — hypothesis → specification → result → weight patches
+- **361 tests** — contract, unit, integration, and workflow — in-memory DuckDB, no external services required
+
+---
 
 ## License
 
