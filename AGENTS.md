@@ -131,14 +131,16 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_HOST` | `0.0.0.0` | No |
 | `ALT_AGI_PORT` | `8090` | No |
 | `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | No |
-| `ALT_AGI_API_TOKENS` | `""` | **Yes** (or legacy token). JSON list `[{"name","token_sha256"\|"token","scopes":["read"\|"write"\|"admin"]}]`; admin ⊇ write ⊇ read |
+| `ALT_AGI_API_TOKENS` | `""` | **Yes** (or legacy token). JSON list `[{"name","token_sha256"\|"token","scopes":["read"\|"write"\|"admin"],"environments":["paper"]}]`; admin ⊇ write ⊇ read; `environments` optional (absent = unrestricted; see Security model) |
 | `ALT_AGI_API_TOKEN` | `""` | Deprecated single full-access (admin) token; still honoured with a startup warning. Auth is skipped only in `test`/`fixture` |
-| `ALT_AGI_PIPELINE_API_TOKEN` | `""` | Yes when `API_TOKENS` + pipeline are used (write-scope plaintext token for the in-process pipeline; falls back to `API_TOKEN`) |
+| `ALT_AGI_PIPELINE_API_TOKEN` | `""` | Yes when `API_TOKENS` + pipeline are used (write-scope plaintext token for the in-process pipeline; falls back to `API_TOKEN`). Production + `PIPELINE_ENABLED=true` refuses to start unless it authenticates to a write-scoped principal in `DETERMINISTIC_PRODUCERS` |
+| `ALT_AGI_DETERMINISTIC_PRODUCERS` | `"pipeline,legacy-api-token,anonymous-test"` | No (principals that may claim `model_id=deterministic`, write operational typed outputs and supersede legacy/other-deterministic records) |
 | `ALT_AGI_METRICS_PUBLIC` | `false` | No (`/metrics` requires read scope unless true) |
 | `ALT_AGI_DOCS_ENABLED` | `true` | No (`/docs`, `/redoc`, `/openapi.json`) |
 | `ALT_AGI_RATE_LIMIT_ENABLED` | `true` | No (upstream-provider protection; off switch) |
 | `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `300/minute` | No (per principal, `/v1/market-data/*`) |
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | No (per principal, `POST /v1/analytics/performance`) |
+| `ALT_AGI_RATE_LIMIT_MCP` | `300/minute` | No (per principal, `/mcp`) |
 | `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `10.0` | No (yfinance `history(timeout=)`) |
 | `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | No (dedicated pipeline thread pool) |
 | `ALT_AGI_BACKUP_DIR` | `/data/backups` | No |
@@ -172,7 +174,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
 | `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs) |
-| `ALT_AGI_MCP_ENABLED` | `true` | No (mounts the MCP server at `/mcp`) |
+| `ALT_AGI_MCP_ENABLED` | unset | No (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
@@ -180,6 +182,33 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 
 Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens configured → 503). In `production` the service refuses to start with no token, a known default token (e.g. `altagi-dev-token`), or CORS `*`. Endpoint scopes: GETs and `POST /v1/analytics/*` = read; other POSTs = write; purge/checkpoint/backup/quarantine/pipeline trigger/risk halt+reinstate/import/audit = admin. `/health` is the only always-unauthenticated endpoint.
+
+### Security model (principals, provenance, environment access)
+
+- **Principals** come from `ALT_AGI_API_TOKENS` entries (`name`, `token_sha256`|`token`, `scopes`,
+  optional `environments`); the legacy `ALT_AGI_API_TOKEN` is the admin principal `legacy-api-token`.
+  `produced_by` on every intelligence record is the authenticated principal (never the body).
+- **Deterministic producers** (`DETERMINISTIC_PRODUCERS`) alone may: claim `model_id=deterministic`
+  (403); write the operational typed outputs `MarketRegimeAssessment`, `CatalystAssessment`,
+  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment` (403 for anyone else,
+  admin included, whatever model_id — correct a bad record by quarantining it); supersede records whose
+  `produced_by` is NULL, `legacy-api-token` or another deterministic producer (deploy-day refresh of
+  legacy-token rows). Everyone else may supersede only its own records (admin: any).
+- An idempotent replay (same id + same content digest) returns `created: false` before the ownership
+  rule is evaluated.
+- **Agent principals** (`AGENT_PRINCIPALS`): writes must cite the active agent run's
+  `producer_run_id`, advisory typed outputs only, never `POST /v1/snapshots` or
+  `POST /v1/extractors/runs` (403 `AGENT_WRITE_FORBIDDEN`). Conversely a non-agent principal may not cite
+  an agent run id (`agr_…` or the active run) as `producer_run_id` (422).
+- **Environment access**: a token entry with `environments` (e.g. `["paper"]`) gets 403
+  `ENVIRONMENT_FORBIDDEN` for any `environment=` query outside the list (session/health endpoints that
+  default to `paper` are checked too), for `exclude_fixtures=false` without an `environment`, and for
+  by-id reads / writes of a record outside the list (`GET /v1/intelligence/{id}`, `GET /v1/snapshots/{id}`,
+  `POST /v1/intelligence`, `POST /v1/snapshots`). PUBLIC_OBSERVATION is always allowed; LIVE_ACTUAL is
+  never returned to a principal whose list excludes `live`. No list = unrestricted (backward compatible).
+  Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker → its own environment.
+- **/mcp** is authenticated by `mcp_server/asgi.py` (read scope to connect; tools forward the same token
+  to REST, so writes need write scope and every rule above applies) and rate limited per principal.
 
 Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`), never UTC dates.
 
@@ -196,7 +225,8 @@ version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g
 COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Existing files upgrade in place;
 a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
 Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-stamped `__market__`
-(digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`).
+(digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`),
+6 `extractor_runs`, 7 `agent_runs`, 8 `EventCalendar`/`EligibilityAssessment` public rows re-stamped `__market__`.
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
 
@@ -259,20 +289,28 @@ Retrieval isolation rules (`isolation_clause()` in `duckdb_repositories.py`, app
 
 ### Market-wide public records (strategy-neutral)
 
-`PUBLIC_OBSERVATION` records of the market-wide typed outputs (`MarketRegimeAssessment`, `PremktScanResult`
-— `MARKET_WIDE_TYPED_OUTPUT_TYPES` in `contracts/core.py`) describe the market, not a strategy. There is one per
+`PUBLIC_OBSERVATION` records of the market-wide typed outputs (`MarketRegimeAssessment`, `PremktScanResult`,
+`EventCalendar`, `EligibilityAssessment` — `MARKET_WIDE_TYPED_OUTPUT_TYPES` in `contracts/core.py`) describe the market, not a strategy. There is one per
 session, shared by every strategy:
 - `POST /v1/intelligence` stamps `context.strategy_id = "__market__"` (`MARKET_WIDE_STRATEGY_ID`) on them,
   whatever the producer sent — so ids (`market-regime-{date}[-open]`, `premarket-scan-{date}`), supersession
   and idempotent replays never depend on which strategy's run produced them, and their SSE events broadcast
   to every subscriber.
+- `strategy_id="__market__"` is reserved: any other record (another type, or a non-PUBLIC_OBSERVATION
+  source) that sends it → 422.
 - Any `strategy_id=` filter (list, history, export, skill-coverage, session, timeseries) also returns
-  `PUBLIC_OBSERVATION` rows whose strategy_id is `__market__` or whose type is market-wide (`strategy_clause()`).
+  `PUBLIC_OBSERVATION` rows of a market-wide type (`strategy_clause()`); a legacy `__market__` row of any
+  other type is not shared.
   `GET /v1/intelligence?strategy_id=ALT-ORB-01&environment=paper&typed_output_type=MarketRegimeAssessment`
   (the ORB worker's query) and `GET /v1/premarket-scan?session_date=...` work unchanged.
 - Strategy-specific records stay strategy-scoped and carry the strategy in their id:
   `catalyst-research-{date}-{strategy}-{symbols_digest}`, `opportunity-ranking-{date}-{strategy}-{digest16}`.
   `PAPER_ACTUAL`/`LIVE_ACTUAL` records of any type are never shared across strategies.
+- Fixed per-session ids (`market-regime-{date}[-open]`, `catalyst-research-…`) are re-published as
+  `<id>-r<unix_ts>` superseding the old record when a re-run after expiry hits 409.
+- When market-regime or catalyst-research fails (or yields no usable record) the ranking still publishes
+  but carries `REGIME_UNAVAILABLE` / `CATALYST_UNAVAILABLE` limitations and `metrics.degraded_inputs`;
+  the pipeline run entry is `degraded` (ranking step `degraded`) and `snapshot_chain` is marked failed.
 
 ### Point-in-time (bitemporal) reads — `known_at`
 
@@ -316,6 +354,11 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 18. Experiments: tz-aware `created_at`; results need a valid `source_type` and finite metrics; same id + different content → 409
 19. Intelligence/experiment writes with `model_id != "deterministic"` require a non-empty `producer_run_id` (422)
 20. Agent principals (`AGENT_PRINCIPALS`) must cite the `producer_run_id` of an **active** agent run (422 otherwise) and may only publish advisory typed outputs: AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation, ExperimentSpecification, ExperimentResult
+21. Operational typed outputs (MarketRegimeAssessment, CatalystAssessment, CandidateRanking, PremktScanResult, EventCalendar, EligibilityAssessment) only from `DETERMINISTIC_PRODUCERS` principals (403)
+22. `strategy_id="__market__"` only on PUBLIC_OBSERVATION records of a market-wide type (422)
+23. Supersession ownership: own records; deterministic producers also NULL / `legacy-api-token` / other deterministic owners; admin any (422) — checked after the idempotent-replay short-circuit
+24. Non-agent principals may not cite an agent run id as `producer_run_id` (422); agents may not write snapshots or extractor runs (403)
+25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
 
 ---
 
@@ -636,7 +679,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 740 passed: 396 unit, 89 contract, 201 integration, 42 workflows, 12 eval
+# 782 passed: 401 unit, 89 contract, 238 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
