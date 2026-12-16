@@ -958,3 +958,17 @@ def test_agent_profile_disables_skill_crud():
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
     assert "skills" in cfg["agent"]["disabled_toolsets"]
     assert "external_dirs" not in (cfg.get("skills") or {})
+
+
+def test_agent_profile_exposes_exactly_the_mcp_tools():
+    import pathlib
+
+    import yaml
+
+    from alt_agi.mcp_server.server import TOOL_NAMES
+    cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
+    altagi = cfg["mcp_servers"]["altagi"]
+    assert set(altagi["tools"]["include"]) == set(TOOL_NAMES)
+    assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]
+    assert cfg["model"]["default"] == "${LLM_MODEL}"
+    assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}

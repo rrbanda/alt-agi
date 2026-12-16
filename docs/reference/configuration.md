@@ -100,6 +100,7 @@ See [Backup and restore](../deployment/backup-restore.md).
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `int` | `30` | How often the pipeline checks for unprocessed session snapshots. | Rarely changed. Lower only if sub-30s intelligence latency is required. |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `int` | `90` | Circuit breaker — abort a pipeline run that exceeds this duration. | Raise if analytics are slow; lower to fail fast. |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `str` | `pipeline-runner-01` | `installation_id` stamped on all pipeline-published intelligence records. | Set to a unique ID per deployment so multi-node records are traceable. |
+| `ALT_AGI_PIPELINE_ENVIRONMENTS` | `str` | `paper` | Comma list (`paper`, `live`) of environments whose CANDIDATES snapshots the pipeline polls. | Add `live` only when the pipeline principal's token may read live. |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `str` | `""` | Base URL for Nemotron 3.5 Decision 8B model (catalyst classification). Empty = keyword fallback. | Set when you have a Nemotron inference endpoint available. |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `float` | `0.75` | Minimum Nemotron confidence for its decision to override keyword classification. | Lower to prefer Nemotron; raise to prefer keyword matching. |
 
@@ -129,25 +130,30 @@ Schema-constrained classification of point-in-time text, recorded as `llm_*` sha
 
 ## Agent tier
 
-Optional and **off the order path**. When `ALT_AGI_AGENT_URL` is set, alt-agi runs the
-post-close `session-debrief` once per trading day and accepts on-demand runs via
-`POST /v1/agent/runs` (admin). The agent uses only alt-agi's typed MCP tools (`/mcp`)
+**Mandatory** (ON in every deployment; production refuses to start without it) and
+**off the order path**. alt-agi runs the post-close `ALT_AGI_AGENT_SCHEDULE` on trading
+days and accepts on-demand runs via `POST /v1/agent/runs` (admin), within a daily token
+budget. See [Agent value measurement](../concepts/agent-value.md). The agent uses only alt-agi's typed MCP tools (`/mcp`)
 and publishes advisory records that never supersede deterministic ones.
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required to enable the agent tier. |
-| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Always with Hermes. |
-| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the gateway advertises; agent records get `model_id="agent:<model>"`. | Non-Hermes gateways. |
+| `ALT_AGI_AGENT_REQUIRED` | `bool` (optional) | unset (= true in production) | Refuse to start unless the agent tier is fully configured (URL, key, MCP, write-scoped agent principal, valid schedule, budgets). Non-production only warns. | `false` only to opt out explicitly (logged). |
+| `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required (production). |
+| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Required (production). |
+| `ALT_AGI_AGENT_MODEL` | `str` | `""` | Empty = the agent profile's configured model; a value is sent as the provider model id. | Rarely. |
 | `ALT_AGI_AGENT_RUNS_PATH` | `str` | `/v1/runs` | Runs path on the gateway. | Rarely. |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `float` | `900` | Wall-clock budget per run; on expiry the run is stopped. | Long research runs. |
-| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `bool` | `true` | Post-close debrief scheduler. | Disable to run on demand only. |
-| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `str` | `16:15` | Debrief start time (clamped to ≥ 16:00 ET). | |
-| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy the debrief reviews. | |
-| `ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT` | `str` | `paper` | Account environment the debrief reviews. | |
-| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Scheduler poll interval. | |
+| `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
+| `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
+| `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
+| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `400000` | Tokens per ET day across all agent runs. A run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Raise after reviewing per-run usage. |
+| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `int` | `150000` | Per-run cap: runs above it are flagged `runtime.over_token_cap` (verification unchanged). Must be ≤ the daily budget. | |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Agent loop interval (gateway probe, metrics, schedule). | |
+| `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
+| `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
 | `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
-| `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. | `true` only for an external agent without `AGENT_URL`. |
+| `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. `false` is refused in production while the tier is required. | `true` only for an external agent without `AGENT_URL`. |
 
 ---
 

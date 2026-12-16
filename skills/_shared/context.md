@@ -25,12 +25,12 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | Tool | Use |
 |---|---|
 | `get_session_summary` | Overview of one session date: which records exist, their status/summaries |
-| `list_intelligence` / `get_intelligence` | Deterministic records and earlier advisory analyses (`known_at` for point-in-time reads where supported) |
-| `list_snapshots` / `get_snapshot` | Observation snapshots: CANDIDATES, EXECUTIONS, PERFORMANCE, PORTFOLIO, DECISION, TRADE_OUTCOME |
+| `list_intelligence` / `get_intelligence` | Deterministic records and earlier advisory analyses (`known_at` for point-in-time reads where supported). The list returns summaries — read a record with `get_intelligence` before citing its details |
+| `list_snapshots` / `get_snapshot` | Observation snapshots: CANDIDATES, EXECUTIONS, PERFORMANCE, PORTFOLIO, DECISION, TRADE_OUTCOME. The list returns metadata + `payload_shape`; `get_snapshot` returns the payload |
 | `get_performance` | Deterministic performance stats computed from a PERFORMANCE snapshot id |
 | `get_execution_analytics` | Fill ratio / slippage / rejections from an EXECUTIONS snapshot id |
 | `get_portfolio_analytics` | Exposure / concentration from a PORTFOLIO snapshot id |
-| `get_market_data` | Public data proxies: `daily`, `regime-inputs`, `news`, `sec-filings` |
+| `get_market_data` | Public data proxies: `daily` (dates/closes/returns, 10 sessions by default; `include_ohlcv` for the rest), `regime-inputs`, `news`, `sec-filings` |
 | `list_experiments` / `get_experiment` | Existing experiment proposals and results |
 | `calc` | Safe arithmetic over evidence references (mean, stdev, sums, ratios) — the result is new evidence |
 | `publish_session_debrief` | The post-close debrief (AdvisoryAnalysis, SESSION_DEBRIEF) |
@@ -38,6 +38,14 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | `publish_execution_analysis` | Execution-quality analysis (typed output `ExecutionAnalysis`) |
 | `create_experiment` | Propose an experiment for a hypothesis |
 | `publish_experiment_result` | Record the outcome of an experiment evaluation |
+
+## Token budget
+
+Runs share a daily token budget. Ask for what you need: summaries first, then
+`get_intelligence` / `get_snapshot` for the one or two records you will actually cite;
+avoid `include_full` / `include_payload` / `include_ohlcv` unless the procedure needs them.
+Your disagreements, hypotheses and open questions are reviewed by a human — state each
+once, precisely, with its evidence.
 
 ## Numbers come from tools, never from you
 

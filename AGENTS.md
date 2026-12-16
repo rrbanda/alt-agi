@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`, API server on :8642). The agent tier is **off the order path**: it runs the post-session debrief (after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -52,7 +52,9 @@ alt_agi/
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
 ├── agent_tier/
-│   ├── service.py        # start_run (one active run), verification, post-close debrief scheduler, AGENT_SKILLS allowlist
+│   ├── service.py        # start_run (one active run, token budget), verification, AGENT_SCHEDULE scheduler, AGENT_SKILLS allowlist
+│   ├── gateway.py        # cached GET {AGENT_URL}/v1/models probe (agent tier liveness; never gates /health)
+│   ├── value.py          # GET /v1/agent/value report + agent alert gauges
 │   ├── evidence.py       # evidence grounding: render_evidence() from the ledger, check_write() (REST rule 7), run_grounding_problems()
 │   ├── refs.py           # compute by reference: InputRef {ref, path} | {given}, resolve_path(), resolve_inputs() (same-step refusal)
 │   └── safe_calc.py      # AST-whitelist arithmetic evaluator for the `calc` MCP tool (no eval/exec, bounded)
@@ -172,20 +174,24 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
-| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway base URL, e.g. `http://hermes:8642`; enables the agent tier + debrief scheduler) |
-| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer for the gateway = Hermes `API_SERVER_KEY`) |
-| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway advertises; records get `model_id="agent:<model>"`) |
+| `ALT_AGI_PIPELINE_ENVIRONMENTS` | `"paper"` | No (comma list of paper\|live whose CANDIDATES snapshots are polled; keep within the pipeline principal's token environments) |
+| `ALT_AGI_AGENT_REQUIRED` | unset (= `true` when `ENVIRONMENT=production`) | Production refuses to start unless `AGENT_URL`, `AGENT_API_KEY` (no placeholder), MCP, a write-scoped (never admin) `AGENT_PRINCIPALS` token, a valid non-empty `AGENT_SCHEDULE` and sane budgets are configured; non-production warns |
+| `ALT_AGI_AGENT_URL` | `""` | **Yes in production** (agent gateway base URL, e.g. `http://hermes:8642`; enables runs + the schedule) |
+| `ALT_AGI_AGENT_API_KEY` | `""` | **Yes in production** (bearer for the gateway = Hermes `API_SERVER_KEY`) |
+| `ALT_AGI_AGENT_MODEL` | `""` | No (empty = the agent profile's configured model; a value is sent as the provider model — Hermes does not treat it as an alias) |
 | `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
-| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `true` | No (post-close session-debrief once per trading day) |
-| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `"16:15"` | No (clamped to ≥ 16:00 ET) |
-| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
-| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
+| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
+| `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No (scope args of scheduled runs; old `AGENT_DEBRIEF_*` names accepted) |
+| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `400000` | No (tokens per ET day across all runs; a run starts only if a full per-run cap still fits) |
+| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `150000` | No (runs above it are flagged `runtime.over_token_cap`; verification unaffected) |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No (agent loop: gateway probe, metrics, schedule) |
+| `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` / `_TIMEOUT_SECONDS` | `60` / `5` | No (cache / timeout of the gateway probe) |
 | `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs; only their /mcp reads are recorded as evidence) |
 | `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | No (kept payload per evidence entry, 256 KB; larger → digest-only) |
 | `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | No (entries per run that keep their payload; later reads digest-only) |
 | `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
-| `ALT_AGI_MCP_ENABLED` | unset | No (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
+| `ALT_AGI_MCP_ENABLED` | unset | **Must not be `false` in production** (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
@@ -257,7 +263,7 @@ Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = produc
 
 Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `ev_<run12>_<seq>_<nonce>`), run_id (→ `agent_runs.run_id`), seq, tool, args, payload (exact read result shown to the agent, kept only within the bounds below), payload_sha256, payload_bytes, payload_kept, source, source_reference, as_of (data time), known_at (when the server knew/retrieved it), derived_from, inputs, recorded_at. One row per agent-principal MCP read tool call made while a run is active; nothing is recorded outside a run. Evidence ids carry a 64-bit nonce (`secrets.token_hex(8)`). Bounds: a payload is kept only if ≤ 256 KB (`EVIDENCE_MAX_PAYLOAD_BYTES`), the run has < 2,000 entries (`EVIDENCE_MAX_ENTRIES_PER_RUN`) and its kept total stays ≤ 50 MB (`EVIDENCE_MAX_RUN_PAYLOAD_BYTES`); otherwise the read is still returned to the agent (flagged `evidence_payload_kept: false` + `evidence_note`) but recorded digest-only — citable, while path references into it are refused with the reason. Run verification reports `runtime.evidence_digest_only`.
 
-Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs` and `agent_evidence`. `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
+Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs`, `agent_evidence` and `agent_findings` (migration 10; never purged — it is the value record). `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
 
 Rollback of migration 9: back up (`POST /v1/db/backup`) before deploying; an older build refuses a v9 file, so roll back by restoring that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
 
@@ -505,7 +511,12 @@ POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
 GET    /v1/agent/runs                        ← agent run ledger (read)
 GET    /v1/agent/runs/{run_id}               ← one run: status, verified, tools_called, produced_record_ids
-POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202
+POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202 (429 over budget)
+GET    /v1/agent/status                      ← agent tier liveness: config, cached gateway probe, schedule, budget
+GET    /v1/agent/findings                    ← agent findings (status/kind/window_days filters)
+GET    /v1/agent/findings/{finding_id}
+POST   /v1/agent/findings/{finding_id}/review ← admin (audited); verdict + note (+ actioned_ref)
+GET    /v1/agent/value                       ← value report (?window_days=30) with plain assessment
 POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
 
@@ -515,7 +526,7 @@ POST   /mcp                                  ← MCP streamable HTTP (agent tool
 
 ```
 alt-agi agent_tier ──POST /v1/runs (+SSE)──▶ Hermes API server (:8642)
-        ▲                                          │ skill_view(<skill>) → follows SKILL.md
+        ▲                                          │ reviewed SKILL.md delivered inline (sha256 recorded)
         │ agent_runs ledger / verification          │
         └──────────── MCP streamable HTTP ◀─────────┘  /mcp on alt-agi, Bearer <hermes token>
                        typed tools → in-process REST (same auth, validation, isolation)
@@ -567,20 +578,21 @@ recorded as given.
 `model_id = agent:<model>`; the REST layer rejects agent writes citing a run that is not
 active. The harness sends the run id as Hermes `session_id` (fresh conversation) and
 `Idempotency-Key`. After the terminal event the run is **verified** only if the stream
-ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, a `skill_view`
-call naming the skill was observed, ≥ 1 record carries the run id, and every produced
+ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, the reviewed skill
+was delivered inline (or, fallback, a `skill_view` call naming it was observed), ≥ 1 record carries the run id, and every produced
 record is grounded in the run's ledger (`run_grounding_problems`; problems are listed in
 `runtime.grounding_problems`); otherwise it is stored with `verified=false` and the reason.
 
-**Triggers:** (1) post-close debrief — `session-debrief`, once per NYSE trading day at
-≥ `AGENT_DEBRIEF_TIME_ET` (16:15), deduplicated through `agent_runs`; (2) on demand —
+**Triggers:** (1) post-close schedule — `AGENT_SCHEDULE` entries, each once per NYSE
+trading day at/after its ET time, sequentially, deduplicated through `agent_runs`; (2) on demand —
 `POST /v1/agent/runs` (admin). Both are fire-and-forget with results captured in
-`agent_runs`. The 09:35 market-regime → catalyst-research → opportunity-ranking agent
+`agent_runs`. (See "Agent tier mandate" below for the schedule, budgets and value measurement.) The 09:35 market-regime → catalyst-research → opportunity-ranking agent
 chain is retired; the pipeline never calls the harness.
 
 **Skill invocation:** the Hermes API server does not expand `/skill` slash commands, so
-the run input instructs the agent to call `skill_view("<skill>")` and passes args as a
-JSON block. Skills (`skills/*/SKILL.md`) reference only MCP tools, contain no example
+alt-agi delivers the reviewed `skills/<skill>/SKILL.md` (+ `_shared/context.md`) inline in
+the run input, records its sha256 in `runtime.skill_sha256`, and passes args as a JSON
+block. The profile disables Hermes' `skills` toolset (no skill browsing or editing). Skills (`skills/*/SKILL.md`) reference only MCP tools, contain no example
 numbers to copy, no threshold rules re-derived from code, and treat news/filing text as
 untrusted data (`skills/_shared/context.md`).
 
@@ -609,7 +621,69 @@ default, `trust`, `tools.include`), user-guide/features/api-server.md (`/v1/runs
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
 | `PIPELINE_ENABLED=true` | Deterministic pipeline (decision of record) | Premarket regime 08:00–09:28 ET, chain at the 09:35 freeze |
-| `AGENT_URL=<url>` set | + agent tier, off the order path | Post-close debrief ≥ 16:15 ET on trading days; on-demand via `POST /v1/agent/runs` |
+| `AGENT_URL=<url>` set (mandatory in production) | + agent tier, off the order path | debrief 16:15, regime-review 16:20, catalyst-review 16:25 ET on trading days; on-demand via `POST /v1/agent/runs` |
+
+### Agent tier mandate — schedule, budgets, value measurement
+
+**Mandate.** The agent tier is ON in every deployment (paper, live, wherever the stack
+runs) to *prove* that agentic work adds value and is used correctly. It stays OFF the
+order path: advisory records only, deterministic records remain the decision of record,
+agent output never affects sizing. `AGENT_REQUIRED` (default true in production) makes
+startup refuse an incomplete tier; non-production logs the same problems as warnings.
+
+**Liveness.** `GET /v1/agent/status` (read; `?refresh=true` re-probes) reports
+configuration, gateway reachability (cached `GET {AGENT_URL}/v1/models`, 60 s), today's
+schedule with each entry's run, and today's budget. `/health` shows the cached gateway
+state in `agent_tier` but never probes and never changes `status` — alt-agi's liveness
+does not depend on the gateway.
+
+**Schedule.** `AGENT_SCHEDULE` (default `session-debrief@16:15,regime-review@16:20,
+catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One active run at a
+time; entries start in time order on the agent loop (every 60 s); a started or skipped
+entry is persisted (`trigger=schedule`, `session_date`) and never repeated that day.
+
+**Budgets.** `AGENT_DAILY_TOKEN_BUDGET` (400k/ET day) and `AGENT_MAX_TOKENS_PER_RUN`
+(150k). Before any run, today's usage is summed from `agent_runs.usage`; if a full
+per-run cap no longer fits, on-demand gets 429 and scheduled entries are recorded with
+`status=skipped` and the reason. After a run, `runtime.tokens` is recorded and runs over
+the cap get `runtime.over_token_cap=true` (verification unchanged). Live reference:
+regime-review ≈ 72k tokens / 47 s. MCP read tools return compact JSON and summaries by
+default (`list_intelligence` → id/type/status/as_of/summary/key typed fields unless
+`include_full=true`; `list_snapshots` → metadata + `payload_shape` unless
+`include_payload=true`; `get_market_data` daily → dates/closes/returns for 10 days,
+`include_ohlcv=true` for the rest; news clipped; lists capped at 25). The evidence ledger
+digests exactly the trimmed payload shown.
+
+**Findings (migration 10, `agent_findings`).** Every agent AdvisoryAnalysis (incl.
+SESSION_DEBRIEF) publish extracts its disagreements, hypotheses and open questions into
+findings (`run_id`, `intelligence_id`, `grounded_in`, status `open`). Restatements are
+deduplicated per kind by a normalized-text hash (case, punctuation, numbers ignored) —
+a repeat increments `occurrences`, it does not count again. `observation_flag` is
+reserved (not auto-extracted). Findings are never purged.
+
+**Review workflow.** `GET /v1/agent/findings?status=open` (read; `kind`, `window_days`),
+then `POST /v1/agent/findings/{id}/review` (admin → admin audit log) with
+`{"verdict": "confirmed|rejected|actioned|duplicate", "note": "...", "actioned_ref": "<commit|PR|experiment>"}`
+(`actioned` requires `actioned_ref`). The agent's write principal can never review.
+
+**Value report.** `GET /v1/agent/value?window_days=30` (read): runs (scheduled /
+on-demand, completion and verified rates), tokens (total, per run, per verified run),
+findings by kind and status, confirmed rate = (confirmed + actioned) / reviewed,
+actioned count, median hours to review, agent-proposed experiments and their results,
+and an `assessment` that stays honest: no runs → "not being exercised"; < 10 reviewed
+findings → "value not yet demonstrated"; ≥ 30 % confirmed with ≥ 1 actioned → "value
+demonstrated"; < 10 % → "low value". See docs/concepts/agent-value.md.
+
+**Metrics / alerts** (`deploy/alerts/alt-agi.rules.yml`, group `alt-agi-agent-tier`):
+`altagi_agent_runs_total{status}`, `altagi_agent_tokens_total`,
+`altagi_agent_runs_over_token_cap_total`, `altagi_agent_budget_skips_total{trigger}`,
+`altagi_agent_budget_remaining_tokens`, `altagi_agent_budget_exhausted`,
+`altagi_agent_gateway_up`, `altagi_agent_tier_required`, `altagi_agent_findings_total{status}`,
+`altagi_agent_findings_oldest_open_age_seconds`,
+`altagi_agent_scheduled_run_missing{skill}` / `_failed{skill}`. Alerts:
+AltAgiAgentScheduledRunMissing (30 min after the slot, trading days), AltAgiAgentScheduledRunFailed
+(finished without verified completion), AltAgiAgentGatewayDown (> 15 min, critical),
+AltAgiAgentBudgetExhausted, AltAgiAgentFindingsUnreviewed (> 7 days, warning).
 
 ### Nemotron Decision model — deterministic tier enhancement
 
@@ -752,7 +826,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 908 passed: 488 unit, 102 contract, 264 integration, 42 workflows, 12 eval
+# 981 passed: 497 unit, 103 contract, 327 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
@@ -789,5 +863,7 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 - Do not run more than one alt-agi process against the same DuckDB file
 - Do not call yfinance, SEC EDGAR, or Marketaux directly from outside alt-agi — use `/v1/market-data/` proxy endpoints
 - Do not set PIPELINE_ENABLED=true in active_paper mode until shadow mode has validated the deterministic pipeline output
+- Do not turn the agent tier off (it is mandated ON) and never let agent output reach the order path or sizing
+- Do not let the agent (or its write principal) review its own findings — reviews are admin-only and audited
 - Do not DELETE from DuckDB tables directly — use `POST /v1/db/purge?dry_run=true` first
 - Do not DELETE from DuckDB tables directly — use `POST /v1/db/purge?dry_run=true` to preview, then `dry_run=false` to commit
