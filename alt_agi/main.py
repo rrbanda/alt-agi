@@ -153,8 +153,10 @@ def _validate_startup_config() -> None:
                 "config: AGENT_URL set but no ALT_AGI_API_TOKENS entry named %s — the agent "
                 "cannot authenticate to /mcp", sorted(agent_principals()),
             )
-    if settings.AGENT_URL and not settings.MCP_ENABLED:
+    if settings.AGENT_URL and not settings.mcp_enabled:
         logger.warning("config: AGENT_URL set but MCP_ENABLED=false — the agent has no tools to publish with")
+    if settings.mcp_enabled and not settings.AGENT_URL:
+        logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
 
 
 @asynccontextmanager
@@ -198,7 +200,7 @@ async def lifespan(app: FastAPI):
                     settings.AGENT_DEBRIEF_TIME_ET)
 
     async with contextlib.AsyncExitStack() as stack:
-        if settings.MCP_ENABLED:
+        if settings.mcp_enabled:
             from alt_agi.mcp_server.asgi import mcp_lifespan  # noqa: PLC0415
             await stack.enter_async_context(mcp_lifespan())
         yield
@@ -317,8 +319,9 @@ app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
 app.include_router(agent_runs_router)
 
-# MCP server (streamable HTTP) — the agent tier's only interface to alt-agi.
-if settings.MCP_ENABLED:
-    from starlette.routing import Route as _Route  # noqa: E402
-    from alt_agi.mcp_server.asgi import McpEndpoint  # noqa: E402
-    app.router.routes.append(_Route("/mcp", endpoint=McpEndpoint(), include_in_schema=False))
+# MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route
+# is always registered; McpEndpoint answers 404 unless settings.mcp_enabled (MCP_ENABLED,
+# or derived from AGENT_URL), so the flag is evaluated at request time.
+from starlette.routing import Route as _Route  # noqa: E402
+from alt_agi.mcp_server.asgi import McpEndpoint  # noqa: E402
+app.router.routes.append(_Route("/mcp", endpoint=McpEndpoint(), include_in_schema=False))

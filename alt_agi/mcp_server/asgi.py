@@ -1,23 +1,28 @@
 """ASGI entry for the MCP server at /mcp: bearer auth in front of the streamable HTTP transport.
 
-The connecting principal must hold a valid alt-agi token (read scope or higher). The
-same token is forwarded by each tool to the REST API, so write tools additionally need
-the write scope and agent principals are subject to api/provenance.py.
+- 404 unless ``settings.mcp_enabled`` (ALT_AGI_MCP_ENABLED, or derived from AGENT_URL).
+- The connecting principal must hold a valid alt-agi token (read scope or higher). The
+  same token is forwarded by each tool to the REST API, so write tools additionally need
+  the write scope and agent principals are subject to api/provenance.py.
+- Per-principal rate limit ``ALT_AGI_RATE_LIMIT_MCP`` (429 + Retry-After).
 """
 from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
 
+from alt_agi.api import ratelimit
 from alt_agi.api.auth import authenticate, configured_tokens
 from alt_agi.config import settings
 from alt_agi.mcp_server.server import mcp
 
-async def _reject(send, status: int, message: str) -> None:
+async def _reject(send, status: int, message: str, retry_after: int | None = None) -> None:
     body = json.dumps({"detail": message}).encode()
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
     if status == 401:
         headers.append((b"www-authenticate", b"Bearer"))
+    if retry_after is not None:
+        headers.append((b"retry-after", str(retry_after).encode()))
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
@@ -28,6 +33,10 @@ class McpEndpoint:
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return
+        if not settings.mcp_enabled:
+            await _reject(send, 404, "Not Found")
+            return
+        key = (scope.get("client") or ("unknown",))[0]
         if settings.require_auth:
             if not configured_tokens():
                 await _reject(send, 503, "API tokens not configured")
@@ -44,6 +53,12 @@ class McpEndpoint:
             if not principal.has("read"):
                 await _reject(send, 403, "INSUFFICIENT_SCOPE")
                 return
+            key = principal.name
+        retry_after = ratelimit.hit("mcp", settings.RATE_LIMIT_MCP, key)
+        if retry_after is not None:
+            await _reject(send, 429, "RATE_LIMITED: MCP request limit reached; retry later",
+                          retry_after=retry_after)
+            return
         await mcp.session_manager.handle_request(scope, receive, send)
 
 

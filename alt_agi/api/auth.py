@@ -25,6 +25,11 @@ modules only need ``Depends(require_token)``:
   which is handled by the rate limiter on the heavy endpoint.
 - write: every other mutating request (POST /v1/intelligence, /v1/snapshots,
   /v1/experiments, ...).
+- /mcp (MCP streamable HTTP, served only when ``settings.mcp_enabled``): authenticated
+  by ``alt_agi.mcp_server.asgi.McpEndpoint`` (not ``require_token``) — read scope to
+  connect; each tool forwards the same token to the REST API, so write tools need write
+  scope and agent principals are bound by api/provenance.py. Rate limited per
+  principal (``ALT_AGI_RATE_LIMIT_MCP``).
 
 The resolved ``Principal`` is attached to ``request.state.principal``. Admin
 requests (allowed or denied) are flagged on ``request.state.admin_audit`` and

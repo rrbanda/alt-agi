@@ -62,6 +62,7 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_ENABLED` | `bool` | `true` | Master off switch. |
 | `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `str` | `300/minute` | All `/v1/market-data/*` endpoints (responses are cached upstream for 5 minutes). |
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
+| `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 
@@ -146,7 +147,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT` | `str` | `paper` | Account environment the debrief reviews. | |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Scheduler poll interval. | |
 | `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
-| `ALT_AGI_MCP_ENABLED` | `bool` | `true` | Mount the MCP server at `/mcp`. | |
+| `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. | `true` only for an external agent without `AGENT_URL`. |
 
 ---
 

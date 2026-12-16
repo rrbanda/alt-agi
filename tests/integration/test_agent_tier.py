@@ -51,6 +51,9 @@ def auth_on(monkeypatch):
     monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes")
     monkeypatch.setattr(settings, "AGENT_URL", "http://hermes.test:8642")
     monkeypatch.setattr(settings, "AGENT_API_KEY", "k")
+    monkeypatch.setattr(settings, "MCP_ENABLED", True)   # tests that use /mcp enable it explicitly
+    from alt_agi.api import ratelimit
+    ratelimit.reset()
     service._active = None
     yield
     service._active = None
@@ -195,6 +198,44 @@ async def test_mcp_requires_token(db):
             assert r.status_code == 401
             r = await c.post("/mcp", json={}, headers=H("not-a-valid-token-xxxxxxxx"))
             assert r.status_code == 401
+
+
+async def test_mcp_flag_derived_from_agent_url(db, monkeypatch):
+    """MCP_ENABLED unset → /mcp is served only when the agent tier is on (AGENT_URL)."""
+    async with mcp_lifespan():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            monkeypatch.setattr(settings, "MCP_ENABLED", None)
+            monkeypatch.setattr(settings, "AGENT_URL", "")
+            assert (await c.post("/mcp", json={}, headers=H(HERMES_TOK))).status_code == 404
+            monkeypatch.setattr(settings, "AGENT_URL", "http://hermes.test:8642")
+            assert (await c.post("/mcp", json={})).status_code == 401      # served (auth first)
+            monkeypatch.setattr(settings, "MCP_ENABLED", False)
+            assert (await c.post("/mcp", json={}, headers=H(HERMES_TOK))).status_code == 404
+            monkeypatch.setattr(settings, "AGENT_URL", "")
+            monkeypatch.setattr(settings, "MCP_ENABLED", True)
+            assert (await c.post("/mcp", json={})).status_code == 401
+
+
+def test_mcp_enabled_default_is_unset():
+    from alt_agi.config import Settings
+    s = Settings(_env_file=None)
+    assert s.MCP_ENABLED is None
+    assert Settings(_env_file=None, MCP_ENABLED="").MCP_ENABLED is None
+
+
+async def test_mcp_is_rate_limited_per_principal(db, monkeypatch):
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_MCP", "2/minute")
+    hdrs = {**H(HERMES_TOK), "Accept": "application/json, text/event-stream"}
+    async with mcp_lifespan():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            codes = [(await c.post("/mcp", json={}, headers=hdrs)).status_code for _ in range(3)]
+            assert codes[:2] != [429, 429] and codes[2] == 429
+            r = await c.post("/mcp", json={}, headers=hdrs)
+            assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1
+            # another principal has its own budget
+            assert (await c.post("/mcp", json={}, headers={**H(READ_TOK), "Accept": hdrs["Accept"]})
+                    ).status_code != 429
 
 
 async def test_mcp_lists_only_typed_tools(db):

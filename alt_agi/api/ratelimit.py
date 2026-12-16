@@ -8,6 +8,7 @@ is configurable, and ``ALT_AGI_RATE_LIMIT_ENABLED=false`` turns it off.
 Applied (router-level dependencies in main.py) only to:
 - ``/v1/market-data/*``              → ``RATE_LIMIT_MARKET_DATA``
 - ``POST /v1/analytics/performance`` → ``RATE_LIMIT_HEAVY_ANALYTICS`` (GARCH fit)
+- ``/mcp`` (agent tool calls)        → ``RATE_LIMIT_MCP`` (checked in mcp_server/asgi.py)
 
 Key = authenticated principal name (falls back to client IP), so the pipeline,
 the ORB worker and the agent each get their own budget. Storage is in-process
@@ -42,6 +43,17 @@ def reset() -> None:
     _storage.reset()
 
 
+def hit(bucket: str, spec: str, key: str) -> int | None:
+    """Consume one unit for ``key``; returns Retry-After seconds when over the limit."""
+    if not settings.RATE_LIMIT_ENABLED or not spec:
+        return None
+    item = _parsed(spec)
+    if _limiter.hit(item, bucket, key):
+        return None
+    stats = _limiter.get_window_stats(item, bucket, key)
+    return max(1, int(stats.reset_time - time.time()))
+
+
 def _check(request: Request, bucket: str, spec: str) -> None:
     if not settings.RATE_LIMIT_ENABLED or not spec:
         return
@@ -72,7 +84,7 @@ async def heavy_analytics_limit(request: Request) -> None:
 
 def validate_limits() -> None:
     """Fail fast on unparsable limit strings (called at startup)."""
-    for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS"):
+    for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS", "RATE_LIMIT_MCP"):
         spec = getattr(settings, name)
         if spec:
             try:

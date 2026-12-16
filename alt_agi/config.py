@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Tokens that have appeared in checked-in compose files / docs. Production refuses them.
@@ -133,14 +133,28 @@ class Settings(BaseSettings):
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
     AGENT_PRINCIPALS: str = "hermes"
-    # In-process MCP server (streamable HTTP) mounted at /mcp — the agent's only interface.
-    MCP_ENABLED: bool = True
+    # In-process MCP server (streamable HTTP) at /mcp — the agent's only interface.
+    # Unset (default) → served only when the agent tier is on (AGENT_URL set);
+    # true/false forces it on/off. See ``mcp_enabled``.
+    MCP_ENABLED: bool | None = None
+    # Per-principal rate limit on /mcp (same moving-window syntax as the market-data limit).
+    RATE_LIMIT_MCP: str = "300/minute"
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"
     # Empty string blocks all cross-origin requests (safe default for production).
     # "*" permits any origin (acceptable for local dev only).
     CORS_ORIGINS: str = ""
+
+    @field_validator("MCP_ENABLED", mode="before")
+    @classmethod
+    def _empty_mcp_is_unset(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def mcp_enabled(self) -> bool:
+        """/mcp is served when MCP_ENABLED is true, or when it is unset and AGENT_URL is set."""
+        return self.MCP_ENABLED if self.MCP_ENABLED is not None else bool(self.AGENT_URL)
 
     @property
     def require_auth(self) -> bool:
