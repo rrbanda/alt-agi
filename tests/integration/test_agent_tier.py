@@ -850,3 +850,27 @@ async def test_non_agent_principal_reads_are_not_recorded_or_citable(db, client)
         out = (await res_sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
         assert "evidence_id" not in out
     assert len(await ledger_rows(run_id)) == 1
+
+
+async def test_over_cap_read_returns_data_is_citable_not_referenceable(db, client, monkeypatch):
+    run_id = await _activate(skill="performance-evaluation")
+    await _seed_perf_snapshot(client)
+    monkeypatch.setattr(settings, "EVIDENCE_MAX_ENTRIES_PER_RUN", 1)
+    async with mcp_session(HERMES_TOK) as sess:
+        first = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        assert "evidence_payload_kept" not in first
+        over = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        # the agent still gets the data, flagged as digest-only
+        assert over["payload"]["daily_returns"] == first["payload"]["daily_returns"]
+        assert over["evidence_payload_kept"] is False and "1 evidence entries" in over["evidence_note"]
+        res = await sess.call_tool("calc", {"expression": "sum(r)", "variables": {
+            "r": {"ref": over["evidence_id"], "path": "payload.daily_returns"}}})
+        assert res.isError and "cannot be referenced by path" in res.content[0].text
+        # citing it needs only the digest → accepted
+        pub = await sess.call_tool("publish_session_debrief", {
+            "session_date": "2026-12-15", "summary": "s",
+            "observations": [{"statement": "five daily returns recorded",
+                              "grounded_in": [over["evidence_id"]]}]})
+        assert not pub.isError, pub.content
+    rows = await ledger_rows(run_id)
+    assert [r["payload_kept"] for r in rows] == [True, False]

@@ -206,7 +206,9 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     try:
         from alt_agi.agent_tier.evidence import ledger, run_grounding_problems  # noqa: PLC0415
         grounding = await run_grounding_problems(run_id)
-        fields["runtime"]["evidence_entries"] = len(await ledger().list_for_run(run_id))
+        rows = await ledger().list_for_run(run_id)
+        fields["runtime"]["evidence_entries"] = len(rows)
+        fields["runtime"]["evidence_digest_only"] = sum(1 for r in rows if not r["payload_kept"])
     except Exception as exc:
         grounding = [f"grounding check failed: {exc}"]
     if grounding:

@@ -137,6 +137,12 @@ class Settings(BaseSettings):
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
     AGENT_PRINCIPALS: str = "hermes"
+    # Evidence ledger bounds (agent_evidence, per run). Past any cap a read is still
+    # returned to the agent but recorded digest-only (payload_kept=false): it can be
+    # cited, not referenced by path.
+    EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144          # kept payload per entry (256 KB)
+    EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000          # entries per run that keep their payload
+    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 50_000_000   # total kept payload per run (50 MB)
     # In-process MCP server (streamable HTTP) at /mcp — the agent's only interface.
     # Unset (default) → served only when the agent tier is on (AGENT_URL set);
     # true/false forces it on/off. See ``mcp_enabled``.

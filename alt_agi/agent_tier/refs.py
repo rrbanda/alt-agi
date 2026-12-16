@@ -10,7 +10,8 @@ Paths: field names (``a.b``), indexes (``[3]``, ``[-1]``), slices (``[-20:]``) a
 
 References are refused when the id is unknown, was minted by another run, was recorded
 after the current tool call started (a same-step reference to a result the agent had
-not been given yet), or its payload was too large to keep.
+not been given yet), or its payload was not kept (over the per-entry 256 KB cap or the
+run's entry / byte caps — see storage/evidence_ledger.py); such entries remain citable.
 """
 from __future__ import annotations
 
@@ -131,7 +132,9 @@ async def resolve_inputs(named: dict[str, InputRef | None], *, run_id: str | Non
             raise RefError(f"{name}: {item.ref!r} comes from a call made in this same step — it had "
                            "not been returned when this call was made; call again with ids you have received")
         if not entry.get("payload_kept"):
-            raise RefError(f"{name}: payload of {item.ref!r} was too large to keep; re-read a narrower slice")
+            from alt_agi.storage.evidence_ledger import drop_reason  # noqa: PLC0415
+            raise RefError(f"{name}: {item.ref!r} cannot be referenced by path — its payload was not "
+                           f"kept: {drop_reason(entry)}. It can still be cited (grounded_in / evidence_ids)")
         values[name] = resolve_path(entry["payload"], item.path)
         inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref"})
         derived.append(item.ref)

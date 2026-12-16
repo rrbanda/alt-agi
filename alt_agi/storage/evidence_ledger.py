@@ -2,9 +2,16 @@
 
 Every MCP read tool call made while an alt-agi agent run is active is recorded here
 with a SERVER-MINTED evidence id (``ev_<run>_<n>_<nonce>``), the tool name and
-arguments, the exact payload the agent was shown (kept up to ``MAX_PAYLOAD_BYTES``),
+arguments, the exact payload the agent was shown (when within the bounds below),
 its sha256, the source, the data timestamp (``as_of``), when the server knew/retrieved
 it (``known_at``), and the evidence ids it was derived from.
+
+Bounds (config): a payload is kept only if it is at most ``EVIDENCE_MAX_PAYLOAD_BYTES``
+(256 KB), the run has fewer than ``EVIDENCE_MAX_ENTRIES_PER_RUN`` (2,000) entries and the
+run's total kept payload stays within ``EVIDENCE_MAX_RUN_PAYLOAD_BYTES`` (50 MB).
+Otherwise the entry is recorded digest-only (``payload_kept=false``): the agent still
+gets the data and the id can be cited, but references into its payload are refused
+with the reason (``drop_reason``).
 
 Publish tools may only cite these ids; the stored record's ``evidence[]`` is rendered
 from this ledger, never from agent-written text. Rows reference ``agent_runs.run_id``
@@ -20,10 +27,8 @@ from typing import Any
 
 import duckdb
 
+from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase
-
-# Payloads above this size are hashed but not kept: they can be cited, not referenced.
-MAX_PAYLOAD_BYTES = 1_000_000
 
 _COLS = (
     "evidence_id", "run_id", "seq", "tool", "args", "payload", "payload_sha256",
@@ -71,6 +76,22 @@ def mint_evidence_id(run_id: str, seq: int) -> str:
     return f"ev_{run_part}_{seq}_{secrets.token_hex(8)}"
 
 
+def drop_reason(entry: dict[str, Any]) -> str | None:
+    """Why an entry's payload was not kept (None when kept) — derived from size and seq."""
+    if entry.get("payload_kept"):
+        return None
+    size, seq = int(entry.get("payload_bytes") or 0), int(entry.get("seq") or 0)
+    if size > settings.EVIDENCE_MAX_PAYLOAD_BYTES:
+        return (f"payload ({size} bytes) exceeds the per-entry cap of "
+                f"{settings.EVIDENCE_MAX_PAYLOAD_BYTES} bytes; only its digest was kept — "
+                "re-read a narrower slice")
+    if seq > settings.EVIDENCE_MAX_ENTRIES_PER_RUN:
+        return (f"the run reached its cap of {settings.EVIDENCE_MAX_ENTRIES_PER_RUN} evidence "
+                "entries with kept payloads; this read was recorded digest-only")
+    return (f"the run reached its cap of {settings.EVIDENCE_MAX_RUN_PAYLOAD_BYTES} bytes of kept "
+            "evidence payload; this read was recorded digest-only")
+
+
 def _row(row: tuple) -> dict[str, Any]:
     out = dict(zip(_COLS, row))
     for col in _JSON_COLS:
@@ -82,6 +103,7 @@ def _row(row: tuple) -> dict[str, Any]:
     for col in ("as_of", "known_at", "recorded_at"):
         if isinstance(out.get(col), datetime):
             out[col] = out[col].astimezone(timezone.utc)
+    out["drop_reason"] = drop_reason(out)
     return out
 
 
@@ -96,15 +118,22 @@ class EvidenceLedgerRepo:
         text = canonical_json(payload)
         digest = hashlib.sha256(text.encode()).hexdigest()
         size = len(text.encode())
-        kept = size <= MAX_PAYLOAD_BYTES
         now = datetime.now(timezone.utc)
+        max_entry = settings.EVIDENCE_MAX_PAYLOAD_BYTES
+        max_entries = settings.EVIDENCE_MAX_ENTRIES_PER_RUN
+        max_run_bytes = settings.EVIDENCE_MAX_RUN_PAYLOAD_BYTES
 
         def _do() -> dict[str, Any]:
-            # Runs on the single DB writer thread: seq allocation + insert are atomic.
+            # Runs on the single DB writer thread: seq allocation, the per-run cap check
+            # and the insert are atomic.
             row = self._db._db.execute(
-                "SELECT COALESCE(MAX(seq), 0) FROM agent_evidence WHERE run_id=?", [run_id]
+                "SELECT COALESCE(MAX(seq), 0), "
+                "COALESCE(SUM(CASE WHEN payload_kept THEN payload_bytes ELSE 0 END), 0) "
+                "FROM agent_evidence WHERE run_id=?", [run_id]
             ).fetchone()
             seq = int(row[0]) + 1
+            kept = (size <= max_entry and seq <= max_entries
+                    and int(row[1]) + size <= max_run_bytes)
             evidence_id = mint_evidence_id(run_id, seq)
             self._db._db.execute(
                 f"INSERT INTO agent_evidence ({', '.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",
@@ -112,13 +141,15 @@ class EvidenceLedgerRepo:
                  digest, size, kept, source, source_reference[:512], as_of, known_at,
                  json.dumps(list(derived_from or [])), json.dumps(inputs or []), now],
             )
-            return {"evidence_id": evidence_id, "run_id": run_id, "seq": seq, "tool": tool,
-                    "args": args, "payload": payload if kept else None,
-                    "payload_sha256": digest, "payload_bytes": size, "payload_kept": kept,
-                    "source": source, "source_reference": source_reference[:512],
-                    "as_of": as_of, "known_at": known_at,
-                    "derived_from": list(derived_from or []), "inputs": inputs or [],
-                    "recorded_at": now}
+            out = {"evidence_id": evidence_id, "run_id": run_id, "seq": seq, "tool": tool,
+                   "args": args, "payload": payload if kept else None,
+                   "payload_sha256": digest, "payload_bytes": size, "payload_kept": kept,
+                   "source": source, "source_reference": source_reference[:512],
+                   "as_of": as_of, "known_at": known_at,
+                   "derived_from": list(derived_from or []), "inputs": inputs or [],
+                   "recorded_at": now}
+            out["drop_reason"] = drop_reason(out)
+            return out
         return await self._db.run_async(_do)
 
     async def max_seq(self, run_id: str) -> int:

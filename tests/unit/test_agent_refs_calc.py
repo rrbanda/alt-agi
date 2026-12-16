@@ -86,12 +86,62 @@ def test_resolve_inputs_refs_given_and_refusals(ledger_db):
 
 
 def test_oversized_payload_cannot_be_referenced(ledger_db, monkeypatch):
-    import alt_agi.storage.evidence_ledger as el
-    monkeypatch.setattr(el, "MAX_PAYLOAD_BYTES", 10)
+    from alt_agi.config import settings
+    monkeypatch.setattr(settings, "EVIDENCE_MAX_PAYLOAD_BYTES", 10)
     entry = _record(ledger_db, "agr_aaaa")
     assert entry["payload_kept"] is False
-    with pytest.raises(RefError, match="too large"):
+    with pytest.raises(RefError, match="per-entry cap of 10 bytes"):
         asyncio.run(resolve_inputs({"r": InputRef(ref=entry["evidence_id"])}, run_id="agr_aaaa", floor_seq=5))
+
+
+def test_ledger_default_caps():
+    from alt_agi.config import Settings
+    s = Settings(_env_file=None)
+    assert s.EVIDENCE_MAX_PAYLOAD_BYTES == 256 * 1024
+    assert s.EVIDENCE_MAX_ENTRIES_PER_RUN == 2_000
+    assert s.EVIDENCE_MAX_RUN_PAYLOAD_BYTES == 50_000_000
+
+
+def test_payload_over_256kb_is_digest_only(ledger_db):
+    big = {"rows": ["x" * 1000] * 300}          # ~300 KB > 256 KB, < old 1 MB cap
+    entry = _record(ledger_db, "agr_big", payload=big)
+    assert entry["payload_kept"] is False and entry["payload"] is None
+    assert entry["payload_sha256"] and entry["payload_bytes"] > 256 * 1024
+    stored = asyncio.run(ledger_db.get_many([entry["evidence_id"]]))[entry["evidence_id"]]
+    assert stored["payload"] is None and stored["payload_kept"] is False
+    assert "per-entry cap" in stored["drop_reason"]
+    with pytest.raises(RefError, match="can still be cited"):
+        asyncio.run(resolve_inputs({"r": InputRef(ref=entry["evidence_id"], path="rows[0]")},
+                                   run_id="agr_big", floor_seq=5))
+
+
+def test_run_entry_cap_records_digest_only(ledger_db, monkeypatch):
+    from alt_agi.config import settings
+    monkeypatch.setattr(settings, "EVIDENCE_MAX_ENTRIES_PER_RUN", 3)
+    entries = [_record(ledger_db, "agr_cap") for _ in range(5)]
+    assert [e["payload_kept"] for e in entries] == [True, True, True, False, False]
+    assert entries[3]["payload_sha256"] == entries[0]["payload_sha256"]   # digest still recorded
+    assert "3 evidence entries" in entries[3]["drop_reason"]
+    # another run is unaffected by this run's cap
+    assert _record(ledger_db, "agr_other")["payload_kept"] is True
+    # kept entries still resolve; the over-cap one is refused with the reason
+    ok, _, _ = asyncio.run(resolve_inputs({"r": InputRef(ref=entries[2]["evidence_id"], path="payload.returns[0]")},
+                                          run_id="agr_cap", floor_seq=10))
+    assert ok == {"r": 0.01}
+    with pytest.raises(RefError, match="3 evidence entries"):
+        asyncio.run(resolve_inputs({"r": InputRef(ref=entries[4]["evidence_id"])}, run_id="agr_cap", floor_seq=10))
+
+
+def test_run_byte_cap_records_digest_only(ledger_db, monkeypatch):
+    from alt_agi.config import settings
+    from alt_agi.storage.evidence_ledger import canonical_json
+    size = len(canonical_json(PAYLOAD).encode())
+    monkeypatch.setattr(settings, "EVIDENCE_MAX_RUN_PAYLOAD_BYTES", size * 2 + 1)
+    kept = [_record(ledger_db, "agr_bytes")["payload_kept"] for _ in range(4)]
+    assert kept == [True, True, False, False]
+    rows = asyncio.run(ledger_db.list_for_run("agr_bytes"))
+    assert sum(r["payload_bytes"] for r in rows if r["payload_kept"]) <= size * 2 + 1
+    assert "bytes of kept evidence payload" in rows[2]["drop_reason"]
 
 
 def test_calc_evaluates_whitelisted_expressions():

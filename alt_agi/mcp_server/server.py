@@ -172,6 +172,11 @@ async def _record_evidence(ctx: Context, tool: str, args: dict[str, Any], payloa
     out = dict(payload) if isinstance(payload, dict) else {"data": payload}
     out["evidence_id"] = entry["evidence_id"]
     out["evidence_payload_sha256"] = entry["payload_sha256"]
+    if not entry["payload_kept"]:
+        # Over a ledger cap: the data is still returned, but only its digest was recorded.
+        out["evidence_payload_kept"] = False
+        out["evidence_note"] = (f"{entry['drop_reason']}. This evidence id can be cited but not "
+                                "referenced by path in calc / analytics inputs.")
     return out
 
 
