@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # details. Used for the BLS release-schedule iCal (CPI/PPI/NFP dates in EventCalendar).
     # Falls back to SEC_EDGAR_USER_AGENT; when both are empty the BLS source is skipped.
     BLS_USER_AGENT: str = ""
+    # Polymarket macro odds for the EventCalendar — LOG-ONLY (no decision reads them).
+    # JSON list of FIXED markets: [{"event_type": "FOMC_DECISION"|"CPI", "date": "YYYY-MM-DD",
+    # "slug": "<gamma market slug>"}]. Empty (default) = disabled; no free-text search.
+    POLYMARKET_MARKETS: str = ""
     YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
 
     # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated

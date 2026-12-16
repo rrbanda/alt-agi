@@ -10,6 +10,8 @@ Design rules:
 - Never block: every provider failure becomes a ``limitations`` entry and an
   ``EventSourceStatus(available=False, error=...)``.
 - Point-in-time: every event / action carries ``source`` and ``retrieved_at``.
+- Prediction-market odds (Polymarket, FOMC/CPI) are LOG-ONLY: recorded in
+  ``event_odds`` with ``retrieved_at`` and never read by any flag or decision.
 - Long-only ORB framing: an earnings report "affects the session open" when it
   is BMO today or AMC on the previous trading day; AMC today lands after the
   worker is flat (15 min before close).
@@ -70,6 +72,16 @@ def _default_splits() -> dict[str, Any]:
     return fetch_splits()
 
 
+def _default_odds(session_date: str) -> dict[str, Any]:
+    """Polymarket odds for configured FOMC/CPI markets (log-only; disabled when unset)."""
+    from alt_agi.adapters.polymarket import configured_markets, odds_for_session  # noqa: PLC0415
+    configured, problems = configured_markets()
+    out = odds_for_session(session_date, configured) if configured else {
+        "odds": [], "sources": [], "limitations": [], "data_errors": []}
+    out["limitations"] = problems + out["limitations"]
+    return out
+
+
 def _default_actions(symbol: str) -> dict[str, Any]:
     from alt_agi.adapters.yahoo_events import recent_actions  # noqa: PLC0415
     return recent_actions(symbol)
@@ -83,6 +95,7 @@ class EventProviders:
     halts: Callable[[], dict[str, Any]] = _default_halts
     splits: Callable[[], dict[str, Any]] = _default_splits
     actions: Callable[[str], dict[str, Any]] = _default_actions
+    odds: Callable[[str], dict[str, Any]] = _default_odds
     per_symbol_limit: int = 40
     per_symbol_workers: int = 8
     per_symbol_budget_seconds: float = 20.0
@@ -269,6 +282,17 @@ def build_event_calendar(
     elif not syms and trading:
         limitations.append("NO_SCAN_SYMBOLS: per-symbol earnings not checked (premarket scan unavailable)")
 
+    # (c) LOG-ONLY prediction-market odds for today's FOMC decision / CPI release. They
+    # are recorded for later offline evaluation and feed no flag or decision below.
+    try:
+        odds_res = providers.odds(session_date)
+    except Exception as exc:  # an odds failure must never block the calendar
+        logger.warning("event-calendar: polymarket odds failed: %s", exc)
+        odds_res = {"odds": [], "sources": [], "limitations": [f"POLYMARKET_ERROR: {type(exc).__name__}"]}
+    sources.extend(odds_res.get("sources", []))
+    limitations.extend(odds_res.get("limitations", []))
+    event_odds = list(odds_res.get("odds", []))
+
     open_dt, close_dt = _session_window(session)
     pre_start = datetime.combine(session, dtime(4, 0), tzinfo=ET)
 
@@ -291,6 +315,7 @@ def build_event_calendar(
                                          for e in market_events),
         "sources": sources,
         "methodology_id": "event-calendar-v1",
+        "event_odds": event_odds,
     }
     return typed, limitations, macro_ok
 

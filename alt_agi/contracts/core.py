@@ -890,6 +890,37 @@ class SymbolEarningsEvent(BaseModel):
     _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
 
 
+class OddsOutcome(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str
+    price: float = Field(ge=0.0, le=1.0)     # implied probability at retrieved_at
+
+
+class EventOdds(BaseModel):
+    """Prediction-market odds for a scheduled macro event — LOG-ONLY.
+
+    Point-in-time snapshot of a FIXED, configured Polymarket market taken at
+    ``retrieved_at`` (the source keeps no queryable history). No decision reads it.
+    """
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    event_type: MarketEventType
+    market_slug: str
+    market_id: str | None = None
+    question: str
+    outcomes: list[OddsOutcome] = Field(min_length=1)
+    closed: bool | None = None
+    end_date: str | None = None
+    volume: float | None = None
+    source: str
+    source_url: str
+    retrieved_at: datetime
+    log_only: Literal[True] = True
+
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+
+
 class EventCalendar(BaseModel):
     """Typed output — event/calendar risk for one ET session date (premarket)."""
     model_config = ConfigDict(frozen=True)
@@ -906,6 +937,9 @@ class EventCalendar(BaseModel):
     high_importance_premarket: bool          # any HIGH event 04:00–09:30 ET (e.g. 08:30 CPI)
     sources: list[EventSourceStatus]
     methodology_id: str = "event-calendar-v1"
+    # LOG-ONLY prediction-market odds (Polymarket) for today's FOMC decision / CPI release,
+    # when configured. Not used by any decision until enough history exists to evaluate.
+    event_odds: list[EventOdds] = Field(default_factory=list)
 
     _tz = field_validator("generated_at")(classmethod(lambda cls, v: _aware_utc(v)))
 

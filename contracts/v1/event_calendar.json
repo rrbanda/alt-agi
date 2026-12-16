@@ -19,6 +19,109 @@
       "title": "EventImportance",
       "type": "string"
     },
+    "EventOdds": {
+      "additionalProperties": false,
+      "description": "Prediction-market odds for a scheduled macro event \u2014 LOG-ONLY.\n\nPoint-in-time snapshot of a FIXED, configured Polymarket market taken at\n``retrieved_at`` (the source keeps no queryable history). No decision reads it.",
+      "properties": {
+        "closed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Closed"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Date"
+        },
+        "event_type": {
+          "$ref": "#/$defs/MarketEventType"
+        },
+        "log_only": {
+          "const": true,
+          "default": true,
+          "title": "Log Only",
+          "type": "boolean"
+        },
+        "market_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Market Id"
+        },
+        "market_slug": {
+          "title": "Market Slug",
+          "type": "string"
+        },
+        "outcomes": {
+          "items": {
+            "$ref": "#/$defs/OddsOutcome"
+          },
+          "minItems": 1,
+          "title": "Outcomes",
+          "type": "array"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "source_url": {
+          "title": "Source Url",
+          "type": "string"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Volume"
+        }
+      },
+      "required": [
+        "event_type",
+        "market_slug",
+        "question",
+        "outcomes",
+        "source",
+        "source_url",
+        "retrieved_at"
+      ],
+      "title": "EventOdds",
+      "type": "object"
+    },
     "EventSourceStatus": {
       "description": "Per-source fetch outcome \u2014 makes gaps in the calendar explicit.",
       "properties": {
@@ -174,6 +277,27 @@
       "title": "MarketEventType",
       "type": "string"
     },
+    "OddsOutcome": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "price": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Price",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "price"
+      ],
+      "title": "OddsOutcome",
+      "type": "object"
+    },
     "SymbolEarningsEvent": {
       "description": "An earnings report relevant to the session for one scan symbol.",
       "properties": {
@@ -258,6 +382,13 @@
         "$ref": "#/$defs/SymbolEarningsEvent"
       },
       "title": "Earnings",
+      "type": "array"
+    },
+    "event_odds": {
+      "items": {
+        "$ref": "#/$defs/EventOdds"
+      },
+      "title": "Event Odds",
       "type": "array"
     },
     "generated_at": {
