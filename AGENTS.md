@@ -21,7 +21,11 @@ The agent tier uses a pluggable agent harness. The reference implementation is *
 alt_agi/
 ├── api/
 │   ├── analytics.py      # POST /v1/analytics/{market,ranking,portfolio,execution,performance}
-│   ├── auth.py           # Bearer token enforcement (requires ALT_AGI_API_TOKEN in production)
+│   ├── auth.py           # Scoped Bearer tokens (read/write/admin), central endpoint→scope policy
+│   ├── audit.py          # AdminAuditMiddleware + GET /v1/audit/admin (append-only admin_audit_log)
+│   ├── backup.py         # POST /v1/db/backup, GET /v1/db/backups (EXPORT DATABASE, retention)
+│   ├── ratelimit.py      # Per-principal limits on /v1/market-data/* and analytics/performance
+│   ├── risk.py           # Persisted kill switch (/v1/risk/status|halt|reinstate|halt-events), position sizing
 │   ├── experiments.py    # POST/GET /v1/experiments and /{id}/results
 │   ├── health.py         # GET /health → {status, database, schema_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
@@ -58,12 +62,15 @@ alt_agi/
 ├── storage/
 │   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, WAL mode
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo — idempotent, ConflictError→409
+│   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
+│   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
 ├── pipeline/
 │   ├── __init__.py
 │   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
 │   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, LLM enhancement (fetches data → structured prompt → parse JSON → publish)
+├── market_calendar.py # NYSE holidays (algorithmic), is_trading_day, next_trading_day, session_date_et
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
@@ -96,14 +103,27 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_HOST` | `0.0.0.0` | No |
 | `ALT_AGI_PORT` | `8090` | No |
 | `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | No |
-| `ALT_AGI_API_TOKEN` | `""` | **Yes** (empty skips auth only in `test`/`fixture` environments; `development` requires auth) |
+| `ALT_AGI_API_TOKENS` | `""` | **Yes** (or legacy token). JSON list `[{"name","token_sha256"\|"token","scopes":["read"\|"write"\|"admin"]}]`; admin ⊇ write ⊇ read |
+| `ALT_AGI_API_TOKEN` | `""` | Deprecated single full-access (admin) token; still honoured with a startup warning. Auth is skipped only in `test`/`fixture` |
+| `ALT_AGI_PIPELINE_API_TOKEN` | `""` | Yes when `API_TOKENS` + pipeline are used (write-scope plaintext token for the in-process pipeline; falls back to `API_TOKEN`) |
+| `ALT_AGI_METRICS_PUBLIC` | `false` | No (`/metrics` requires read scope unless true) |
+| `ALT_AGI_DOCS_ENABLED` | `true` | No (`/docs`, `/redoc`, `/openapi.json`) |
+| `ALT_AGI_RATE_LIMIT_ENABLED` | `true` | No (upstream-provider protection; off switch) |
+| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `300/minute` | No (per principal, `/v1/market-data/*`) |
+| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | No (per principal, `POST /v1/analytics/performance`) |
+| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `10.0` | No (yfinance `history(timeout=)`) |
+| `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | No (dedicated pipeline thread pool) |
+| `ALT_AGI_BACKUP_DIR` | `/data/backups` | No |
+| `ALT_AGI_BACKUP_RETENTION_COUNT` | `7` | No |
+| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `true` | No (daily backup on NYSE trading days) |
+| `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `16:30` | No |
 | `ALT_AGI_API_URL` | `http://localhost:8090` | No |
 | `ALT_AGI_BACKEND_BASE_URL` | `""` | No (import endpoint returns 503 if unset) |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `""` | No |
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `15.0` | No |
 | `ALT_AGI_LOG_LEVEL` | `INFO` | No |
-| `MARKETAUX_API_TOKEN` | `""` | No |
-| `SEC_EDGAR_USER_AGENT` | `""` | No |
+| `ALT_AGI_MARKETAUX_API_TOKEN` | `""` | No (unprefixed `MARKETAUX_API_TOKEN` also accepted) |
+| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `""` | No (unprefixed `SEC_EDGAR_USER_AGENT` also accepted) |
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | No (purge eligibility window for intelligence records) |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | No (purge eligibility window for snapshots) |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
@@ -121,19 +141,25 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No (async invocation path) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
-| `ALT_AGI_CORS_ORIGINS` | `""` | **Yes in production** (empty blocks all CORS; set to comma-separated origins or `"*"` for local dev only) |
+| `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
 
 Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 
-Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
+Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens configured → 503). In `production` the service refuses to start with no token, a known default token (e.g. `altagi-dev-token`), or CORS `*`. Endpoint scopes: GETs and `POST /v1/analytics/*` = read; other POSTs = write; purge/checkpoint/backup/quarantine/pipeline trigger/risk halt+reinstate/import/audit = admin. `/health` is the only always-unauthenticated endpoint.
+
+Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`), never UTC dates.
 
 ---
 
-## DuckDB schema (6 tables)
+## DuckDB schema (6 intelligence tables + 3 ops tables)
 
 DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, `ThreadPoolExecutor(max_workers=1)` serializes all database operations to a single thread. **Never run more than one uvicorn worker** (`--workers 1`); additional workers will fail with a DuckDB IOException on startup.
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
+
+Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
+
+Backups: `POST /v1/db/backup` (admin) runs CHECKPOINT + `EXPORT DATABASE` in-process into `BACKUP_DIR/alt-agi-<ts>`; restore offline with `python -m alt_agi.cli db-restore` — see `docs/deployment/backup-restore.md`. Never copy the live `.duckdb` file.
 
 Key invariants enforced by `duckdb_repositories.py`:
 - Same ID + same content → idempotent ("exists")
@@ -240,7 +266,7 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 43 endpoints:**
+**All endpoints:**
 ```
 GET    /health
 GET    /health/trading-ready                 ← lightweight liveness probe (no DB query)
@@ -282,6 +308,15 @@ POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results
 GET    /v1/experiments/{experiment_id}
+GET    /v1/risk/status                       ← kill switch (persisted); non-200 must be treated as HALTED
+POST   /v1/risk/halt                         ← admin; actor = authenticated principal
+POST   /v1/risk/reinstate                    ← admin
+GET    /v1/risk/halt-events                  ← append-only halt history
+GET    /v1/risk/position-size
+GET    /v1/audit/admin                       ← admin; append-only admin action log
+POST   /v1/db/backup                         ← admin; EXPORT DATABASE to BACKUP_DIR
+GET    /v1/db/backups                        ← admin
+GET    /metrics                              ← read scope unless METRICS_PUBLIC=true
 POST   /v1/import/backend
 POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
@@ -472,8 +507,8 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 ## Running tests
 
 ```bash
-uv run pytest tests/ -v
-# 233 passed: 57 contract, 130 unit, 46 integration
+PYTHONPATH=vendor uv run pytest tests/unit tests/contract tests/integration tests/workflows -q
+# 446 passed: 238 unit, 65 contract, 103 integration, 40 workflows
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

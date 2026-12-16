@@ -30,9 +30,13 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_HOST` | `str` | `0.0.0.0` | Bind address for uvicorn. | Rarely changed; `127.0.0.1` for local-only. |
 | `ALT_AGI_PORT` | `int` | `8090` | Listen port. | Change if 8090 conflicts with another service. |
 | `ALT_AGI_DB_PATH` | `str` | `/data/intelligence.duckdb` | Absolute path to the DuckDB file. Use `:memory:` for tests. | Always set in production to point to a named volume mount. |
-| `ALT_AGI_API_TOKEN` | `str` | `""` | Bearer token for all authenticated endpoints. Empty disables auth in `development`/`test`. | **Required in production.** Generate with `openssl rand -hex 32`. |
+| `ALT_AGI_API_TOKENS` | `str` (JSON) | `""` | Scoped tokens: `[{"name","token_sha256"|"token","scopes":["read"|"write"|"admin"]}]`. Scopes nest: admin includes write, write includes read. | **Preferred in production.** One entry per consumer. |
+| `ALT_AGI_API_TOKEN` | `str` | `""` | **Deprecated.** One shared token with full (admin) access. Still works and logs a warning at startup. Auth is skipped only in `test`/`fixture`. | Only during migration to `API_TOKENS`. |
+| `ALT_AGI_PIPELINE_API_TOKEN` | `str` | `""` | Plaintext token (write scope) the in-process pipeline uses to call the API. Falls back to `API_TOKEN`. | Set when you use `API_TOKENS` and `PIPELINE_ENABLED=true`. |
+| `ALT_AGI_METRICS_PUBLIC` | `bool` | `false` | Serve `/metrics` without auth (otherwise read scope is required). | Only for a scraper on a trusted network. |
+| `ALT_AGI_DOCS_ENABLED` | `bool` | `true` | Serve `/docs`, `/redoc`, `/openapi.json`. | Set `false` on internet-reachable hosts. |
 | `ALT_AGI_API_URL` | `str` | `http://localhost:8090` | Base URL the service uses for self-referential links and pipeline callbacks. | Set to the external URL when behind a reverse proxy. |
-| `ALT_AGI_CORS_ORIGINS` | `str` | `""` | Comma-separated origins allowed for browser requests. `*` = allow all (dev only). Empty = block all cross-origin. | Set to your dashboard origin in production: `https://dashboard.example.com`. |
+| `ALT_AGI_CORS_ORIGINS` | `str` | `""` | Comma-separated origins allowed for browser requests. `*` = allow all (dev only; **production refuses to start**). Empty = block all cross-origin. | Set to your dashboard origin in production: `https://dashboard.example.com`. |
 
 ---
 
@@ -43,8 +47,36 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_BACKEND_BASE_URL` | `str` | `""` | Base URL of the alt-backend intelligence-export API (`:8000`). Empty disables the import endpoint (returns 503). | Set when you have an alt-backend instance and want to import trading observations. |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `str` | `""` | Bearer token for the alt-backend reader API. | Required when `BACKEND_BASE_URL` is set. |
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `float` | `15.0` | Timeout for all outbound HTTP requests (Marketaux, SEC EDGAR, backend). | Increase if SEC EDGAR or backend is slow. |
-| `MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
-| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). | Always set. Without it, SEC EDGAR may throttle or block requests. |
+| `ALT_AGI_MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. The unprefixed `MARKETAUX_API_TOKEN` is also accepted. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
+| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). The unprefixed name is also accepted. | Always set. Without it, SEC EDGAR may throttle or block requests. |
+| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `float` | `10.0` | Per-request timeout for yfinance `history()` calls. | Raise only if Yahoo is consistently slow. |
+
+---
+
+## Upstream-provider rate limits
+
+These limits protect Yahoo, SEC and other providers from bursts that get the host IP banned. They are not meant to slow down normal use. Limits apply per authenticated principal, using a moving window.
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `ALT_AGI_RATE_LIMIT_ENABLED` | `bool` | `true` | Master off switch. |
+| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `str` | `300/minute` | All `/v1/market-data/*` endpoints (responses are cached upstream for 5 minutes). |
+| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
+
+When a limit is exceeded the response is `429` with a `Retry-After` header.
+
+---
+
+## Backups
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `ALT_AGI_BACKUP_DIR` | `str` | `/data/backups` | Where `POST /v1/db/backup` and the daily schedule write `alt-agi-<ts>` directories. |
+| `ALT_AGI_BACKUP_RETENTION_COUNT` | `int` | `7` | Number of newest backups kept. |
+| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `bool` | `true` | Run a daily backup on NYSE trading days. |
+| `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `str` | `16:30` | US/Eastern time for the daily backup. |
+
+See [Backup and restore](../deployment/backup-restore.md).
 
 ---
 
@@ -111,7 +143,7 @@ ALT_AGI_SEC_EDGAR_USER_AGENT=YourApp contact@example.com
 ALT_AGI_API_URL=https://agi.your-domain.example.com
 
 # Optional — external data sources
-# MARKETAUX_API_TOKEN=<your marketaux key>
+# ALT_AGI_MARKETAUX_API_TOKEN=<your marketaux key>
 # ALT_AGI_BACKEND_BASE_URL=http://alt-backend:8000
 # ALT_AGI_BACKEND_READ_TOKEN=<your backend read token>
 

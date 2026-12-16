@@ -86,6 +86,7 @@ nav:
   - Deployment:
     - Overview: deployment/index.md
     - Production: deployment/production.md
+    - Backup and restore: deployment/backup-restore.md
     - Monitoring: deployment/monitoring.md
 
 extra:
