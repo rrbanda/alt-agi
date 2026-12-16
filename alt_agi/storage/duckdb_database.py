@@ -287,6 +287,12 @@ def _migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
     migration_9_agent_evidence(conn)
 
 
+def _migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_findings — reviewable agent findings (DDL owned by storage/agent_findings.py)."""
+    from alt_agi.storage.agent_findings import migration_10_agent_findings  # noqa: PLC0415
+    migration_10_agent_findings(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -299,6 +305,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
     (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
     (9, "agent_evidence — per-run evidence ledger (server-minted evidence ids)", _migration_9_agent_evidence),
+    (10, "agent_findings — reviewable agent findings (value measurement)", _migration_10_agent_findings),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -501,7 +508,7 @@ class DuckDatabase:
 # gauge (metadata is reported by table_stats but never alerted on).
 MONITORED_TABLES = (
     "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
-    "extractor_runs", "agent_runs", "agent_evidence",
+    "extractor_runs", "agent_runs", "agent_evidence", "agent_findings",
 )
 
 _duck: DuckDatabase | None = None

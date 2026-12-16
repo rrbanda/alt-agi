@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -641,7 +642,28 @@ async def create_intelligence(
     except Exception:
         pass  # event publish failure must never affect the response
 
+    # Value measurement: an agent's advisory claims (disagreements, hypotheses, open
+    # questions) become reviewable agent_findings. Never affects the write.
+    if body.get("typed_output_type") == "AdvisoryAnalysis" and body.get("producer_run_id"):
+        await _record_agent_findings(body, producer)
+
     return {"created": True, "intelligence_id": body["intelligence_id"]}
+
+
+async def _record_agent_findings(body: dict[str, Any], producer: str) -> None:
+    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.storage.agent_findings import AgentFindingsRepo  # noqa: PLC0415
+    if not is_agent_principal(producer):
+        return
+    ctx = body.get("context") or {}
+    try:
+        await AgentFindingsRepo(get_duck()).record_from_advisory(
+            intelligence_id=body["intelligence_id"], run_id=body["producer_run_id"],
+            typed_output=body.get("typed_output") or {}, skill=body.get("skill_name"),
+            session_date=ctx.get("session_date"), strategy_id=ctx.get("strategy_id"))
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "agent findings extraction failed for %s", body.get("intelligence_id"), exc_info=True)
 
 
 @router.get("")

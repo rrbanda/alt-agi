@@ -57,6 +57,7 @@ from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
+from alt_agi.api.agent_value import router as agent_value_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
 )
@@ -237,12 +238,16 @@ async def lifespan(app: FastAPI):
         )
 
     # Agent tier (off the order path): post-close debrief scheduler.
-    agent_task = None
+    # The loop always runs (gateway probe + agent metrics, so a missing tier is visible
+    # to the alert rules); it schedules runs only when AGENT_URL is set.
+    from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
+    agent_task = asyncio.create_task(agent_service.run_scheduler())
     if settings.AGENT_URL:
-        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
-        agent_task = asyncio.create_task(agent_service.run_scheduler())
         logger.info("Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)",
                     settings.AGENT_SCHEDULE)
+    else:
+        logger.warning("Agent tier NOT configured (ALT_AGI_AGENT_URL unset) — mandated ON; "
+                       "scheduled-run alerts will fire on trading days")
 
     async with contextlib.AsyncExitStack() as stack:
         if settings.mcp_enabled:
@@ -250,9 +255,7 @@ async def lifespan(app: FastAPI):
             await stack.enter_async_context(mcp_lifespan())
         yield
 
-    if agent_task is not None:
-        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
-        await agent_service.shutdown()
+    await agent_service.shutdown()
     for task in (pipeline_task, backup_task, freshness_task, agent_task):
         if task is not None:
             task.cancel()
@@ -363,6 +366,7 @@ app.include_router(backup_router)
 app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
 app.include_router(agent_runs_router)
+app.include_router(agent_value_router)
 
 # MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route
 # is always registered; McpEndpoint answers 404 unless settings.mcp_enabled (MCP_ENABLED,

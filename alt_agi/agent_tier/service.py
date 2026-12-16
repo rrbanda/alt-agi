@@ -477,7 +477,8 @@ async def _record_skipped(skill: str, args: dict[str, Any], *, session_date: str
 
 
 async def run_scheduler() -> None:
-    """Background loop (started when AGENT_URL is set)."""
+    """Background loop (always started): gateway probe, agent metrics and — when
+    AGENT_URL is set — the post-close schedule."""
     try:
         n = await _repo().mark_orphans()
         if n:
@@ -492,6 +493,13 @@ async def run_scheduler() -> None:
             raise
         except Exception:
             logger.warning("agent_tier: gateway probe error", exc_info=True)
+        try:
+            from alt_agi.agent_tier.value import refresh_metrics  # noqa: PLC0415
+            await refresh_metrics()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("agent_tier: metrics refresh failed", exc_info=True)
         try:
             run_id = await maybe_start_scheduled()
             if run_id:
