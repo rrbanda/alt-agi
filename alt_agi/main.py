@@ -106,6 +106,13 @@ def _validate_startup_config() -> None:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
     if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
         logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
+    if settings.AGENT_URL:
+        from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+        if not ({e.name for e in tokens} & agent_principals()):
+            logger.warning(
+                "config: AGENT_URL set but no ALT_AGI_API_TOKENS entry named %s — the agent "
+                "cannot authenticate to /mcp", sorted(agent_principals()),
+            )
     if settings.AGENT_URL and not settings.MCP_ENABLED:
         logger.warning("config: AGENT_URL set but MCP_ENABLED=false — the agent has no tools to publish with")
 
