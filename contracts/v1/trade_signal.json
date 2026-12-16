@@ -1,0 +1,133 @@
+{
+  "$defs": {
+    "SignalDirection": {
+      "enum": [
+        "LONG",
+        "SHORT",
+        "FLAT"
+      ],
+      "title": "SignalDirection",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Actionable signal for a strategy engine \u2014 entry, stop, target, sizing cap.\n\nPublished after opportunity-ranking when intelligence justifies an entry.\nExecution engines consume this directly; no interpretation of CandidateRanking needed.",
+  "properties": {
+    "candidate_snapshot_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Candidate Snapshot Id"
+    },
+    "direction": {
+      "$ref": "#/$defs/SignalDirection"
+    },
+    "entry_price": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Entry Price"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "max_size_fraction": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Size Fraction"
+    },
+    "methodology_id": {
+      "default": "trade-signal-v1",
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "ranking_intelligence_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ranking Intelligence Id"
+    },
+    "rationale": {
+      "default": "",
+      "title": "Rationale",
+      "type": "string"
+    },
+    "signal_expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signal Expires At"
+    },
+    "stop_loss": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Stop Loss"
+    },
+    "symbol": {
+      "title": "Symbol",
+      "type": "string"
+    },
+    "target_price": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Price"
+    }
+  },
+  "required": [
+    "symbol",
+    "direction"
+  ],
+  "title": "TradeSignal",
+  "type": "object",
+  "x_schema_version": "v1"
+}

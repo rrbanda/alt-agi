@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Position sizing output \u2014 Kelly-fraction-limited allocation per symbol.\n\nPublished by the opportunity-ranking or position-sizing skill alongside a TradeSignal.\nExecution engines use max_shares/max_notional directly; no sizing logic in the engine.",
+  "properties": {
+    "account_equity": {
+      "title": "Account Equity",
+      "type": "string"
+    },
+    "atr": {
+      "title": "Atr",
+      "type": "string"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "kelly_fraction": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Kelly Fraction"
+    },
+    "max_notional": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Notional"
+    },
+    "max_shares": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Shares"
+    },
+    "methodology_id": {
+      "default": "position-size-v1",
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "risk_per_trade_pct": {
+      "title": "Risk Per Trade Pct",
+      "type": "string"
+    },
+    "stop_distance": {
+      "title": "Stop Distance",
+      "type": "string"
+    },
+    "symbol": {
+      "title": "Symbol",
+      "type": "string"
+    }
+  },
+  "required": [
+    "symbol",
+    "account_equity",
+    "risk_per_trade_pct",
+    "atr",
+    "stop_distance"
+  ],
+  "title": "PositionSizeRecommendation",
+  "type": "object",
+  "x_schema_version": "v1"
+}

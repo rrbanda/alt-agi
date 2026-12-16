@@ -567,6 +567,68 @@ class PerformanceEvaluation(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+# ── Trade signal — actionable output for execution engines ────────────────────
+
+class SignalDirection(str, Enum):
+    LONG = "LONG"
+    SHORT = "SHORT"
+    FLAT = "FLAT"
+
+
+class TradeSignal(BaseModel):
+    """Actionable signal for a strategy engine — entry, stop, target, sizing cap.
+
+    Published after opportunity-ranking when intelligence justifies an entry.
+    Execution engines consume this directly; no interpretation of CandidateRanking needed.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    direction: SignalDirection
+    # Prices are strings (Decimal-serialized) so JSON stays portable across languages
+    entry_price: str | None = None          # limit/market reference price
+    stop_loss: str | None = None            # hard stop price
+    target_price: str | None = None         # first profit target
+    max_size_fraction: str | None = None    # max fraction of account equity (e.g. "0.05")
+    signal_expires_at: datetime | None = None
+    candidate_snapshot_id: str | None = None
+    ranking_intelligence_id: str | None = None
+    rationale: str = ""
+    methodology_id: str = "trade-signal-v1"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("signal_expires_at", mode="before")
+    @classmethod
+    def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return v
+        if isinstance(v, str):
+            v = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        if v.tzinfo is None:
+            raise ValueError("signal_expires_at must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class PositionSizeRecommendation(BaseModel):
+    """Position sizing output — Kelly-fraction-limited allocation per symbol.
+
+    Published by the opportunity-ranking or position-sizing skill alongside a TradeSignal.
+    Execution engines use max_shares/max_notional directly; no sizing logic in the engine.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    account_equity: str                     # Decimal string
+    risk_per_trade_pct: str                 # e.g. "0.01" = 1% risk per trade
+    atr: str                                # Average True Range used for stop distance
+    stop_distance: str                      # entry_price - stop_loss
+    max_shares: int | None = None           # shares (integer positions)
+    max_notional: str | None = None         # Decimal string — dollar amount
+    kelly_fraction: str | None = None       # raw Kelly fraction before cap
+    methodology_id: str = "position-size-v1"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
 # ── Consumption and feedback ──────────────────────────────────────────────────
 
 class ConsumptionResult(str, Enum):

@@ -597,31 +597,32 @@ async def _run_pipeline_for_snapshot(
         _pipeline_status["running"] = False
 
 
-async def _trigger_hermes_enhancement(
+async def _trigger_llm_enhancement(
     snap_id: str,
     session_date: str,
     strategy_id: str,
     candidates: list[dict] | None = None,
     base_url: str = "",
 ) -> None:
-    """Fire-and-forget Hermes enhancement — sends three sequential skill prompts.
+    """Fire-and-forget LLM enhancement — sends three sequential skill prompts.
 
-    Runs the full market-regime → catalyst-research → opportunity-ranking skill
-    chain with LLM reasoning, superseding the deterministic records. Each prompt
-    targets one skill explicitly so Hermes loads the right procedural memory.
+    Supports any OpenAI-compatible provider: Hermes, OpenAI, Anthropic, Ollama.
+    Provider is selected via ALT_AGI_LLM_PROVIDER (default: hermes).
+    Runs market-regime → catalyst-research → opportunity-ranking sequentially so
+    each skill's output is available when the next one runs.
     Called only after the gate has a valid CandidateRanking, never blocks the
     critical path.
     """
-    hermes_url = settings.PIPELINE_HERMES_URL
-    hermes_key = settings.PIPELINE_HERMES_API_KEY
-    if not hermes_url:
+    from alt_agi.adapters.llm_provider import resolve_llm_config, call_llm  # noqa: PLC0415
+
+    llm_base, llm_key, llm_model = resolve_llm_config(settings)
+    if not llm_base:
         return
 
     cands = candidates or []
     sym_list = ", ".join(c["symbol"] for c in cands[:20])
 
-    # Three prompts matching the documented Hermes skill trigger patterns from AGENTS.md.
-    # Sent sequentially so each skill's output is available when the next one runs.
+    # Three prompts matching the documented skill trigger patterns from AGENTS.md.
     prompts = [
         (
             f"Assess today's market regime for strategy {strategy_id} session {session_date} "
@@ -638,26 +639,24 @@ async def _trigger_hermes_enhancement(
         ),
     ]
 
-    base = hermes_url.rstrip("/")
-    hdrs = {"Authorization": f"Bearer {hermes_key}"}
+    provider = settings.LLM_PROVIDER or "hermes"
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            for i, prompt in enumerate(prompts, 1):
-                resp = await client.post(
-                    f"{base}/v1/chat/completions",
-                    json={"model": "hermes", "messages": [{"role": "user", "content": prompt}]},
-                    headers=hdrs,
-                )
-                logger.info(
-                    "pipeline: Hermes skill %d/3 triggered session=%s status=%d",
-                    i, session_date, resp.status_code,
-                )
+        for i, prompt in enumerate(prompts, 1):
+            await call_llm(llm_base, llm_key, llm_model, prompt, timeout=120)
+            logger.info(
+                "pipeline: LLM skill %d/3 triggered provider=%s session=%s",
+                i, provider, session_date,
+            )
         logger.info(
-            "pipeline: Hermes enhancement complete session=%s candidates=%d",
-            session_date, len(cands),
+            "pipeline: LLM enhancement complete provider=%s session=%s candidates=%d",
+            provider, session_date, len(cands),
         )
     except Exception as exc:
-        logger.debug("pipeline: Hermes enhancement trigger failed (non-critical): %s", exc)
+        logger.debug("pipeline: LLM enhancement trigger failed (non-critical): %s", exc)
+
+
+# Backward-compatible alias — existing tests reference the old name
+_trigger_hermes_enhancement = _trigger_llm_enhancement
 
 
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:

@@ -13,12 +13,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
+from fastapi import HTTPException
+
 from alt_agi.api.auth import require_token
 from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
 from alt_agi.adapters.sec_edgar import SecEdgarAdapter
 from alt_agi.adapters.marketaux import MarketauxAdapter
 from alt_agi.adapters.tickertrace import TickerTraceAdapter
 from alt_agi.adapters.tradingview_screener import TradingViewScreenerAdapter
+from alt_agi.adapters.fred import FredAdapter
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
@@ -28,6 +31,9 @@ _edgar = SecEdgarAdapter()
 _marketaux = MarketauxAdapter()
 _tickertrace = TickerTraceAdapter()
 _tv_screener = TradingViewScreenerAdapter()
+_fred = FredAdapter()
+
+_VALID_INTERVALS = {"1m", "5m", "15m", "30m", "60m"}
 
 
 @router.get("/daily")
@@ -231,3 +237,84 @@ async def sector_uptrend(_auth=Depends(require_token)) -> dict:
     result["limitations"] = sector_data_resp.get("limitations", [])
     result["cache_age_seconds"] = sector_data_resp.get("cache_age_seconds", 0)
     return result
+
+
+@router.get("/intraday")
+async def intraday_bars(
+    symbol: str = Query(..., description="Ticker symbol, e.g. SPY"),
+    interval: str = Query("5m", description="Bar interval: 1m, 5m, 15m, 30m, 60m"),
+    days: int = Query(1, ge=1, le=5, description="Number of days of intraday history (1–5)"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Intraday OHLCV bars from Yahoo Finance.
+
+    Returns bars in [{t, o, h, l, c, v}] format where t is ISO-8601 UTC.
+    Valid intervals: 1m, 5m, 15m, 30m, 60m.
+    source_type=PUBLIC_OBSERVATION. Cached 5 minutes. Free, no credentials required.
+
+    Example:
+        GET /v1/market-data/intraday?symbol=SPY&interval=5m&days=1
+    """
+    if interval not in _VALID_INTERVALS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}"
+        )
+    return await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days)
+
+
+@router.get("/earnings-calendar")
+async def earnings_calendar(
+    symbols: str = Query(..., description="Comma-separated symbols, e.g. NVDA,AMD"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Earnings calendar for symbols via Yahoo Finance.
+
+    Returns earnings_date, eps_estimate, revenue_estimate per symbol.
+    source_type=PUBLIC_OBSERVATION. Cached 1 hour per symbol.
+
+    Example:
+        GET /v1/market-data/earnings-calendar?symbols=NVDA,AMD,AAPL
+    """
+    import asyncio as _asyncio  # noqa: PLC0415
+    symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    if not symbol_list:
+        raise HTTPException(status_code=422, detail="At least one symbol required")
+
+    tasks = [_yahoo.earnings_calendar(sym) for sym in symbol_list]
+    results = await _asyncio.gather(*tasks, return_exceptions=True)
+
+    output: list[dict] = []
+    for sym, res in zip(symbol_list, results):
+        if isinstance(res, Exception):
+            output.append({
+                "available": False, "symbol": sym,
+                "limitations": [f"FETCH_ERROR: {res}"],
+                "source_type": "PUBLIC_OBSERVATION",
+            })
+        else:
+            output.append(res)
+
+    return {
+        "results": output,
+        "symbol_count": len(output),
+        "source_type": "PUBLIC_OBSERVATION",
+    }
+
+
+@router.get("/economic-calendar")
+async def economic_calendar(
+    days: int = Query(90, ge=14, le=365, description="Days ahead to look for events (14–365)"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Upcoming FOMC meeting dates from the Federal Reserve public calendar.
+
+    Returns FOMC meeting dates with press_conference and two_day flags.
+    CPI/NFP release dates are not included (no free programmatic source available).
+    source_type=PUBLIC_OBSERVATION. Cached 24 hours. No credentials required.
+
+    Example:
+        GET /v1/market-data/economic-calendar?days=90
+        → {"fomc_meetings":[{"date":"2026-01-28","type":"FOMC_MEETING","press_conference":true}], ...}
+    """
+    return await _fred.economic_calendar(days_ahead=days)

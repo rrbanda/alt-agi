@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import require_token
 from alt_agi.analytics import market as mkt
@@ -232,3 +232,34 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
     if garch_forecast is not None:
         serialized["garch_forecast"] = garch_forecast
     return serialized
+
+
+@router.get("/timeseries")
+async def timeseries(
+    strategy_id: str = Query(..., description="Strategy identifier"),
+    skill: str = Query(..., description="Skill name, e.g. market-regime"),
+    days: int = Query(90, ge=7, le=365, description="Days of history"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Session-level time-series of typed_output for dashboard charting.
+
+    Returns one entry per session_date — the latest COMPLETE non-superseded record for
+    that session. Use to chart market regime history, ranking scores, or performance
+    trends over time without client-side aggregation.
+
+    Example:
+        GET /v1/analytics/timeseries?strategy_id=ALT-ORB-01&skill=market-regime&days=30
+        → {"points":[{"session_date":"2026-01-02","typed_output":{...},"model_id":"hermes"},...]}
+    """
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+    from alt_agi.storage.duckdb_repositories import IntelligenceRepo  # noqa: PLC0415
+
+    repo = IntelligenceRepo(get_duck())
+    points = await repo.timeseries_query(strategy_id=strategy_id, skill_name=skill, days=days)
+    return {
+        "strategy_id": strategy_id,
+        "skill": skill,
+        "days": days,
+        "point_count": len(points),
+        "points": points,
+    }

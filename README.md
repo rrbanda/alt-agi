@@ -73,6 +73,21 @@ Hermes (async, 2-5 min):
   → gate uses LLM-enhanced intelligence on next reconciliation tick
 ```
 
+### Architecture overview
+
+```mermaid
+graph TD
+    A[Trading Backend] -->|POST snapshots/executions| B[alt-agi REST API :8090]
+    B --> C[(DuckDB /data/intelligence.duckdb)]
+    B -->|analytics| D[Deterministic Pipeline]
+    D --> C
+    E[Hermes Agent / Any LLM] -->|execute_code + httpx| B
+    B -->|GET intelligence| F[Strategy Engine]
+    B -->|SSE /v1/session/stream| G[Dashboard UI]
+    H[Yahoo Finance / SEC / Marketaux] -->|market-data proxy| B
+    B -->|POST webhooks| I[Webhook Consumers]
+```
+
 ---
 
 ## Key features
@@ -387,15 +402,72 @@ curl -s http://127.0.0.1:8090/v1/quarantine/log -H "Authorization: Bearer altagi
 
 ---
 
+### Risk endpoints (strategy engines)
+
+```bash
+# Kill switch — poll before entering any position
+curl -s "http://127.0.0.1:8090/v1/risk/status" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"trading_allowed":true,"halt_reason":null,"reinstated_at":null,"checked_at":"..."}
+
+# ATR-based position sizing (Kelly-fraction limited)
+curl -s "http://127.0.0.1:8090/v1/risk/position-size?symbol=NVDA&account_equity=50000&risk_pct=1&atr=12.5&entry_price=890.00" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"symbol":"NVDA","max_shares":4,"max_notional":"3560.00","stop_distance":"12.50","risk_per_share":"12.50"}
+```
+
+### Bulk export and incremental sync
+
+```bash
+# Bulk export as JSONL for offline analysis (Pandas, notebooks, backtesting)
+curl -s "http://127.0.0.1:8090/v1/intelligence/export?strategy_id=ALT-ORB-01&days=30" \
+  -H "Authorization: Bearer altagi-dev-token" > intelligence.jsonl
+
+# Incremental sync — only records updated since your last poll
+curl -s "http://127.0.0.1:8090/v1/intelligence?strategy_id=ALT-ORB-01&updated_since=2026-11-28T09:00:00Z" \
+  -H "Authorization: Bearer altagi-dev-token"
+```
+
+### Time-series for dashboards
+
+```bash
+# Market direction over the past 30 sessions — ready for charting
+curl -s "http://127.0.0.1:8090/v1/analytics/timeseries?skill=market-regime&field=direction&strategy_id=ALT-ORB-01&days=30" \
+  -H "Authorization: Bearer altagi-dev-token"
+# → {"series":[{"date":"2026-11-01","value":"BULLISH"},{"date":"2026-11-04","value":"NEUTRAL"},...]}
+```
+
+### Intraday and calendar data
+
+```bash
+# 5-minute OHLCV bars (yfinance)
+curl -s "http://127.0.0.1:8090/v1/market-data/intraday?symbol=SPY&interval=5m&days=2" \
+  -H "Authorization: Bearer altagi-dev-token"
+
+# Earnings calendar
+curl -s "http://127.0.0.1:8090/v1/market-data/earnings-calendar?symbols=NVDA,AMD&days=14" \
+  -H "Authorization: Bearer altagi-dev-token"
+
+# Economic calendar (FOMC meetings, scheduled high-impact events)
+curl -s "http://127.0.0.1:8090/v1/market-data/economic-calendar?days=30" \
+  -H "Authorization: Bearer altagi-dev-token"
+```
+
+---
+
 ## Intelligence contracts
 
-12 Pydantic models exported as JSON Schemas to `contracts/v1/` with SHA-256 hashes. Schema drift detected automatically by `tests/contract/test_schema_drift.py`.
+14 Pydantic models exported as JSON Schemas to `contracts/v1/` with SHA-256 hashes. Schema drift detected automatically by `tests/contract/test_schema_drift.py`.
 
 Key typed output types:
 - `MarketRegimeAssessment` — BULLISH/BEARISH/NEUTRAL + TRENDING/RANGING + LOW/NORMAL/HIGH vol
 - `CatalystAssessment` — CONFIRMED/UNVERIFIED/CONFLICTING/NONE_FOUND per symbol with evidence
 - `CandidateRanking` — contextual rank order, feature contributions, `candidate_content_digest`
+- `TradeSignal` — entry price, stop loss, target, max position fraction, signal expiry
+- `PositionSizeRecommendation` — per-symbol allocation, risk budget consumed, methodology
 - `PortfolioContext` — exposure, concentration, sector weights, cash available
+- `PerformanceEvaluation` — win rate, drawdown, Sortino, Calmar, VaR, IR
+- `PremktScanResult` — pre-market gap scanner candidates with rank and eligibility
 - `ExperimentSpecification` — falsifiable hypothesis with predeclared acceptance criteria
 - `ExperimentResult` — baseline vs variant metrics with BAR_MODELED limitations documented
 

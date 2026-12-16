@@ -400,6 +400,7 @@ class IntelligenceRepo:
         source_type: str | None = None,
         typed_output_type: str | None = None,
         as_of_before: str | None = None,
+        updated_since: str | None = None,
         exclude_expired: bool = True,
         exclude_fixtures: bool = True,
         exclude_superseded: bool = True,
@@ -441,6 +442,9 @@ class IntelligenceRepo:
         if as_of_before:
             clauses.append("as_of <= ?")
             params.append(_ts(as_of_before))
+        if updated_since:
+            clauses.append("recorded_at >= ?")
+            params.append(_ts(updated_since))
         if exclude_expired:
             clauses.append("valid_until > CURRENT_TIMESTAMP")
         if exclude_fixtures:
@@ -551,6 +555,57 @@ class IntelligenceRepo:
                 "recorded_at": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
             })
         return {"sessions": sessions, "count": len(sessions), "strategy_id": strategy_id}
+
+    async def timeseries_query(
+        self,
+        *,
+        strategy_id: str,
+        skill_name: str,
+        days: int = 90,
+    ) -> list[dict[str, Any]]:
+        """Return one typed_output row per session_date for dashboard charting.
+
+        Picks the latest non-superseded COMPLETE record per session_date.
+        """
+        import datetime as _dt  # noqa: PLC0415
+        cutoff = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).isoformat()
+
+        def _do():
+            return self._db._db.execute(
+                """SELECT session_date, typed_output, typed_output_type, model_id, recorded_at
+                   FROM intelligence
+                   WHERE strategy_id=?
+                     AND skill_name=?
+                     AND status='COMPLETE'
+                     AND recorded_at >= ?
+                     AND source_type NOT IN ('SYNTHETIC_FIXTURE','QUARANTINED_FIXTURE')
+                     AND intelligence_id NOT IN
+                         (SELECT supersedes_id FROM intelligence WHERE supersedes_id IS NOT NULL)
+                   ORDER BY session_date ASC, recorded_at DESC""",
+                [strategy_id, skill_name, cutoff],
+            ).fetchall()
+
+        rows = await self._db.run_async(_do)
+        # Deduplicate: keep latest per session_date
+        seen: set[str] = set()
+        result = []
+        for r in rows:
+            sd = r[0]
+            if sd in seen:
+                continue
+            seen.add(sd)
+            try:
+                typed_out = json.loads(r[1]) if isinstance(r[1], str) else (r[1] or {})
+            except Exception:
+                typed_out = {}
+            result.append({
+                "session_date": sd,
+                "typed_output": typed_out,
+                "typed_output_type": r[2],
+                "model_id": r[3],
+                "recorded_at": r[4].isoformat() if isinstance(r[4], datetime) else str(r[4]),
+            })
+        return result
 
     async def skill_coverage(self, *, strategy_id: str) -> dict[str, Any]:
         """DuckDB analytical query: which skills have records and when."""

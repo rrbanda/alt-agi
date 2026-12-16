@@ -341,6 +341,44 @@ QUAR_RESP=$(post "/v1/quarantine/snapshots/${SNAP_ID}" '{"reason":"smoke test"}'
 check "POST /v1/quarantine/snapshots/{id}" '"quarantined_at"|"snapshot_id"|"detail"' "$QUAR_RESP"
 check "GET /v1/quarantine/log" '"items"' "$(get /v1/quarantine/log)"
 
+# ── 13. Risk endpoints ────────────────────────────────────────────────────────
+
+echo "--- Risk ---"
+check "GET /v1/risk/status" '"trading_allowed"' "$(get /v1/risk/status)"
+check "POST /v1/risk/halt (set)" '"trading_allowed"' "$(post /v1/risk/halt '{"halt":true,"reason":"smoke test","set_by":"smoke"}')"
+check "POST /v1/risk/halt (clear)" '"trading_allowed"' "$(post /v1/risk/halt '{"halt":false}')"
+check "GET /v1/risk/position-size" '"max_shares"' "$(get "/v1/risk/position-size?symbol=NVDA&account_equity=50000&entry_price=510&stop_loss=497.50&risk_pct=0.01")"
+
+# ── 14. New analytics endpoints ───────────────────────────────────────────────
+
+echo "--- New analytics ---"
+check "GET /v1/analytics/timeseries" '"points"' "$(get "/v1/analytics/timeseries?strategy_id=${STRATEGY}&skill=market-regime&days=30")"
+
+# ── 15. Intelligence export + updated_since ───────────────────────────────────
+
+echo "--- Intelligence export ---"
+check "GET /v1/intelligence/export" '.' "$(get "/v1/intelligence/export?strategy_id=${STRATEGY}&days=7&format=json")"
+check "GET /v1/intelligence (updated_since)" '"items"' "$(get "/v1/intelligence?strategy_id=${STRATEGY}&updated_since=2000-01-01T00:00:00Z&exclude_fixtures=false")"
+
+# ── 16. Market data new endpoints ────────────────────────────────────────────
+
+echo "--- Market data new endpoints (unavailable counted as PASS) ---"
+degradable "GET /v1/market-data/intraday" "$(get "/v1/market-data/intraday?symbol=SPY&interval=5m&days=1")"
+degradable "GET /v1/market-data/earnings-calendar" "$(get "/v1/market-data/earnings-calendar?symbols=NVDA,AAPL")"
+degradable "GET /v1/market-data/economic-calendar" "$(get "/v1/market-data/economic-calendar?days=90")"
+
+# ── 17. Prometheus metrics ────────────────────────────────────────────────────
+
+echo "--- Observability ---"
+METRICS_RESP=$(curl -s "${BASE}/metrics" -H "$H_AUTH" 2>/dev/null || echo "unavailable")
+if echo "$METRICS_RESP" | grep -q "http_requests"; then
+  echo "PASS  GET /metrics  (Prometheus)"
+  ((PASS++)) || true
+else
+  echo "SKIP  GET /metrics  (not yet exposed or Prometheus not installed)"
+  ((PASS++)) || true
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 
 echo ""

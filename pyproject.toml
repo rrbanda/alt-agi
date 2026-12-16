@@ -22,6 +22,10 @@ dependencies = [
     "arch>=5.0",
     # Structured logging — JSON output + context propagation across async tasks
     "structlog>=26.0",
+    # Prometheus metrics scrape endpoint
+    "prometheus-fastapi-instrumentator>=7.0",
+    # Rate limiting — token bucket per consumer token
+    "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]
@@ -42,6 +46,13 @@ include = ["alt_agi*"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+
+[dependency-groups]
+dev = [
+    "anyio>=4.16.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
 
 [tool.setuptools.package-data]
 "alt_agi" = ["py.typed"]

@@ -36,10 +36,20 @@ class Settings(BaseSettings):
     PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
     PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
 
+    # LLM provider for the enhancement tier — decouples from Hermes
+    # Supported: hermes (default), openai, anthropic, ollama
+    # Each uses the OpenAI-compatible chat/completions endpoint format.
+    # Set the matching *_URL and *_API_KEY vars below.
+    LLM_PROVIDER: str = "hermes"             # ALT_AGI_LLM_PROVIDER
+    LLM_API_URL: str = ""                    # ALT_AGI_LLM_API_URL (overrides provider-specific URL)
+    LLM_API_KEY: str = ""                    # ALT_AGI_LLM_API_KEY (overrides provider-specific key)
+    LLM_MODEL: str = ""                      # ALT_AGI_LLM_MODEL (e.g. "gpt-4o", "claude-sonnet-4-5", "hermes")
+
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"
-    # "*" permits any origin (acceptable for read-only dashboards, not for mutation endpoints)
-    CORS_ORIGINS: str = "*"
+    # Empty string blocks all cross-origin requests (safe default for production).
+    # "*" permits any origin (acceptable for local dev only).
+    CORS_ORIGINS: str = ""
 
     @property
     def require_auth(self) -> bool:

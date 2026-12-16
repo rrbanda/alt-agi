@@ -11,9 +11,11 @@
     "market_regime_assessment": "24f717d070efebc3",
     "performance_evaluation": "324bf8f43e642953",
     "portfolio_context": "fd610776ebef88f2",
+    "position_size_recommendation": "5223299ef9badc7c",
     "premkt_scan_result": "3b43e69d72385b53",
     "source_snapshot": "84ca79c143f791c6",
     "strategy_profile_recommendation": "3d02e7df93ff664b",
-    "trade_outcome_feedback": "82b34c6b79e04bc0"
+    "trade_outcome_feedback": "82b34c6b79e04bc0",
+    "trade_signal": "4bbc00640b8b544f"
   }
 }

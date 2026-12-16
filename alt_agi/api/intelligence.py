@@ -27,6 +27,8 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "ExperimentResult",
     "PerformanceEvaluation",
     "PremktScanResult",
+    "TradeSignal",
+    "PositionSizeRecommendation",
     "",
 }
 
@@ -110,6 +112,7 @@ def _build_validators() -> None:
         PortfolioContext, StrategyProfileRecommendation,
         ExecutionProfileRecommendation, ExperimentSpecification,
         ExperimentResult, PremktScanResult, PerformanceEvaluation,
+        TradeSignal, PositionSizeRecommendation,
     )
     _TYPED_OUTPUT_VALIDATORS.update({
         "MarketRegimeAssessment": MarketRegimeAssessment,
@@ -122,6 +125,8 @@ def _build_validators() -> None:
         "ExperimentResult": ExperimentResult,
         "PremktScanResult": PremktScanResult,
         "PerformanceEvaluation": PerformanceEvaluation,
+        "TradeSignal": TradeSignal,
+        "PositionSizeRecommendation": PositionSizeRecommendation,
     })
 
 
@@ -402,6 +407,7 @@ async def list_intelligence(
     source_type: str | None = Query(None),
     typed_output_type: str | None = Query(None),
     as_of_before: str | None = Query(None),
+    updated_since: str | None = Query(None, description="ISO-8601 timestamp — return only records recorded after this time (incremental sync)"),
     exclude_expired: bool = Query(True),
     exclude_fixtures: bool = Query(True),
     exclude_superseded: bool = Query(True, description="Exclude records superseded by a newer Hermes-enhanced record"),
@@ -419,6 +425,7 @@ async def list_intelligence(
         source_type=source_type,
         typed_output_type=typed_output_type,
         as_of_before=as_of_before,
+        updated_since=updated_since,
         exclude_expired=exclude_expired,
         exclude_fixtures=exclude_fixtures,
         exclude_superseded=exclude_superseded,
@@ -432,6 +439,52 @@ async def list_intelligence(
         "limit": limit,
         "has_more": len(rows) == limit,
     }
+
+
+@router.get("/export")
+async def export_intelligence(
+    strategy_id: str = Query(..., description="Strategy identifier"),
+    skill_name: str | None = Query(None),
+    days: int = Query(90, ge=1, le=365, description="Days of history to export"),
+    format: str = Query("jsonl", description="Export format: jsonl or json"),
+    _auth=Depends(require_token),
+) -> Any:
+    """Bulk export of intelligence records as JSONL or JSON for offline analysis.
+
+    Returns all non-fixture records for a strategy within the requested time window.
+    Use format=jsonl for streaming-friendly line-delimited JSON (one record per line).
+
+    Example:
+        GET /v1/intelligence/export?strategy_id=ALT-ORB-01&days=30&format=jsonl
+    """
+    import datetime as _dt  # noqa: PLC0415
+    from fastapi.responses import StreamingResponse  # noqa: PLC0415
+
+    if format not in ("jsonl", "json"):
+        raise HTTPException(status_code=422, detail="format must be 'jsonl' or 'json'")
+
+    cutoff = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).isoformat()
+    repo = _intel_repo()
+    rows = await repo.historical_query(
+        strategy_id=strategy_id,
+        skill_name=skill_name,
+        recorded_after=cutoff,
+        limit=500,
+    )
+    # Filter fixtures
+    rows = [r for r in rows if r.get("context", {}).get("source_type") not in
+            ("SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE")]
+
+    if format == "jsonl":
+        def _gen():
+            for r in rows:
+                yield json.dumps(r, default=str) + "\n"
+        return StreamingResponse(
+            _gen(),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="intelligence-{strategy_id}-{days}d.jsonl"'},
+        )
+    return {"items": rows, "count": len(rows), "strategy_id": strategy_id, "days": days}
 
 
 @router.get("/{intelligence_id}")

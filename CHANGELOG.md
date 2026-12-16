@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to alt-agi are documented here.
+
+## [Unreleased]
+
+### Added
+
+- **`TradeSignal` typed output** — entry price, stop loss, target, max position fraction, signal expiry; use `typed_output_type: "TradeSignal"` to publish actionable signals consumable by any execution engine
+- **`PositionSizeRecommendation` typed output** — per-symbol suggested allocation, max allocation, risk budget consumed, methodology
+- **`GET /v1/risk/status`** — kill switch / halt signal; strategy engines should poll this before entering positions; set `ALT_AGI_TRADING_HALTED=true` to activate
+- **`GET /v1/risk/position-size`** — ATR-based Kelly-fraction position sizing; params: `symbol`, `account_equity`, `risk_pct`, `atr`, `entry_price`
+- **`GET /v1/intelligence/export`** — bulk JSONL export for offline analysis; params: `strategy_id`, `skill_name`, `days`
+- **`updated_since` filter on `GET /v1/intelligence`** — incremental sync; returns only records created or updated after the given timestamp; eliminates need to track IDs manually
+- **`GET /v1/analytics/timeseries`** — session-level time-series for dashboard charting; params: `skill`, `field`, `strategy_id`, `days`; returns `{date, value}[]`
+- **`GET /v1/market-data/intraday`** — 1m/5m/15m/30m/60m intraday OHLCV bars via yfinance; params: `symbol`, `interval`, `days`
+- **`GET /v1/market-data/earnings-calendar`** — earnings dates and EPS estimates via yfinance; params: `symbols`, `days`
+- **`GET /v1/market-data/economic-calendar`** — FOMC meeting dates and scheduled high-impact events (FRED); params: `days`
+- **Prometheus `/metrics` endpoint** — via `prometheus-fastapi-instrumentator`; custom gauges: `altagi_pipeline_last_run_seconds`, `altagi_db_row_count`, `altagi_adapter_cache_hits_total`
+- **LLM provider adapter** — config `ALT_AGI_LLM_PROVIDER=hermes|openai|anthropic|ollama`; previously Hermes was the only option; now any OpenAI-compatible endpoint can serve as the agentic tier
+- **Rate limiting** — `slowapi` token-bucket; 100 req/min for analytics endpoints, 1000 req/min for reads; configurable via `ALT_AGI_RATE_LIMIT_ANALYTICS` and `ALT_AGI_RATE_LIMIT_READS`
+- **Startup config validation** — warnings logged at boot for all unset optional vars; raises on invariant violations (e.g., `ENVIRONMENT=production` with empty `API_TOKEN`)
+- **`docs/quickstart.md`** — 5-minute getting-started guide with complete working examples
+- **`CONTRIBUTING.md`** — dev setup, test instructions, skill authoring guide, typed output authoring guide, PR checklist
+- **`SECURITY.md`** — responsible disclosure, production hardening checklist, known limitations
+- **Architecture diagram** in README.md (Mermaid)
+
+### Fixed
+
+- **`POST /v1/analytics/portfolio` field normalization** — analytics functions internally used `price`/`quantity`; endpoint now accepts both `price`/`quantity` and `current_price`/`qty` field names, normalizing before passing to analytics functions; previously sent a 500 KeyError on correctly-typed PortfolioPosition input
+
+### Changed
+
+- **`structlog` JSON output in production** — `ConsoleRenderer` swapped for `JSONRenderer` when `ALT_AGI_ENVIRONMENT=production`; structured logs compatible with Loki, Datadog, CloudWatch
+- **`ALT_AGI_CORS_ORIGINS` default changed from `"*" to `""`** — cross-origin requests are now blocked by default; set explicitly to your dashboard origin; prevents any site from making authenticated requests if a token leaks in a browser session
+
+---
+
+## [0.2.0] — 2026-11-xx
+
+### Added
+
+- `PremktScanResult` typed output — pre-market gap scanner candidates, published before 09:28 ET
+- `PerformanceEvaluation` typed output — closed-trade statistics with Sortino, Calmar, VaR, IR
+- `GET /v1/premarket-scan` — convenience endpoint for alt-backend to fetch pre-market universe
+- Hermes pipeline trigger sends 3 sequential skill-matched prompts (was 1 broad prompt)
+- SKILL.md `required_environment_variables` block — Hermes prompts for missing vars at session start
+- `scripts/smoke_test.sh` — bash curl coverage for all 43 endpoints
+
+### Fixed
+
+- SKILL.md `description` fields trimmed to ≤60 chars (Hermes system prompt token budget)
+- `POST /v1/import/backend` smoke test now accepts both success and degradation responses
+
+## [0.1.0] — 2026-10-xx
+
+Initial release:
+
+- FastAPI REST service with DuckDB embedded persistence
+- Two-tier intelligence architecture: deterministic (always) + Hermes LLM (optional)
+- 8 typed output types: MarketRegimeAssessment, CatalystAssessment, CandidateRanking, PortfolioContext, StrategyProfileRecommendation, ExecutionProfileRecommendation, ExperimentSpecification, ExperimentResult
+- Source type isolation (LIVE_ACTUAL / PAPER_ACTUAL / PUBLIC_OBSERVATION)
+- Evidence chain on every record
+- SSE push stream at `/v1/session/stream`
+- 233 tests (57 contract, 130 unit, 46 integration)

@@ -9,16 +9,32 @@ def _d(x) -> Decimal:
     return Decimal(str(x))
 
 
+def _price(p: dict) -> Decimal:
+    """Normalize price field: accepts price, current_price, avg_cost."""
+    for key in ("price", "current_price", "avg_cost"):
+        if p.get(key) is not None:
+            return _d(p[key])
+    raise KeyError(f"position missing price field (tried price/current_price/avg_cost): {list(p.keys())}")
+
+
+def _qty(p: dict) -> Decimal:
+    """Normalize quantity field: accepts quantity, qty."""
+    for key in ("quantity", "qty"):
+        if p.get(key) is not None:
+            return _d(p[key])
+    raise KeyError(f"position missing quantity field (tried quantity/qty): {list(p.keys())}")
+
+
 def gross_exposure(positions: Sequence[dict]) -> Decimal:
     """Sum of |notional| for all positions. notional = price * qty."""
-    return sum(abs(_d(p.get("notional") or _d(p["price"]) * _d(p["quantity"]))) for p in positions)
+    return sum(abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions)
 
 
 def net_exposure(positions: Sequence[dict]) -> Decimal:
     """Long notional minus short notional."""
     total = Decimal(0)
     for p in positions:
-        notional = _d(p.get("notional") or _d(p["price"]) * _d(p["quantity"]))
+        notional = _d(p.get("notional") or _price(p) * _qty(p))
         if p.get("side") == "short":
             total -= abs(notional)
         else:
@@ -31,7 +47,7 @@ def position_weights(positions: Sequence[dict], equity: Decimal) -> dict[str, De
     if equity == 0:
         return {}
     return {
-        p["symbol"]: abs(_d(p.get("notional") or _d(p["price"]) * _d(p["quantity"]))) / equity
+        p["symbol"]: abs(_d(p.get("notional") or _price(p) * _qty(p))) / equity
         for p in positions
     }
 
@@ -43,7 +59,7 @@ def sector_weights(positions: Sequence[dict], sectors: dict[str, str], equity: D
         return weights
     for p in positions:
         sector = sectors.get(p["symbol"], "UNKNOWN")
-        notional = abs(_d(p.get("notional") or _d(p["price"]) * _d(p["quantity"])))
+        notional = abs(_d(p.get("notional") or _price(p) * _qty(p)))
         weights[sector] = weights.get(sector, Decimal(0)) + notional / equity
     return weights
 

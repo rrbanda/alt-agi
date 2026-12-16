@@ -23,7 +23,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _CACHE: dict[str, tuple[float, Any]] = {}
-_CACHE_TTL = 300.0  # 5 minutes — matches Marketaux adapter
+_CACHE_TTL = 300.0        # 5 minutes — matches Marketaux adapter
+_CACHE_TTL_EARNINGS = 3600.0   # 1 hour for per-symbol earnings data
 
 DEFAULT_SYMBOLS = ["SPY", "QQQ", "IWM", "^VIX"]
 
@@ -139,6 +140,134 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
             "symbol": symbol,
             "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {exc}"],
             "retrieved_at": _now_utc(),
+        }
+
+
+def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any]:
+    """Synchronous intraday bars fetch — called in thread executor."""
+    try:
+        import yfinance as yf  # noqa: PLC0415
+    except ImportError:
+        return {
+            "available": False, "symbol": symbol, "interval": interval,
+            "bars": [], "limitations": ["YFINANCE_NOT_INSTALLED"],
+            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
+        }
+    yf_symbol = _TICKER_MAP.get(symbol, symbol)
+    try:
+        period_map = {1: "1d", 2: "2d", 3: "5d", 4: "5d", 5: "5d"}
+        period = period_map.get(days, "5d")
+        ticker = yf.Ticker(yf_symbol)
+        df = ticker.history(period=period, interval=interval, auto_adjust=True, actions=False)
+        if df is None or df.empty:
+            return {
+                "available": False, "symbol": symbol, "interval": interval,
+                "bars": [],
+                "limitations": [f"NO_DATA: yfinance returned no intraday data for {symbol}"],
+                "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
+            }
+
+        bars = []
+        for ts, row in df.iterrows():
+            bars.append({
+                "t": ts.isoformat(),
+                "o": str(round(float(row["Open"]), 6)),
+                "h": str(round(float(row["High"]), 6)),
+                "l": str(round(float(row["Low"]), 6)),
+                "c": str(round(float(row["Close"]), 6)),
+                "v": int(row["Volume"]),
+            })
+
+        return {
+            "available": True, "symbol": symbol, "interval": interval,
+            "bar_count": len(bars), "bars": bars,
+            "limitations": [], "source_type": "PUBLIC_OBSERVATION",
+            "retrieved_at": _now_utc(),
+        }
+    except Exception as exc:
+        logger.debug("intraday fetch failed symbol=%s interval=%s: %s", symbol, interval, exc)
+        return {
+            "available": False, "symbol": symbol, "interval": interval,
+            "bars": [],
+            "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
+            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
+        }
+
+
+def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
+    """Synchronous earnings calendar fetch via yfinance Ticker.calendar."""
+    try:
+        import yfinance as yf  # noqa: PLC0415
+        import pandas as pd  # noqa: PLC0415
+    except ImportError:
+        return {
+            "available": False, "symbol": symbol, "limitations": ["YFINANCE_NOT_INSTALLED"],
+            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
+        }
+    try:
+        ticker = yf.Ticker(symbol)
+        cal = ticker.calendar  # dict or DataFrame depending on yfinance version
+        if cal is None or (hasattr(cal, "empty") and cal.empty):
+            return {
+                "available": False, "symbol": symbol,
+                "limitations": ["NO_EARNINGS_DATA: yfinance returned no calendar data"],
+                "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
+            }
+
+        # yfinance ≥0.2.x returns a dict; older versions returned a DataFrame
+        if isinstance(cal, dict):
+            cal_dict = cal
+        else:
+            # DataFrame: transpose and convert first column to dict
+            try:
+                cal_dict = cal.iloc[:, 0].to_dict()
+            except Exception:
+                cal_dict = {}
+
+        # Extract earnings date(s) — may be a list, Timestamp, or None
+        raw_date = cal_dict.get("Earnings Date")
+        earnings_date: str | None = None
+        if raw_date is not None:
+            if isinstance(raw_date, (list, tuple)) and len(raw_date) > 0:
+                try:
+                    earnings_date = str(pd.Timestamp(raw_date[0]).date())
+                except Exception:
+                    pass
+            else:
+                try:
+                    earnings_date = str(pd.Timestamp(raw_date).date())
+                except Exception:
+                    pass
+
+        def _decimal_str(val) -> str | None:
+            if val is None:
+                return None
+            try:
+                return str(round(float(val), 4))
+            except (TypeError, ValueError):
+                return None
+
+        return {
+            "available": True,
+            "symbol": symbol,
+            "earnings_date": earnings_date,
+            "earnings_time": "unknown",  # yfinance doesn't expose amc/bmo reliably
+            "eps_estimate": _decimal_str(cal_dict.get("Earnings Average")),
+            "eps_low": _decimal_str(cal_dict.get("Earnings Low")),
+            "eps_high": _decimal_str(cal_dict.get("Earnings High")),
+            "revenue_estimate": _decimal_str(cal_dict.get("Revenue Average")),
+            "revenue_low": _decimal_str(cal_dict.get("Revenue Low")),
+            "revenue_high": _decimal_str(cal_dict.get("Revenue High")),
+            "limitations": [],
+            "source_type": "PUBLIC_OBSERVATION",
+            "retrieved_at": _now_utc(),
+        }
+    except Exception as exc:
+        logger.debug("earnings calendar fetch failed symbol=%s: %s", symbol, exc)
+        return {
+            "available": False, "symbol": symbol,
+            "limitations": [f"EARNINGS_FETCH_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
+            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
         }
 
 
@@ -270,6 +399,55 @@ class YahooFinanceAdapter:
             result["vix_available"] = False
 
         return result
+
+    async def intraday_bars(
+        self,
+        symbol: str,
+        *,
+        interval: str = "5m",
+        days: int = 1,
+    ) -> dict[str, Any]:
+        """Intraday OHLCV bars from Yahoo Finance.
+
+        Args:
+            symbol: Ticker (e.g. "SPY").
+            interval: Bar size — one of "1m", "5m", "15m", "30m", "60m".
+            days: Number of calendar days of history (1–5).
+
+        Returns dict with bars list [{t, o, h, l, c, v}] and metadata.
+        source_type=PUBLIC_OBSERVATION. Cached 5 minutes.
+        """
+        cache_key = f"intraday:{symbol}:{interval}:{days}"
+        now = time.monotonic()
+        if cache_key in _CACHE:
+            ts, cached = _CACHE[cache_key]
+            if now - ts < _CACHE_TTL:
+                return {**cached, "cache_age_seconds": int(now - ts)}
+
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(
+            None, _fetch_intraday_sync, symbol, interval, days
+        )
+        _CACHE[cache_key] = (now, result)
+        return {**result, "cache_age_seconds": 0}
+
+    async def earnings_calendar(self, symbol: str) -> dict[str, Any]:
+        """Earnings calendar for one symbol via yfinance Ticker.calendar.
+
+        Returns earnings_date, eps_estimate, revenue_estimate.
+        source_type=PUBLIC_OBSERVATION. Cached 1 hour.
+        """
+        cache_key = f"earnings:{symbol}"
+        now = time.monotonic()
+        if cache_key in _CACHE:
+            ts, cached = _CACHE[cache_key]
+            if now - ts < _CACHE_TTL_EARNINGS:
+                return {**cached, "cache_age_seconds": int(now - ts)}
+
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(None, _fetch_earnings_sync, symbol)
+        _CACHE[cache_key] = (now, result)
+        return {**result, "cache_age_seconds": 0}
 
     async def sector_uptrend_data(self) -> dict[str, Any]:
         """Fetch SMA50/SMA200 for 15 sector ETFs + major indices.

@@ -1,4 +1,4 @@
-"""Unit tests for pipeline runner: auto-import window guard and Hermes prompt enrichment."""
+"""Unit tests for pipeline runner: auto-import window guard and LLM prompt enrichment."""
 import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
@@ -8,11 +8,11 @@ import pytest
 import alt_agi.pipeline.runner as runner_mod
 
 
-# ── _trigger_hermes_enhancement ──────────────────────────────────────────────
+# ── _trigger_llm_enhancement (alias: _trigger_hermes_enhancement) ────────────
 
 def test_hermes_prompt_includes_candidates():
     """All three skill prompts are sent; symbol list appears in the catalyst-research prompt."""
-    from alt_agi.pipeline.runner import _trigger_hermes_enhancement
+    from alt_agi.pipeline.runner import _trigger_llm_enhancement
 
     candidates = [
         {"symbol": "AAPL", "relative_volume": "3.5", "rvol_rank": 1},
@@ -20,27 +20,29 @@ def test_hermes_prompt_includes_candidates():
     ]
     all_prompts: list[str] = []
 
+    async def _fake_call_llm(base_url, api_key, model, prompt, timeout=120):
+        all_prompts.append(prompt)
+        return {}
+
     async def run():
         with patch("alt_agi.pipeline.runner.settings") as mock_s:
-            mock_s.PIPELINE_HERMES_URL = "http://hermes"
-            mock_s.PIPELINE_HERMES_API_KEY = "key"
-            mock_resp = AsyncMock()
-            mock_resp.status_code = 200
-            mock_client = AsyncMock()
-            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-            mock_client.__aexit__ = AsyncMock(return_value=None)
-            mock_client.post = AsyncMock(return_value=mock_resp)
-            with patch("httpx.AsyncClient", return_value=mock_client):
-                await _trigger_hermes_enhancement(
+            mock_s.LLM_PROVIDER = "hermes"
+            mock_s.LLM_API_URL = "http://hermes"
+            mock_s.LLM_API_KEY = "key"
+            mock_s.LLM_MODEL = "hermes"
+            mock_s.PIPELINE_HERMES_URL = ""
+            mock_s.PIPELINE_HERMES_API_KEY = ""
+            with patch("alt_agi.adapters.llm_provider.resolve_llm_config",
+                       return_value=("http://hermes", "key", "hermes")), \
+                 patch("alt_agi.adapters.llm_provider.call_llm", side_effect=_fake_call_llm):
+                await _trigger_llm_enhancement(
                     "snap123", "2024-01-02", "ALT-ORB-01",
                     candidates=candidates, base_url="http://alt-agi:8090",
                 )
-                for call in mock_client.post.call_args_list:
-                    all_prompts.append(call[1]["json"]["messages"][0]["content"])
 
     asyncio.run(run())
     # Three sequential skill prompts must be sent
-    assert len(all_prompts) == 3, f"Expected 3 Hermes calls, got {len(all_prompts)}"
+    assert len(all_prompts) == 3, f"Expected 3 LLM calls, got {len(all_prompts)}"
     combined = " ".join(all_prompts)
     # Symbols appear in the catalyst-research prompt (prompt 2)
     assert "AAPL" in combined
@@ -52,35 +54,35 @@ def test_hermes_prompt_includes_candidates():
 
 
 def test_hermes_prompt_no_candidates_does_not_crash():
-    """_trigger_hermes_enhancement works with empty candidate list."""
-    from alt_agi.pipeline.runner import _trigger_hermes_enhancement
+    """_trigger_llm_enhancement works with empty candidate list."""
+    from alt_agi.pipeline.runner import _trigger_llm_enhancement
 
     async def run():
-        with patch("alt_agi.pipeline.runner.settings") as mock_s:
-            mock_s.PIPELINE_HERMES_URL = "http://hermes"
-            mock_s.PIPELINE_HERMES_API_KEY = "key"
-            mock_client = AsyncMock()
-            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-            mock_client.__aexit__ = AsyncMock(return_value=None)
-            mock_client.post = AsyncMock()
-            with patch("httpx.AsyncClient", return_value=mock_client):
-                await _trigger_hermes_enhancement("snap123", "2024-01-02", "ALT-ORB-01")
+        with patch("alt_agi.adapters.llm_provider.resolve_llm_config",
+                   return_value=("http://hermes", "key", "hermes")), \
+             patch("alt_agi.adapters.llm_provider.call_llm", new_callable=AsyncMock):
+            await _trigger_llm_enhancement("snap123", "2024-01-02", "ALT-ORB-01")
 
     asyncio.run(run())  # must not raise
 
 
 def test_hermes_skips_when_no_url():
-    """_trigger_hermes_enhancement is a no-op when PIPELINE_HERMES_URL is empty."""
-    from alt_agi.pipeline.runner import _trigger_hermes_enhancement
+    """_trigger_llm_enhancement is a no-op when no LLM URL is configured."""
+    from alt_agi.pipeline.runner import _trigger_llm_enhancement
+
+    call_count = []
+
+    async def _fake_call_llm(*args, **kwargs):
+        call_count.append(1)
 
     async def run():
-        with patch("alt_agi.pipeline.runner.settings") as mock_s:
-            mock_s.PIPELINE_HERMES_URL = ""
-            with patch("httpx.AsyncClient") as mock_cls:
-                await _trigger_hermes_enhancement("snap", "2024-01-02", "ALT-ORB-01")
-                mock_cls.assert_not_called()
+        with patch("alt_agi.adapters.llm_provider.resolve_llm_config",
+                   return_value=("", "", "")), \
+             patch("alt_agi.adapters.llm_provider.call_llm", side_effect=_fake_call_llm):
+            await _trigger_llm_enhancement("snap", "2024-01-02", "ALT-ORB-01")
 
     asyncio.run(run())
+    assert call_count == [], "call_llm should not be called when base_url is empty"
 
 
 # ── _auto_import_if_needed ────────────────────────────────────────────────────
