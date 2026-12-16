@@ -1,0 +1,90 @@
+site_name: alt-agi
+site_description: Typed, evidence-backed intelligence for any algorithmic trading strategy
+site_url: https://rrbanda.github.io/alt-agi
+repo_url: https://github.com/rrbanda/alt-agi
+repo_name: rrbanda/alt-agi
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting Started: quickstart.md
+  - Concepts:
+    - Overview: concepts/index.md
+    - Architecture: concepts/architecture.md
+    - Intelligence Lifecycle: concepts/intelligence-lifecycle.md
+    - Source Isolation: concepts/source-isolation.md
+    - Typed Outputs: concepts/typed-outputs.md
+  - Guides:
+    - Overview: guides/index.md
+    - Strategy Integration: guides/strategy-integration.md
+    - Dashboard Integration: guides/dashboard-integration.md
+    - Pipeline Setup: guides/pipeline-setup.md
+    - Skill Development: guides/skill-development.md
+  - Reference:
+    - Overview: reference/index.md
+    - Configuration: reference/configuration.md
+    - Error Codes: reference/error-codes.md
+    - API:
+      - Intelligence: reference/api/intelligence.md
+      - Analytics: reference/api/analytics.md
+      - Risk: reference/api/risk.md
+      - Market Data: reference/api/market-data.md
+      - Pipeline: reference/api/pipeline.md
+      - Session: reference/api/session.md
+      - Snapshots: reference/api/snapshots.md
+      - Experiments: reference/api/experiments.md
+      - Admin: reference/api/admin.md
+  - Deployment:
+    - Overview: deployment/index.md
+    - Production: deployment/production.md
+    - Monitoring: deployment/monitoring.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/rrbanda/alt-agi
