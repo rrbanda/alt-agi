@@ -132,18 +132,36 @@ EVIDENCE_IDS = Annotated[list[Annotated[str, Field(max_length=80)]],
                         Field(max_length=50, description="Evidence ids (ev_...) returned by read tools in this run")]
 
 
-async def _record_evidence(tool: str, args: dict[str, Any], payload: Any, *, source: str,
+def _principal_name(ctx: Context) -> str | None:
+    """The authenticated principal behind this MCP call (None when auth is off/absent)."""
+    from alt_agi.api.auth import authenticate  # noqa: PLC0415
+    from alt_agi.config import settings  # noqa: PLC0415
+    auth = _token(ctx)
+    if not settings.require_auth or not auth.startswith("Bearer ") or len(auth) <= 7:
+        return None
+    principal = authenticate(auth[7:])
+    return principal.name if principal is not None else None
+
+
+def _ledger_run(ctx: Context):
+    """The active run this caller's reads are recorded in — agent principals only."""
+    from alt_agi.agent_tier.service import ledger_run_for  # noqa: PLC0415
+    return ledger_run_for(_principal_name(ctx))
+
+
+async def _record_evidence(ctx: Context, tool: str, args: dict[str, Any], payload: Any, *, source: str,
                            source_reference: str, as_of: datetime | str | None = None,
                            known_at: datetime | str | None = None,
                            derived_from: list[str] | None = None,
                            inputs: list[dict[str, Any]] | None = None) -> Any:
     """Record a read result in the active run's ledger and return it with its evidence id.
 
-    Outside an agent run nothing is recorded (there is nothing to publish into).
+    Outside an agent run nothing is recorded (there is nothing to publish into), and reads
+    by a principal that is not the run's agent principal are never recorded — a dashboard
+    or researcher token reading during a run gets no evidence id it (or the agent) could cite.
     """
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
-    from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
-    run = current_run()
+    run = _ledger_run(ctx)
     if run is None:
         return payload
     entry = await ledger().record(
@@ -262,7 +280,7 @@ async def get_session_summary(ctx: Context, session_date: DATE, strategy_id: STR
     params = {"session_date": session_date, "strategy_id": strategy_id, "environment": environment,
               "include_evidence": "false", "include_metrics": "true"}
     data = await _call(ctx, "GET", "/v1/session/history", params=params)
-    return await _record_evidence("get_session_summary", params, data,
+    return await _record_evidence(ctx, "get_session_summary", params, data,
                                   source="alt-agi:session-history",
                                   source_reference=_query_ref("session-history", params))
 
@@ -288,7 +306,7 @@ async def list_intelligence(
         "known_at": _iso(known_at) if known_at else None,
         "exclude_expired": "false" if include_expired else "true", "limit": str(limit)}
     data = await _call(ctx, "GET", "/v1/intelligence", params=params)
-    return await _record_evidence("list_intelligence", params, data, source="alt-agi:intelligence",
+    return await _record_evidence(ctx, "list_intelligence", params, data, source="alt-agi:intelligence",
                                   source_reference=_query_ref("intelligence", params),
                                   known_at=known_at, derived_from=_item_ids(data, "intelligence_id"))
 
@@ -297,7 +315,7 @@ async def list_intelligence(
 async def get_intelligence(ctx: Context, intelligence_id: str = Field(max_length=200)) -> dict[str, Any]:
     data = await _call(ctx, "GET", f"/v1/intelligence/{intelligence_id}")
     return await _record_evidence(
-        "get_intelligence", {"intelligence_id": intelligence_id}, data, source="alt-agi:intelligence",
+        ctx, "get_intelligence", {"intelligence_id": intelligence_id}, data, source="alt-agi:intelligence",
         source_reference=intelligence_id, as_of=data.get("as_of"), known_at=data.get("recorded_at"),
         derived_from=list(data.get("input_snapshot_ids") or []))
 
@@ -314,7 +332,7 @@ async def list_snapshots(
     params = {"snapshot_type": snapshot_type, "session_date": session_date, "environment": environment,
               "strategy_id": strategy_id, "limit": str(limit)}
     data = await _call(ctx, "GET", "/v1/snapshots", params=params)
-    return await _record_evidence("list_snapshots", params, data, source="alt-agi:snapshots",
+    return await _record_evidence(ctx, "list_snapshots", params, data, source="alt-agi:snapshots",
                                   source_reference=_query_ref("snapshots", params),
                                   derived_from=_item_ids(data, "snapshot_id"))
 
@@ -322,7 +340,7 @@ async def list_snapshots(
 @mcp.tool(description="Fetch one snapshot (with payload) by id.")
 async def get_snapshot(ctx: Context, snapshot_id: str = Field(max_length=200)) -> dict[str, Any]:
     data = await _call(ctx, "GET", f"/v1/snapshots/{snapshot_id}")
-    return await _record_evidence("get_snapshot", {"snapshot_id": snapshot_id}, data,
+    return await _record_evidence(ctx, "get_snapshot", {"snapshot_id": snapshot_id}, data,
                                   source="alt-agi:snapshot", source_reference=snapshot_id,
                                   as_of=data.get("observed_at"), known_at=data.get("available_at"))
 
@@ -335,18 +353,20 @@ async def _snapshot_payload(ctx: Context, snapshot_id: str, expected: str) -> di
     return payload if isinstance(payload, dict) else {}
 
 
-async def _ref_floor() -> tuple[str | None, int]:
-    """(active run id, last ledger seq at call start) — later ids are same-step results."""
+async def _ref_floor(ctx: Context) -> tuple[str | None, int]:
+    """(active run id, last ledger seq at call start) — later ids are same-step results.
+
+    References resolve only for the run's agent principal (no run → refs refused).
+    """
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
-    from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
-    run = current_run()
+    run = _ledger_run(ctx)
     if run is None:
         return None, 0
     return run.run_id, await ledger().max_seq(run.run_id)
 
 
-async def _resolve(named: dict[str, InputRef | None]) -> tuple[dict, list[dict], list[str]]:
-    run_id, floor = await _ref_floor()
+async def _resolve(ctx: Context, named: dict[str, InputRef | None]) -> tuple[dict, list[dict], list[str]]:
+    run_id, floor = await _ref_floor(ctx)
     try:
         return await resolve_inputs(named, run_id=run_id, floor_seq=floor)
     except RefError as exc:
@@ -372,7 +392,7 @@ async def get_performance(
     returns: InputRef | None = Field(default=None, description="Period returns (decimal) for risk ratios"),
     benchmark_returns: InputRef | None = None,
 ) -> dict[str, Any]:
-    values, ref_inputs, derived = await _resolve({"returns": returns, "benchmark_returns": benchmark_returns})
+    values, ref_inputs, derived = await _resolve(ctx, {"returns": returns, "benchmark_returns": benchmark_returns})
     p = await _snapshot_payload(ctx, performance_snapshot_id, "PERFORMANCE")
     body: dict[str, Any] = {
         "trades": [{"gross_pnl": str(t.get("gross_pnl", "0")), "net_pnl": t.get("net_pnl"),
@@ -393,7 +413,7 @@ async def get_performance(
     out = {"snapshot_id": performance_snapshot_id,
            "analytics": await _call(ctx, "POST", "/v1/analytics/performance", body=body),
            "inputs": inputs, "given_inputs": given_flags(inputs)}
-    return await _record_evidence("get_performance", {"performance_snapshot_id": performance_snapshot_id,
+    return await _record_evidence(ctx, "get_performance", {"performance_snapshot_id": performance_snapshot_id,
                                                       "returns": returns and returns.model_dump(exclude_none=True),
                                                       "benchmark_returns": benchmark_returns
                                                       and benchmark_returns.model_dump(exclude_none=True)},
@@ -410,7 +430,7 @@ async def get_execution_analytics(ctx: Context, executions_snapshot_id: str = Fi
            "analytics": await _call(ctx, "POST", "/v1/analytics/execution",
                                     body={"orders": p.get("orders", [])}),
            "inputs": inputs, "given_inputs": []}
-    return await _record_evidence("get_execution_analytics", {"executions_snapshot_id": executions_snapshot_id},
+    return await _record_evidence(ctx, "get_execution_analytics", {"executions_snapshot_id": executions_snapshot_id},
                                   out, source="alt-agi:analytics/execution",
                                   source_reference=executions_snapshot_id,
                                   derived_from=[executions_snapshot_id], inputs=inputs)
@@ -425,7 +445,7 @@ async def get_portfolio_analytics(ctx: Context, portfolio_snapshot_id: str = Fie
            "analytics": await _call(ctx, "POST", "/v1/analytics/portfolio", body={
                "positions": p.get("positions", []), "equity": p.get("account_equity") or 0}),
            "inputs": inputs, "given_inputs": []}
-    return await _record_evidence("get_portfolio_analytics", {"portfolio_snapshot_id": portfolio_snapshot_id},
+    return await _record_evidence(ctx, "get_portfolio_analytics", {"portfolio_snapshot_id": portfolio_snapshot_id},
                                   out, source="alt-agi:analytics/portfolio",
                                   source_reference=portfolio_snapshot_id,
                                   derived_from=[portfolio_snapshot_id], inputs=inputs)
@@ -444,7 +464,7 @@ async def calc(
         default_factory=dict, max_length=10),
 ) -> dict[str, Any]:
     from alt_agi.agent_tier.safe_calc import UNIT_CONSTANTS, CalcError, evaluate  # noqa: PLC0415
-    values, inputs, derived = await _resolve(dict(variables))
+    values, inputs, derived = await _resolve(ctx, dict(variables))
     try:
         bound = {k: (as_numbers(k, v) if isinstance(v, list) else as_numbers(k, v)[0])
                  for k, v in values.items()}
@@ -457,7 +477,7 @@ async def calc(
                             "flag": "agent-supplied literal (from=given) — not derived from recorded evidence"}]
     out = {"expression": expression, "result": result, "inputs": inputs,
            "given_inputs": given_flags(inputs)}
-    return await _record_evidence("calc", {"expression": expression,
+    return await _record_evidence(ctx, "calc", {"expression": expression,
                                            "variables": {k: v.model_dump(exclude_none=True)
                                                          for k, v in variables.items()}},
                                   out, source="alt-agi:calc", source_reference=expression[:200],
@@ -467,7 +487,7 @@ async def calc(
 @mcp.tool(description="List experiment specifications.")
 async def list_experiments(ctx: Context, limit: int = Field(default=20, ge=1, le=100)) -> dict[str, Any]:
     data = await _call(ctx, "GET", "/v1/experiments", params={"limit": str(limit)})
-    return await _record_evidence("list_experiments", {"limit": limit}, data,
+    return await _record_evidence(ctx, "list_experiments", {"limit": limit}, data,
                                   source="alt-agi:experiments",
                                   source_reference=_query_ref("experiments", {"limit": limit}),
                                   derived_from=_item_ids(data, "experiment_id"))
@@ -476,7 +496,7 @@ async def list_experiments(ctx: Context, limit: int = Field(default=20, ge=1, le
 @mcp.tool(description="Fetch one experiment with its results.")
 async def get_experiment(ctx: Context, experiment_id: str = Field(max_length=200)) -> dict[str, Any]:
     data = await _call(ctx, "GET", f"/v1/experiments/{experiment_id}")
-    return await _record_evidence("get_experiment", {"experiment_id": experiment_id}, data,
+    return await _record_evidence(ctx, "get_experiment", {"experiment_id": experiment_id}, data,
                                   source="alt-agi:experiments", source_reference=experiment_id)
 
 
@@ -512,7 +532,7 @@ async def get_market_data(
         path, params = "/v1/market-data/sec-filings", {"symbol": syms, "forms": forms,
                                                        "max_results": str(max_results)}
     data = await _call(ctx, "GET", path, params=params)
-    return await _record_evidence("get_market_data", {"kind": kind, **params}, data,
+    return await _record_evidence(ctx, "get_market_data", {"kind": kind, **params}, data,
                                   source=_MARKET_SOURCE[kind],
                                   source_reference=_query_ref(kind, params))
 
@@ -709,7 +729,7 @@ async def publish_experiment_result(
     result_id = f"res-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
     named = {f"baseline_metrics.{k}": v for k, v in baseline_metrics.items()}
     named |= {f"variant_metrics.{k}": v for k, v in variant_metrics.items()}
-    values, inputs, _derived = await _resolve(named)
+    values, inputs, _derived = await _resolve(ctx, named)
     try:
         metrics = {n: as_numbers(n, v) for n, v in values.items()}
     except RefError as exc:

@@ -55,8 +55,10 @@ def auth_on(monkeypatch):
     from alt_agi.api import ratelimit
     ratelimit.reset()
     service._active = None
+    service._ledger_owner = None
     yield
     service._active = None
+    service._ledger_owner = None
 
 
 @pytest_asyncio.fixture
@@ -821,3 +823,30 @@ async def test_create_experiment_requires_thesis_challenge(db, client):
                                                    if k in ExperimentSpecification.model_fields})
     assert model.thesis_challenge.challenge_evidence == [ev] and model.invalidation_conditions
     assert run_id
+
+
+async def test_non_agent_principal_reads_are_not_recorded_or_citable(db, client):
+    """A read-scope dashboard token reading /mcp during an active run creates no ledger entry."""
+    run_id = await _activate(skill="performance-evaluation")
+    await _seed_perf_snapshot(client)
+    async with mcp_session(READ_TOK) as dash:
+        res = await dash.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})
+        assert not res.isError, res.content
+        assert "evidence_id" not in res.structuredContent
+    assert await ledger_rows(run_id) == []
+    async with mcp_session(HERMES_TOK) as sess:
+        snap = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        assert snap["evidence_id"].startswith("ev_")
+    async with mcp_session(READ_TOK) as dash:
+        # the dashboard can neither reference the agent's evidence nor mint new evidence
+        res = await dash.call_tool("calc", {"expression": "sum(r)", "variables": {
+            "r": {"ref": snap["evidence_id"], "path": "payload.daily_returns"}}})
+        assert res.isError and "only inside an alt-agi agent run" in res.content[0].text
+        await dash.call_tool("list_experiments", {})
+    rows = await ledger_rows(run_id)
+    assert [r["tool"] for r in rows] == ["get_snapshot"]
+    # a write-scope non-agent principal reading during the run is not recorded either
+    async with mcp_session(RESEARCH_TOK) as res_sess:
+        out = (await res_sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-1"})).structuredContent
+        assert "evidence_id" not in out
+    assert len(await ledger_rows(run_id)) == 1

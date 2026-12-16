@@ -84,6 +84,28 @@ _lock = asyncio.Lock()
 _tasks: set[asyncio.Task] = set()
 
 
+# (run_id, principal) — the agent principal whose reads are recorded in that run's ledger.
+_ledger_owner: tuple[str, str] | None = None
+
+
+def ledger_run_for(principal: str | None) -> ActiveRun | None:
+    """The active run whose evidence ledger ``principal``'s reads are recorded in, or None.
+
+    Only agent principals (ALT_AGI_AGENT_PRINCIPALS) record evidence, and only into their
+    own active run: the first agent principal to read during a run binds it; reads by any
+    other principal (dashboards, researchers, a second agent identity) are never recorded
+    and so can never be cited.
+    """
+    global _ledger_owner
+    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    run = _active
+    if run is None or not is_agent_principal(principal):
+        return None
+    if _ledger_owner is None or _ledger_owner[0] != run.run_id:
+        _ledger_owner = (run.run_id, str(principal))
+    return run if _ledger_owner[1] == principal else None
+
+
 def current_run() -> ActiveRun | None:
     """The run that agent writes are attributed to (None → agent writes are refused).
 
