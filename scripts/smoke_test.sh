@@ -324,13 +324,14 @@ check "POST /v1/experiments/{id}/results" '"result_id"' "$RESULT_RESP"
 
 # ── 11. Import backend ────────────────────────────────────────────────────────
 
-echo "--- Import (expect 503 without backend) ---"
+echo "--- Import (503 without backend, success when backend is up) ---"
 IMPORT_RESP=$(post /v1/import/backend '{"is_production_deployment":false}')
-if echo "$IMPORT_RESP" | grep -qE '"detail"|"error"'; then
-  echo "PASS  POST /v1/import/backend  (backend unavailable or provenance rejected — expected)"
+# Accept: imported (backend up), detail/error (backend down or provenance rejected)
+if echo "$IMPORT_RESP" | grep -qE '"imported"|"detail"|"error"'; then
+  echo "PASS  POST /v1/import/backend"
   ((PASS++)) || true
 else
-  check "POST /v1/import/backend" '"detail"' "$IMPORT_RESP"
+  check "POST /v1/import/backend" '"imported"|"detail"|"error"' "$IMPORT_RESP"
 fi
 
 # ── 12. Quarantine ────────────────────────────────────────────────────────────
