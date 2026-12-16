@@ -227,3 +227,14 @@ async def test_news_payload_is_clipped(db, monkeypatch):
     arts = res.structuredContent["articles"]
     assert len(arts) == 5 and len(arts[0]["description"]) <= 400 and "uuid" not in arts[0]
     assert len(_text(res).encode()) < 4_000
+
+
+def test_skills_only_use_mcp_limits_the_tools_accept():
+    """Skill procedures must not ask for list sizes the trimmed tools refuse."""
+    import pathlib
+    import re
+    for path in pathlib.Path("skills").glob("*/SKILL.md"):
+        for m in re.finditer(r"\blimit=(\d+)", path.read_text()):
+            assert int(m.group(1)) <= 25, (path, m.group(0))
+        for m in re.finditer(r"\bmax_results=(\d+)", path.read_text()):
+            assert int(m.group(1)) <= 20, (path, m.group(0))
