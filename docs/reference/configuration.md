@@ -104,6 +104,28 @@ See [Backup and restore](../deployment/backup-restore.md).
 
 ---
 
+## LLM extractors (shadow features)
+
+Schema-constrained classification of point-in-time text, recorded as `llm_*` shadow fields on catalyst items. Never changes deterministic status, `catalyst_type` or ranking boost. See [Extractors](../concepts/extractors.md).
+
+| Variable | Type | Default | Description | When to set |
+|---|---|---|---|---|
+| `ALT_AGI_EXTRACTOR_ENABLED` | `bool` | `false` | Run extractors inside catalyst research. | Only after an evaluation report exists for the configured model + prompt hash. |
+| `ALT_AGI_EXTRACTOR_PROVIDER` | `str` | `openai` | `openai` (any OpenAI-compatible endpoint) or `nemotron` (Decision model). | |
+| `ALT_AGI_EXTRACTOR_URL` | `str` | `""` | Base URL (e.g. `https://host/v1`). `nemotron` falls back to `ALT_AGI_PIPELINE_NEMOTRON_URL`. | |
+| `ALT_AGI_EXTRACTOR_API_KEY` | `str` | `""` | Bearer token for the endpoint. Never logged or recorded. | |
+| `ALT_AGI_EXTRACTOR_MODEL` | `str` | `""` | Pinned model id/version. Avoid floating aliases. | |
+| `ALT_AGI_EXTRACTOR_TIMEOUT` | `float` | `8.0` | Hard wall-clock timeout per call (seconds). | |
+| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | `str` | `json_schema` | `json_schema` (strict), `json_object`, or `none` for endpoints without structured output. | |
+| `ALT_AGI_EXTRACTOR_SEED` | `int` | `7` | Fixed seed sent where supported. | |
+| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | `int` | `600` | Reply token cap. | |
+| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | `float` | `20.0` | Total wall-clock per catalyst-research run (also capped by the pipeline deadline). | |
+| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | `int` | `4` | Parallel extractor calls. | |
+| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | `str` | `catalyst_classification,dilution_detection` | Tasks run per symbol. | |
+| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | `int` | `43200` | Reuse a valid result for byte-identical inputs. | |
+
+---
+
 ## Agent tier
 
 The agent tier is optional. When configured, it sends skill slash-commands to the agent gateway after the deterministic run. The agent auto-loads SKILL.md files, executes them via its terminal tool, and publishes superseding intelligence records with richer analysis.
