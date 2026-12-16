@@ -26,9 +26,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 # ── Runtime stage ─────────────────────────────────────────────────────────────
 FROM ${PYTHON_IMAGE}
 
-# Numeric non-root user (works with runAsNonRoot / runAsUser policies)
-RUN groupadd -r -g 10001 altagi && \
-    useradd -r -u 10001 -g altagi -d /app -s /usr/sbin/nologin altagi && \
+# Numeric non-root user (works with runAsNonRoot / runAsUser policies).
+# uid/gid 999 matches previously published images, so the existing alt-agi-data
+# volume (owned by 999) stays writable after upgrade.
+RUN groupadd -r -g 999 altagi && \
+    useradd -r -u 999 -g altagi -d /app -s /usr/sbin/nologin altagi && \
     apt-get update && apt-get install -y --no-install-recommends libstdc++6 && \
     rm -rf /var/lib/apt/lists/*
 
@@ -63,7 +65,7 @@ ENV PATH=/opt/venv/bin:$PATH \
     ALT_AGI_DB_PATH=/data/intelligence.duckdb \
     ALT_AGI_BACKUP_DIR=/data/backups
 
-USER 10001:10001
+USER 999:999
 EXPOSE 8090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
