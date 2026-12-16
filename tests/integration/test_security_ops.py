@@ -231,6 +231,7 @@ def _prod(monkeypatch, *, tokens="", legacy="", cors=""):
     monkeypatch.setattr(settings, "API_TOKENS", tokens)
     monkeypatch.setattr(settings, "API_TOKEN", legacy)
     monkeypatch.setattr(settings, "CORS_ORIGINS", cors)
+    monkeypatch.setattr(settings, "PIPELINE_ENABLED", False)   # hermetic vs. a local .env
 
 
 def test_production_refuses_empty_token(monkeypatch):
@@ -359,3 +360,34 @@ async def test_lifespan_restores_halt_from_disk(tmp_path, monkeypatch):
             st = (await c.get("/v1/risk/status")).json()
     assert st["trading_allowed"] is False
     assert st["halt_reason"] == "pre-restart halt"
+
+
+# ── Pipeline token validation (production) ───────────────────────────────────
+
+_PIPE_TOK = "pipeline-token-0123456789abcdef"
+
+
+@pytest.mark.parametrize("entry,pipeline_token,match", [
+    (None, "", "no pipeline token is set"),
+    (None, "unknown-token-0123456789abcdef", "matches no configured API token"),
+    ({"name": "pipeline", "token": _PIPE_TOK, "scopes": ["read"]}, _PIPE_TOK, "lacks write scope"),
+    ({"name": "worker", "token": _PIPE_TOK, "scopes": ["write"]}, _PIPE_TOK, "DETERMINISTIC_PRODUCERS"),
+])
+def test_production_pipeline_requires_deterministic_write_token(monkeypatch, entry, pipeline_token, match):
+    tokens = json.loads(TOKENS_JSON) + ([entry] if entry else [])
+    _prod(monkeypatch, tokens=json.dumps(tokens), cors="https://dash.example.com")
+    monkeypatch.setattr(settings, "PIPELINE_ENABLED", True)
+    monkeypatch.setattr(settings, "PIPELINE_API_TOKEN", pipeline_token)
+    monkeypatch.setattr(settings, "DETERMINISTIC_PRODUCERS", "pipeline")
+    with pytest.raises(RuntimeError, match=match) as exc:
+        main_mod._validate_startup_config()
+    assert _PIPE_TOK not in str(exc.value)
+
+
+def test_production_pipeline_accepts_deterministic_write_token(monkeypatch):
+    tokens = json.loads(TOKENS_JSON) + [{"name": "pipeline", "token": _PIPE_TOK, "scopes": ["write"]}]
+    _prod(monkeypatch, tokens=json.dumps(tokens), cors="https://dash.example.com")
+    monkeypatch.setattr(settings, "PIPELINE_ENABLED", True)
+    monkeypatch.setattr(settings, "PIPELINE_API_TOKEN", _PIPE_TOK)
+    monkeypatch.setattr(settings, "DETERMINISTIC_PRODUCERS", "pipeline")
+    main_mod._validate_startup_config()  # no exception

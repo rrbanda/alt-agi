@@ -120,3 +120,37 @@ def test_yfinance_history_gets_timeout(monkeypatch):
         yahoo_finance._fetch_ah_data_sync("SPY", "2026-12-16")
     assert ticker.history.call_count == 3
     assert all(c.kwargs.get("timeout") == 7.5 for c in ticker.history.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_snapshot_list_failures_are_logged_at_warning_throttled(monkeypatch, caplog):
+    """A broken pipeline token must be visible: the first failure and every Nth
+    consecutive one are WARNING, the rest DEBUG; a success resets the counter."""
+    import logging
+
+    async def _noop(*a, **k):
+        return None
+
+    calls = {"n": 0}
+
+    async def _list(base, headers, day):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise RuntimeError("snapshots list returned HTTP 401")
+        return []
+
+    monkeypatch.setattr(runner_mod, "is_trading_day", lambda d: True)
+    for fn in ("_auto_import_if_needed", "_run_premarket_scan_if_needed", "_run_premarket_regime_if_needed",
+               "_run_event_calendar_if_needed", "_run_eligibility_if_needed"):
+        monkeypatch.setattr(runner_mod, fn, _noop)
+    monkeypatch.setattr(runner_mod, "_list_candidate_snapshots", _list)
+    monkeypatch.setattr(runner_mod, "POLL_FAILURE_WARN_EVERY", 3)
+    runner_mod._poll_failures.clear()
+    with caplog.at_level(logging.DEBUG, logger="alt_agi.pipeline.runner"):
+        for _ in range(4):
+            await runner_mod._poll_and_run()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "CANDIDATES" in r.getMessage()]
+    assert [w.getMessage().endswith(f"(consecutive failures: {n})") for w, n in zip(warnings, (1, 3))] == [True, True]
+    assert len(warnings) == 2
+    assert "HTTP 401" in warnings[0].getMessage()
+    assert "snapshot-list" not in runner_mod._poll_failures   # reset by the 4th (successful) poll

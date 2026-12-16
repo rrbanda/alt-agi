@@ -72,6 +72,34 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _pipeline_token_problem() -> str | None:
+    """Why the in-process pipeline could not publish with its token, or None.
+
+    The token (ALT_AGI_PIPELINE_API_TOKEN, falling back to ALT_AGI_API_TOKEN) must
+    authenticate to a write-scoped principal listed in ALT_AGI_DETERMINISTIC_PRODUCERS;
+    otherwise every pipeline publish is refused (401/403) and the ORB worker silently
+    falls back to baseline. The token value itself is never logged.
+    """
+    from alt_agi.api.auth import authenticate  # noqa: PLC0415
+    from alt_agi.api.provenance import deterministic_producers  # noqa: PLC0415
+
+    token = settings.pipeline_token
+    if not token:
+        return ("PIPELINE_ENABLED=true but no pipeline token is set "
+                "(ALT_AGI_PIPELINE_API_TOKEN, or legacy ALT_AGI_API_TOKEN)")
+    principal = authenticate(token)
+    if principal is None:
+        return "PIPELINE_ENABLED=true but the pipeline token matches no configured API token"
+    if not principal.has("write"):
+        return (f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} "
+                "lacks write scope")
+    producers = deterministic_producers()
+    if principal.name not in producers:
+        return (f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} is "
+                f"not in ALT_AGI_DETERMINISTIC_PRODUCERS {sorted(producers)}")
+    return None
+
+
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
     try:
@@ -97,6 +125,10 @@ def _validate_startup_config() -> None:
             problems.append(f"known default/placeholder token in use for: {', '.join(defaults_in_use)}")
         if "*" in origins:
             problems.append('ALT_AGI_CORS_ORIGINS="*" is not allowed in production')
+        if settings.PIPELINE_ENABLED and tokens:
+            pipeline_problem = _pipeline_token_problem()
+            if pipeline_problem:
+                problems.append(pipeline_problem)
         if problems:
             raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
         if not origins:
@@ -104,6 +136,10 @@ def _validate_startup_config() -> None:
     elif defaults_in_use:
         logger.warning("config: known default token in use for %s — never use in production",
                        ", ".join(defaults_in_use))
+    if settings.ENVIRONMENT != "production" and settings.PIPELINE_ENABLED and tokens and settings.require_auth:
+        pipeline_problem = _pipeline_token_problem()
+        if pipeline_problem:
+            logger.warning("config: %s — pipeline publishes will fail", pipeline_problem)
     if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
         logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
     if not settings.SEC_EDGAR_USER_AGENT:

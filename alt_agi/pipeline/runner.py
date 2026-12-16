@@ -438,6 +438,22 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
     return snapshots
 
 
+# Consecutive poll-failure counters per kind. The first failure and every
+# POLL_FAILURE_WARN_EVERY-th consecutive one are logged at WARNING (a broken pipeline
+# token must be visible), the rest at DEBUG. A success resets the counter.
+POLL_FAILURE_WARN_EVERY = 20
+_poll_failures: dict[str, int] = {}
+
+
+def _warn_throttled(kind: str, msg: str, *args: Any) -> None:
+    n = _poll_failures.get(kind, 0) + 1
+    _poll_failures[kind] = n
+    if n == 1 or n % POLL_FAILURE_WARN_EVERY == 0:
+        logger.warning(msg + " (consecutive failures: %d)", *args, n)
+    else:
+        logger.debug(msg, *args)
+
+
 async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
@@ -460,8 +476,10 @@ async def _poll_and_run() -> None:
     try:
         snapshots = await _list_candidate_snapshots(base, headers, today)
     except Exception as exc:
-        logger.debug("pipeline: failed to fetch snapshots: %s", exc)
+        _warn_throttled("snapshot-list", "pipeline: failed to list CANDIDATES snapshots "
+                        "(check ALT_AGI_PIPELINE_API_TOKEN scope/validity): %s", exc)
         return
+    _poll_failures.pop("snapshot-list", None)
 
     if not snapshots:
         logger.debug("pipeline: no CANDIDATES snapshots for session=%s", today)
@@ -489,6 +507,9 @@ async def _poll_and_run() -> None:
                     },
                     headers=headers,
                 )
+                if r.status_code != 200:
+                    raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
+                _poll_failures.pop("ranking-check", None)
                 if r.status_code == 200:
                     for rec in r.json().get("items", []):
                         ranked_digest = (rec.get("typed_output") or {}).get(
@@ -503,7 +524,8 @@ async def _poll_and_run() -> None:
                     else:
                         await _run_pipeline_for_snapshot(snap, base, token, today)
         except Exception as exc:
-            logger.debug("pipeline: check failed for snap=%s: %s", snap_id, exc)
+            _warn_throttled("ranking-check", "pipeline: ranking check failed for snap=%s: %s",
+                            snap_id, exc)
 
 
 async def _run_pipeline_for_snapshot(
