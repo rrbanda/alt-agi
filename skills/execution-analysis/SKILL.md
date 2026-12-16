@@ -71,7 +71,8 @@ HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
 strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
 r = httpx.get(f"{BASE}/v1/snapshots",
-              params={"snapshot_type": "EXECUTIONS", "strategy_id": strategy_id},
+              params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                      "snapshot_type": "EXECUTIONS", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
 exec_snapshot = r.json().get("items", [{}])[0]
 orders = exec_snapshot.get("payload", {}).get("orders", [])
@@ -81,7 +82,8 @@ completeness = exec_snapshot.get("quality", "UNAVAILABLE")
 ### 2. Load reference prices (optional)
 ```python
 r = httpx.get(f"{BASE}/v1/snapshots",
-              params={"snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
+              params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                      "snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
 cand_snap = r.json().get("items", [{}])[0]
 ref_prices = {c["symbol"]: c.get("or_high") for c in cand_snap.get("payload", {}).get("candidates", [])}

@@ -70,7 +70,8 @@ HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
 strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
 r = httpx.get(f"{BASE}/v1/snapshots",
-              params={"snapshot_type": "PORTFOLIO", "strategy_id": strategy_id},
+              params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                      "snapshot_type": "PORTFOLIO", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
 snapshot = r.json().get("items", [{}])[0]
 payload = snapshot.get("payload", {})

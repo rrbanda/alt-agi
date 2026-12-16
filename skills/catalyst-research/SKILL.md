@@ -107,7 +107,8 @@ Skip only if an agent-quality (non-deterministic) record already exists. If only
 ### 2. Load CANDIDATES snapshot
 ```python
 r = httpx.get(f"{BASE}/v1/snapshots",
-              params={"snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
+              params={"environment": os.environ.get("ALT_AGI_ENVIRONMENT", "paper"),
+                      "snapshot_type": "CANDIDATES", "strategy_id": strategy_id},
               headers=HEADERS, timeout=15)
 candidates = r.json().get("items", [])
 # Extract the most recent snapshot and its candidate list
@@ -199,7 +200,10 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                    "valid_until": future,
                    "status": "COMPLETE",
                    "evidence": [...],  # built in Step 5
-                   "findings": [...],  # one finding per catalyst with evidence_ids
+                   "findings": [  # one object per catalyst — plain strings are rejected (422)
+                       {"finding": "NVDA: CONFIRMED earnings catalyst (8-K + news)",
+                        "evidence_ids": ["ev-sec-NVDA", "ev-news-NVDA"]},
+                   ],
                    "metrics": {"symbols_researched": len(candidate_symbols)},
                    "typed_output": {
                        "catalysts": [
