@@ -9,21 +9,18 @@ An intelligence record isn't just a snapshot of an opinion. It's a timestamped, 
 
 ## States
 
-```
-  POST /v1/intelligence
-         │
-         ▼
-   ┌───────────┐    valid_until passes    ┌─────────┐
-   │ PUBLISHED │ ─────────────────────▶  │ EXPIRED │
-   └─────┬─────┘                         └────┬────┘
-         │                                    │
-         │  another record's                  │  POST /v1/db/purge
-         │  supersedes_id = this one's id     │
-         ▼                                    ▼
-   ┌────────────┐                        ┌────────┐
-   │ SUPERSEDED │ ──────────────────────▶│ PURGED │
-   └────────────┘    (after retention    └────────┘
-                      window expires)
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> PUBLISHED : POST /v1/intelligence
+
+    PUBLISHED --> EXPIRED : valid_until passes\n(auto, no job needed)
+    PUBLISHED --> SUPERSEDED : another record's\nsupersedes_id = this id
+
+    EXPIRED --> PURGED : POST /v1/db/purge\n(after retention window)
+    SUPERSEDED --> PURGED : POST /v1/db/purge\n(after retention window)
+
+    PURGED --> [*]
 ```
 
 **PUBLISHED** — the record exists, `valid_until` is in the future, and it is not superseded. The default `GET /v1/intelligence` query returns only PUBLISHED records.

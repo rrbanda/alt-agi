@@ -9,34 +9,22 @@ alt-agi is a FastAPI REST service that provides typed, evidence-backed intellige
 
 ## Components
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Strategy Engine                          │
-│         (ORB worker, any algo, your custom engine)              │
-└───────────────────────┬──────────────────────▲──────────────────┘
-                        │ POST /v1/snapshots    │ GET /v1/intelligence
-                        ▼                       │
-┌─────────────────────────────────────────────────────────────────┐
-│                   alt-agi  :8090                                │
-│                                                                 │
-│  ┌──────────────────┐    ┌──────────────────────────────────┐   │
-│  │  Deterministic   │    │         Hermes (optional)        │   │
-│  │  Pipeline        │    │  nousresearch/hermes-agent:stable│   │
-│  │  Tier 1 ~25s     │───▶│  Tier 2 — supersedes Tier 1     │   │
-│  │  always fires    │    │  fires async, best-effort        │   │
-│  └────────┬─────────┘    └──────────────┬───────────────────┘   │
-│           │                             │                        │
-│           ▼                             ▼                        │
-│  ┌─────────────────────────────────────────────────────────┐    │
-│  │                DuckDB (embedded)                        │    │
-│  │   intelligence | snapshots | experiments | quarantine   │    │
-│  └─────────────────────────────────────────────────────────┘    │
-│                                                                 │
-│  ┌────────────────────────────────────────────────────────┐     │
-│  │  Market data proxies (cached 5 min)                    │     │
-│  │  Yahoo Finance · SEC EDGAR · Marketaux · TickerTrace   │     │
-│  └────────────────────────────────────────────────────────┘     │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+graph TB
+    SE["Strategy Engine\n(ORB worker / any algo)"]
+    AGI["alt-agi :8090"]
+    DET["Tier 1 — Deterministic Pipeline\nmarket-regime · catalyst-research\nopportunity-ranking\n~25s, always fires"]
+    LLM["Tier 2 — LLM Agent\nHermes / OpenAI / Anthropic / Ollama\nasync, supersedes Tier 1"]
+    DB[("DuckDB\nintelligence · snapshots\nexperiments · quarantine")]
+    MD["Market Data Proxies\nYahoo Finance · SEC EDGAR\nMarketaux · TickerTrace"]
+
+    SE -->|"POST /v1/snapshots"| AGI
+    AGI -->|"GET /v1/intelligence"| SE
+    AGI --> DET
+    DET -->|"supersedes_id →"| LLM
+    DET --> DB
+    LLM --> DB
+    MD -->|"cached 5 min"| AGI
 ```
 
 **Strategy engine** — your trading code. It publishes observation snapshots to alt-agi, then reads intelligence records to adjust its decisions. It never waits in the hot path; intelligence is pre-computed and cached in DuckDB.
@@ -45,7 +33,7 @@ alt-agi is a FastAPI REST service that provides typed, evidence-backed intellige
 
 **Deterministic pipeline** — three skills (market-regime, catalyst-research, opportunity-ranking) run in sequence using only math and public data. No LLM required. Completes in roughly 25 seconds. Always fires when `PIPELINE_ENABLED=true`.
 
-**Hermes agent** — an optional LLM tier. When configured, it runs the same three skills using natural language reasoning over the same market data, producing richer evidence. Its output is published as a new intelligence record that *supersedes* the deterministic one. The strategy engine never waits for Hermes; it reads whatever the latest non-expired record is.
+**LLM agent (Hermes or any OpenAI-compatible provider)** — not optional for the full product value. The deterministic tier covers 3 of 8 skills. The remaining 5 skills — portfolio analysis, execution analysis, performance evaluation, strategy optimization, and quantitative research — only produce output when an LLM is configured. For the core ORB use case (market regime + catalyst + ranking), the deterministic tier is a functional baseline. For the full intelligence layer, the LLM tier is required. Its output supersedes the deterministic record via `supersedes_id`; the strategy engine always reads the latest non-superseded, non-expired record.
 
 **DuckDB** — embedded analytics database. Runs inside the FastAPI process on a named Podman volume. The strategy engine reads from it via the REST API; nothing talks to DuckDB directly.
 
@@ -64,6 +52,24 @@ The tradeoff is **single-writer**. DuckDB file locking prevents more than one OS
 > [!CAUTION]
 > Never run more than one uvicorn worker against the same DuckDB file. `--workers 2` will fail — the second worker crashes with a DuckDB IOException on startup. Never mount the same volume on two containers simultaneously. Horizontal scaling is not supported; scale vertically or partition by strategy.
 
+## Skill coverage by tier
+
+Of the 8 skills, 3 are fully covered by the deterministic tier. The remaining 5 require an LLM provider.
+
+| Skill | Deterministic | LLM required | Typed output |
+|---|---|---|---|
+| `market-regime` | ✅ Full | enhances quality | `MarketRegimeAssessment` |
+| `catalyst-research` | ⚠️ Keyword matching only | reads filing text | `CatalystAssessment` |
+| `opportunity-ranking` | ✅ Full | enhances quality | `CandidateRanking` |
+| `portfolio-analysis` | ❌ No output | ✅ Required | `PortfolioContext` |
+| `execution-analysis` | ❌ No output | ✅ Required | `ExecutionProfileRecommendation` |
+| `performance-evaluation` | ⚠️ Math only | interprets patterns | `PerformanceEvaluation` |
+| `strategy-optimization` | ❌ No output | ✅ Required | `ExperimentSpecification` |
+| `quantitative-research` | ❌ No output | ✅ Required | `ExperimentResult` |
+
+> [!NOTE]
+> `ALT_AGI_PIPELINE_ENABLED=true` runs only the deterministic tier. Setting `ALT_AGI_LLM_API_URL` enables LLM enhancement for all 8 skills. The service starts and runs without an LLM provider — but 5 skills produce no intelligence records until one is configured.
+
 ## The two-tier guarantee
 
 The strategy gate — the moment your trading code decides whether to act — must never block waiting for an LLM.
@@ -72,14 +78,20 @@ Tier 1 (deterministic) is the guarantee. It runs on a fixed schedule, uses only 
 
 Tier 2 (Hermes) is a best-effort enhancement. It fires asynchronously after Tier 1 completes. If it succeeds, it publishes a new intelligence record with `supersedes_id` pointing to the Tier 1 record. The strategy engine reads whichever non-superseded, non-expired record exists when it queries — usually Tier 2 by the time the trading session opens, but Tier 1 if Hermes hasn't finished yet.
 
-```
-09:00  Pipeline poll fires
-09:00  Tier 1 runs (deterministic)         ← intelligence available
-09:25  Tier 1 publishes MarketRegimeAssessment[model_id=deterministic]
-09:25  Hermes enhancement triggered async
-09:28  Strategy engine reads intelligence  ← might be Tier 1 or Tier 2
-09:35  Hermes publishes MarketRegimeAssessment[model_id=hermes]  ← supersedes Tier 1
-09:40  Strategy engine reads intelligence  ← Tier 2 (Hermes)
+```mermaid
+sequenceDiagram
+    participant P as Pipeline Poller
+    participant D as Tier 1 (Deterministic)
+    participant L as Tier 2 (LLM)
+    participant DB as DuckDB
+    participant S as Strategy Engine
+
+    P->>D: 09:00 trigger
+    D->>DB: 09:25 publish MarketRegimeAssessment<br/>[model_id=deterministic]
+    D-->>L: trigger async (non-blocking)
+    S->>DB: 09:28 GET /v1/intelligence → Tier 1 record
+    L->>DB: 09:35 publish MarketRegimeAssessment<br/>[model_id=hermes, supersedes_id=det-id]
+    S->>DB: 09:40 GET /v1/intelligence → Tier 2 record
 ```
 
 ## Threat model — what alt-agi never does
