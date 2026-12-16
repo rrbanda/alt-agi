@@ -106,13 +106,25 @@ See [Backup and restore](../deployment/backup-restore.md).
 
 ## Agent tier
 
-The agent tier is optional. When configured, it sends skill slash-commands to the agent gateway after the deterministic run. The agent auto-loads SKILL.md files, executes them via its terminal tool, and publishes superseding intelligence records with richer analysis.
+Optional and **off the order path**. When `ALT_AGI_AGENT_URL` is set, alt-agi runs the
+post-close `session-debrief` once per trading day and accepts on-demand runs via
+`POST /v1/agent/runs` (admin). The agent uses only alt-agi's typed MCP tools (`/mcp`)
+and publishes advisory records that never supersede deterministic ones.
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_URL` | `str` | `""` | Base URL of the agent gateway endpoint (e.g. `http://agent:8642`). | Required to enable the agent tier. |
-| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer token for the agent gateway. | Required when the gateway requires auth. |
-| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the agent gateway exposes (e.g. `hermes-agent`). | Change only when using a non-Hermes agent gateway. |
+| `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required to enable the agent tier. |
+| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Always with Hermes. |
+| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the gateway advertises; agent records get `model_id="agent:<model>"`. | Non-Hermes gateways. |
+| `ALT_AGI_AGENT_RUNS_PATH` | `str` | `/v1/runs` | Runs path on the gateway. | Rarely. |
+| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `float` | `900` | Wall-clock budget per run; on expiry the run is stopped. | Long research runs. |
+| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `bool` | `true` | Post-close debrief scheduler. | Disable to run on demand only. |
+| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `str` | `16:15` | Debrief start time (clamped to ≥ 16:00 ET). | |
+| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy the debrief reviews. | |
+| `ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT` | `str` | `paper` | Account environment the debrief reviews. | |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Scheduler poll interval. | |
+| `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
+| `ALT_AGI_MCP_ENABLED` | `bool` | `true` | Mount the MCP server at `/mcp`. | |
 
 ---
 

@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`). The agent calls the REST API directly via its `terminal` tool with httpx — there is no MCP adapter, no custom tool wrappers, no subprocess in the agent.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`, API server on :8642). The agent tier is **off the order path**: it runs the post-session debrief (after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -20,7 +20,9 @@ The agent tier uses a pluggable agent harness. The reference implementation is *
 ```
 alt_agi/
 ├── api/
+│   ├── agent_runs.py     # GET /v1/agent/runs[/{id}] (read), POST /v1/agent/runs (admin) — agent run ledger + on-demand trigger
 │   ├── analytics.py      # POST /v1/analytics/{market,ranking,portfolio,execution,performance}
+│   ├── provenance.py     # producer_run_id rules for non-deterministic/agent writes; advisory-only typed outputs for agents
 │   ├── auth.py           # Scoped Bearer tokens (read/write/admin), central endpoint→scope policy
 │   ├── audit.py          # AdminAuditMiddleware + GET /v1/audit/admin (append-only admin_audit_log)
 │   ├── backup.py         # POST /v1/db/backup, GET /v1/db/backups (EXPORT DATABASE, retention)
@@ -47,7 +49,13 @@ alt_agi/
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
+├── agent_tier/
+│   └── service.py        # start_run (one active run), verification, post-close debrief scheduler, AGENT_SKILLS allowlist
+├── mcp_server/
+│   ├── server.py         # FastMCP (official `mcp` SDK 1.x) typed tools — thin wrappers over REST, provenance stamped
+│   └── asgi.py           # /mcp route: bearer auth in front of the stateless streamable-HTTP transport; lifespan
 ├── adapters/
+│   ├── agent_harness.py        # Hermes /v1/runs client: SSE (event key, comments, terminal set), timeout+stop, approvals denied, RunResult
 │   ├── backend.py              # BackendAdapter — HTTP client for alt-backend intelligence-export API
 │   ├── fixture.py              # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
 │   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
@@ -58,19 +66,21 @@ alt_agi/
 │   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
+│   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
 │   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
 │   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, versioned migrations (MIGRATIONS)
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
+│   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
 │   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
 ├── pipeline/
 │   ├── __init__.py
 │   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
-│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, LLM enhancement (fetches data → structured prompt → parse JSON → publish)
+│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker; deterministic only (no agent calls)
 ├── market_calendar.py # NYSE holidays (algorithmic), is_trading_day, next_trading_day, session_date_et
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
@@ -79,7 +89,11 @@ alt_agi/
 └── cli.py        # `alt-agi serve` CLI entry point
 
 contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
-skills/              # 8 Hermes skill definitions (SKILL.md files)
+skills/              # 8 advisory agent skills (SKILL.md) using the MCP tools — session-debrief, regime-review,
+                     # catalyst-review, performance-evaluation, execution-analysis, portfolio-analysis,
+                     # quantitative-research, strategy-optimization. market-regime / catalyst-research /
+                     # opportunity-ranking agent skills are retired (those are deterministic pipeline skills)
+agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP server connection, disabled toolsets, skills dir
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
@@ -134,12 +148,17 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
-| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway endpoint; enables agent tier when set) |
-| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer token for agent gateway) |
-| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway exposes) |
-| `ALT_AGI_AGENT_INVOCATION_MODE` | `"async"` | No (`"async"` = POST /v1/runs + SSE; `"sync"` = POST /v1/chat/completions) |
-| `ALT_AGI_AGENT_COMPLETIONS_PATH` | `"/v1/chat/completions"` | No (sync invocation path) |
-| `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No (async invocation path) |
+| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway base URL, e.g. `http://hermes:8642`; enables the agent tier + debrief scheduler) |
+| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer for the gateway = Hermes `API_SERVER_KEY`) |
+| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway advertises; records get `model_id="agent:<model>"`) |
+| `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No |
+| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
+| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `true` | No (post-close session-debrief once per trading day) |
+| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `"16:15"` | No (clamped to ≥ 16:00 ET) |
+| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
+| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs) |
+| `ALT_AGI_MCP_ENABLED` | `true` | No (mounts the MCP server at `/mcp`) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
@@ -162,6 +181,8 @@ Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_dat
 version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g. `ALTER TABLE ... ADD
 COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Existing files upgrade in place;
 a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
+
+Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -241,6 +262,8 @@ Retrieval isolation rules (`isolation_clause()` in `duckdb_repositories.py`, app
 16. COMPLETE records require non-null `typed_output`; bodies are validated through `IntelligenceRecord` / `SourceSnapshot` (findings must be objects, metrics finite)
 17. `input_snapshot_ids` may not cite a quarantined snapshot
 18. Experiments: tz-aware `created_at`; results need a valid `source_type` and finite metrics; same id + different content → 409
+19. Intelligence/experiment writes with `model_id != "deterministic"` require a non-empty `producer_run_id` (422)
+20. Agent principals (`AGENT_PRINCIPALS`) must cite the `producer_run_id` of an **active** agent run (422 otherwise) and may only publish advisory typed outputs: AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation, ExperimentSpecification, ExperimentResult
 
 ---
 
@@ -260,7 +283,7 @@ There is one REST API. Any authorized consumer uses it with a Bearer token.
 
 | Consumer | Pattern |
 |---|---|
-| Agent harness | Publishes intelligence via `POST /v1/intelligence` using `terminal` tool + httpx |
+| Agent harness | Typed MCP tools at `/mcp` only (its own write-scoped `hermes` token); alt-agi starts its runs via the gateway |
 | ORB worker / trading backend | Reads `GET /v1/intelligence` to adjust decisions (never waits in hot path) |
 | Dashboard / UI | Reads intelligence, skill coverage, experiments for display |
 | Backend services | Calls `POST /v1/analytics/*` for deterministic math without LLM |
@@ -341,109 +364,88 @@ GET    /metrics                              ← read scope unless METRICS_PUBLI
 POST   /v1/import/backend
 POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
+GET    /v1/agent/runs                        ← agent run ledger (read)
+GET    /v1/agent/runs/{run_id}               ← one run: status, verified, tools_called, produced_record_ids
+POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202
+POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
 
 ---
 
-## How Hermes uses this service — decoupling model
-
-The agent harness is fully decoupled from alt-agi's internals. The only integration point is the REST API.
+## How the agent tier uses this service — typed MCP tools, off the order path
 
 ```
-Agent harness (e.g. nousresearch/hermes-agent:stable)
-    │
-    │  terminal tool (Python) → httpx → REST API (:8090)
-    │
-    ▼
-alt-agi FastAPI service
-    │
-    ├── /v1/analytics/*      deterministic math (no LLM)
-    ├── /v1/market-data/*    Yahoo Finance, SEC EDGAR, Marketaux proxy
-    ├── /v1/intelligence/*   read + write typed intelligence records
-    ├── /v1/snapshots/*      read observation snapshots
-    └── /v1/experiments/*    experiment specification + results
+alt-agi agent_tier ──POST /v1/runs (+SSE)──▶ Hermes API server (:8642)
+        ▲                                          │ skill_view(<skill>) → follows SKILL.md
+        │ agent_runs ledger / verification          │
+        └──────────── MCP streamable HTTP ◀─────────┘  /mcp on alt-agi, Bearer <hermes token>
+                       typed tools → in-process REST (same auth, validation, isolation)
 ```
 
-**No MCP adapter. No custom tool wrappers. No subprocess in the agent. No Python imports from alt-agi.**
+**Why MCP tools instead of terminal + httpx:** every call is schema-checked (typed tool
+inputs, then the REST validators); credentials are scoped (the agent's own write-only
+`hermes` principal, held in the Hermes MCP connection config — never in the model's
+context, never the admin/legacy token); no secrets in LLM-written code (the profile
+disables terminal/code/file/web toolsets, so there is no code path holding a token);
+provenance is stamped by the tool, not trusted from the model.
+
+**Tools** (`alt_agi/mcp_server/server.py`, `TOOL_NAMES`): read — `get_session_summary`,
+`list_intelligence` (with `known_at` passthrough), `get_intelligence`, `list_snapshots`,
+`get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
+(analytics take a snapshot id — numbers come from stored data, never typed by the model),
+`list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
+sec-filings); write — `publish_session_debrief`, `publish_advisory_analysis`,
+`publish_execution_analysis`, `create_experiment`, `publish_experiment_result`. No raw
+SQL, no generic HTTP tool, no operational typed outputs.
+
+**Provenance flow:** `agent_tier.service.start_run` mints `agr_<hex>` and inserts an
+`agent_runs` row *before* calling the gateway; that run becomes the single active run
+(a concurrent request → 409). Write tools stamp `producer_run_id = active run` and
+`model_id = agent:<model>`; the REST layer rejects agent writes citing a run that is not
+active. The harness sends the run id as Hermes `session_id` (fresh conversation) and
+`Idempotency-Key`. After the terminal event the run is **verified** only if the stream
+ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, a `skill_view`
+call naming the skill was observed, and ≥ 1 record carries the run id; otherwise it is
+stored with `verified=false` and the reason.
+
+**Triggers:** (1) post-close debrief — `session-debrief`, once per NYSE trading day at
+≥ `AGENT_DEBRIEF_TIME_ET` (16:15), deduplicated through `agent_runs`; (2) on demand —
+`POST /v1/agent/runs` (admin). Both are fire-and-forget with results captured in
+`agent_runs`. The 09:35 market-regime → catalyst-research → opportunity-ranking agent
+chain is retired; the pipeline never calls the harness.
+
+**Skill invocation:** the Hermes API server does not expand `/skill` slash commands, so
+the run input instructs the agent to call `skill_view("<skill>")` and passes args as a
+JSON block. Skills (`skills/*/SKILL.md`) reference only MCP tools, contain no example
+numbers to copy, no threshold rules re-derived from code, and treat news/filing text as
+untrusted data (`skills/_shared/context.md`).
+
+**Approvals:** alt-agi never auto-approves. An `approval.request` event is answered
+`deny` and the run is stopped (`approval_denied`). With the checked-in profile
+(MCP server `trust: full`, terminal/code/file toolsets disabled) none should occur.
 
 ### Agent harness setup (Hermes reference implementation)
 
-The Hermes profile config is checked in at `agent-profiles/hermes/default/config.yaml`. Copy it to the Hermes profiles directory:
-
-```bash
-# On the machine running Hermes
-mkdir -p ~/.hermes/profiles/default
-cp agent-profiles/hermes/default/config.yaml ~/.hermes/profiles/default/config.yaml
-
-# Create a .env in the profile directory for credentials
-# LLM_BASE_URL: any OpenAI-compatible endpoint (e.g. https://api.openai.com/v1)
-cat > ~/.hermes/profiles/default/.env << 'EOF'
-LLM_API_KEY=<your-llm-api-key>
-LLM_BASE_URL=<your-openai-compatible-base-url>
-LLM_MODEL=<your-model-id>
-ALT_AGI_API_URL=http://127.0.0.1:8090
-ALT_AGI_API_TOKEN=<your-alt-agi-token>
-ALT_AGI_STRATEGY_ID=ALT-ORB-01
-EOF
-
-# Mount the skills directory into Hermes workspace
-# The profile sets skills.external_dirs: [/workspace/skills]
-# Bind-mount this repo's skills/ directory to /workspace/skills in the Hermes container
-```
-
-In compose.dev.yaml this is handled via volume mount — the `agent` service bind-mounts `./skills:/workspace/skills`.
-
-### Standard skill pattern — every skill uses exactly this
-
-```python
-import httpx, os, json
-
-BASE    = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
-TOKEN   = os.environ.get("ALT_AGI_API_TOKEN", "")
-STRAT   = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-
-# Read intelligence
-r = httpx.get(f"{BASE}/v1/intelligence",
-              params={"typed_output_type": "MarketRegimeAssessment",
-                      "strategy_id": STRAT, "exclude_expired": "true"},
-              headers=HEADERS, timeout=15)
-
-# Run analytics
-analytics = httpx.post(f"{BASE}/v1/analytics/market",
-                        json={"spy_returns": [...], "advance": 1800, "decline": 900},
-                        headers=HEADERS, timeout=15).json()
-
-# Publish intelligence (typed_output validated against Pydantic schema at write time)
-result = httpx.post(f"{BASE}/v1/intelligence",
-                    json={"typed_output_type": "MarketRegimeAssessment",
-                          "typed_output": {"direction": "BULLISH", ...}, ...},
-                    headers=HEADERS, timeout=30).json()
-```
-
-Skills are loaded by Hermes based on description match to the task prompt. See `skills/_shared/context.md` for all endpoints, the structured output schema requirements for each typed_output_type, and the parallel call pattern for multi-symbol research.
-
-### How to run Hermes manually against a session
-
-```bash
-# Start Hermes with the default profile
-hermes --profile default
-
-# Prompt examples:
-# "Assess today's market regime for ALT-ORB-01 and publish the intelligence record"
-# "Research catalysts for today's ORB candidates: NVDA, AAPL, TSLA, AMD, MSFT"
-# "Rank today's candidates using available market regime and catalyst intelligence"
-# "Evaluate performance for the past 20 sessions and generate any improvement hypotheses"
-```
+`compose.yaml` (`--profile hermes`) / `compose.dev.yaml` (`--profile agent`) run
+`nousresearch/hermes-agent:stable` with the image's own ENTRYPOINT and `command:
+["gateway", "run"]`, `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`,
+`API_SERVER_KEY` (= alt-agi `ALT_AGI_AGENT_API_KEY`), port 8642 exposed on the bridge
+network only, and mount `agent-profiles/hermes/altagi/config.yaml` at
+`/opt/data/config.yaml` (`HERMES_HOME=/opt/data`). The profile's
+`mcp_servers.altagi` entry connects to `${ALT_AGI_MCP_URL}` with
+`Authorization: Bearer ${ALT_AGI_HERMES_TOKEN}` — the plaintext of the `hermes` entry
+(`scopes: ["write"]`) in alt-agi's `ALT_AGI_API_TOKENS`. Set `ALT_AGI_AGENT_URL=http://hermes:8642`
+on alt-agi. Hermes docs: reference/mcp-config-reference.md (url/headers, streamable HTTP
+default, `trust`, `tools.include`), user-guide/features/api-server.md (`/v1/runs`,
+`API_SERVER_*`), user-guide/docker.md (`gateway run`), reference/toolsets-reference.md.
 
 ### Autonomous pipeline vs agent — which runs when
 
 | Mode | What runs | When |
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
-| `PIPELINE_ENABLED=true` | Deterministic pipeline only | Gate fires in ~30s, `model_id=deterministic` |
-| `AGENT_URL=<url>` set | Pipeline + agent tier (async) | Deterministic fires in ~30s; agent invokes skills via gateway, supersedes Tier 1 records |
-| Agent prompted manually | Agent only | Gate gets agent intelligence; timing unpredictable |
+| `PIPELINE_ENABLED=true` | Deterministic pipeline (decision of record) | Premarket regime 08:00–09:28 ET, chain at the 09:35 freeze |
+| `AGENT_URL=<url>` set | + agent tier, off the order path | Post-close debrief ≥ 16:15 ET on trading days; on-demand via `POST /v1/agent/runs` |
 
 ### Nemotron Decision model — deterministic tier enhancement
 
@@ -557,7 +559,8 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 ## What NOT to do
 
 - Do not give the agent direct DuckDB access or write raw SQL — use the REST API
-- Do not add an MCP adapter — the agent calls REST directly via its terminal tool
+- Do not give the agent terminal + httpx (or any generic HTTP/SQL tool) or an alt-agi token in its prompt/env — it uses only the typed MCP tools, with its own write-scoped principal
+- Do not put the agent on the order path or let agent output supersede deterministic records — agent output is advisory (AdvisoryAnalysis / experiments)
 - Do not share the trading PostgreSQL database — alt-agi uses DuckDB only
 - Do not import from alt-backend Python modules — only HTTP API calls
 - Do not submit broker orders or modify the trading strategy

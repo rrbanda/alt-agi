@@ -55,7 +55,7 @@ def agi_post(path: str, body: dict) -> dict:
 
 ## Step 2 — Fetch pre-session market intelligence
 
-Before the opening bell, read the latest market regime and candidate ranking. Always pass `exclude_superseded=true` — this ensures you read the best available intelligence (Tier 2 if the agent has fired, Tier 1 otherwise).
+Before the opening bell, read the latest market regime and candidate ranking. Always pass `exclude_superseded=true` — this ensures you read the latest revision of each deterministic record. Agent-tier output is advisory (`AdvisoryAnalysis`) and never replaces these records.
 
 ```python
 def fetch_market_regime() -> dict | None:
@@ -139,7 +139,7 @@ for entry in ranking.get("rankings", []):
     rank      = entry["contextual_rank"]          # 1 = best
     predicted = entry.get("predicted_return_pct") # e.g. 1.82 (percent)
     risk_pct  = entry.get("risk_estimate_pct")    # e.g. 0.82 (percent, 1-sigma)
-    reasoning = entry.get("reasoning", "")        # agent-provided text if Tier 2 fired
+    reasoning = entry.get("reasoning", "")        # optional explanatory text
     model     = entry.get("model_id", "")         # "deterministic" or LLM model name
     
     # Higher predicted_return / lower risk_estimate → larger allocation

@@ -14,7 +14,7 @@ alt-agi is a FastAPI REST service that provides typed, evidence-backed intellige
 
 ## Concepts
 
-Understand how alt-agi works before building against it. Start with [Architecture](concepts/architecture.md) to understand the two-tier model (deterministic pipeline always fires first, LLM tier enhances asynchronously). Then read [Intelligence Lifecycle](concepts/intelligence-lifecycle.md) to understand how records are published, superseded, expired, and purged.
+Understand how alt-agi works before building against it. Start with [Architecture](concepts/architecture.md) to understand the model (the deterministic pipeline is the decision of record; the optional agent tier is advisory and off the order path). Then read [Intelligence Lifecycle](concepts/intelligence-lifecycle.md) to understand how records are published, superseded, expired, and purged.
 
 [Browse all concepts →](concepts/index.md)
 

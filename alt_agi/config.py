@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Tokens that have appeared in checked-in compose files / docs. Production refuses them.
 KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset({
     "altagi-dev-token",
+    "altagi-dev-hermes-token",
+    "altagi-dev-hermes-gateway-key",
     "changeme",
     "change-me",
     "placeholder-set-agent-api-key",
