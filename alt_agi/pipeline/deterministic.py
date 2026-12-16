@@ -520,6 +520,23 @@ class DeterministicSkillRunner:
             )
         return ok
 
+    def _stored(self, post_result: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+        """Return the published record itself (with typed_output), not the POST ack.
+
+        Downstream skills (opportunity-ranking) read regime/catalyst typed_output; the
+        POST response only carries {created, intelligence_id}. Falls back to the record
+        we just sent if the read-back fails. Keeps "created" for callers/logging.
+        """
+        rid = post_result.get("intelligence_id") or record.get("intelligence_id")
+        stored: dict[str, Any] = record
+        try:
+            fetched = self._get(f"/v1/intelligence/{rid}")
+            if isinstance(fetched, dict) and fetched.get("typed_output") is not None:
+                stored = fetched
+        except Exception as exc:
+            logger.debug("pipeline: read-back of %s failed, using sent record: %s", rid, exc)
+        return {**stored, "created": post_result.get("created", True)}
+
     def cancel(self) -> None:
         """Stop this runner from publishing anything further (circuit breaker tripped)."""
         self._cancelled.set()
@@ -731,7 +748,7 @@ class DeterministicSkillRunner:
             "pipeline: market-regime published session=%s created=%s",
             self._session_date, result.get("created"),
         )
-        return result
+        return self._stored(result, record)
 
     # ── Catalyst research ──────────────────────────────────────────────────────
 
@@ -1017,7 +1034,7 @@ class DeterministicSkillRunner:
             "pipeline: catalyst-research published session=%s created=%s",
             self._session_date, result.get("created"),
         )
-        return result
+        return self._stored(result, record)
 
     # ── Opportunity ranking ────────────────────────────────────────────────────
 

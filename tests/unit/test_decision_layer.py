@@ -325,3 +325,26 @@ def test_percentile_normalization_resists_outliers():
     assert mm[2] < 0.02                       # min-max squashes 2.0x RVOL to ~0
     assert pc == pytest.approx([0.0, 1 / 3, 2 / 3, 1.0])
     assert [float(x) for x in percentile_normalize([3, 3, 1])] == pytest.approx([0.75, 0.75, 0.0])
+
+
+def test_published_regime_returns_stored_record_not_post_ack():
+    """Ranking reads regime/catalyst typed_output: a fresh publish must return the
+    stored record, not the {created, intelligence_id} POST acknowledgement."""
+    runner = _regime_runner()
+    stored = {"intelligence_id": "market-regime-2026-12-16", "typed_output": {"direction": "BEARISH"}}
+    with patch.object(runner, "_get", return_value=stored):
+        out = runner._stored({"created": True, "intelligence_id": "market-regime-2026-12-16"},
+                             {"intelligence_id": "market-regime-2026-12-16", "typed_output": {"direction": "X"}})
+    assert out["typed_output"]["direction"] == "BEARISH" and out["created"] is True
+
+
+def test_edgar_acceptance_time_is_true_utc_real_filing():
+    """Pinned to a real filing: NVDA 8-K 0001045810-26-000088 (Item 2.02). EDGAR's index
+    page shows Accepted 2026-11-17 16:20:51 (ET); submissions JSON reports
+    acceptanceDateTime 2026-11-17T21:20:51.000Z — genuine UTC. After the close on
+    Nov 17, so it is fresh for the Nov 18 session and not for Nov 17."""
+    from alt_agi.pipeline.deterministic import _is_fresh_for_session
+    f = {"form": "8-K", "filed_at": "2026-11-17", "items": ["2.02", "9.01"],
+         "accepted_at": "2026-11-17T21:20:51.000Z"}
+    assert _is_fresh_for_session(f, "2026-11-18") is True
+    assert _is_fresh_for_session(f, "2026-11-17") is False
