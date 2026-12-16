@@ -8,6 +8,14 @@
    server stamps this automatically; a forged, finished or unknown run id is rejected.
 3. Agent principals may only publish advisory typed outputs — never the operational
    records the ORB worker consumes (regime, catalysts, ranking, signals, sizing).
+4. The operational typed outputs in ``OPERATIONAL_TYPED_OUTPUTS`` (regime, catalysts,
+   ranking, premarket scan, event calendar, eligibility) may only be written by a
+   ``ALT_AGI_DETERMINISTIC_PRODUCERS`` principal — whatever model_id it declares. Any
+   other principal (worker, researcher, agent, even admin) gets 403: these records are
+   shared with every strategy / consumed by the ORB worker, so they must come from the
+   pipeline's identity. Operators correct a bad record by quarantining it.
+5. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
+   active run) as producer_run_id — another principal cannot borrow the agent's run.
 
 The "deterministic" claim itself is restricted to DETERMINISTIC_PRODUCERS in
 api/intelligence.py.
@@ -28,6 +36,28 @@ ADVISORY_TYPED_OUTPUTS = frozenset({
     "ExperimentSpecification",
     "ExperimentResult",
 })
+
+
+# Operational records: shared market-wide or consumed by the ORB worker. Writable only
+# by DETERMINISTIC_PRODUCERS principals (rule 4).
+OPERATIONAL_TYPED_OUTPUTS = frozenset({
+    "MarketRegimeAssessment",
+    "CatalystAssessment",
+    "CandidateRanking",
+    "PremktScanResult",
+    "EventCalendar",
+    "EligibilityAssessment",
+})
+
+AGENT_RUN_ID_PREFIX = "agr_"
+
+
+def deterministic_producers() -> set[str]:
+    return {p.strip() for p in settings.DETERMINISTIC_PRODUCERS.split(",") if p.strip()}
+
+
+def is_deterministic_producer(name: str | None) -> bool:
+    return bool(name) and name in deterministic_producers()
 
 
 def agent_principals() -> set[str]:
@@ -55,6 +85,11 @@ async def provenance_errors(
             "producer_run_id is required for non-deterministic producers "
             f"(model_id={model!r}, principal={producer!r})"
         )
+    if run_ref and not agent and _cites_agent_run(run_ref):
+        errors.append(
+            f"producer_run_id {run_ref!r} is an alt-agi agent run; only agent principals "
+            f"{sorted(agent_principals())} may cite it (principal={producer!r})"
+        )
     if agent:
         if typed_output_type is not None and typed_output_type not in ADVISORY_TYPED_OUTPUTS:
             errors.append(
@@ -66,6 +101,18 @@ async def provenance_errors(
                 f"producer_run_id {run_ref!r} is not an active alt-agi agent run"
             )
     return errors
+
+
+def _cites_agent_run(run_ref: str) -> bool:
+    """True when run_ref is an agent run id (minted ``agr_…``) or the active run."""
+    if run_ref.startswith(AGENT_RUN_ID_PREFIX):
+        return True
+    try:
+        from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
+        active = current_run()
+    except Exception:
+        return False
+    return active is not None and active.run_id == run_ref
 
 
 async def _run_is_active(run_id: str) -> bool:

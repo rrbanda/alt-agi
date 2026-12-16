@@ -1106,8 +1106,15 @@ class DeterministicSkillRunner:
         candidates_snapshot: dict[str, Any],
         regime_record: dict[str, Any] | None,
         catalyst_record: dict[str, Any] | None,
+        upstream_errors: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Opportunity ranking with full off-market signal integration.
+
+        ``upstream_errors`` ({"market_regime": msg, "catalyst_research": msg}) names the
+        upstream skills that failed in this run. A missing/failed regime or catalyst
+        input is recorded as a REGIME_UNAVAILABLE / CATALYST_UNAVAILABLE limitation and
+        in ``metrics.degraded_inputs`` — the ranking never reads as catalyst-aware when
+        catalyst research did not produce a record.
 
         Signals used (in addition to OR-time features):
         - gap_quality: pre-market gap size [0-8%] with regime adjustment
@@ -1162,6 +1169,14 @@ class DeterministicSkillRunner:
             regime_direction = rto.get("direction", "NEUTRAL")
             regime_structure = rto.get("structure", "UNKNOWN")
             regime_volatility = rto.get("volatility", "NORMAL")
+
+        degraded_limitations = _degraded_input_limitations(
+            regime_record, catalyst_record, upstream_errors or {},
+        )
+        degraded_inputs = [lim.split(":", 1)[0] for lim in degraded_limitations]
+        if degraded_inputs:
+            logger.warning("pipeline: opportunity-ranking with degraded inputs %s session=%s",
+                           degraded_inputs, self._session_date)
 
         # ── Pre-market gap lookup from PremktScanResult ───────────────────────────
         # Fetched once per session (idempotent). Gap data stored at 08:00-09:28 ET.
@@ -1523,6 +1538,7 @@ class DeterministicSkillRunner:
                 "regime_direction": regime_direction,
                 "regime_volatility": regime_volatility,
                 "completeness": completeness,
+                "degraded_inputs": degraded_inputs,
             },
             "typed_output": {
                 "candidate_snapshot_id": snap_id,
@@ -1542,9 +1558,10 @@ class DeterministicSkillRunner:
                 f"SPY: {spy_direction}. "
                 f"Regime: {regime_direction} {regime_structure} {regime_volatility}. "
                 f"Catalyst boosts: {boosted_syms}. Conflicts: {conflicting_syms}. "
-                f"Agent tier may supersede with enriched analysis and refined projections."
+                + (f"DEGRADED inputs: {', '.join(degraded_inputs)}. " if degraded_inputs else "")
+                + f"Agent tier may supersede with enriched analysis and refined projections."
             ),
-            "limitations": [
+            "limitations": degraded_limitations + [
                 "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",
                 f"GAP_COVERAGE: pre-market gap data for {len(premarket_lookup)}/{expected} candidates — missing gap defaults to 0 (neutral, not penalized)",
                 f"AH_COVERAGE: AH data for {sum(1 for v in ah_data.values() if v.get('available'))}/{len(all_symbols)} candidates — missing defaults to 0 (neutral)",
@@ -1554,6 +1571,7 @@ class DeterministicSkillRunner:
         }
 
         result = self._post("/v1/intelligence", record)
+        result = {**result, "degraded_inputs": degraded_inputs}
         logger.info(
             "pipeline: opportunity-ranking v2 published session=%s created=%s completeness=%s "
             "gap_coverage=%d/%d ah_confirmed=%d spy=%s",
@@ -1937,6 +1955,35 @@ class DeterministicSkillRunner:
         logger.info("pipeline: eligibility published session=%s eligible=%d/%d status=%s",
                     self._session_date, typed["eligible_count"], len(typed["symbols"]), status)
         return {**result, "status": status}
+
+
+def _degraded_input_limitations(
+    regime_record: dict[str, Any] | None,
+    catalyst_record: dict[str, Any] | None,
+    upstream_errors: dict[str, str],
+) -> list[str]:
+    """Limitations for ranking inputs that are missing because an upstream skill failed
+    (or produced no usable record). Each entry starts with its code (``CODE: ...``)."""
+    out: list[str] = []
+
+    def _why(key: str, rec: dict[str, Any] | None) -> str | None:
+        if upstream_errors.get(key):
+            return f"failed ({str(upstream_errors[key])[:200]})"
+        if rec is None:
+            return "produced no record"
+        if rec.get("status") == "INSUFFICIENT_DATA":
+            return "record is INSUFFICIENT_DATA"
+        return None
+
+    why = _why("market_regime", regime_record)
+    if why:
+        out.append(f"REGIME_UNAVAILABLE: market-regime {why} — regime features defaulted to "
+                   "NEUTRAL/UNKNOWN/NORMAL")
+    why = _why("catalyst_research", catalyst_record)
+    if why:
+        out.append(f"CATALYST_UNAVAILABLE: catalyst-research {why} — no catalyst boosts or "
+                   "conflicts applied; this ranking is NOT catalyst-aware")
+    return out
 
 
 def _classify_regime(

@@ -18,11 +18,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 SCHEMA_VERSION = "v1"
 
 # Reserved strategy_id for strategy-neutral, market-wide PUBLIC_OBSERVATION records
-# (market regime, premarket gap scan): one record per session shared by every
-# strategy. POST /v1/intelligence stamps it on PUBLIC_OBSERVATION records of these
-# typed output types, and strategy-filtered reads always include them.
+# (market regime, premarket gap scan, event calendar, eligibility): one record per
+# session shared by every strategy. POST /v1/intelligence stamps it on
+# PUBLIC_OBSERVATION records of these typed output types (and rejects it on any other
+# record), strategy-filtered reads always include them, and their SSE events go to
+# every strategy's subscribers.
 MARKET_WIDE_STRATEGY_ID = "__market__"
-MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset({"MarketRegimeAssessment", "PremktScanResult"})
+MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset({
+    "MarketRegimeAssessment", "PremktScanResult", "EventCalendar", "EligibilityAssessment",
+})
 
 
 # ── Shared identity context ───────────────────────────────────────────────────

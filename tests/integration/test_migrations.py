@@ -290,3 +290,31 @@ async def test_migration_4_makes_existing_public_market_records_strategy_neutral
     assert conn.execute(
         "SELECT intelligence_id, strategy_id, content_digest FROM intelligence ORDER BY 1").fetchall() == before
     conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_8_makes_event_risk_records_market_wide(tmp_path):
+    """EventCalendar / EligibilityAssessment rows stamped with a concrete strategy are
+    re-stamped __market__ (with recomputed digests) by migration 8."""
+    from alt_agi.storage.digests import intelligence_digest
+
+    path = str(tmp_path / "intelligence.duckdb")
+    _make_v1_file(path)
+    conn = duckdb.connect(path)
+    _insert_v1_public(conn, "event-calendar-2026-12-15", "EventCalendar", {}, "event-calendar")
+    _insert_v1_public(conn, "eligibility-2026-12-15", "EligibilityAssessment", {}, "eligibility")
+    conn.close()
+
+    db = DuckDatabase(path)
+    db.connect()
+    try:
+        assert db.schema_version == LATEST_SCHEMA_VERSION >= 8
+        cur = db._db.execute("SELECT * FROM intelligence WHERE intelligence_id LIKE 'e%-2026-12-15'")
+        cols = [d[0] for d in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        assert {r["intelligence_id"]: r["strategy_id"] for r in rows} == {
+            "event-calendar-2026-12-15": "__market__", "eligibility-2026-12-15": "__market__"}
+        for r in rows:
+            assert r["content_digest"] == intelligence_digest(r)
+    finally:
+        db.close()

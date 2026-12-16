@@ -56,16 +56,17 @@ def strategy_clause(strategy_id: str, alias: str = "") -> tuple[str, list[Any]]:
     """Strategy filter that also matches market-wide public records.
 
     A record matches when it belongs to ``strategy_id`` or it is a PUBLIC_OBSERVATION
-    market-wide record (reserved strategy_id, or a market-wide typed output type —
-    the latter keeps pre-migration rows stamped with a concrete strategy shared).
+    record of a market-wide typed output type (stamped ``__market__``, or a
+    pre-migration row stamped with a concrete strategy). A ``__market__`` row of any
+    other type (rejected on write since v8) is NOT shared with other strategies.
     """
     a = f"{alias}." if alias else ""
     types = sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)
     sql = (
         f"({a}strategy_id=? OR ({a}source_type='PUBLIC_OBSERVATION' AND "
-        f"({a}strategy_id=? OR {a}typed_output_type IN ({','.join('?' * len(types))}))))"
+        f"{a}typed_output_type IN ({','.join('?' * len(types))})))"
     )
-    return sql, [strategy_id, MARKET_WIDE_STRATEGY_ID, *types]
+    return sql, [strategy_id, *types]
 
 
 # ── Point-in-time (bitemporal) reads ──────────────────────────────────────────
@@ -475,6 +476,16 @@ class IntelligenceRepo:
                 raise
 
         return await self._db.run_async(_do)
+
+    async def get_content_digest(self, intelligence_id: str) -> str | None:
+        """Stored server-computed content digest for an id (None when absent)."""
+        def _do():
+            return self._db._db.execute(
+                "SELECT content_digest FROM intelligence WHERE intelligence_id=?", [intelligence_id],
+            ).fetchone()
+
+        r = await self._db.run_async(_do)
+        return r[0] if r else None
 
     async def get_scope(self, intelligence_id: str) -> dict[str, Any] | None:
         """Return the scope columns used to validate supersession, or None."""

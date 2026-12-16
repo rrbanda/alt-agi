@@ -717,6 +717,12 @@ async def _run_pipeline_for_snapshot(
                 else catalyst_result
             )
 
+        upstream_errors = {
+            key: run_entry["steps"][key]["error"]
+            for key in ("market_regime", "catalyst_research")
+            if run_entry["steps"].get(key, {}).get("status") == "error"
+        }
+
         # Step 3: ranking — bounded by remaining budget so yfinance calls can't hang the pipeline
         _check_circuit_breaker()
         register_generation(strategy_id, session_date, "CandidateRanking",
@@ -725,7 +731,10 @@ async def _run_pipeline_for_snapshot(
         try:
             ranking_result = await asyncio.wait_for(
                 loop.run_in_executor(
-                    pool, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
+                    pool, functools.partial(
+                        runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record,
+                        upstream_errors=upstream_errors,
+                    ),
                 ),
                 timeout=ranking_timeout,
             )
@@ -746,19 +755,29 @@ async def _run_pipeline_for_snapshot(
             if created is not False
             else "existing"
         )
+        degraded_inputs = list(ranking_result.get("degraded_inputs") or [])
         run_entry["steps"]["opportunity_ranking"] = {
-            "status": "ok",
+            "status": "degraded" if degraded_inputs else "ok",
             "created": created,
             "completeness": completeness,
+            **({"degraded_inputs": degraded_inputs} if degraded_inputs else {}),
         }
 
+        # An upstream failure (regime / catalysts) means the ranking was published
+        # without those inputs: the run is "degraded", not "complete".
+        degraded = bool(upstream_errors or degraded_inputs)
         elapsed = time.monotonic() - start
-        run_entry["status"] = "complete"
+        run_entry["status"] = "degraded" if degraded else "complete"
         run_entry["elapsed_seconds"] = round(elapsed, 1)
         run_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
         _pipeline_status["last_run_session"] = session_date
-        _pipeline_status["last_run_result"] = "complete"
-        observability.mark_job_success("snapshot_chain")
+        _pipeline_status["last_run_result"] = run_entry["status"]
+        if upstream_errors:
+            observability.mark_job_failure("snapshot_chain")
+            logger.warning("pipeline: skill chain DEGRADED snap=%s upstream failures=%s",
+                           snap_id, sorted(upstream_errors))
+        else:
+            observability.mark_job_success("snapshot_chain")
 
         logger.info(
             "pipeline: skill chain complete snap=%s elapsed=%.1fs "

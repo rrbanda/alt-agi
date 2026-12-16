@@ -205,12 +205,23 @@ def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
        as-of-known_at source_type join, and intelligence (strategy_id,
        typed_output_type, recorded_at) for strategy-scoped point-in-time listings.
     """
-    from alt_agi.contracts.core import (  # noqa: PLC0415
-        MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES,
+    _restamp_market_wide(conn, ("MarketRegimeAssessment", "PremktScanResult"))
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
+        "ON intelligence (strategy_id, typed_output_type, recorded_at)"
+    )
+
+
+def _restamp_market_wide(conn: duckdb.DuckDBPyConnection, typed_output_types) -> None:
+    """Re-stamp PUBLIC_OBSERVATION rows of ``typed_output_types`` with __market__ and
+    recompute their content_digest. Idempotent (only unstamped rows are touched)."""
+    from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID  # noqa: PLC0415
     from alt_agi.storage.digests import intelligence_digest  # noqa: PLC0415
 
-    types = sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)
+    types = sorted(typed_output_types)
     placeholders = ",".join("?" * len(types))
     cur = conn.execute(
         f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "
@@ -225,13 +236,13 @@ def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
             "UPDATE intelligence SET strategy_id=?, content_digest=? WHERE intelligence_id=?",
             [MARKET_WIDE_STRATEGY_ID, intelligence_digest(row), row["intelligence_id"]],
         )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)"
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
-        "ON intelligence (strategy_id, typed_output_type, recorded_at)"
-    )
+
+
+def _migration_8_market_wide_event_risk(conn: duckdb.DuckDBPyConnection) -> None:
+    """EventCalendar / EligibilityAssessment became market-wide typed outputs: re-stamp
+    any PUBLIC_OBSERVATION row written with a concrete strategy_id as __market__ (the
+    pipeline already wrote them as __market__, so this normally touches nothing)."""
+    _restamp_market_wide(conn, ("EventCalendar", "EligibilityAssessment"))
 
 def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
     """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
@@ -280,6 +291,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     # 5 intentionally unused (the eligibility/alerting work needed no schema change).
     (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
     (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
+    (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
 ]
 
 BASE_SCHEMA_VERSION = 1

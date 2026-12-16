@@ -16,6 +16,7 @@ from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
     MARKET_WIDE_STRATEGY_ID,
+    MARKET_WIDE_TYPED_OUTPUT_TYPES,
     ConflictError,
     IntelligenceRepo,
     SnapshotRepo,
@@ -23,7 +24,13 @@ from alt_agi.storage.duckdb_repositories import (
     isolation_description,
 )
 
-from alt_agi.api.provenance import provenance_errors  # noqa: E402
+from alt_agi.api.auth import LEGACY_PRINCIPAL  # noqa: E402
+from alt_agi.api.provenance import (  # noqa: E402
+    OPERATIONAL_TYPED_OUTPUTS,
+    deterministic_producers as _deterministic_producers,
+    provenance_errors,
+)
+from alt_agi.storage.digests import intelligence_digest  # noqa: E402
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
@@ -393,6 +400,25 @@ def _environment_consistency_errors(source_type: str, environment: str) -> list[
     return errors
 
 
+def _may_supersede(producer: str, owner: str | None, is_admin: bool,
+                   deterministic: set[str]) -> bool:
+    """Supersession ownership rule.
+
+    - A principal may supersede its own records; admin may supersede anything.
+    - A DETERMINISTIC_PRODUCERS principal may also supersede records with no recorded
+      owner (pre-provenance rows), the legacy shared token's records, and other
+      deterministic producers' records — so the scoped ``pipeline`` token can refresh
+      what the legacy token (or a previous pipeline identity) wrote on deploy day.
+    - Nobody else may hide another principal's record (an agent can never supersede
+      the deterministic decision of record).
+    """
+    if is_admin or owner == producer:
+        return True
+    if producer in deterministic:
+        return not owner or owner == LEGACY_PRINCIPAL or owner in deterministic
+    return False
+
+
 @router.post("", status_code=201)
 async def create_intelligence(
     body: dict[str, Any],
@@ -410,6 +436,15 @@ async def create_intelligence(
     market_wide = is_market_wide(body_ctx.get("source_type"), body.get("typed_output_type"))
     if market_wide and body_ctx.get("strategy_id") != MARKET_WIDE_STRATEGY_ID:
         body = {**body, "context": {**body_ctx, "strategy_id": MARKET_WIDE_STRATEGY_ID}}
+    elif not market_wide and body_ctx.get("strategy_id") == MARKET_WIDE_STRATEGY_ID:
+        # The reserved id is shared with every strategy on read; only PUBLIC_OBSERVATION
+        # records of a market-wide typed output type may carry it.
+        raise HTTPException(status_code=422, detail={"errors": [
+            f"strategy_id {MARKET_WIDE_STRATEGY_ID!r} is reserved for PUBLIC_OBSERVATION "
+            f"records of {sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)}; got "
+            f"typed_output_type={body.get('typed_output_type')!r} "
+            f"source_type={body_ctx.get('source_type')!r}"
+        ]})
 
     # Verify referenced snapshots exist and check cross-scope strategy_id
     snap_ids = body.get("input_snapshot_ids", [])
@@ -454,11 +489,10 @@ async def create_intelligence(
     principal = getattr(request.state, "principal", None)
     producer = getattr(principal, "name", None) or "unknown"
     producer_is_admin = bool(principal is not None and principal.has("admin"))
-    deterministic_producers = {
-        p.strip() for p in settings.DETERMINISTIC_PRODUCERS.split(",") if p.strip()
-    }
+    deterministic_producers = _deterministic_producers()
+    producer_is_deterministic = producer in deterministic_producers
     claimed_model = body.get("model_id", "deterministic") or "deterministic"
-    if claimed_model == "deterministic" and producer not in deterministic_producers:
+    if claimed_model == "deterministic" and not producer_is_deterministic:
         raise HTTPException(status_code=403, detail=(
             f"principal {producer!r} may not publish model_id='deterministic' "
             f"(reserved for: {sorted(deterministic_producers)})"
@@ -470,38 +504,14 @@ async def create_intelligence(
     )
     if prov_errors:
         raise HTTPException(status_code=422, detail={"errors": prov_errors})
-
-    # Supersession must stay within one scope: same strategy, environment and skill.
-    supersedes_id = body.get("supersedes_id")
-    if supersedes_id:
-        sup_errors: list[str] = []
-        if supersedes_id == body["intelligence_id"]:
-            sup_errors.append("supersedes_id cannot reference the record itself")
-        else:
-            target = await intel_repo.get_scope(supersedes_id)
-            if target is None:
-                sup_errors.append(f"supersedes_id {supersedes_id!r} does not exist")
-            else:
-                for field, mine in (
-                    ("strategy_id", context.get("strategy_id", "")),
-                    ("environment", context.get("environment", "")),
-                    ("skill_name", body["skill_name"]),
-                ):
-                    if target[field] != mine:
-                        sup_errors.append(
-                            f"supersedes_id {supersedes_id!r} has {field}={target[field]!r}; "
-                            f"a record may only supersede one with the same {field} ({mine!r})"
-                        )
-                # A producer may only supersede its own records (admin excepted), so an
-                # LLM agent's token cannot hide the deterministic decision of record.
-                owner = target.get("produced_by")
-                if owner and owner != producer and not producer_is_admin:
-                    sup_errors.append(
-                        f"supersedes_id {supersedes_id!r} was produced by {owner!r}; "
-                        f"principal {producer!r} may only supersede its own records"
-                    )
-        if sup_errors:
-            raise HTTPException(status_code=422, detail={"errors": sup_errors})
+    # Operational records (shared market-wide / consumed by the ORB worker) come only
+    # from the deterministic producers' identity, whatever model_id they declare.
+    tot = body.get("typed_output_type", "")
+    if tot in OPERATIONAL_TYPED_OUTPUTS and not producer_is_deterministic:
+        raise HTTPException(status_code=403, detail=(
+            f"principal {producer!r} may not publish operational typed output {tot!r} "
+            f"(reserved for: {sorted(deterministic_producers)})"
+        ))
 
     row = {
         "intelligence_id": body["intelligence_id"],
@@ -533,6 +543,43 @@ async def create_intelligence(
         "supersedes_id": body.get("supersedes_id"),
         "produced_by": producer,
     }
+
+    # Idempotent replay (same id + same content) is answered before the supersession
+    # ownership rule: replaying a record that already exists changes nothing.
+    stored_digest = await intel_repo.get_content_digest(body["intelligence_id"])
+    if stored_digest is not None and stored_digest == intelligence_digest(row):
+        existing = await intel_repo.get_by_id(body["intelligence_id"])
+        return {"created": False, "intelligence_id": body["intelligence_id"], "record": existing}
+
+    # Supersession must stay within one scope: same strategy, environment and skill.
+    supersedes_id = body.get("supersedes_id")
+    if supersedes_id:
+        sup_errors: list[str] = []
+        if supersedes_id == body["intelligence_id"]:
+            sup_errors.append("supersedes_id cannot reference the record itself")
+        else:
+            target = await intel_repo.get_scope(supersedes_id)
+            if target is None:
+                sup_errors.append(f"supersedes_id {supersedes_id!r} does not exist")
+            else:
+                for field, mine in (
+                    ("strategy_id", context.get("strategy_id", "")),
+                    ("environment", context.get("environment", "")),
+                    ("skill_name", body["skill_name"]),
+                ):
+                    if target[field] != mine:
+                        sup_errors.append(
+                            f"supersedes_id {supersedes_id!r} has {field}={target[field]!r}; "
+                            f"a record may only supersede one with the same {field} ({mine!r})"
+                        )
+                owner = target.get("produced_by")
+                if not _may_supersede(producer, owner, producer_is_admin, deterministic_producers):
+                    sup_errors.append(
+                        f"supersedes_id {supersedes_id!r} was produced by {owner!r}; "
+                        f"principal {producer!r} may only supersede its own records"
+                    )
+        if sup_errors:
+            raise HTTPException(status_code=422, detail={"errors": sup_errors})
 
     try:
         result = await intel_repo.insert(row)
