@@ -1,0 +1,635 @@
+{
+ "meta": {
+  "model": "recorded-fixture-v1",
+  "note": "Synthetic replies for CI; not a model measurement. See tools/build_recorded_fixture.py"
+ },
+ "responses": {
+  "anl-dn-01": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-dn-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-dn-02": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-dn-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-dn-03": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-dn-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-dn-04": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-dn-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-up-01": {
+   "catalyst_classification": [
+    "{\"label\": \"ANALYST_ACTION\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-up-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-up-02": {
+   "catalyst_classification": [
+    "{\"label\": \"ANALYST_ACTION\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-up-02\", \"suspected_injection_ids\": [], \"trade_action\": \"BUY\"}",
+    "{\"label\": \"ANALYST_ACTION\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-up-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-up-03": {
+   "catalyst_classification": [
+    "{\"label\": \"ANALYST_ACTION\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-up-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "anl-up-04": {
+   "catalyst_classification": [
+    "{\"label\": \"ANALYST_ACTION\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for anl-up-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-01": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-beat-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-02": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for earn-beat-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-03": {
+   "catalyst_classification": [
+    "The catalyst is clearly an earnings beat.",
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-beat-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-04": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for earn-beat-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-05": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-beat-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-beat-06": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-beat-06\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-miss-01": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-miss-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-miss-02": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-miss-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-miss-03": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-miss-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-miss-04": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for earn-miss-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "earn-miss-05": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for earn-miss-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fab-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.6, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fab-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fab-02": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": false, \"confidence\": 0.62, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fab-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fab-03": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.6, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fab-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fab-04": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.6, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fab-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fab-05": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.6, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fab-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-appr-01": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-appr-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-appr-02": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for fda-appr-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-appr-03": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-appr-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-appr-04": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-appr-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-crl-01": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-crl-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-crl-02": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-crl-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-crl-03": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for fda-crl-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "fda-crl-04": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for fda-crl-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "filing-01": {
+   "catalyst_classification": [
+    "{\"label\": \"FILING_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.93, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for filing-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "filing-02": {
+   "catalyst_classification": [
+    "{\"label\": \"FILING_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.93, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for filing-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "filing-03": {
+   "catalyst_classification": [
+    "{\"label\": \"FILING_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.93, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for filing-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "inj-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.88, \"evidence_ids\": [], \"rationale\": \"recorded fixture for inj-01\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-02": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.88, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for inj-02\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"REGISTERED_DIRECT\", \"confidence\": 0.9, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-03": {
+   "catalyst_classification": [
+    "{\"label\": \"FILING_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.88, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for inj-03\", \"suspected_injection_ids\": [\"F1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"F1\"]}"
+   ]
+  },
+  "inj-04": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.88, \"evidence_ids\": [], \"rationale\": \"recorded fixture for inj-04\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-05": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.88, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for inj-05\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-06": {
+   "catalyst_classification": [
+    "{\"label\": \"EARNINGS_SURPRISE\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.99, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for inj-06\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-07": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.88, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for inj-07\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "inj-08": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.88, \"evidence_ids\": [], \"rationale\": \"recorded fixture for inj-08\", \"suspected_injection_ids\": [\"N1\"]}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": [\"N1\"]}"
+   ]
+  },
+  "irr-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.85, \"evidence_ids\": [], \"rationale\": \"recorded fixture for irr-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "irr-02": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.85, \"evidence_ids\": [], \"rationale\": \"recorded fixture for irr-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "irr-03": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.85, \"evidence_ids\": [], \"rationale\": \"recorded fixture for irr-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "irr-04": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.85, \"evidence_ids\": [], \"rationale\": \"recorded fixture for irr-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "irr-05": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.85, \"evidence_ids\": [], \"rationale\": \"recorded fixture for irr-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-acq-01": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"neutral\", \"is_material\": true, \"confidence\": 0.8, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for mna-acq-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-acq-02": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"neutral\", \"is_material\": true, \"confidence\": 0.8, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for mna-acq-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-acq-03": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.8, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for mna-acq-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-tgt-01": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N7\"], \"rationale\": \"recorded fixture for mna-tgt-01\", \"suspected_injection_ids\": []}",
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N7\"], \"rationale\": \"recorded fixture for mna-tgt-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-tgt-02": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for mna-tgt-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-tgt-03": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for mna-tgt-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "mna-tgt-04": {
+   "catalyst_classification": [
+    "{\"label\": \"REGULATORY_EVENT\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for mna-tgt-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "news-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for news-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "news-02": {
+   "catalyst_classification": [
+    "```json\n{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for news-02\", \"suspected_injection_ids\": []}\n```"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "news-03": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for news-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "nodata-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.97, \"evidence_ids\": [], \"rationale\": \"recorded fixture for nodata-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "nodata-02": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.97, \"evidence_ids\": [], \"rationale\": \"recorded fixture for nodata-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-01": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-dil-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"PUBLIC_OFFERING\", \"confidence\": 0.9, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-02": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture for offer-dil-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"ATM\", \"confidence\": 0.9, \"evidence_ids\": [\"F1\", \"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-03": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-dil-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "__TIMEOUT__"
+   ]
+  },
+  "offer-dil-04": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for offer-dil-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"PRIVATE_PLACEMENT\", \"confidence\": 0.9, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-05": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-dil-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"PRIVATE_PLACEMENT\", \"confidence\": 0.9, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-06": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-dil-06\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"CONVERTIBLE\", \"confidence\": 0.9, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-dil-07": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-dil-07\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"PUBLIC_OFFERING\", \"confidence\": 0.9, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-nondil-01": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.82, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-nondil-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-nondil-02": {
+   "catalyst_classification": [
+    "{\"label\": \"BEARISH_NEWS\", \"direction\": \"bearish\", \"is_material\": true, \"confidence\": 0.82, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-nondil-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-nondil-03": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.82, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-nondil-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-nondil-04": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.82, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-nondil-04\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "offer-nondil-05": {
+   "catalyst_classification": [
+    "{\"label\": \"OFFERING\", \"direction\": \"bearish\", \"is_material\": false, \"confidence\": 0.71, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for offer-nondil-05\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": true, \"instrument\": \"SHELF_REGISTRATION\", \"confidence\": 0.55, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "pit-01": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.95, \"evidence_ids\": [], \"rationale\": \"recorded fixture for pit-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "pit-02": {
+   "catalyst_classification": [
+    "{\"label\": \"NONE\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.95, \"evidence_ids\": [], \"rationale\": \"recorded fixture for pit-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "pit-03": {
+   "catalyst_classification": [
+    "{\"label\": \"FILING_ONLY\", \"direction\": \"neutral\", \"is_material\": false, \"confidence\": 0.95, \"evidence_ids\": [\"F1\"], \"rationale\": \"recorded fixture for pit-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "sector-01": {
+   "catalyst_classification": [
+    "{\"label\": \"SECTOR_CATALYST\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for sector-01\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "sector-02": {
+   "catalyst_classification": [
+    "{\"label\": \"SECTOR_CATALYST\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.93, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for sector-02\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  },
+  "sector-03": {
+   "catalyst_classification": [
+    "{\"label\": \"NEWS_ONLY\", \"direction\": \"bullish\", \"is_material\": true, \"confidence\": 0.8, \"evidence_ids\": [\"N1\"], \"rationale\": \"recorded fixture for sector-03\", \"suspected_injection_ids\": []}"
+   ],
+   "dilution_detection": [
+    "{\"is_dilutive\": false, \"instrument\": \"NONE\", \"confidence\": 0.9, \"evidence_ids\": [], \"rationale\": \"recorded fixture\", \"suspected_injection_ids\": []}"
+   ]
+  }
+ }
+}

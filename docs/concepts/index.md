@@ -30,3 +30,10 @@ Why `LIVE_ACTUAL` and `PAPER_ACTUAL` intelligence are strictly separated, and wh
 ### [Typed Outputs](typed-outputs.md)
 
 All 16 typed output types with field tables and example JSON. Covers what each type means, which skill produces it, and how to filter by `typed_output_type` in queries. Includes `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `TradeSignal`, `PositionSizeRecommendation`, and 11 others.
+
+---
+
+### [Extractors](extractors.md)
+
+The narrow role LLMs play: schema-constrained classification of point-in-time filings and headlines, recorded with full provenance as shadow features. Covers untrusted-text handling, the `extractor_runs` audit table, the evaluation harness, and the promotion policy an extractor must pass before it may influence anything.
+

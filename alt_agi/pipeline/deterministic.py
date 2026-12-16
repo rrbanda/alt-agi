@@ -462,6 +462,8 @@ def _strategy_tag(strategy_id: str | None) -> str:
     tag = re.sub(r"[^a-z0-9]+", "-", (strategy_id or "").lower()).strip("-")
     return tag or "nostrategy"
 
+_EXTRACTOR_FROM_SETTINGS = object()  # sentinel: build the extractor from settings
+
 
 class PipelineDeadlineExceeded(TimeoutError):
     """Raised instead of publishing once the pipeline circuit breaker has tripped."""
@@ -480,6 +482,7 @@ class DeterministicSkillRunner:
         nemotron: "Any | None" = None,
         nemotron_confidence_threshold: float = 0.75,
         deadline: float | None = None,
+        extractor: "Any | None" = _EXTRACTOR_FROM_SETTINGS,
     ) -> None:
         self._base = base_url.rstrip("/")
         # time.monotonic() instant after which nothing may be published (circuit breaker).
@@ -494,6 +497,13 @@ class DeterministicSkillRunner:
         self._timeout = timeout
         self._nemotron = nemotron
         self._nemotron_threshold = nemotron_confidence_threshold
+        # ── LLM extractor hook (shadow only; alt_agi/extractors) ──────────────
+        # Default: built from settings (None unless ALT_AGI_EXTRACTOR_ENABLED=true).
+        # Pass extractor=None to force-disable, or an Extractor instance in tests.
+        if extractor is _EXTRACTOR_FROM_SETTINGS:
+            from alt_agi.extractors.factory import build_pipeline_extractor  # noqa: PLC0415
+            extractor = build_pipeline_extractor(base_url, token)
+        self._extractor = extractor
 
     # Read paths that apply environment isolation server-side. Without an
     # environment they return PUBLIC_OBSERVATION only, so the runner always scopes
@@ -848,11 +858,13 @@ class DeterministicSkillRunner:
                 if art_sym in sym_set:
                     news_by_symbol.setdefault(art_sym, []).append(article)
 
+        extractor_inputs: dict[str, tuple[list[dict], list[dict]]] = {}
         for sym in symbols:
             data = symbol_data.get(sym, {})
             filings = data.get("filings", [])
             edgar_available = data.get("available", False)
             sym_articles = news_by_symbol.get(sym, [])
+            extractor_inputs[sym] = (filings, sym_articles)
 
             if not edgar_available and not sym_articles:
                 limitations.append(
@@ -975,6 +987,9 @@ class DeterministicSkillRunner:
         as_of = _isoformat(now)
         valid_until = _isoformat(now + timedelta(hours=4))
 
+        extractor_summary = self._annotate_with_extractor(catalysts, extractor_inputs, now, intel_id)
+        limitations.extend(extractor_summary.get("limitations", []))
+
         n_confirmed = sum(1 for c in catalysts if c["status"] == "CONFIRMED")
         n_conflicting = sum(1 for c in catalysts if c["status"] == "CONFLICTING")
         n_none = sum(1 for c in catalysts if c["status"] == "NONE_FOUND")
@@ -1015,6 +1030,9 @@ class DeterministicSkillRunner:
                 "confirmed": n_confirmed,
                 "conflicting": n_conflicting,
                 "none_found": n_none,
+                **({"llm_shadow_annotated": extractor_summary["annotated"],
+                    "llm_shadow_runs": extractor_summary["runs"]}
+                   if self._extractor is not None else {}),
             },
             "typed_output": {"catalysts": catalysts},
             "typed_output_type": "CatalystAssessment",
@@ -1046,6 +1064,40 @@ class DeterministicSkillRunner:
             self._session_date, result.get("created"),
         )
         return self._stored(result, record)
+
+    def _annotate_with_extractor(
+        self,
+        catalysts: list[dict[str, Any]],
+        inputs: dict[str, tuple[list[dict], list[dict]]],
+        as_of: datetime,
+        intel_id: str,
+    ) -> dict[str, Any]:
+        """Shadow LLM labels on catalyst items (adds llm_* keys only; fail open).
+
+        Never alters status/catalyst_type/catalyst_confidence, which drive the
+        deterministic ranking boost. Bounded by EXTRACTOR_BUDGET_SECONDS and the
+        pipeline circuit-breaker deadline.
+        """
+        if self._extractor is None:
+            return {}
+        from alt_agi.config import settings as _settings  # noqa: PLC0415
+        from alt_agi.extractors.pipeline_hook import annotate_catalysts  # noqa: PLC0415
+
+        budget = _settings.EXTRACTOR_BUDGET_SECONDS
+        if self._deadline is not None:
+            # Leave headroom to publish the deterministic record before the breaker trips.
+            budget = min(budget, max(0.0, self._deadline - time.monotonic() - 5.0))
+        try:
+            return annotate_catalysts(
+                self._extractor, catalysts, inputs, as_of, intel_id,
+                task_names=[t.strip() for t in _settings.EXTRACTOR_PIPELINE_TASKS.split(",") if t.strip()],
+                budget_seconds=budget,
+                max_concurrency=_settings.EXTRACTOR_MAX_CONCURRENCY,
+            )
+        except Exception as exc:
+            logger.warning("pipeline: extractor annotation failed (deterministic unaffected): %s", exc)
+            return {"limitations": [f"LLM_EXTRACTOR_ERROR: {type(exc).__name__} — shadow labels omitted"],
+                    "annotated": 0, "runs": 0}
 
     # ── Opportunity ranking ────────────────────────────────────────────────────
 

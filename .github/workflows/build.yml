@@ -38,7 +38,7 @@ jobs:
       - name: Install locked dependencies (incl. dev group)
         run: uv sync --frozen
       - name: Run tests
-        run: uv run pytest tests/unit tests/contract tests/integration tests/workflows -q
+        run: uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
         env:
           PYTHONPATH: vendor
           ALT_AGI_ENVIRONMENT: test
