@@ -226,5 +226,5 @@ Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
 ## Next steps
 
 - [Skill Development](skill-development.md) — write custom skills that publish into the pipeline
-- [API Reference — Pipeline](../reference/api.md) — status, runs, and manual trigger endpoints
+- [Pipeline API](../reference/api/pipeline.md) — status, runs, and manual trigger endpoints
 - [Monitoring](../deployment/monitoring.md) — track pipeline run frequency and latency in Grafana

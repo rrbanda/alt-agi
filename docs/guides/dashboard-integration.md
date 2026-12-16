@@ -341,6 +341,6 @@ There is currently one API token per service instance. All consumers (dashboard,
 
 ## Next steps
 
-- [API Reference — Session](../reference/api.md) — full session, SSE, and timeseries endpoint reference
+- [Session API](../reference/api/session.md) — full session, SSE, and timeseries endpoint reference
 - [Monitoring](../deployment/monitoring.md) — Prometheus scrape config and Grafana dashboard panels
 - [Configuration](../reference/configuration.md) — CORS origins and production token setup

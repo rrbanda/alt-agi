@@ -160,6 +160,6 @@ In `development` environment, auth is required when `API_TOKEN` is non-empty. In
 
 ## Next steps
 
-- [API Reference](api.md) — full endpoint listing with parameter tables and response shapes
+- [API Reference](index.md) — full endpoint listing with parameter tables and response shapes
 - [Configuration](configuration.md) — set `ALT_AGI_API_TOKEN` and `ALT_AGI_ENVIRONMENT`
 - [Strategy Integration](../guides/strategy-integration.md) — handle 409 ConflictError and 503 gracefully in your client

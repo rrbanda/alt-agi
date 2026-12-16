@@ -345,5 +345,5 @@ The built-in skills in `skills/` follow these patterns. Read them before writing
 ## Next steps
 
 - [Typed Outputs](../concepts/typed-outputs.md) — reference for all 16 typed output schemas your skill can publish
-- [API Reference](../reference/api.md) — intelligence write endpoint details and validation rules
+- [Intelligence API](../reference/api/intelligence.md) — intelligence write endpoint details and validation rules
 - [Pipeline Setup](pipeline-setup.md) — integrate your skill into the autonomous pipeline

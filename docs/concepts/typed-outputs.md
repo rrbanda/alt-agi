@@ -443,4 +443,4 @@ python -m alt_agi.contracts.export_schemas
 
 - [Strategy Integration](../guides/strategy-integration.md) — build a strategy that consumes typed outputs correctly
 - [Skill Development](../guides/skill-development.md) — write a custom skill that produces a new typed output type
-- [API Reference](../reference/api.md) — query intelligence by `typed_output_type` parameter
+- [Intelligence API](../reference/api/intelligence.md) — query intelligence by `typed_output_type` parameter

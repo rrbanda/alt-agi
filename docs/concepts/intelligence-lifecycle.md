@@ -150,4 +150,4 @@ This means pipeline runs can be retried safely. If Hermes crashes mid-run and re
 
 - [Source Isolation](source-isolation.md) — why LIVE_ACTUAL and PAPER_ACTUAL intelligence never mix
 - [Strategy Integration](../guides/strategy-integration.md) — how to consume intelligence without blocking the order path
-- [API Reference](../reference/api.md) — purge, checkpoint, and stats endpoints under Database Admin
+- [Admin API](../reference/api/admin.md) — purge, checkpoint, and stats endpoints under Database Admin

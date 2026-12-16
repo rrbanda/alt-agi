@@ -350,4 +350,4 @@ See also: `../concepts/typed-outputs.md` for `PositionSizeRecommendation` (intel
 
 - [Dashboard Integration](dashboard-integration.md) — add a real-time dashboard over the intelligence layer
 - [Configuration](../reference/configuration.md) — set environment variables for production deployment
-- [API Reference](../reference/api.md) — complete endpoint reference for intelligence, risk, and analytics
+- [API Reference](../reference/index.md) — complete endpoint reference for intelligence, risk, and analytics
