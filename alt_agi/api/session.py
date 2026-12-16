@@ -329,7 +329,10 @@ _SSE_OPENAPI_EXTRA = {
                             "- `resync`: `{reason, last_event_id}` — subscriber was too slow and was dropped; the stream ends. Reconnect with Last-Event-ID.\n"
                             "- `generation_started`: `{typed_output_type, producer, snapshot_id, started_at, strategy_id, ts}`\n"
                             "- `generation_complete`: `{typed_output_type, strategy_id, ts}`\n"
-                            "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history"
+                            "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history\n\n"
+                            "Intelligence and pipeline_* events also carry `source_type` and `environment` of the "
+                            "record/snapshot they describe; a token with an `environments` list only receives "
+                            "PUBLIC_OBSERVATION events and events in its allowed environments."
                         ),
                         "example": (
                             "id: 42\nevent: pipeline_complete\n"
@@ -343,6 +346,27 @@ _SSE_OPENAPI_EXTRA = {
         }
     }
 }
+
+
+def sse_event_visible(principal: Any, event: dict) -> bool:
+    """Environment-restricted principals only see events about data they could read.
+
+    Intelligence and pipeline events carry ``source_type`` / ``environment`` of the
+    record or snapshot they describe: PUBLIC_OBSERVATION is always visible, account-
+    scoped events only in the principal's allowed environments. An event with only an
+    ``environment`` is checked against the environment list; events with neither
+    (heartbeats, agent-run notices) are visible.
+    """
+    data = event.get("data") or {}
+    if not isinstance(data, dict):
+        return True
+    if "source_type" in data:
+        can = getattr(principal, "can_access_record", None)
+        return can is None or can(data.get("source_type"), data.get("environment"))
+    if data.get("environment"):
+        can_env = getattr(principal, "can_access_environment", None)
+        return can_env is None or can_env(data.get("environment"))
+    return True
 
 
 @router.get("/stream", openapi_extra=_SSE_OPENAPI_EXTRA)
@@ -400,13 +424,7 @@ async def session_stream(
     principal = _auth
 
     def _visible(event: dict) -> bool:
-        """Environment-restricted principals only see intelligence events for records
-        they could read (PUBLIC always; account-scoped only in allowed environments)."""
-        data = event.get("data") or {}
-        if not isinstance(data, dict) or "source_type" not in data:
-            return True
-        can = getattr(principal, "can_access_record", None)
-        return can is None or can(data.get("source_type"), data.get("environment"))
+        return sse_event_visible(principal, event)
 
     async def generate():
         q = event_bus.subscribe(strategy_id=strategy_id, event_types=etypes_list)
