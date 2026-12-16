@@ -192,11 +192,55 @@ def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
 
 
+def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
+    """Strategy-neutral market-wide public records + point-in-time read indexes.
+
+    1. PUBLIC_OBSERVATION MarketRegimeAssessment / PremktScanResult rows written with a
+       concrete strategy_id (e.g. ALT-ORB-01) are re-stamped with the reserved
+       MARKET_WIDE_STRATEGY_ID, and their content_digest is recomputed, so the
+       deploy-day pipeline run (which now writes __market__) finds, supersedes and
+       idempotently replays them instead of 409-ing. Quarantined rows are left as-is
+       (audit-only). Idempotent: only rows not already stamped are touched.
+    2. Indexes for known_at reads: quarantine_log (record_type, record_id) for the
+       as-of-known_at source_type join, and intelligence (strategy_id,
+       typed_output_type, recorded_at) for strategy-scoped point-in-time listings.
+    """
+    from alt_agi.contracts.core import (  # noqa: PLC0415
+        MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES,
+    )
+    from alt_agi.storage.digests import intelligence_digest  # noqa: PLC0415
+
+    types = sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)
+    placeholders = ",".join("?" * len(types))
+    cur = conn.execute(
+        f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "
+        f"AND typed_output_type IN ({placeholders}) AND strategy_id <> ?",
+        [*types, MARKET_WIDE_STRATEGY_ID],
+    )
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        row["strategy_id"] = MARKET_WIDE_STRATEGY_ID
+        conn.execute(
+            "UPDATE intelligence SET strategy_id=?, content_digest=? WHERE intelligence_id=?",
+            [MARKET_WIDE_STRATEGY_ID, intelligence_digest(row), row["intelligence_id"]],
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
+        "ON intelligence (strategy_id, typed_output_type, recorded_at)"
+    )
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
     (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
+    (4, "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
+     _migration_4_market_wide_and_pit),
 ]
 
 BASE_SCHEMA_VERSION = 1

@@ -15,7 +15,7 @@ from alt_agi.contracts.core import (
     ExperimentSpecification, ExperimentResult,
     IntelligenceConsumptionEvent, TradeOutcomeFeedback,
     PremktScanResult, PerformanceEvaluation,
-    TradeSignal, PositionSizeRecommendation,
+    TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
     StrategyContext, EvidenceEntry,
 )
 
@@ -38,6 +38,7 @@ _MODELS = {
     "performance_evaluation": PerformanceEvaluation,
     "trade_signal": TradeSignal,
     "position_size_recommendation": PositionSizeRecommendation,
+    "execution_analysis": ExecutionAnalysis,
 }
 
 

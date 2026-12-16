@@ -3,10 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import datetime, timezone
 
 import duckdb
 import pytest
+
+os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
+os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
+os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
 from alt_agi.storage.duckdb_database import (
     LATEST_SCHEMA_VERSION,
@@ -175,3 +180,113 @@ async def test_health_reports_real_schema_version(tmp_path):
         assert body["contract_version"] == "v1"
     finally:
         db.close()
+
+
+def _insert_v1_public(conn, iid: str, typed_output_type: str, typed_output: dict, skill: str) -> None:
+    conn.execute(
+        "INSERT INTO intelligence VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [iid, "run-1", skill, "1.0.0", "deterministic", "pipeline-runner-01", "public",
+         "", "ALT-ORB-01", "1.1.0", "", None, "2026-12-15", "public", "PUBLIC_OBSERVATION",
+         "[]", TS, VALID, "COMPLETE", "[]", "[]", "{}", json.dumps(typed_output),
+         typed_output_type, "s", "[]", None, TS],
+    )
+
+
+def _v1_public_body(iid: str, typed_output_type: str, typed_output: dict, skill: str) -> dict:
+    """The POST body that produced a pre-migration public row (stamped ALT-ORB-01)."""
+    return {
+        "intelligence_id": iid, "producer_run_id": "run-1", "skill_name": skill,
+        "skill_version": "1.0.0", "model_id": "deterministic",
+        "context": {"installation_id": "pipeline-runner-01", "environment": "public",
+                    "account_ref": "", "strategy_id": "ALT-ORB-01", "strategy_version": "1.1.0",
+                    "config_digest": "", "session_id": None, "session_date": "2026-12-15",
+                    "data_feed": "public", "source_type": "PUBLIC_OBSERVATION"},
+        "input_snapshot_ids": [], "as_of": "2026-12-15T14:00:00Z",
+        "valid_until": "2099-01-01T00:00:00Z", "status": "COMPLETE", "evidence": [],
+        "findings": [], "metrics": {}, "typed_output": typed_output,
+        "typed_output_type": typed_output_type, "summary": "s", "limitations": [],
+    }
+
+
+_V1_REGIME = {"direction": "BULLISH", "structure": "TRENDING", "volatility": "NORMAL",
+              "methodology_id": "m", "methodology_version": "1", "observation_window_days": 10,
+              "quantitative_features": {}, "evidence_ids": []}
+_V1_SCAN = {"session_date": "2026-12-15", "scan_time": "2026-12-15T13:00:00Z", "total_scanned": 1,
+            "candidates": [{"symbol": "PLAY", "close": 6.0, "gap_pct": 7.0, "rank": 1,
+                            "static_eligible": True}]}
+
+
+@pytest.mark.asyncio
+async def test_migration_4_makes_existing_public_market_records_strategy_neutral(tmp_path):
+    """Deploy day: rows stamped ALT-ORB-01 before migration 4 are re-stamped __market__
+    with recomputed digests, so the ORB worker still finds them, the pipeline's replay is
+    idempotent (no 409) and its open-time refresh can supersede them."""
+    from httpx import ASGITransport, AsyncClient
+
+    from alt_agi.main import app
+    from alt_agi.storage.duckdb_database import set_duck
+
+    path = str(tmp_path / "intelligence.duckdb")
+    _make_v1_file(path)
+    conn = duckdb.connect(path)
+    _insert_v1_public(conn, "market-regime-2026-12-15", "MarketRegimeAssessment", _V1_REGIME, "market-regime")
+    _insert_v1_public(conn, "premarket-scan-2026-12-15", "PremktScanResult", _V1_SCAN, "premarket-scan")
+    _insert_v1_public(conn, "catalyst-research-2026-12-15-x", "CatalystAssessment",
+                      {"catalysts": []}, "catalyst-research")
+    conn.close()
+
+    db = DuckDatabase(path)
+    db.connect()
+    set_duck(db)
+    try:
+        assert db.schema_version == LATEST_SCHEMA_VERSION >= 4
+        strat = dict(db._db.execute("SELECT intelligence_id, strategy_id FROM intelligence").fetchall())
+        assert strat == {
+            "intel-v1": "ALT-ORB-01",                        # PAPER_ACTUAL: strategy-scoped, untouched
+            "market-regime-2026-12-15": "__market__",
+            "premarket-scan-2026-12-15": "__market__",
+            "catalyst-research-2026-12-15-x": "ALT-ORB-01",  # strategy-specific type, untouched
+        }
+        idx = {r[0] for r in db._db.execute("SELECT index_name FROM duckdb_indexes()").fetchall()}
+        assert {"idx_quarantine_type_id", "idx_intel_strategy_type_recorded"} <= idx
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            # ORB worker's unchanged queries
+            r = await c.get("/v1/intelligence", params={
+                "typed_output_type": "MarketRegimeAssessment", "strategy_id": "ALT-ORB-01",
+                "environment": "paper", "exclude_expired": "true", "exclude_fixtures": "true"})
+            assert r.status_code == 200, r.text
+            assert sorted(i["intelligence_id"] for i in r.json()["items"]) == [
+                "intel-v1", "market-regime-2026-12-15"]
+            r = await c.get("/v1/intelligence", params={
+                "typed_output_type": "MarketRegimeAssessment", "strategy_id": "ALT-ORB-02",
+                "environment": "paper"})
+            assert [i["intelligence_id"] for i in r.json()["items"]] == ["market-regime-2026-12-15"]
+            r = await c.get("/v1/premarket-scan", params={"session_date": "2026-12-15"})
+            assert [x["symbol"] for x in r.json()["candidates"]] == ["PLAY"]
+            # Replaying the original body (still stamped ALT-ORB-01) is idempotent, not a 409.
+            for args in (("market-regime-2026-12-15", "MarketRegimeAssessment", _V1_REGIME, "market-regime"),
+                         ("premarket-scan-2026-12-15", "PremktScanResult", _V1_SCAN, "premarket-scan")):
+                r = await c.post("/v1/intelligence", json=_v1_public_body(*args))
+                assert r.status_code == 201 and r.json()["created"] is False, r.text
+            # The open-time refresh supersedes the migrated record.
+            refresh = {**_v1_public_body("market-regime-2026-12-15-open", "MarketRegimeAssessment",
+                                         _V1_REGIME, "market-regime"),
+                       "supersedes_id": "market-regime-2026-12-15"}
+            refresh["context"] = {**refresh["context"], "strategy_id": "__market__"}
+            assert (await c.post("/v1/intelligence", json=refresh)).status_code == 201
+            r = await c.get("/v1/intelligence", params={
+                "typed_output_type": "MarketRegimeAssessment", "strategy_id": "ALT-ORB-02",
+                "environment": "paper"})
+            assert [i["intelligence_id"] for i in r.json()["items"]] == ["market-regime-2026-12-15-open"]
+    finally:
+        db.close()
+
+    # Re-running migration 4 is a no-op (idempotent)
+    from alt_agi.storage.duckdb_database import _migration_4_market_wide_and_pit
+    conn = duckdb.connect(path)
+    before = conn.execute("SELECT intelligence_id, strategy_id, content_digest FROM intelligence ORDER BY 1").fetchall()
+    _migration_4_market_wide_and_pit(conn)
+    assert conn.execute(
+        "SELECT intelligence_id, strategy_id, content_digest FROM intelligence ORDER BY 1").fetchall() == before
+    conn.close()

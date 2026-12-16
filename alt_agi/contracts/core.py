@@ -17,6 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 SCHEMA_VERSION = "v1"
 
+# Reserved strategy_id for strategy-neutral, market-wide PUBLIC_OBSERVATION records
+# (market regime, premarket gap scan): one record per session shared by every
+# strategy. POST /v1/intelligence stamps it on PUBLIC_OBSERVATION records of these
+# typed output types, and strategy-filtered reads always include them.
+MARKET_WIDE_STRATEGY_ID = "__market__"
+MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset({"MarketRegimeAssessment", "PremktScanResult"})
+
 
 # ── Shared identity context ───────────────────────────────────────────────────
 
@@ -76,6 +83,9 @@ class SnapshotType(str, Enum):
     RESEARCH = "RESEARCH"
     DECISION = "DECISION"
     TRADE_OUTCOME = "TRADE_OUTCOME"
+    # ORB session universe (alt-backend intelligence-export /universe): the symbols the
+    # worker watched for a session, with how each entered (scan / ADV fallback / ETF floor).
+    UNIVERSE = "UNIVERSE"
 
 
 # ── Candidate payload ─────────────────────────────────────────────────────────
@@ -120,6 +130,43 @@ class CandidatesPayload(BaseModel):
         if v.tzinfo is None:
             raise ValueError("freeze_timestamp must be timezone-aware")
         return v.astimezone(timezone.utc)
+
+
+# ── Universe payload ──────────────────────────────────────────────────────────
+
+class UniverseSymbol(BaseModel):
+    """One symbol in the ORB session universe (alt-backend ``orb_universe`` row).
+
+    Prices/ATR/ADV are Decimal-serialized strings in the backend export.
+    """
+    model_config = ConfigDict(frozen=True)
+
+    symbol: str
+    asset_id: str | None = None
+    atr14: Decimal | None = None
+    adv20: Decimal | None = None
+    prior_close: Decimal | None = None
+    rank: int | None = None
+    source: str = "scan"   # scan | adv_fallback | etf_floor (open set: backend may add sources)
+    added_at: datetime | None = None
+
+    @field_validator("added_at")
+    @classmethod
+    def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return v
+        if v.tzinfo is None:
+            raise ValueError("added_at must be timezone-aware")
+        return v.astimezone(timezone.utc)
+
+
+class UniversePayload(BaseModel):
+    """Payload of a UNIVERSE snapshot."""
+    model_config = ConfigDict(frozen=True)
+
+    symbols: list[UniverseSymbol]
+    total: int
+    by_source: dict[str, int] = Field(default_factory=dict)
 
 
 # ── Portfolio payload ─────────────────────────────────────────────────────────
@@ -426,6 +473,10 @@ class RankingEntry(BaseModel):
     # Downstream consumers (ORB worker) use these for stop placement and Kelly sizing.
     predicted_return_pct: float | None = None
     risk_estimate_pct: float | None = None
+    # Gate classification emitted by the deterministic pipeline: top half by
+    # contextual_rank = "approved", bottom half = "doubtful" (mirrors alt-backend's
+    # ALT_AGI_GATE_THRESHOLD=0.50). Optional so agent-tier rankings may omit it.
+    tier: Literal["approved", "doubtful"] | None = None
     # Agent-tier field: qualitative explanation of why a candidate was promoted/demoted.
     # Not populated by the deterministic tier.
     reasoning: str | None = None
@@ -592,6 +643,78 @@ class PerformanceEvaluation(BaseModel):
     evaluation_period_sessions: int | None = None
     methodology_id: str = "performance-evaluation-v1"
     evidence_ids: list[str] = Field(default_factory=list)
+
+
+# ── Execution analysis ────────────────────────────────────────────────────────
+
+class ExecutionOutcome(str, Enum):
+    FILLED = "FILLED"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"
+    OPEN = "OPEN"          # submitted, no terminal status yet
+    UNKNOWN = "UNKNOWN"
+
+
+class ExecutionOrderMetrics(BaseModel):
+    """Per-order execution quality row (POST /v1/analytics/execution ``orders[]``)."""
+    model_config = ConfigDict(frozen=True)
+
+    order_id: str | None = None
+    symbol: str
+    side: str
+    outcome: ExecutionOutcome
+    requested_qty: Decimal | None = None
+    filled_qty: Decimal | None = None          # broker cumulative quantity, never summed increments
+    fill_ratio: Decimal | None = None          # null when requested_qty is 0/unknown
+    reference_price: Decimal | None = None
+    fill_price: Decimal | None = None
+    slippage_bps: Decimal | None = None        # positive = adverse; null without a reference price
+    latency_seconds: Decimal | None = None     # submitted_at → filled_at; null if either missing
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def upper_outcome(cls, v: Any) -> Any:
+        return v.upper() if isinstance(v, str) else v
+
+
+class ExecutionAnalysis(BaseModel):
+    """Typed output of the execution-analysis skill.
+
+    Field names match POST /v1/analytics/execution so a producer can pass the
+    analytics response through and add ``evidence_ids``. Decimal values may be sent
+    as strings (the analytics endpoint serializes Decimals as strings).
+    """
+    model_config = ConfigDict(frozen=True)
+
+    session_date: str | None = None            # YYYY-MM-DD ET
+    total_orders: int
+    filled: int = 0
+    partially_filled: int = 0
+    rejected: int = 0
+    cancelled: int = 0
+    fill_ratio_mean: Decimal | None = None
+    no_fill_rate: Decimal | None = None
+    avg_adverse_slippage_bps: Decimal | None = None
+    max_adverse_slippage_bps: Decimal | None = None
+    mean_latency_seconds: Decimal | None = None
+    max_latency_seconds: Decimal | None = None
+    market_impact_estimate_bps: Decimal | None = None
+    no_trade: bool = False                     # True when no orders were submitted
+    orders: list[ExecutionOrderMetrics] = Field(default_factory=list)
+    methodology_id: str = "execution-analysis-v1"
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def counts_consistent(self) -> "ExecutionAnalysis":
+        if self.total_orders < 0:
+            raise ValueError("total_orders must be >= 0")
+        classified = self.filled + self.partially_filled + self.rejected + self.cancelled
+        if classified > self.total_orders:
+            raise ValueError("filled+partially_filled+rejected+cancelled exceeds total_orders")
+        if self.orders and len(self.orders) != self.total_orders:
+            raise ValueError("orders[] length must equal total_orders when provided")
+        return self
 
 
 # ── Trade signal — actionable output for execution engines ────────────────────

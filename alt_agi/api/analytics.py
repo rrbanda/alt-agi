@@ -175,6 +175,10 @@ async def portfolio_analytics(body: dict[str, Any], _auth=Depends(require_token)
 async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     """Compute execution quality metrics and optional pre-trade market impact estimate.
 
+    Output fields match the ``ExecutionAnalysis`` typed output: outcome counts,
+    fill_ratio_mean, no_fill_rate, avg/max adverse slippage (bps, positive = adverse),
+    mean/max latency (seconds), ``orders[]`` per-order rows and ``no_trade``.
+
     Optional pre-trade impact (square-root model):
         participation_rate:   shares_to_trade / avg_daily_volume (float, e.g. 0.005)
         daily_volatility_pct: daily sigma as decimal (e.g. 0.02 for 2% daily vol).
@@ -183,10 +187,17 @@ async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)
     """
     orders = body.get("orders", [])
     summary = exc_.order_outcome_summary(orders)
-    result = {
-        k: str(v) if isinstance(v, Decimal) else v
-        for k, v in summary.items()
-    }
+    order_rows = exc_.per_order_metrics(orders)
+    summary.update(exc_.execution_quality_stats(order_rows))
+
+    def _s(v):
+        return str(v) if isinstance(v, Decimal) else v
+
+    result = {k: _s(v) for k, v in summary.items()}
+    # Per-order rows + no_trade flag: the response is a valid ExecutionAnalysis
+    # typed_output once the producer adds evidence_ids.
+    result["orders"] = [{k: _s(v) for k, v in r.items()} for r in order_rows]
+    result["no_trade"] = len(orders) == 0
 
     participation_rate = body.get("participation_rate")
     daily_vol = body.get("daily_volatility_pct")

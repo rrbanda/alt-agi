@@ -13,6 +13,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES
 from alt_agi.storage.digests import (
     experiment_digest,
     experiment_result_digest,
@@ -40,6 +41,63 @@ NON_OPERATIONAL_SOURCE_TYPES = frozenset({
 })
 # Source types bound to a specific trading environment.
 ENVIRONMENT_BOUND_SOURCE_TYPES = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+
+# ── Market-wide (strategy-neutral) public records ─────────────────────────────
+# MARKET_WIDE_STRATEGY_ID / MARKET_WIDE_TYPED_OUTPUT_TYPES (contracts.core): one
+# market regime / premarket scan per session, shared by every strategy. Reads
+# filtered by any strategy_id also return them (strategy_clause).
+
+def is_market_wide(source_type: str | None, typed_output_type: str | None) -> bool:
+    """True for PUBLIC_OBSERVATION records of a market-wide typed output type."""
+    return source_type == "PUBLIC_OBSERVATION" and typed_output_type in MARKET_WIDE_TYPED_OUTPUT_TYPES
+
+
+def strategy_clause(strategy_id: str, alias: str = "") -> tuple[str, list[Any]]:
+    """Strategy filter that also matches market-wide public records.
+
+    A record matches when it belongs to ``strategy_id`` or it is a PUBLIC_OBSERVATION
+    market-wide record (reserved strategy_id, or a market-wide typed output type —
+    the latter keeps pre-migration rows stamped with a concrete strategy shared).
+    """
+    a = f"{alias}." if alias else ""
+    types = sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)
+    sql = (
+        f"({a}strategy_id=? OR ({a}source_type='PUBLIC_OBSERVATION' AND "
+        f"({a}strategy_id=? OR {a}typed_output_type IN ({','.join('?' * len(types))}))))"
+    )
+    return sql, [strategy_id, MARKET_WIDE_STRATEGY_ID, *types]
+
+
+# ── Point-in-time (bitemporal) reads ──────────────────────────────────────────
+
+def pit_relation(table: str, known_at: datetime | None) -> tuple[str, str, list[Any]]:
+    """``WITH`` prefix and relation name for reading ``table`` as known at ``known_at``.
+
+    known_at is transaction time (server ``recorded_at``), not producer time:
+    - only rows with recorded_at <= known_at exist;
+    - source_type is the one in force at known_at: a quarantine logged after
+      known_at is undone (original_source_type from quarantine_log), so a record
+      quarantined later is still visible as it was then.
+    Returns (cte_prefix, relation_name, params); ("", table, []) when known_at is
+    None (current-state read, unchanged).
+    """
+    if known_at is None:
+        return "", table, []
+    id_col, rtype = {"intelligence": ("intelligence_id", "intelligence"),
+                     "snapshots": ("snapshot_id", "snapshot")}[table]
+    name = f"pit_{table}"
+    cte = (
+        f"WITH {name} AS ("
+        f"SELECT t.* REPLACE (CASE WHEN q.first_at IS NOT NULL AND q.first_at > ? "
+        f"AND q.orig IS NOT NULL THEN q.orig ELSE t.source_type END AS source_type) "
+        f"FROM {table} t LEFT JOIN ("
+        f"SELECT record_id, MIN(quarantined_at) AS first_at, "
+        f"arg_min(original_source_type, quarantined_at) AS orig "
+        f"FROM quarantine_log WHERE record_type='{rtype}' GROUP BY record_id"
+        f") q ON q.record_id = t.{id_col} "
+        f"WHERE t.recorded_at <= ?) "
+    )
+    return cte, name, [known_at, known_at]
 
 
 def isolation_clause(
@@ -259,9 +317,16 @@ class SnapshotRepo:
         session_date: str | None = None,
         environment: str | None = None,
         exclude_fixtures: bool = True,
+        known_at: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
+        """List snapshots with environment isolation.
+
+        known_at: point-in-time read — only snapshots recorded at/before known_at,
+        with the source_type in force then (see pit_relation).
+        """
+        cte, rel, pit_params = pit_relation("snapshots", known_at)
         iso_sql, iso_params = isolation_clause(environment, exclude_fixtures)
         clauses, params = [iso_sql], list(iso_params)
         if snapshot_type:
@@ -277,11 +342,12 @@ class SnapshotRepo:
             clauses.append("session_date=?")
             params.append(session_date)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params += [limit, offset]
+        params = pit_params + params + [limit, offset]
 
         def _do():
             return self._db._db.execute(
-                f"SELECT {','.join(_SNAP_COLS)} FROM snapshots {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                f"{cte}SELECT {','.join(_SNAP_COLS)} FROM {rel} {where} "
+                "ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
                 params,
             ).fetchall()
 
@@ -460,17 +526,21 @@ class IntelligenceRepo:
     _NON_OPERATIONAL_SOURCE_TYPES = NON_OPERATIONAL_SOURCE_TYPES
 
     @staticmethod
-    def _not_superseded_clause(environment: str | None, exclude_fixtures: bool) -> tuple[str, list[Any]]:
+    def _not_superseded_clause(
+        environment: str | None, exclude_fixtures: bool, relation: str = "intelligence",
+    ) -> tuple[str, list[Any]]:
         """Predicate (outer table alias ``i``) excluding superseded records.
 
         A superseder only counts when it is visible under the same isolation as
         the read, and a non-operational superseder (fixture/research/quarantined)
-        can never hide an operational record — even in audit reads.
+        can never hide an operational record — even in audit reads. With a
+        point-in-time ``relation`` (pit_relation) only superseders already
+        recorded at known_at count.
         """
         iso_sql, iso_params = isolation_clause(environment, exclude_fixtures, alias="s")
         op = "('LIVE_ACTUAL','PAPER_ACTUAL','PUBLIC_OBSERVATION')"
         return (
-            "NOT EXISTS (SELECT 1 FROM intelligence s "
+            f"NOT EXISTS (SELECT 1 FROM {relation} s "
             "WHERE s.supersedes_id = i.intelligence_id "
             f"AND {iso_sql} "
             f"AND (s.source_type IN {op} OR i.source_type NOT IN {op}))",
@@ -492,18 +562,30 @@ class IntelligenceRepo:
         exclude_expired: bool = True,
         exclude_fixtures: bool = True,
         exclude_superseded: bool = True,
+        known_at: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """List intelligence records with environment isolation (see isolation_clause)."""
+        """List intelligence records with environment isolation (see isolation_clause).
+
+        strategy_id also matches market-wide public records (strategy_clause).
+
+        known_at (transaction time) replays what a reader would have seen then:
+        rows recorded_at <= known_at; expiry evaluated as valid_until > known_at;
+        a record is superseded only by a superseder recorded at/before known_at;
+        quarantine applies only if logged at/before known_at. as_of_before is a
+        different, producer-time filter (as_of <= value).
+        """
+        cte, rel, pit_params = pit_relation("intelligence", known_at)
         iso_sql, iso_params = isolation_clause(environment, exclude_fixtures)
         clauses, params = [iso_sql], list(iso_params)
         if skill_name:
             clauses.append("skill_name=?")
             params.append(skill_name)
         if strategy_id:
-            clauses.append("strategy_id=?")
-            params.append(strategy_id)
+            st_sql, st_params = strategy_clause(strategy_id)
+            clauses.append(st_sql)
+            params.extend(st_params)
         if account_ref:
             clauses.append("account_ref=?")
             params.append(account_ref)
@@ -523,17 +605,22 @@ class IntelligenceRepo:
             clauses.append("recorded_at >= ?")
             params.append(_ts(updated_since))
         if exclude_expired:
-            clauses.append("valid_until > CURRENT_TIMESTAMP")
+            if known_at is None:
+                clauses.append("valid_until > CURRENT_TIMESTAMP")
+            else:
+                clauses.append("valid_until > ?")
+                params.append(known_at)
         if exclude_superseded:
-            sup_sql, sup_params = self._not_superseded_clause(environment, exclude_fixtures)
+            sup_sql, sup_params = self._not_superseded_clause(environment, exclude_fixtures, rel)
             clauses.append(sup_sql)
             params.extend(sup_params)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params += [limit, offset]
+        params = pit_params + params + [limit, offset]
 
         def _do():
             return self._db._db.execute(
-                f"SELECT {','.join(_INTEL_COLS)} FROM intelligence i {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                f"{cte}SELECT {','.join(_INTEL_COLS)} FROM {rel} i {where} "
+                "ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
                 params,
             ).fetchall()
 
@@ -551,15 +638,22 @@ class IntelligenceRepo:
         recorded_before: str | None = None,
         environment: str | None = None,
         exclude_fixtures: bool = True,
+        known_at: datetime | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
-        """Historical query — ignores expiry and supersession, honours environment isolation."""
+        """Historical query — ignores expiry and supersession, honours environment isolation.
+
+        known_at: only rows recorded at/before known_at, isolated by the source_type
+        in force then (a later quarantine does not hide them).
+        """
         limit = min(limit, 500)
+        cte, rel, pit_params = pit_relation("intelligence", known_at)
         iso_sql, iso_params = isolation_clause(environment, exclude_fixtures)
         clauses, params = [iso_sql], list(iso_params)
         if strategy_id:
-            clauses.append("strategy_id=?")
-            params.append(strategy_id)
+            st_sql, st_params = strategy_clause(strategy_id)
+            clauses.append(st_sql)
+            params.extend(st_params)
         if skill_name:
             clauses.append("skill_name=?")
             params.append(skill_name)
@@ -576,11 +670,11 @@ class IntelligenceRepo:
             clauses.append("recorded_at <= ?")
             params.append(_ts(recorded_before))
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        params = pit_params + params + [limit]
 
         def _do():
             return self._db._db.execute(
-                f"SELECT {','.join(_INTEL_COLS)} FROM intelligence {where} ORDER BY recorded_at DESC LIMIT ?",
+                f"{cte}SELECT {','.join(_INTEL_COLS)} FROM {rel} {where} ORDER BY recorded_at DESC LIMIT ?",
                 params,
             ).fetchall()
 
@@ -643,19 +737,20 @@ class IntelligenceRepo:
         cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)
         iso_sql, iso_params = isolation_clause(environment, True)
         sup_sql, sup_params = self._not_superseded_clause(environment, True)
+        st_sql, st_params = strategy_clause(strategy_id)
 
         def _do():
             return self._db._db.execute(
                 f"""SELECT session_date, typed_output, typed_output_type, model_id, recorded_at
                    FROM intelligence i
-                   WHERE strategy_id=?
+                   WHERE {st_sql}
                      AND skill_name=?
                      AND status='COMPLETE'
                      AND recorded_at >= ?
                      AND {iso_sql}
                      AND {sup_sql}
                    ORDER BY session_date ASC, recorded_at DESC""",
-                [strategy_id, skill_name, cutoff, *iso_params, *sup_params],
+                [*st_params, skill_name, cutoff, *iso_params, *sup_params],
             ).fetchall()
 
         rows = await self._db.run_async(_do)
@@ -690,33 +785,36 @@ class IntelligenceRepo:
         was not supplied.
         """
         iso_sql, iso_params = isolation_clause(environment, True)
+        st_sql, st_params = strategy_clause(strategy_id)
 
         def _do():
             return self._db._db.execute(
                 f"""SELECT DISTINCT COALESCE(NULLIF(session_date, ''),
                                     strftime(as_of AT TIME ZONE 'UTC', '%Y-%m-%d')) AS sd
                     FROM intelligence
-                    WHERE strategy_id=? AND status='COMPLETE' AND {iso_sql}
+                    WHERE {st_sql} AND status='COMPLETE' AND {iso_sql}
                     ORDER BY sd DESC
                     LIMIT ?""",
-                [strategy_id, *iso_params, limit],
+                [*st_params, *iso_params, limit],
             ).fetchall()
 
         return [r[0] for r in await self._db.run_async(_do) if r[0]]
 
     async def skill_coverage(self, *, strategy_id: str) -> dict[str, Any]:
         """DuckDB analytical query: which skills have records and when."""
+        st_sql, st_params = strategy_clause(strategy_id)
+
         def _do():
             return self._db._db.execute(
-                """SELECT skill_name, COUNT(*) as cnt,
+                f"""SELECT skill_name, COUNT(*) as cnt,
                           MIN(recorded_at) as first_run,
                           MAX(recorded_at) as last_run
                    FROM intelligence
-                   WHERE strategy_id=?
+                   WHERE {st_sql}
                    GROUP BY skill_name
                    ORDER BY last_run DESC
                    LIMIT 50""",
-                [strategy_id],
+                st_params,
             ).fetchall()
 
         rows = await self._db.run_async(_do)

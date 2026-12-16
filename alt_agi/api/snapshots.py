@@ -23,7 +23,7 @@ router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
 _VALID_SNAPSHOT_TYPES = {
     "SESSION", "MARKET", "CANDIDATES", "PORTFOLIO",
     "EXECUTIONS", "PERFORMANCE", "NEWS", "RESEARCH",
-    "DECISION", "TRADE_OUTCOME",
+    "DECISION", "TRADE_OUTCOME", "UNIVERSE",
 }
 _VALID_QUALITY = {"COMPLETE", "PARTIAL", "UNAVAILABLE"}
 _VALID_SOURCE_TYPES = {
@@ -166,12 +166,26 @@ async def list_snapshots(
                     "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
     ),
     exclude_fixtures: bool = Query(True, description="false → also return research/fixture snapshots"),
+    known_at: str | None = Query(
+        None,
+        description="Point-in-time read (ISO-8601, tz-aware): only snapshots with server "
+                    "recorded_at <= known_at, isolated by the source_type in force then "
+                    "(a quarantine logged after known_at does not hide them). Omitted → current state.",
+    ),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     _auth=Depends(require_token),
 ) -> dict:
+    """List snapshots (newest recorded first) with environment isolation.
+
+    known_at replays the snapshot store as a reader saw it at that instant.
+    """
+    from alt_agi.api.intelligence import parse_known_at  # noqa: PLC0415
+
+    known = parse_known_at(known_at)
     repo = _repo()
     rows = await repo.list(
+        known_at=known,
         snapshot_type=snapshot_type,
         source_type=source_type,
         strategy_id=strategy_id,
@@ -187,6 +201,7 @@ async def list_snapshots(
         "offset": offset,
         "limit": limit,
         "has_more": len(rows) == limit,
+        "known_at": known.isoformat() if known else None,
         "isolation": isolation_description(environment, exclude_fixtures),
     }
 

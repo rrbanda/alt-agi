@@ -15,9 +15,11 @@ from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
+    MARKET_WIDE_STRATEGY_ID,
     ConflictError,
     IntelligenceRepo,
     SnapshotRepo,
+    is_market_wide,
     isolation_description,
 )
 
@@ -36,12 +38,36 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "PremktScanResult",
     "TradeSignal",
     "PositionSizeRecommendation",
+    "ExecutionAnalysis",
     "",
 }
 
 
 def _parse_ts(v: str) -> datetime:
     return datetime.fromisoformat(v.replace("Z", "+00:00"))
+
+
+KNOWN_AT_DESCRIPTION = (
+    "Point-in-time read (ISO-8601, timezone-aware). Returns what a reader would have "
+    "seen at this instant: only rows with server recorded_at <= known_at; expiry "
+    "evaluated as valid_until > known_at; a record counts as superseded only if its "
+    "superseder was recorded at/before known_at; a quarantine applies only if logged "
+    "at/before known_at. Omitted → current state. Not the same as as_of_before "
+    "(producer time)."
+)
+
+
+def parse_known_at(v: str | None) -> datetime | None:
+    """Parse the known_at query parameter; 422 unless a timezone-aware ISO-8601 instant."""
+    if v is None or v == "":
+        return None
+    try:
+        dt = _parse_ts(v)
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=422, detail="known_at must be an ISO-8601 timestamp")
+    if dt.tzinfo is None:
+        raise HTTPException(status_code=422, detail="known_at must be timezone-aware")
+    return dt.astimezone(timezone.utc)
 
 
 def _intel_repo() -> IntelligenceRepo:
@@ -62,12 +88,19 @@ async def history_query(
     recorded_before: str | None = Query(None),
     environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
     exclude_fixtures: bool = Query(True, description="false → also return research/fixture/quarantined records (audit)"),
+    known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     limit: int = Query(100, ge=1, le=500),
     _auth=Depends(require_token),
 ) -> dict:
-    """Historical audit retrieval — ignores expiry and supersession; environment isolation applies."""
+    """Historical audit retrieval — ignores expiry and supersession; environment isolation applies.
+
+    known_at: only records recorded at/before known_at, isolated by the source_type in
+    force then (a quarantine logged later does not hide them).
+    """
+    known = parse_known_at(known_at)
     repo = _intel_repo()
     rows = await repo.historical_query(
+        known_at=known,
         strategy_id=strategy_id,
         skill_name=skill_name,
         typed_output_type=typed_output_type,
@@ -81,6 +114,7 @@ async def history_query(
     return {
         "items": rows,
         "count": len(rows),
+        "known_at": known.isoformat() if known else None,
         "isolation": isolation_description(environment, exclude_fixtures),
     }
 
@@ -127,7 +161,7 @@ def _build_validators() -> None:
         PortfolioContext, StrategyProfileRecommendation,
         ExecutionProfileRecommendation, ExperimentSpecification,
         ExperimentResult, PremktScanResult, PerformanceEvaluation,
-        TradeSignal, PositionSizeRecommendation,
+        TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
     )
     _TYPED_OUTPUT_VALIDATORS.update({
         "MarketRegimeAssessment": MarketRegimeAssessment,
@@ -142,6 +176,7 @@ def _build_validators() -> None:
         "PerformanceEvaluation": PerformanceEvaluation,
         "TradeSignal": TradeSignal,
         "PositionSizeRecommendation": PositionSizeRecommendation,
+        "ExecutionAnalysis": ExecutionAnalysis,
     })
 
 
@@ -360,6 +395,14 @@ async def create_intelligence(
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
+    # Market-wide public records (regime, premarket scan) are strategy-neutral: one
+    # record per session shared by every strategy. Stamp the reserved strategy_id so
+    # ids/supersession/idempotency do not depend on which strategy's run produced it.
+    body_ctx = body.get("context") or {}
+    market_wide = is_market_wide(body_ctx.get("source_type"), body.get("typed_output_type"))
+    if market_wide and body_ctx.get("strategy_id") != MARKET_WIDE_STRATEGY_ID:
+        body = {**body, "context": {**body_ctx, "strategy_id": MARKET_WIDE_STRATEGY_ID}}
+
     # Verify referenced snapshots exist and check cross-scope strategy_id
     snap_ids = body.get("input_snapshot_ids", [])
     if snap_ids:
@@ -371,7 +414,7 @@ async def create_intelligence(
                 detail={"errors": [f"Unknown snapshot IDs: {missing}"]},
             )
         intel_strategy_id = (body.get("context") or {}).get("strategy_id", "")
-        if intel_strategy_id:
+        if intel_strategy_id and not market_wide:
             scope_errors = []
             for sid in snap_ids:
                 try:
@@ -488,7 +531,8 @@ async def create_intelligence(
     # Publish SSE events — fire-and-forget, never blocks or rolls back the insert
     try:
         from alt_agi import events as _events  # noqa: PLC0415
-        _strategy_id = (body.get("context") or {}).get("strategy_id")
+        # Market-wide records broadcast to every strategy's subscribers (None = all).
+        _strategy_id = None if market_wide else (body.get("context") or {}).get("strategy_id")
         _session_date = (body.get("context") or {}).get("session_date")
         _events.publish_nowait(
             "intelligence_published",
@@ -541,12 +585,25 @@ async def list_intelligence(
     exclude_expired: bool = Query(True),
     exclude_fixtures: bool = Query(True, description="false → also return research/fixture records (admin/audit)"),
     exclude_superseded: bool = Query(True, description="Exclude records superseded by a newer Hermes-enhanced record"),
+    known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     _auth=Depends(require_token),
 ) -> dict:
+    """Current intelligence for a scope (isolation, expiry and supersession applied).
+
+    strategy_id also returns market-wide PUBLIC_OBSERVATION records (MarketRegimeAssessment,
+    PremktScanResult; strategy_id ``__market__``) — they are shared by every strategy.
+
+    Point-in-time: with ``known_at`` the response is exactly what this call would have
+    returned at that instant (recorded_at <= known_at, valid_until > known_at, supersession
+    and quarantine evaluated as of known_at). Backtests use this to replay what live
+    consumers saw.
+    """
+    known = parse_known_at(known_at)
     repo = _intel_repo()
     rows = await repo.list(
+        known_at=known,
         skill_name=skill_name,
         strategy_id=strategy_id,
         environment=environment,
@@ -568,6 +625,7 @@ async def list_intelligence(
         "offset": offset,
         "limit": limit,
         "has_more": len(rows) == limit,
+        "known_at": known.isoformat() if known else None,
         "isolation": isolation_description(environment, exclude_fixtures),
     }
 
@@ -579,12 +637,15 @@ async def export_intelligence(
     days: int = Query(90, ge=1, le=365, description="Days of history to export"),
     format: str = Query("jsonl", description="Export format: jsonl or json"),
     environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
+    known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     _auth=Depends(require_token),
 ) -> Any:
     """Bulk export of intelligence records as JSONL or JSON for offline analysis.
 
     Returns all non-fixture records for a strategy within the requested time window.
     Use format=jsonl for streaming-friendly line-delimited JSON (one record per line).
+    known_at: export the store as it stood then — records recorded at/before known_at,
+    window measured back from known_at, quarantine as of known_at.
 
     Example:
         GET /v1/intelligence/export?strategy_id=ALT-ORB-01&days=30&format=jsonl
@@ -595,9 +656,12 @@ async def export_intelligence(
     if format not in ("jsonl", "json"):
         raise HTTPException(status_code=422, detail="format must be 'jsonl' or 'json'")
 
-    cutoff = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).isoformat()
+    known = parse_known_at(known_at)
+    anchor = known or _dt.datetime.now(_dt.timezone.utc)
+    cutoff = (anchor - _dt.timedelta(days=days)).isoformat()
     repo = _intel_repo()
     rows = await repo.historical_query(
+        known_at=known,
         strategy_id=strategy_id,
         skill_name=skill_name,
         recorded_after=cutoff,
@@ -640,7 +704,11 @@ premarket_router = APIRouter(prefix="/v1/premarket-scan", tags=["premarket-scan"
 @premarket_router.get("")
 async def get_premarket_scan(
     session_date: str | None = Query(None),
-    strategy_id: str | None = Query(None, description="Restrict to one strategy's scan"),
+    strategy_id: str | None = Query(
+        None, description="Optional. The scan is market-wide (strategy_id __market__) and is "
+                          "returned for any strategy_id.",
+    ),
+    known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     _auth=Depends(require_token),
 ) -> dict:
     """Return today's pre-market scan candidates as a flat list.
@@ -648,13 +716,19 @@ async def get_premarket_scan(
     Used by alt-backend to fetch the catalyst-first ORB universe.
     Returns the candidates from the latest PremktScanResult intelligence record.
     When unavailable, alt-backend falls back to its ADV-based universe.
+
+    known_at: the scan a worker would have received at that instant (recorded_at,
+    expiry, supersession and quarantine evaluated as of known_at). Without session_date,
+    the session defaults to the ET date of known_at.
     """
     from zoneinfo import ZoneInfo  # noqa: PLC0415
 
     from alt_agi.adapters.tradingview_screener import clean_scan_rows  # noqa: PLC0415
 
+    known = parse_known_at(known_at)
     # Session dates are US/Eastern trading days, not UTC calendar days.
-    today = session_date or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    today = session_date or (known or datetime.now(timezone.utc)).astimezone(
+        ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     repo = _intel_repo()
     # PremktScanResult is PUBLIC_OBSERVATION, so the fail-closed default isolation
     # (no environment → PUBLIC_OBSERVATION only) is exactly the right scope.
@@ -666,6 +740,7 @@ async def get_premarket_scan(
         exclude_expired=True,
         exclude_fixtures=True,
         exclude_superseded=True,
+        known_at=known,
         limit=1,
     )
     if not rows:

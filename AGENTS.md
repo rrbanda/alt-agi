@@ -162,6 +162,8 @@ Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_dat
 version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g. `ALTER TABLE ... ADD
 COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Existing files upgrade in place;
 a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
+Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-stamped `__market__`
+(digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`).
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -187,9 +189,9 @@ Key invariants enforced by `duckdb_repositories.py`:
 
 **Core models:** `StrategyContext`, `SourceSnapshot`, `IntelligenceRecord`, `EvidenceEntry`
 
-**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s), `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
+**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s; optional `tier: approved|doubtful`), `ExecutionAnalysis` (contains `ExecutionOrderMetrics`; same field names as `POST /v1/analytics/execution` + `evidence_ids`), `PremktScanResult`, `PerformanceEvaluation`, `TradeSignal`, `PositionSizeRecommendation`, `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
 
-**Payload models:** `CandidateEntry`, `CandidatesPayload`, `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
+**Payload models:** `CandidateEntry`, `CandidatesPayload`, `UniverseSymbol`, `UniversePayload` (UNIVERSE snapshot from alt-backend), `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
 
 All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥ `observed_at`. `IntelligenceRecord.valid_until` must be > `as_of`.
 
@@ -219,11 +221,46 @@ Retrieval isolation rules (`isolation_clause()` in `duckdb_repositories.py`, app
   non-operational superseder can never hide an operational record
 - Quarantining a snapshot also quarantines every intelligence record citing it in `input_snapshot_ids`
 
+### Market-wide public records (strategy-neutral)
+
+`PUBLIC_OBSERVATION` records of the market-wide typed outputs (`MarketRegimeAssessment`, `PremktScanResult`
+— `MARKET_WIDE_TYPED_OUTPUT_TYPES` in `contracts/core.py`) describe the market, not a strategy. There is one per
+session, shared by every strategy:
+- `POST /v1/intelligence` stamps `context.strategy_id = "__market__"` (`MARKET_WIDE_STRATEGY_ID`) on them,
+  whatever the producer sent — so ids (`market-regime-{date}[-open]`, `premarket-scan-{date}`), supersession
+  and idempotent replays never depend on which strategy's run produced them, and their SSE events broadcast
+  to every subscriber.
+- Any `strategy_id=` filter (list, history, export, skill-coverage, session, timeseries) also returns
+  `PUBLIC_OBSERVATION` rows whose strategy_id is `__market__` or whose type is market-wide (`strategy_clause()`).
+  `GET /v1/intelligence?strategy_id=ALT-ORB-01&environment=paper&typed_output_type=MarketRegimeAssessment`
+  (the ORB worker's query) and `GET /v1/premarket-scan?session_date=...` work unchanged.
+- Strategy-specific records stay strategy-scoped and carry the strategy in their id:
+  `catalyst-research-{date}-{strategy}-{symbols_digest}`, `opportunity-ranking-{date}-{strategy}-{digest16}`.
+  `PAPER_ACTUAL`/`LIVE_ACTUAL` records of any type are never shared across strategies.
+
+### Point-in-time (bitemporal) reads — `known_at`
+
+Every record has two times: producer time (`as_of`, `valid_until`) and transaction time (server-assigned
+`recorded_at`; `quarantine_log.quarantined_at`). `known_at` (ISO-8601, tz-aware; 422 otherwise) on
+`GET /v1/intelligence`, `/v1/intelligence/history`, `/v1/intelligence/export`, `/v1/premarket-scan` and
+`GET /v1/snapshots` returns exactly what that call would have returned at the instant `known_at`:
+- only rows with `recorded_at <= known_at`;
+- expiry is evaluated as `valid_until > known_at` (not now) — a record expired today is visible at an earlier known_at;
+- a record counts as superseded only if its superseder has `recorded_at <= known_at`;
+- a quarantine applies only if logged at/before `known_at`; before that the row is visible with its
+  `original_source_type` (from `quarantine_log`) and isolated accordingly;
+- `/export` measures its `days` window back from `known_at`; `/premarket-scan` without `session_date` uses
+  the ET date of `known_at`.
+Default (no `known_at`) is the current state, unchanged. `as_of_before` is a different, producer-time filter
+(`as_of <= value`) and does not give point-in-time semantics. Backtests replay what live consumers saw by
+passing the consumer's decision instant as `known_at` (`pit_relation()` in `duckdb_repositories.py`).
+Limitation: purged rows are gone, so replays are exact only within the retention window.
+
 ---
 
 ## Validation rules enforced at API boundaries
 
-1. `snapshot_type` must be one of 10 valid values
+1. `snapshot_type` must be one of 11 valid values (incl. `UNIVERSE`)
 2. `quality` must be COMPLETE, PARTIAL, or UNAVAILABLE
 3. `available_at` ≥ `observed_at` (time cannot flow backwards)
 4. `valid_until` > `as_of`
@@ -529,7 +566,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 PYTHONPATH=vendor uv run pytest tests/unit tests/contract tests/integration tests/workflows -q
-# 446 passed: 238 unit, 65 contract, 103 integration, 40 workflows
+# 547 passed: 275 unit, 65 contract, 165 integration, 42 workflows
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.

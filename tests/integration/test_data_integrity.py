@@ -235,7 +235,9 @@ async def test_snapshot_list_isolation(client):
     assert _ids(await client.get("/v1/snapshots")) == []
 
 
-async def test_premarket_scan_is_public_only_and_strategy_scoped(client):
+async def test_premarket_scan_is_public_only_and_market_wide(client):
+    """The scan is market-wide: stamped __market__ and returned for any strategy_id;
+    a fixture scan is never served."""
     scan = {"session_date": TODAY_UTC, "scan_time": _now(),
             "candidates": [{"symbol": "PLAY", "close": 6.0, "gap_pct": 7.0, "rank": 1, "static_eligible": True}],
             "total_scanned": 1}
@@ -247,10 +249,15 @@ async def test_premarket_scan_is_public_only_and_strategy_scoped(client):
         body["context"]["strategy_id"] = strat
         body["context"]["session_date"] = "2026-12-16"
         assert (await _post(client, body)).status_code == 201
-    r = await client.get("/v1/premarket-scan", params={"session_date": "2026-12-16", "strategy_id": "OTHER-01"})
-    assert r.json()["available"] is True
-    r = await client.get("/v1/premarket-scan", params={"session_date": "2026-12-16", "strategy_id": "NOPE"})
-    assert r.json()["available"] is False
+    for iid in ("pm-public", "pm-other"):
+        stored = (await client.get(f"/v1/intelligence/{iid}")).json()
+        assert stored["context"]["strategy_id"] == "__market__"
+    assert (await client.get("/v1/intelligence/pm-fixture")).json()["context"]["strategy_id"] == STRAT
+    for strat in ("OTHER-01", "NOPE", None):
+        params = {"session_date": "2026-12-16", **({"strategy_id": strat} if strat else {})}
+        r = await client.get("/v1/premarket-scan", params=params)
+        assert r.json()["available"] is True
+        assert [c["symbol"] for c in r.json()["candidates"]] == ["PLAY"]
 
 
 async def test_session_today_and_trading_ready_ignore_fixture_and_cross_env_candidates(client):

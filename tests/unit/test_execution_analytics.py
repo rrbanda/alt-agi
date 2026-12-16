@@ -176,3 +176,27 @@ class TestTailScenarios:
             assert "trigger" in s
             assert "prob_estimate" in s
             assert "description" in s
+
+
+# ── per-order rows (ExecutionAnalysis.orders) ─────────────────────────────────
+
+def test_per_order_metrics_values_and_missing_data():
+    from alt_agi.analytics.execution import execution_quality_stats, per_order_metrics
+
+    rows = per_order_metrics([
+        {"order_id": "s1", "symbol": "AAPL", "side": "sell", "status": "canceled",
+         "requested_qty": "0", "filled_qty": "0", "reference_price": "200", "fill_price": "199"},
+        {"order_id": "s2", "symbol": "MSFT", "side": "sell", "status": "filled",
+         "requested_qty": "10", "filled_qty": "10", "reference_price": "400", "fill_price": "399.6",
+         "submitted_at": "2026-12-16T14:45:00", "filled_at": "2026-12-16T14:45:03"},  # naive
+        {"order_id": "s3", "symbol": "META", "side": "buy", "status": "accepted",
+         "requested_qty": "5", "filled_qty": "0"},
+    ])
+    a, m, x = rows
+    assert a["outcome"] == "CANCELLED" and a["fill_ratio"] is None and a["slippage_bps"] is None
+    assert m["outcome"] == "FILLED" and m["slippage_bps"] == Decimal("10")   # sell below ref = adverse
+    assert m["latency_seconds"] is None                                      # naive timestamps rejected
+    assert x["outcome"] == "OPEN" and x["fill_ratio"] == Decimal("0")
+    stats = execution_quality_stats(rows)
+    assert stats == {"max_adverse_slippage_bps": Decimal("10"),
+                     "mean_latency_seconds": None, "max_latency_seconds": None}

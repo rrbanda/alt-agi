@@ -72,6 +72,22 @@
         "symbol": {
           "title": "Symbol",
           "type": "string"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "approved",
+                "doubtful"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
         }
       },
       "required": [

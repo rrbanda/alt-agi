@@ -25,6 +25,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
+
 logger = logging.getLogger(__name__)
 
 _SESSION_DATE_FMT = "%Y-%m-%d"
@@ -455,6 +457,12 @@ def _intel_id(skill: str, session_date: str, suffix: str = "") -> str:
     return base
 
 
+def _strategy_tag(strategy_id: str | None) -> str:
+    """Id-safe strategy component for strategy-scoped intelligence ids."""
+    tag = re.sub(r"[^a-z0-9]+", "-", (strategy_id or "").lower()).strip("-")
+    return tag or "nostrategy"
+
+
 class PipelineDeadlineExceeded(TimeoutError):
     """Raised instead of publishing once the pipeline circuit breaker has tripped."""
 
@@ -564,10 +572,11 @@ class DeterministicSkillRunner:
         logger.info("pipeline: running market-regime session=%s", self._session_date)
         now = _now_utc()
 
-        # Idempotency check
+        # Idempotency check — the regime is market-wide (strategy_id __market__), so
+        # any strategy's run finds the shared record instead of 409-ing on its id.
         existing = self._get("/v1/intelligence", params={
             "typed_output_type": "MarketRegimeAssessment",
-            "strategy_id": self._ctx["strategy_id"],
+            "strategy_id": MARKET_WIDE_STRATEGY_ID,
             "session_date": self._session_date,
             "exclude_expired": "true",
             "exclude_fixtures": "true",
@@ -578,7 +587,8 @@ class DeterministicSkillRunner:
         phase = current_session_phase(now)
         # Regime is public market data: one record per session, shared by every
         # account environment (the premarket run has no account context at all).
-        record_ctx = {**self._ctx, "environment": "public", "source_type": "PUBLIC_OBSERVATION"}
+        record_ctx = {**self._ctx, "environment": "public", "source_type": "PUBLIC_OBSERVATION",
+                      "strategy_id": MARKET_WIDE_STRATEGY_ID, "account_ref": "", "config_digest": ""}
         regime_supersedes_id: str | None = None
         if existing.get("items"):
             prev = existing["items"][0]
@@ -960,7 +970,8 @@ class DeterministicSkillRunner:
                 ))
 
         symbols_digest = hashlib.sha256(",".join(sorted(symbols)).encode()).hexdigest()[:12]
-        intel_id = _intel_id("catalyst-research", self._session_date, symbols_digest)
+        intel_id = _intel_id("catalyst-research", self._session_date,
+                             f"{_strategy_tag(self._ctx.get('strategy_id'))}-{symbols_digest}")
         as_of = _isoformat(now)
         valid_until = _isoformat(now + timedelta(hours=4))
 
@@ -1395,7 +1406,7 @@ class DeterministicSkillRunner:
             # (consumers match on candidate_snapshot_id) instead of a 409.
             "intelligence_id": _intel_id(
                 "opportunity-ranking", self._session_date,
-                (content_digest or snap_id)[:16],
+                f"{_strategy_tag(self._ctx.get('strategy_id'))}-{(content_digest or snap_id)[:16]}",
             ),
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "opportunity-ranking",

@@ -37,6 +37,7 @@ PUBLIC_DATA_ENVIRONMENT = "public"
 from alt_agi.market_calendar import is_trading_day, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 from alt_agi import events as event_bus
 
 logger = logging.getLogger(__name__)
@@ -211,7 +212,7 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 f"{base}/v1/intelligence",
                 params={
                     "typed_output_type": "PremktScanResult",
-                    "strategy_id": "ALT-ORB-01",
+                    "strategy_id": MARKET_WIDE_STRATEGY_ID,
                     "environment": PUBLIC_DATA_ENVIRONMENT,  # same context the scan is written under
                     "session_date": today,
                     "exclude_expired": "true",
@@ -239,19 +240,9 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
 
     logger.info("pipeline: running premarket-scan session=%s", today)
     try:
-        ctx = {
-            "installation_id": settings.PIPELINE_INSTALLATION_ID,
-            # Public market data has no trading environment. settings.ENVIRONMENT is
-            # the *service* deployment mode (production/development), not paper/live.
-            "environment": PUBLIC_DATA_ENVIRONMENT,
-            "account_ref": "",
-            "strategy_id": "ALT-ORB-01",
-            "strategy_version": "1.1.0",
-            "config_digest": "",
-            "session_date": today,
-            "data_feed": "public",
-            "source_type": "PUBLIC_OBSERVATION",
-        }
+        # Public market data has no trading environment (settings.ENVIRONMENT is the
+        # *service* deployment mode) and no strategy: the scan is market-wide.
+        ctx = _public_ctx(today)
         runner = DeterministicSkillRunner(
             base_url=base,
             token=token,
@@ -281,7 +272,7 @@ def _public_ctx(today: str) -> dict[str, Any]:
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
         "environment": PUBLIC_DATA_ENVIRONMENT,
         "account_ref": "",
-        "strategy_id": "ALT-ORB-01",
+        "strategy_id": MARKET_WIDE_STRATEGY_ID,  # market-wide public record, strategy-neutral
         "strategy_version": "1.1.0",
         "config_digest": "",
         "session_date": today,
