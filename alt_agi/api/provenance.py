@@ -9,7 +9,7 @@
 3. Agent principals may only publish advisory typed outputs — never the operational
    records the ORB worker consumes (regime, catalysts, ranking, signals, sizing).
 4. The operational typed outputs in ``OPERATIONAL_TYPED_OUTPUTS`` (regime, catalysts,
-   ranking, premarket scan, event calendar, eligibility) may only be written by a
+   ranking, premarket scan, event calendar, eligibility, trade signal, position size) may only be written by a
    ``ALT_AGI_DETERMINISTIC_PRODUCERS`` principal — whatever model_id it declares. Any
    other principal (worker, researcher, agent, even admin) gets 403: these records are
    shared with every strategy / consumed by the ORB worker, so they must come from the
@@ -58,6 +58,10 @@ OPERATIONAL_TYPED_OUTPUTS = frozenset({
     "PremktScanResult",
     "EventCalendar",
     "EligibilityAssessment",
+    # Nothing produces these today; reserving them stops any other writer from
+    # publishing sizing / signal-like records the order path might come to trust.
+    "TradeSignal",
+    "PositionSizeRecommendation",
 })
 
 AGENT_RUN_ID_PREFIX = "agr_"

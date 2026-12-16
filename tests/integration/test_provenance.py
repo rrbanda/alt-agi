@@ -145,7 +145,8 @@ async def test_non_deterministic_principal_cannot_publish_public_regime(client):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tot", ["CatalystAssessment", "CandidateRanking", "PremktScanResult",
-                                 "EventCalendar", "EligibilityAssessment"])
+                                 "EventCalendar", "EligibilityAssessment", "TradeSignal",
+                                 "PositionSizeRecommendation"])
 async def test_operational_types_reserved_for_deterministic_producers(client, tot):  # noqa: F811
     body = _intel("op-" + tot, model_id="gpt", typed_output_type=tot, status="INSUFFICIENT_DATA",
                   typed_output=None)
