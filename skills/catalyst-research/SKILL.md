@@ -76,9 +76,11 @@ HEADERS = {"Authorization": f"Bearer {os.environ.get('ALT_AGI_API_TOKEN','')}",
            "Content-Type": "application/json"}
 strategy_id = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
 
+environment = os.environ.get("ALT_AGI_ENVIRONMENT", "paper")
 r = httpx.get(f"{BASE}/v1/intelligence",
               params={"typed_output_type": "CatalystAssessment",
-                      "strategy_id": strategy_id, "exclude_expired": "true"},
+                      "strategy_id": strategy_id, "environment": environment,
+                      "exclude_expired": "true"},
               headers=HEADERS, timeout=15)
 records = r.json().get("items", [])
 

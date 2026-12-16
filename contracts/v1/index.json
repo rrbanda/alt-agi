@@ -1,8 +1,8 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "candidate_ranking": "4d310e82858129d6",
-    "catalyst_assessment": "74233db5036e9ce3",
+    "candidate_ranking": "7600866e52d289aa",
+    "catalyst_assessment": "6ec2bbf149148b4f",
     "execution_profile_recommendation": "4978e14755a1b553",
     "experiment_result": "9b26c685fb3fa90c",
     "experiment_specification": "34bfcacabc45b139",

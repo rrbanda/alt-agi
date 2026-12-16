@@ -401,6 +401,9 @@ class CatalystItem(BaseModel):
     source_reference: str
     factual_summary: str
     evidence_ids: list[str]
+    # Agent-tier field: analytical reasoning behind the status/category classification.
+    # Not populated by the deterministic tier. Stored as extra JSON alongside factual_summary.
+    reasoning: str | None = None
 
 
 class CatalystAssessment(BaseModel):
@@ -423,6 +426,9 @@ class RankingEntry(BaseModel):
     # Downstream consumers (ORB worker) use these for stop placement and Kelly sizing.
     predicted_return_pct: float | None = None
     risk_estimate_pct: float | None = None
+    # Agent-tier field: qualitative explanation of why a candidate was promoted/demoted.
+    # Not populated by the deterministic tier.
+    reasoning: str | None = None
 
 
 class RankingCompleteness(str, Enum):

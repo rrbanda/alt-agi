@@ -118,7 +118,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway exposes) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
-| `ALT_AGI_CORS_ORIGINS` | `"*"` | **Yes in production** (restrict to UI origins; never leave `*` with browser token storage) |
+| `ALT_AGI_CORS_ORIGINS` | `""` | **Yes in production** (empty blocks all CORS; set to comma-separated origins or `"*"` for local dev only) |
 
 Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 

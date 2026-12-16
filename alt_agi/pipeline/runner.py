@@ -274,7 +274,9 @@ async def _poll_and_run() -> None:
     for snap in snapshots:
         snap_id = snap.get("snapshot_id", "")
         content_digest = snap.get("content_digest", "")
-        strategy_id = (snap.get("context") or {}).get("strategy_id", "")
+        snap_ctx = snap.get("context") or {}
+        strategy_id = snap_ctx.get("strategy_id", "")
+        environment = snap_ctx.get("environment", settings.ENVIRONMENT)
 
         # Check if ranking already exists for this exact digest
         try:
@@ -284,6 +286,7 @@ async def _poll_and_run() -> None:
                     params={
                         "typed_output_type": "CandidateRanking",
                         "strategy_id": strategy_id,
+                        "environment": environment,
                         "session_date": today,
                         "exclude_expired": "true",
                         "limit": "5",

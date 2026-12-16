@@ -60,6 +60,18 @@
           ],
           "title": "Publication Time"
         },
+        "reasoning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning"
+        },
         "source_reference": {
           "title": "Source Reference",
           "type": "string"

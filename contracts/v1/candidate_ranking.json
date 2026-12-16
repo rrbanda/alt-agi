@@ -45,6 +45,18 @@
           "default": null,
           "title": "Predicted Return Pct"
         },
+        "reasoning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning"
+        },
         "risk_estimate_pct": {
           "anyOf": [
             {

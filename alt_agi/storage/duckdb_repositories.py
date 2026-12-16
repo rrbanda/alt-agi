@@ -643,23 +643,30 @@ class ExperimentRepo:
 
     async def insert_spec(self, row: dict[str, Any]) -> str:
         def _do():
-            existing = self._db._db.execute(
-                "SELECT experiment_id FROM experiments WHERE experiment_id=?", [row["experiment_id"]]
-            ).fetchone()
-            if existing:
-                return "exists"
-            recorded = _now_utc()
-            self._db._db.execute(
-                "INSERT INTO experiments VALUES (?,?,?,?,?)",
-                [
-                    row["experiment_id"],
-                    row["hypothesis"],
-                    json.dumps(row["spec"], default=str) if not isinstance(row["spec"], str) else row["spec"],
-                    _ts(row["created_at"]),
-                    recorded,
-                ],
-            )
-            return "created"
+            self._db._db.execute("BEGIN")
+            try:
+                existing = self._db._db.execute(
+                    "SELECT experiment_id FROM experiments WHERE experiment_id=?", [row["experiment_id"]]
+                ).fetchone()
+                if existing:
+                    self._db._db.execute("ROLLBACK")
+                    return "exists"
+                recorded = _now_utc()
+                self._db._db.execute(
+                    "INSERT INTO experiments VALUES (?,?,?,?,?)",
+                    [
+                        row["experiment_id"],
+                        row["hypothesis"],
+                        json.dumps(row["spec"], default=str) if not isinstance(row["spec"], str) else row["spec"],
+                        _ts(row["created_at"]),
+                        recorded,
+                    ],
+                )
+                self._db._db.execute("COMMIT")
+                return "created"
+            except Exception:
+                self._db._db.execute("ROLLBACK")
+                raise
 
         return await self._db.run_async(_do)
 
