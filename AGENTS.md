@@ -72,9 +72,9 @@ alt_agi/
 │   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
 │   ├── nemotron_decision.py    # NemotronDecisionAdapter — Nemotron 3.5 Decision 8B POST /v1/systemone (optional)
 │   ├── sec_edgar.py            # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
-│   ├── tickertrace.py          # TickerTraceAdapter — ETF institutional flow (free, no key, 5-min cache)
-│   ├── tradingview_screener.py # TradingViewAdapter — gap scanner + sector uptrend (vendored v3.2.2, 5-min cache)
-│   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
+│   ├── tickertrace.py          # TickerTraceAdapter — ETF institutional flow (free, no key, 5-min cache; failures negative-cached)
+│   ├── tradingview_screener.py # TradingViewAdapter — gap scanner + sector uptrend (vendored v3.2.2, 5-min cache; failures negative-cached)
+│   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache per symbol; failures negative-cached)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
@@ -165,6 +165,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | No (purge eligibility window for intelligence records) |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | No (purge eligibility window for snapshots) |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
+| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `90` | No (purge window for finished `agent_runs` + their `agent_evidence`, and `extractor_runs`; 0 disables) |
 | `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | `100000` | No (WARNING logged when any table exceeds this count) |
 | `yfinance` | Python dependency | No (market-data/daily degrades gracefully if absent) |
 | `ALT_AGI_PIPELINE_ENABLED` | `false` | No (must explicitly opt in) |
@@ -180,7 +181,10 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `"16:15"` | No (clamped to ≥ 16:00 ET) |
 | `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
-| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs) |
+| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs; only their /mcp reads are recorded as evidence) |
+| `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | No (kept payload per evidence entry, 256 KB; larger → digest-only) |
+| `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | No (entries per run that keep their payload; later reads digest-only) |
+| `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
 | `ALT_AGI_MCP_ENABLED` | unset | No (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
@@ -197,7 +201,8 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   `produced_by` on every intelligence record is the authenticated principal (never the body).
 - **Deterministic producers** (`DETERMINISTIC_PRODUCERS`) alone may: claim `model_id=deterministic`
   (403); write the operational typed outputs `MarketRegimeAssessment`, `CatalystAssessment`,
-  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment` (403 for anyone else,
+  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment`, `TradeSignal`,
+  `PositionSizeRecommendation` (403 for anyone else,
   admin included, whatever model_id — correct a bad record by quarantining it); supersede records whose
   `produced_by` is NULL, `legacy-api-token` or another deterministic producer (deploy-day refresh of
   legacy-token rows). Everyone else may supersede only its own records (admin: any).
@@ -216,6 +221,9 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   `supporting_evidence`, `invalidation_conditions` or a complete `thesis_challenge` (whose
   `challenge_evidence` must be a subset of `supporting_evidence`); experiment results without
   `evidence_ids`. The MCP tools render evidence from the ledger; agents never write evidence text.
+  Only reads by an agent principal are recorded, and only into its own active run (the first agent
+  principal to read binds the run): a dashboard / researcher token reading /mcp during a run creates
+  no ledger entry, gets no evidence id and cannot reference the run's evidence.
 - **Environment access**: a token entry with `environments` (e.g. `["paper"]`) gets 403
   `ENVIRONMENT_FORBIDDEN` for any `environment=` query outside the list (session/health endpoints that
   default to `paper` are checked too), for `exclude_fixtures=false` without an `environment`, and for
@@ -247,7 +255,11 @@ Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
 
-Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `ev_<run12>_<seq>_<nonce>`), run_id (→ `agent_runs.run_id`), seq, tool, args, payload (exact read result shown to the agent, kept ≤ 1 MB; larger payloads are hashed only and cannot be referenced), payload_sha256, payload_bytes, payload_kept, source, source_reference, as_of (data time), known_at (when the server knew/retrieved it), derived_from, inputs, recorded_at. One row per MCP read tool call made while a run is active; nothing is recorded outside a run.
+Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `ev_<run12>_<seq>_<nonce>`), run_id (→ `agent_runs.run_id`), seq, tool, args, payload (exact read result shown to the agent, kept only within the bounds below), payload_sha256, payload_bytes, payload_kept, source, source_reference, as_of (data time), known_at (when the server knew/retrieved it), derived_from, inputs, recorded_at. One row per agent-principal MCP read tool call made while a run is active; nothing is recorded outside a run. Evidence ids carry a 64-bit nonce (`secrets.token_hex(8)`). Bounds: a payload is kept only if ≤ 256 KB (`EVIDENCE_MAX_PAYLOAD_BYTES`), the run has < 2,000 entries (`EVIDENCE_MAX_ENTRIES_PER_RUN`) and its kept total stays ≤ 50 MB (`EVIDENCE_MAX_RUN_PAYLOAD_BYTES`); otherwise the read is still returned to the agent (flagged `evidence_payload_kept: false` + `evidence_note`) but recorded digest-only — citable, while path references into it are refused with the reason. Run verification reports `runtime.evidence_digest_only`.
+
+Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs` and `agent_evidence`. `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
+
+Rollback of migration 9: back up (`POST /v1/db/backup`) before deploying; an older build refuses a v9 file, so roll back by restoring that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -428,6 +440,10 @@ GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 # failure is NOT a fact about the market: treat it as unavailable (a limitation), never as
 # "no news / no filings / no movers". The pipeline's catalyst-research marks a symbol NONE_FOUND
 # only when every source answered; with a failed source it is UNKNOWN with the gap named.
+# Failures are negative-cached under the success key (Yahoo per symbol, TradingView,
+# TickerTrace): 45 s for timeout/unavailable/invalid, 5 min or the provider's Retry-After
+# (max 1 h) for rate_limited — at most one provider attempt per window. A cached failure keeps
+# data_errors/data_status and adds cached_failure + backoff_remaining_seconds.
 ```
 
 **All endpoints:**
@@ -467,7 +483,7 @@ GET    /v1/pipeline/status                   ← pipeline enabled/running state,
 POST   /v1/pipeline/trigger                  ← manually trigger skill chain for a session date
 GET    /v1/pipeline/runs                     ← full run history (last 100, in-memory)
 GET    /v1/session/today                     ← single-call session dashboard (skills + pipeline + db)
-GET    /v1/session/stream                    ← SSE push stream, documented in OpenAPI spec
+GET    /v1/session/stream                    ← SSE push stream; intelligence + pipeline_* events carry source_type/environment and are filtered by token environments
 GET    /v1/session/events/stats              ← active SSE subscribers, ring buffer state
 GET    /v1/session/history                   ← session history (past N sessions, intelligence coverage)
 GET    /v1/session/dates                     ← list of session dates with intelligence records
@@ -531,8 +547,9 @@ digest, derived-from ids, agent-given inputs flagged).
 `calc` (`variables`) and `publish_experiment_result` (metric values) are
 `{"ref": "ev_…", "path": "payload.daily_returns[-20:]"}` (fields, `[N]`, `[a:b]`, `[*]`),
 resolved server-side from the recorded payload. Refused: unknown ids, ids of another run,
-ids recorded after the current call started (same-step results), payloads too large to
-keep. Literals must be `{"given": …}` and are recorded `from="given"`, flagged in the output
+ids recorded after the current call started (same-step results), digest-only entries
+(over the per-entry or per-run ledger caps — still citable), and any reference from a
+principal that is not the run's agent principal. Literals must be `{"given": …}` and are recorded `from="given"`, flagged in the output
 (`given_inputs`), the ledger, rendered evidence and experiment-result limitations. Outputs
 carry `inputs: [{name, ref|value, path, from: ref|given|snapshot}]`. `calc` evaluates an AST
 whitelist (numbers, bound names, + - * / // % **≤16, constant subscripts, abs sqrt round len
@@ -735,7 +752,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 881 passed: 471 unit, 102 contract, 254 integration, 42 workflows, 12 eval
+# 908 passed: 488 unit, 102 contract, 264 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
