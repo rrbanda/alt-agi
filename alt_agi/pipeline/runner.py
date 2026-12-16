@@ -9,10 +9,10 @@ Design:
 - Idempotent: candidate_content_digest checked before every run
 - Circuit breaker: aborts if skill chain exceeds PIPELINE_MAX_RUNTIME_SECONDS
 - Observable: in-memory run log (last 100 entries) accessible at /v1/pipeline/runs
-- Agent tier: if ALT_AGI_AGENT_URL is set, fires a non-blocking async task after
-  the deterministic run; sends skill slash-commands to the agent gateway; the agent
-  loads SKILL.md files, runs Python via its terminal tool, and publishes superseding
-  intelligence records to the alt-agi REST API.
+- No agent on the order path: the deterministic records published here are the
+  decision of record. The agent tier (alt_agi/agent_tier) runs only after the close
+  (session debrief) or on demand, and writes advisory records that never supersede
+  these.
 """
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from alt_agi.adapters.agent_harness import invoke_skill
 from alt_agi.config import settings
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
@@ -787,16 +786,6 @@ async def _run_pipeline_for_snapshot(
         except Exception:
             pass
 
-        # Optional: fire agent tier — non-blocking, best-effort.
-        # Agent loads SKILL.md, runs Python via terminal tool, publishes superseding records.
-        if settings.AGENT_URL:
-            event_bus.spawn(
-                _trigger_agent_enhancement(
-                    snap_id, session_date, strategy_id,
-                    candidates=candidates,
-                )
-            )
-
     except (TimeoutError, Exception) as exc:
         observability.mark_job_failure("snapshot_chain")
         # Always clear generation registry on any failure path
@@ -827,67 +816,6 @@ async def _run_pipeline_for_snapshot(
             logger.error("pipeline: skill chain error snap=%s: %s", snap_id, exc, exc_info=True)
     finally:
         _pipeline_status["running"] = False
-
-
-async def _trigger_agent_enhancement(
-    snap_id: str,
-    session_date: str,
-    strategy_id: str,
-    candidates: list[dict] | None = None,
-) -> None:
-    """Fire-and-forget agent tier — sends skill tasks to the agent gateway.
-
-    The agent harness (any pluggable implementation with OpenAI-compatible
-    /v1/chat/completions) auto-loads SKILL.md from its external_dirs, executes
-    the procedure using its terminal tool, and publishes superseding intelligence
-    records to the alt-agi REST API. This function's only job is to trigger the
-    agent and log the outcome.
-
-    Skills run sequentially so each skill's intelligence is available when the
-    next runs: market-regime → catalyst-research → opportunity-ranking.
-    Each skill is independently exception-guarded.
-    """
-    agent_url = settings.AGENT_URL
-    agent_key = settings.AGENT_API_KEY
-    model = settings.AGENT_MODEL
-    symbols = [c["symbol"] for c in (candidates or []) if c.get("static_eligible", True)]
-
-    logger.info(
-        "pipeline: agent tier starting session=%s strategy=%s symbols=%d",
-        session_date, strategy_id, len(symbols),
-    )
-
-    invocation_mode = settings.AGENT_INVOCATION_MODE
-    completions_path = settings.AGENT_COMPLETIONS_PATH
-    runs_path = settings.AGENT_RUNS_PATH
-
-    for skill_name, args in [
-        ("market-regime",      f"session={session_date} strategy={strategy_id}"),
-        ("catalyst-research",  f"session={session_date} strategy={strategy_id} symbols={','.join(symbols[:20])}"),
-        ("opportunity-ranking", f"session={session_date} strategy={strategy_id} snap={snap_id}"),
-    ]:
-        try:
-            await invoke_skill(
-                agent_url=agent_url,
-                api_key=agent_key,
-                skill_name=skill_name,
-                args=args,
-                model=model,
-                timeout=300.0,
-                mode=invocation_mode,
-                completions_path=completions_path,
-                runs_path=runs_path,
-            )
-            logger.info(
-                "pipeline: agent skill=%s complete session=%s", skill_name, session_date
-            )
-        except Exception as exc:
-            logger.warning(
-                "pipeline: agent skill=%s failed (non-critical) session=%s: %s",
-                skill_name, session_date, exc,
-            )
-
-    logger.info("pipeline: agent tier complete session=%s", session_date)
 
 
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -55,6 +56,7 @@ from alt_agi.api.backup import router as backup_router
 from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
+from alt_agi.api.agent_runs import router as agent_runs_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
 )
@@ -108,6 +110,15 @@ def _validate_startup_config() -> None:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
     if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
         logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
+    if settings.AGENT_URL:
+        from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+        if not ({e.name for e in tokens} & agent_principals()):
+            logger.warning(
+                "config: AGENT_URL set but no ALT_AGI_API_TOKENS entry named %s — the agent "
+                "cannot authenticate to /mcp", sorted(agent_principals()),
+            )
+    if settings.AGENT_URL and not settings.MCP_ENABLED:
+        logger.warning("config: AGENT_URL set but MCP_ENABLED=false — the agent has no tools to publish with")
 
 
 @asynccontextmanager
@@ -142,9 +153,24 @@ async def lifespan(app: FastAPI):
             settings.PIPELINE_MAX_RUNTIME_SECONDS,
         )
 
-    yield
+    # Agent tier (off the order path): post-close debrief scheduler.
+    agent_task = None
+    if settings.AGENT_URL:
+        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
+        agent_task = asyncio.create_task(agent_service.run_scheduler())
+        logger.info("Agent tier enabled (post-close debrief at %s ET, on-demand via POST /v1/agent/runs)",
+                    settings.AGENT_DEBRIEF_TIME_ET)
 
-    for task in (pipeline_task, backup_task, freshness_task):
+    async with contextlib.AsyncExitStack() as stack:
+        if settings.MCP_ENABLED:
+            from alt_agi.mcp_server.asgi import mcp_lifespan  # noqa: PLC0415
+            await stack.enter_async_context(mcp_lifespan())
+        yield
+
+    if agent_task is not None:
+        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
+        await agent_service.shutdown()
+    for task in (pipeline_task, backup_task, freshness_task, agent_task):
         if task is not None:
             task.cancel()
             try:
@@ -253,3 +279,10 @@ app.include_router(extractors_router)
 app.include_router(backup_router)
 app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
+app.include_router(agent_runs_router)
+
+# MCP server (streamable HTTP) — the agent tier's only interface to alt-agi.
+if settings.MCP_ENABLED:
+    from starlette.routing import Route as _Route  # noqa: E402
+    from alt_agi.mcp_server.asgi import McpEndpoint  # noqa: E402
+    app.router.routes.append(_Route("/mcp", endpoint=McpEndpoint(), include_in_schema=False))

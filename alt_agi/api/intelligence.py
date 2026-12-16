@@ -23,6 +23,8 @@ from alt_agi.storage.duckdb_repositories import (
     isolation_description,
 )
 
+from alt_agi.api.provenance import provenance_errors  # noqa: E402
+
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
 _VALID_TYPED_OUTPUT_TYPES = {
@@ -40,6 +42,7 @@ _VALID_TYPED_OUTPUT_TYPES = {
     "PositionSizeRecommendation",
     "ExecutionAnalysis",
     "EventCalendar", "EligibilityAssessment",
+    "AdvisoryAnalysis",
     "",
 }
 
@@ -181,6 +184,8 @@ def _build_validators() -> None:
     })
     from alt_agi.contracts.core import EligibilityAssessment, EventCalendar  # noqa: PLC0415
     _TYPED_OUTPUT_VALIDATORS.update({"EventCalendar": EventCalendar, "EligibilityAssessment": EligibilityAssessment})
+    from alt_agi.contracts.advisory import AdvisoryAnalysis  # noqa: PLC0415
+    _TYPED_OUTPUT_VALIDATORS["AdvisoryAnalysis"] = AdvisoryAnalysis
 
 
 def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: list[str]) -> None:
@@ -458,6 +463,13 @@ async def create_intelligence(
             f"principal {producer!r} may not publish model_id='deterministic' "
             f"(reserved for: {sorted(deterministic_producers)})"
         ))
+    prov_errors = await provenance_errors(
+        producer=producer, model_id=claimed_model,
+        producer_run_id=body.get("producer_run_id"),
+        typed_output_type=body.get("typed_output_type", ""),
+    )
+    if prov_errors:
+        raise HTTPException(status_code=422, detail={"errors": prov_errors})
 
     # Supersession must stay within one scope: same strategy, environment and skill.
     supersedes_id = body.get("supersedes_id")

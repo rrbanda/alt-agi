@@ -19,6 +19,7 @@ from alt_agi.contracts.core import (
     StrategyContext, EvidenceEntry,
     EventCalendar, EligibilityAssessment,
 )
+from alt_agi.contracts.advisory import AdvisoryAnalysis
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
@@ -42,6 +43,7 @@ _MODELS = {
     "execution_analysis": ExecutionAnalysis,
     "event_calendar": EventCalendar,
     "eligibility_assessment": EligibilityAssessment,
+    "advisory_analysis": AdvisoryAnalysis,
 }
 
 

@@ -86,6 +86,8 @@ services:
       # below are refused when ALT_AGI_ENVIRONMENT=production.
       ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
+      # Write-scoped principal for the agent's MCP connection (dev default; refused in production).
+      ALT_AGI_API_TOKENS: '[{"name":"hermes","token":"${ALT_AGI_HERMES_TOKEN:-altagi-dev-hermes-token}","scopes":["write"]}]'
       ALT_AGI_DB_PATH: /data/intelligence.duckdb
       ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000
       ALT_AGI_BACKEND_READ_TOKEN: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
@@ -94,9 +96,11 @@ services:
       ALT_AGI_PIPELINE_ENABLED: ${ALT_AGI_PIPELINE_ENABLED:-false}
       ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS: ${ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS:-30}
       ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS: ${ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS:-90}
+      # Set ALT_AGI_AGENT_URL=http://agent:8642 when the agent profile runs.
       ALT_AGI_AGENT_URL: ${ALT_AGI_AGENT_URL:-}
-      ALT_AGI_AGENT_API_KEY: ${ALT_AGI_AGENT_API_KEY:-}
+      ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-altagi-dev-hermes-gateway-key}
       ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-hermes-agent}
+      ALT_AGI_MCP_ENABLED: "true"
       ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}
       ALT_AGI_PIPELINE_NEMOTRON_URL: ${ALT_AGI_PIPELINE_NEMOTRON_URL:-}
       ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: ${ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD:-0.75}
@@ -199,32 +203,39 @@ services:
       retries: 3
     profiles: ["worker"]    # opt-in: podman compose --profile worker up
 
-  # ── 6. Agent harness ────────────────────────────────────────────────────────
-  # Pluggable intelligence agent. Runs skills against alt-agi via REST (terminal tool + httpx).
-  # Reference implementation: Hermes (NousResearch). Any OpenAI-compatible agent gateway works.
-  # Requires LLM_API_KEY (for the backing LLM) and ALT_AGI_API_TOKEN.
-  # Then start: podman compose -f compose.dev.yaml --profile agent up -d agent
+  # ── 6. Agent tier (Hermes API server) ───────────────────────────────────────
+  # Advisory agent, OFF the order path (post-close debrief + on-demand analysis).
+  # alt-agi → POST http://agent:8642/v1/runs; agent → alt-agi MCP tools at
+  # http://alt-agi:8090/mcp with the write-scoped `hermes` principal (not the admin token).
+  # Requires LLM_BASE_URL / LLM_API_KEY / LLM_MODEL, and ALT_AGI_AGENT_URL=http://agent:8642
+  # on alt-agi. Start: podman compose -f compose.dev.yaml --profile agent up -d agent
   agent:
     image: nousresearch/hermes-agent:stable
     container_name: agent
     restart: unless-stopped
-    network_mode: host          # reaches alt-agi at localhost:8090
+    command: ["gateway", "run"]     # image ENTRYPOINT (s6 dispatcher) is kept
+    expose:
+      - "8642"
     volumes:
       - agent-data:/opt/data
-      - ./skills:/workspace/skills:ro    # skill discovery: agent loads SKILL.md from here
-      - ./agent-profiles/hermes/default:/etc/hermes/profiles/default:ro
+      - ./skills:/workspace/skills:ro
+      - ./agent-profiles/hermes/altagi/config.yaml:/opt/data/config.yaml:ro
     environment:
       HERMES_UID: ${HERMES_UID:-1000}
       HERMES_GID: ${HERMES_GID:-1000}
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${HERMES_API_SERVER_KEY:-altagi-dev-hermes-gateway-key}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_BASE_URL: ${LLM_BASE_URL}
-      LLM_MODEL: ${LLM_MODEL:-hermes-agent}
-      ALT_AGI_API_URL: http://127.0.0.1:8090
-      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
-      ALT_AGI_STRATEGY_ID: ${ALT_AGI_STRATEGY_ID:-ALT-ORB-01}
-    entrypoint: ["/usr/local/bin/hermes-entrypoint.sh"]
-    command: ["gateway", "run"]
-    profiles: ["agent"]         # opt-in: podman compose --profile agent up -d agent
+      LLM_MODEL: ${LLM_MODEL:-}
+      ALT_AGI_MCP_URL: http://alt-agi:8090/mcp
+      ALT_AGI_HERMES_TOKEN: ${ALT_AGI_HERMES_TOKEN:-altagi-dev-hermes-token}
+    depends_on:
+      alt-agi:
+        condition: service_healthy
+    profiles: ["agent"]         # opt-in: podman compose -f compose.dev.yaml --profile agent up -d agent
 
 volumes:
   postgres-data:

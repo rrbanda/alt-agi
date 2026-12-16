@@ -170,9 +170,10 @@ class TestSessionDashboard:
         body = r.json()
         assert body["count"] == 8
         names = [s["name"] for s in body["skills"]]
-        assert "market-regime" in names
-        assert "catalyst-research" in names
-        assert "opportunity-ranking" in names
+        assert "session-debrief" in names
+        # order-path skills are deterministic pipeline skills, not agent skills
+        assert "market-regime" not in names
+        assert "opportunity-ranking" not in names
 
 
 class TestDbAdmin:

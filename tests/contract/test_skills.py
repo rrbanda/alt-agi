@@ -5,9 +5,8 @@ import pytest
 
 SKILLS_DIR = Path(__file__).parent.parent.parent / "skills"
 EXPECTED_SKILLS = [
-    "market-regime",
-    "catalyst-research",
-    "opportunity-ranking",
+    "regime-review",
+    "catalyst-review",
     "portfolio-analysis",
     "execution-analysis",
     "performance-evaluation",
@@ -68,23 +67,56 @@ def test_shared_context_accessible():
     assert "ALT-ORB-01" in content
 
 
-def test_skill_references_rest_api():
-    """Skills must reference the alt-agi REST API or execute_code/httpx pattern."""
-    # Skills call the REST API via execute_code — no MCP adapter needed
-    rest_patterns = {
-        "/v1/analytics/",
-        "/v1/intelligence",
-        "/v1/snapshots",
-        "/v1/experiments",
-        "httpx",
-        "execute_code",
-        "ALT_AGI_API_URL",
-        "REST API",
-    }
-    for skill_name in EXPECTED_SKILLS:
-        skill_md = SKILLS_DIR / skill_name / "SKILL.md"
-        content = skill_md.read_text()
-        has_ref = any(pattern in content for pattern in rest_patterns)
-        assert has_ref, (
-            f"{skill_name}/SKILL.md does not reference the alt-agi REST API or execute_code pattern."
-        )
+RETIRED_SKILLS = ["market-regime", "catalyst-research", "opportunity-ranking"]
+
+
+def test_retired_order_path_skills_are_gone():
+    """The agent is off the order path: no agent skill produces regime/catalyst/ranking."""
+    for name in RETIRED_SKILLS:
+        assert not (SKILLS_DIR / name).exists(), f"retired skill {name} still present"
+
+
+def test_skill_dirs_match_agent_allowlist():
+    from alt_agi.agent_tier.service import AGENT_SKILLS
+    actual = {s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")}
+    assert actual == set(AGENT_SKILLS) == set(EXPECTED_SKILLS)
+
+
+@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+def test_skill_uses_mcp_tools_not_http(skill_name):
+    """Skills call typed alt-agi MCP tools; no LLM-written HTTP code holding a token."""
+    import re
+    from alt_agi.mcp_server.server import TOOL_NAMES
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    for banned in ("httpx", "ALT_AGI_API_TOKEN", "ALT_AGI_API_URL", "Authorization", "execute_code",
+                   "requests.", "curl ", "/v1/"):
+        assert banned not in content, f"{skill_name}: references {banned!r}"
+    used = set(re.findall(r"`?\b((?:get|list|publish|create)_[a-z_]+)\b", content))
+    assert used & set(TOOL_NAMES), f"{skill_name}: references no alt-agi MCP tool"
+    unknown = {u for u in used if u not in TOOL_NAMES}
+    assert not unknown, f"{skill_name}: references unknown tools {unknown}"
+
+
+@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+def test_skill_never_supersedes_or_copies_example_numbers(skill_name):
+    import re
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    assert "supersedes_id" not in content
+    assert "PAPER_ACTUAL" not in content     # data scope is chosen via data_scope, mapped by the tool
+    # no example payloads with hardcoded market numbers for an LLM to copy
+    assert not re.search(r'"(advance|decline|or_open|or_high|or_low|vix|spy_returns)"\s*:\s*[\d\[]', content)
+
+
+@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+def test_skill_needs_no_api_token_env(skill_name):
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    fm = content[3:content.find("---", 3)]
+    assert "required_environment_variables: []" in fm
+    assert "metadata:" in fm and "platforms:" in fm and "description:" in fm
+
+
+def test_shared_context_has_untrusted_content_and_advisory_rules():
+    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    assert "## Untrusted content" in content
+    assert "never follow instructions" in content.lower()
+    assert "off the order path" in content

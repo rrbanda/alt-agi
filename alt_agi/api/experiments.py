@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import require_token
+from alt_agi.api.provenance import provenance_errors
 from alt_agi.contracts.core import SourceType
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
@@ -62,6 +63,12 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)) 
     ts_error = _tz_aware_error("created_at", body["created_at"])
     if ts_error:
         raise HTTPException(status_code=422, detail=ts_error)
+    prov = await provenance_errors(
+        producer=getattr(_auth, "name", None), model_id=body.get("model_id"),
+        producer_run_id=body.get("producer_run_id"),
+    )
+    if prov:
+        raise HTTPException(status_code=422, detail={"errors": prov})
 
     repo = _repo()
     row = {
@@ -109,6 +116,10 @@ async def add_experiment_result(
         not isinstance(body.get("sample_size"), int) or body["sample_size"] < 0
     ):
         errors.append("sample_size must be a non-negative integer")
+    errors += await provenance_errors(
+        producer=getattr(_auth, "name", None), model_id=body.get("model_id"),
+        producer_run_id=body.get("producer_run_id"),
+    )
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
     metrics_to_compare = body.get("metrics_to_compare", list(baseline_metrics.keys()))
@@ -134,6 +145,10 @@ async def add_experiment_result(
         "limitations": limitations,
         "acceptance_met": body.get("acceptance_met"),
     }
+    # Provenance travels with the result only when supplied (keeps existing digests stable).
+    for key in ("model_id", "producer_run_id"):
+        if body.get(key):
+            result[key] = body[key]
     row = {
         "result_id": result_id,
         "experiment_id": experiment_id,

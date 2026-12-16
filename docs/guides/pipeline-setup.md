@@ -7,7 +7,7 @@ description: Configure the autonomous deterministic pipeline and agent tier with
 
 alt-agi includes a background pipeline that produces intelligence on a schedule. This guide explains how to enable it, configure the right mode for your situation, and connect the agent tier.
 
-**Start in shadow mode** — verify the deterministic pipeline produces reasonable output before enabling the agent tier.
+**Start in shadow mode** — verify the deterministic pipeline produces reasonable output before enabling the agent tier (which is advisory and off the order path).
 
 > [!WARNING]
 > Do not enable `PIPELINE_ENABLED=true` in `active_paper` mode until shadow mode has validated the deterministic pipeline output for at least one full week of sessions. Gate decisions in `active_paper` mode directly affect submitted quantities.
@@ -19,9 +19,9 @@ alt-agi includes a background pipeline that produces intelligence on a schedule.
 | Tier | What runs | Speed | Requires |
 |---|---|---|---|
 | Deterministic | math-only analytics (realized vol, breadth, ranking) | ~25 seconds | nothing beyond alt-agi |
-| Agent | agent harness runs skills via terminal tool, publishes superseding records | +60–300 seconds | ALT_AGI_AGENT_URL pointing to a running agent gateway |
+| Agent (off the order path) | post-close debrief + on-demand analysis via typed MCP tools; advisory records only | after 16:15 ET / on demand | ALT_AGI_AGENT_URL pointing to a running agent gateway |
 
-The deterministic tier always runs first and is immediately useful. The agent tier runs asynchronously after the deterministic run completes — it invokes skills on the agent gateway. The agent auto-loads the matching SKILL.md, executes Python via its terminal tool, and publishes superseding intelligence records. Strategy queries automatically return the agent-enriched records once published.
+The deterministic tier produces the decision of record. The agent tier never runs on the order path: it reviews the session after the close and answers on-demand research requests, publishing advisory analyses (`AdvisoryAnalysis`) and experiment proposals that never supersede deterministic records.
 
 ---
 
@@ -86,68 +86,54 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ---
 
-## Step 4 — Add the agent tier
-
-The agent tier sends skill slash-commands to any pluggable agent gateway. The agent auto-loads SKILL.md files, executes them using its terminal tool (Python + httpx), and publishes superseding intelligence records with richer analysis — full SEC text, narrative regime assessment, contextual ranking rationale.
+## Step 4 — Add the agent tier (off the order path)
 
 ```bash
-ALT_AGI_AGENT_URL=http://agent:8642        # agent gateway endpoint
-ALT_AGI_AGENT_API_KEY=your-agent-api-key   # bearer token for agent gateway
-ALT_AGI_AGENT_MODEL=hermes-agent           # model name the gateway exposes
+ALT_AGI_AGENT_URL=http://hermes:8642         # Hermes API server on the bridge network
+ALT_AGI_AGENT_API_KEY=<HERMES_API_SERVER_KEY> # same secret as Hermes API_SERVER_KEY
+ALT_AGI_AGENT_DEBRIEF_TIME_ET=16:15           # post-close debrief (trading days, >= 16:00)
+# The agent's own write-scoped principal (never the admin/legacy token):
+ALT_AGI_API_TOKENS='[..., {"name":"hermes","token_sha256":"<sha256 of ALT_AGI_HERMES_TOKEN>","scopes":["write"]}]'
 ```
 
-The reference implementation is Hermes (NousResearch). Any agent gateway that:
-- Accepts `POST /v1/chat/completions` with OpenAI message format
-- Loads skills from an `external_dirs` path when the message starts with `/skill-name`
-- Executes Python via a terminal tool
+**What the agent tier does**
 
-is a compatible agent harness.
+- **Post-close debrief** — once per NYSE trading day after `AGENT_DEBRIEF_TIME_ET`,
+  alt-agi starts the `session-debrief` skill.
+- **On demand** — `POST /v1/agent/runs` (admin) with `{"skill": "<name>", "args": {...}}`
+  for `performance-evaluation`, `execution-analysis`, `portfolio-analysis`,
+  `quantitative-research`, `strategy-optimization`, `regime-review`, `catalyst-review`.
+- Every run is recorded in `agent_runs` (`GET /v1/agent/runs`): status, usage, tools
+  called, whether the skill was loaded, the records it produced and whether it was
+  **verified** (completed, skill loaded, ≥ 1 record with its `producer_run_id`).
 
-**What the agent tier does:**
-
-After the deterministic run completes, the pipeline sends three skill tasks to the agent gateway:
-
-1. `POST /v1/chat/completions` → `{"content": "/market-regime session=... strategy=..."}`
-2. `POST /v1/chat/completions` → `{"content": "/catalyst-research session=... symbols=..."}`
-3. `POST /v1/chat/completions` → `{"content": "/opportunity-ranking session=... snap=..."}`
-
-The agent resolves `/market-regime` → `skills/market-regime/SKILL.md`, executes the procedure, and calls `/v1/intelligence` to publish a superseding record. The pipeline does not parse the agent's response — the records are already in DuckDB.
-
-> [!NOTE]
-> If the agent gateway is unreachable, times out, or returns an error, the exception is caught and logged at WARNING level. The deterministic record remains the current intelligence. Each skill is guarded independently — a failed market-regime does not prevent catalyst-research from running.
+The agent reads and writes only through alt-agi's MCP tools at `/mcp`; write tools stamp
+`producer_run_id` with the active run and publish advisory records only. If the gateway is
+unreachable or a run fails, the result is recorded and nothing else is affected — the
+deterministic records are never touched.
 
 ---
 
 ## Step 5 — Set up the agent harness (Hermes reference implementation)
 
-The Hermes profile config lives at `agent-profiles/hermes/default/config.yaml`. Copy it to the Hermes profiles directory:
+`compose.yaml` runs Hermes with the API server enabled and the checked-in profile:
 
 ```bash
-# On the machine running Hermes
-mkdir -p ~/.hermes/profiles/default
-cp agent-profiles/hermes/default/config.yaml ~/.hermes/profiles/default/config.yaml
-
-# Create a .env in the profile directory for credentials
-# LLM_BASE_URL: any OpenAI-compatible endpoint (e.g. https://api.openai.com/v1,
-#               a local vLLM or Ollama server, or any other compatible gateway)
-cat > ~/.hermes/profiles/default/.env << 'EOF'
-LLM_API_KEY=<your-llm-api-key>
-LLM_BASE_URL=<your-openai-compatible-base-url>
-LLM_MODEL=<your-model-id>
-ALT_AGI_API_URL=http://127.0.0.1:8090
-ALT_AGI_API_TOKEN=<your-alt-agi-token>
-ALT_AGI_STRATEGY_ID=ALT-ORB-01
-EOF
+# .env: HERMES_API_SERVER_KEY, ALT_AGI_HERMES_TOKEN, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
+podman-compose --profile hermes up -d hermes          # production compose
+podman compose -f compose.dev.yaml --profile agent up -d agent   # dev stack
 ```
 
-Using Podman Compose, the agent profile and skills directory are auto-mounted:
+The profile `agent-profiles/hermes/altagi/config.yaml` is mounted at
+`/opt/data/config.yaml` (`HERMES_HOME=/opt/data`). It connects Hermes to alt-agi's MCP
+server (`mcp_servers.altagi`, streamable HTTP, `Authorization: Bearer
+${ALT_AGI_HERMES_TOKEN}`), allows only the alt-agi tools, and disables the terminal,
+code-execution, file, browser and web toolsets. Skills are mounted read-only at
+`/workspace/skills`.
 
-```bash
-# Start the agent service
-podman compose -f compose.dev.yaml --profile agent up -d agent
-```
-
-The `agent` service (defined in `compose.dev.yaml`) mounts `./skills:/workspace/skills:ro` and the agent profile config. Set `ALT_AGI_AGENT_URL=http://127.0.0.1:8642` in the alt-agi service environment.
+To run Hermes outside compose, copy the profile to `$HERMES_HOME/config.yaml`, export the
+same variables plus `API_SERVER_ENABLED=true API_SERVER_KEY=... ALT_AGI_MCP_URL=http://<alt-agi>:8090/mcp`,
+and start `hermes gateway run`.
 
 ---
 
@@ -202,14 +188,13 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8090/v1/pipeline/runs
 
 ## Step 8 — Circuit breaker
 
-If a pipeline run exceeds `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS`, the pipeline cancels the in-progress skill and logs the failure. The partially-completed skills remain in the database — the run is not rolled back. The agent tier runs asynchronously after the deterministic run, so its timeout is independent (300s per skill).
+If a pipeline run exceeds `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS`, the pipeline cancels the in-progress skill and logs the failure. The partially-completed skills remain in the database — the run is not rolled back. The agent tier is independent of the pipeline: each agent run has its own wall-clock budget (`ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS`, default 900s) after which alt-agi stops it.
 
 ```bash
 # Deterministic tier
 ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90
 
-# Agent tier timeout is per-skill (default 300s, set in adapters/agent_harness.py)
-# If the agent times out on market-regime, catalyst-research still runs independently
+# Agent tier: ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS (default 900) per run, then POST /v1/runs/{id}/stop
 ```
 
 ---
@@ -219,7 +204,7 @@ ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90
 ```
 Day 1–5:   PIPELINE_ENABLED=false — baseline, no intelligence
 Day 6–10:  PIPELINE_ENABLED=true — deterministic only, verify outputs
-Day 11+:   Add AGENT_URL — agent tier enabled, superseding records appear
+Day 11+:   Add AGENT_URL — post-close debriefs and on-demand advisory analyses appear
 Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
            to verify skills are running and intelligence is being consumed
 ```
@@ -232,7 +217,7 @@ Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
 |---|---|---|
 | `PIPELINE_ENABLED=false` | On demand | Development, one-off analysis |
 | `PIPELINE_ENABLED=true`, no AGENT_URL | ~30s after session start | Production deterministic only |
-| `PIPELINE_ENABLED=true` + AGENT_URL | ~30s deterministic, +60–300s agent | Production with enrichment |
+| `PIPELINE_ENABLED=true` + AGENT_URL | deterministic on schedule; agent after 16:15 ET / on demand | Production with advisory debriefs |
 | Agent prompted manually | Whenever you trigger | Debugging, specific skill runs |
 
 ---

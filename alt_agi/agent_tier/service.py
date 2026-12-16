@@ -1,0 +1,251 @@
+"""Agent-tier run orchestration — post-close debrief and on-demand skill runs.
+
+The agent tier is OFF the order path. Nothing here runs between the open and the
+close on behalf of the ORB decision chain; deterministic records stay the decision of
+record and agent output is advisory (AdvisoryAnalysis / experiments).
+
+Provenance flow
+---------------
+1. ``start_run`` mints an alt-agi run id (``agr_<hex>``) and inserts an ``agent_runs``
+   row (status ``queued``) *before* the gateway is called.
+2. The run becomes the process-wide *active run* (one at a time — a second request
+   gets ``AgentBusy``). The in-process MCP server stamps ``producer_run_id = active
+   run id`` on every write tool call, so the agent can neither omit nor forge it; the
+   REST layer additionally rejects agent-principal writes whose producer_run_id is not
+   an active run (api/provenance.py).
+3. The harness submits the run (``session_id`` = alt-agi run id, a fresh conversation)
+   and follows the SSE stream to a terminal event under a wall-clock budget.
+4. Verification: the run is ``verified`` only if the stream ended ``run.completed``,
+   ``GET /v1/runs/{id}`` on the gateway confirms ``completed``, the skill was loaded
+   via ``skill_view``, and at least one record stamped with the run id exists.
+   Anything else is stored with ``verified=false`` and an explanatory ``error``.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, time as dtime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from alt_agi import events as event_bus
+from alt_agi.adapters import agent_harness
+from alt_agi.config import settings
+from alt_agi.market_calendar import is_trading_day
+from alt_agi.storage.agent_runs import AgentRunRepo
+from alt_agi.storage.duckdb_database import get_duck
+
+logger = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
+
+# Skills the agent tier may run (directories under skills/). The former ORB hot-path
+# skills (market-regime, catalyst-research, opportunity-ranking) are retired.
+AGENT_SKILLS = frozenset({
+    "session-debrief",
+    "performance-evaluation",
+    "execution-analysis",
+    "portfolio-analysis",
+    "quantitative-research",
+    "strategy-optimization",
+    "regime-review",
+    "catalyst-review",
+})
+
+DEBRIEF_SKILL = "session-debrief"
+
+
+class AgentTierDisabled(RuntimeError):
+    pass
+
+
+class AgentBusy(RuntimeError):
+    pass
+
+
+class UnknownSkill(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ActiveRun:
+    run_id: str
+    skill: str
+    model_id: str
+    session_date: str | None
+
+
+_active: ActiveRun | None = None
+_lock = asyncio.Lock()
+_tasks: set[asyncio.Task] = set()
+
+
+def current_run() -> ActiveRun | None:
+    """The run that agent writes are attributed to (None → agent writes are refused)."""
+    return _active
+
+
+def _repo() -> AgentRunRepo:
+    return AgentRunRepo(get_duck())
+
+
+def new_run_id() -> str:
+    return f"agr_{uuid.uuid4().hex}"
+
+
+async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
+                    session_date: str | None = None) -> str:
+    """Register and launch a run (fire-and-forget). Returns the alt-agi run id."""
+    global _active
+    if not settings.AGENT_URL:
+        raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
+    if skill not in AGENT_SKILLS:
+        raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
+    async with _lock:
+        if _active is not None:
+            raise AgentBusy(f"agent run {_active.run_id} ({_active.skill}) is still active")
+        run_id = new_run_id()
+        await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
+                             session_date=session_date, requested_by=requested_by)
+        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL}", session_date)
+    task = asyncio.create_task(_execute(run_id, skill, args))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return run_id
+
+
+async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
+    global _active
+    repo = _repo()
+    try:
+        await repo.update(run_id, status="running")
+        _publish("agent_run_started", {"run_id": run_id, "skill": skill})
+        result = await agent_harness.run_skill(
+            settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
+            session_ref=run_id, model=settings.AGENT_MODEL,
+            total_timeout=settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
+        )
+        fields = await _verify(run_id, result)
+    except Exception as exc:  # never let a run crash the loop
+        logger.error("agent_tier: run %s crashed: %s", run_id, exc, exc_info=True)
+        fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
+    finally:
+        _active = None  # writes after this point are refused (run no longer active)
+    try:
+        await repo.finish(run_id, **fields)
+    except Exception:
+        logger.error("agent_tier: failed to record result for run %s", run_id, exc_info=True)
+    _publish("agent_run_finished", {"run_id": run_id, "skill": skill,
+                                    "status": fields.get("status"),
+                                    "verified": fields.get("verified")})
+    logger.info("agent_tier: run %s skill=%s status=%s verified=%s", run_id, skill,
+                fields.get("status"), fields.get("verified"))
+
+
+async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any]:
+    produced = await _repo().produced_records(run_id)
+    fields: dict[str, Any] = {
+        "harness_run_id": result.run_id,
+        "status": result.status,
+        "usage": result.usage,
+        "runtime": {**result.runtime, "elapsed_seconds": result.elapsed_seconds,
+                    "events_seen": result.events_seen, "stopped": result.stopped,
+                    "tool_errors": result.tool_errors},
+        "tools_called": result.tools_called,
+        "skill_loaded": result.skill_loaded,
+        "produced_record_ids": produced,
+        "error": result.error,
+        "verified": False,
+    }
+    if result.status != "completed":
+        return fields
+    problems: list[str] = []
+    try:
+        status = await agent_harness.get_run_status(
+            settings.AGENT_URL, settings.AGENT_API_KEY, result.run_id or "",
+            runs_path=settings.AGENT_RUNS_PATH,
+        )
+        if status.get("status") != "completed":
+            problems.append(f"gateway reports status {status.get('status')!r}")
+    except Exception as exc:
+        problems.append(f"gateway status check failed: {exc}")
+    if not result.skill_loaded:
+        problems.append("skill_view for the skill was not observed")
+    if not produced:
+        problems.append("no records carry this producer_run_id")
+    if problems:
+        fields["error"] = "unverified: " + "; ".join(problems)
+    else:
+        fields["verified"] = True
+    return fields
+
+
+def _publish(event: str, payload: dict[str, Any]) -> None:
+    try:
+        event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_DEBRIEF_STRATEGY_ID)
+    except Exception:
+        pass
+
+
+# ── Post-close debrief scheduler ─────────────────────────────────────────────
+
+def _debrief_time() -> dtime:
+    hh, mm = settings.AGENT_DEBRIEF_TIME_ET.split(":")
+    t = dtime(int(hh), int(mm))
+    # Never before the close: a misconfigured time cannot put the agent in-session.
+    return max(t, dtime(16, 0))
+
+
+def debrief_due(now_et: datetime) -> bool:
+    return is_trading_day(now_et) and now_et.time() >= _debrief_time()
+
+
+async def maybe_start_debrief(now_et: datetime | None = None) -> str | None:
+    """Start today's post-close debrief if due and not yet started (persisted check)."""
+    now_et = now_et or datetime.now(_ET)
+    if not (settings.AGENT_URL and settings.AGENT_DEBRIEF_ENABLED and debrief_due(now_et)):
+        return None
+    session_date = now_et.date().isoformat()
+    if await _repo().exists_for(skill=DEBRIEF_SKILL, trigger="schedule", session_date=session_date):
+        return None
+    try:
+        return await start_run(
+            DEBRIEF_SKILL,
+            {"session_date": session_date, "strategy_id": settings.AGENT_DEBRIEF_STRATEGY_ID,
+             "environment": settings.AGENT_DEBRIEF_ENVIRONMENT},
+            trigger="schedule", requested_by="scheduler", session_date=session_date,
+        )
+    except AgentBusy:
+        return None  # retry next poll
+
+
+async def run_scheduler() -> None:
+    """Background loop (started when AGENT_URL is set)."""
+    try:
+        n = await _repo().mark_orphans()
+        if n:
+            logger.warning("agent_tier: marked %d orphaned run(s) as error", n)
+    except Exception:
+        logger.warning("agent_tier: orphan sweep failed", exc_info=True)
+    while True:
+        try:
+            run_id = await maybe_start_debrief()
+            if run_id:
+                logger.info("agent_tier: post-close debrief started run=%s", run_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.error("agent_tier: scheduler error", exc_info=True)
+        await asyncio.sleep(settings.AGENT_POLL_INTERVAL_SECONDS)
+
+
+async def shutdown() -> None:
+    for task in list(_tasks):
+        task.cancel()
+    for task in list(_tasks):
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass

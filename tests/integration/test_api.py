@@ -73,7 +73,7 @@ async def test_skills_list(api_client):
     assert data["count"] == 8
     names = {s["name"] for s in data["skills"]}
     expected = {
-        "market-regime", "catalyst-research", "opportunity-ranking",
+        "session-debrief", "regime-review", "catalyst-review",
         "portfolio-analysis", "execution-analysis", "performance-evaluation",
         "strategy-optimization", "quantitative-research",
     }

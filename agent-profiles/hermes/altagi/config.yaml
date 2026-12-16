@@ -1,0 +1,93 @@
+# Hermes profile for the alt-agi advisory agent tier.
+#
+# Mounted read-only as $HERMES_HOME/config.yaml (HERMES_HOME=/opt/data in the official
+# image) by compose.yaml / compose.dev.yaml. Secrets come from the container
+# environment, never from this file:
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL  — any OpenAI-compatible endpoint
+#   ALT_AGI_MCP_URL                         — e.g. http://alt-agi:8090/mcp
+#   ALT_AGI_HERMES_TOKEN                    — the write-scoped `hermes` principal from
+#                                             alt-agi's ALT_AGI_API_TOKENS (never admin)
+#   API_SERVER_ENABLED / API_SERVER_KEY / API_SERVER_HOST — Hermes API server (port 8642)
+#
+# The agent reaches alt-agi ONLY through the typed MCP tools below. It has no terminal,
+# code-execution, file, browser or web tools, so it never sees the alt-agi token and
+# cannot call alt-agi (or anything else) outside those tools.
+_config_version: 51
+
+model:
+  provider: openai
+  default: ${LLM_MODEL}
+
+providers:
+  openai:
+    base_url: ${LLM_BASE_URL}
+    key_env: LLM_API_KEY
+
+agent:
+  max_turns: 30
+  verbose: false
+  # Toolset names: Hermes docs reference/toolsets-reference.md. Global disable applies
+  # after per-platform config (user-guide/configuration.mdx "Global Toolset Disable").
+  disabled_toolsets:
+    - terminal
+    - code_execution
+    - file
+    - browser
+    - web
+    - search
+    - delegation
+    - cronjob
+    - connections
+    - memory
+    - session_search
+    - image_gen
+    - video_gen
+    - computer_use
+    - tts
+
+skills:
+  external_dirs:
+    - /workspace/skills
+
+# alt-agi MCP server — streamable HTTP (the default transport for url-based servers;
+# Hermes docs reference/mcp-config-reference.md). ${VAR} is resolved from the
+# environment at connect time (user-guide/features/mcp.md "Runtime ${ENV_VAR}
+# substitution"). trust: full — alt-agi is our own server and every write tool is
+# advisory and provenance-stamped; `untrusted` would park each write in
+# waiting_for_approval, which alt-agi's harness denies.
+mcp_servers:
+  altagi:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_TOKEN}"
+    trust: full
+    timeout: 120
+    connect_timeout: 30
+    tools:
+      include:
+        - get_session_summary
+        - list_intelligence
+        - get_intelligence
+        - list_snapshots
+        - get_snapshot
+        - get_performance
+        - get_execution_analytics
+        - get_portfolio_analytics
+        - list_experiments
+        - get_experiment
+        - get_market_data
+        - publish_advisory_analysis
+        - publish_session_debrief
+        - publish_execution_analysis
+        - create_experiment
+        - publish_experiment_result
+      resources: false
+      prompts: false
+
+compression:
+  enabled: true
+
+# Each alt-agi run uses a fresh session (session_id = alt-agi run id); no cross-run memory.
+memory:
+  memory_enabled: false
+  user_profile_enabled: false

@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Tokens that have appeared in checked-in compose files / docs. Production refuses them.
 KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset({
     "altagi-dev-token",
+    "altagi-dev-hermes-token",
+    "altagi-dev-hermes-gateway-key",
     "changeme",
     "change-me",
     "placeholder-set-agent-api-key",
@@ -112,15 +114,27 @@ class Settings(BaseSettings):
     EXTRACTOR_PIPELINE_TASKS: str = "catalyst_classification,dilution_detection"
     EXTRACTOR_CACHE_TTL_SECONDS: int = 43200   # reuse a valid result for identical inputs (12h)
 
-    # Agent harness — pluggable tier-2 intelligence via any OpenAI-compatible agent gateway.
-    # Set AGENT_URL to enable the agent tier. The agent auto-loads SKILL.md files from its
-    # external_dirs and executes them via its terminal tool (Python + httpx calls to alt-agi).
-    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway endpoint
-    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer token for agent gateway
-    AGENT_MODEL: str = "hermes-agent"         # model name the gateway exposes (e.g. "hermes-agent")
-    AGENT_INVOCATION_MODE: str = "async"      # "async" (POST /v1/runs + SSE) or "sync" (POST /v1/chat/completions)
-    AGENT_COMPLETIONS_PATH: str = "/v1/chat/completions"  # sync path (per contracts/agent-harness-api.yaml)
-    AGENT_RUNS_PATH: str = "/v1/runs"         # async path (per contracts/agent-harness-api.yaml)
+    # Agent tier — OFF the order path. The agent (reference: Hermes API server) runs the
+    # post-session debrief and on-demand research/analysis skills. It reaches alt-agi only
+    # through the typed tools of the in-process MCP server (/mcp), authenticated with its
+    # own write-scoped principal. Agent output is advisory: it never supersedes or
+    # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
+    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
+    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
+    AGENT_MODEL: str = "hermes-agent"         # model name the gateway advertises
+    AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
+    AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
+    # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).
+    AGENT_DEBRIEF_ENABLED: bool = True
+    AGENT_DEBRIEF_TIME_ET: str = "16:15"
+    AGENT_DEBRIEF_STRATEGY_ID: str = "ALT-ORB-01"
+    AGENT_DEBRIEF_ENVIRONMENT: str = "paper"
+    AGENT_POLL_INTERVAL_SECONDS: int = 60
+    # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
+    # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
+    AGENT_PRINCIPALS: str = "hermes"
+    # In-process MCP server (streamable HTTP) mounted at /mcp — the agent's only interface.
+    MCP_ENABLED: bool = True
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

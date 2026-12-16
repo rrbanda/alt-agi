@@ -17,7 +17,7 @@ Endpoint → scope policy (``required_scope``) lives here, centrally, so route
 modules only need ``Depends(require_token)``:
 
 - admin: POST /v1/db/{purge,checkpoint,backup}, /v1/quarantine/*,
-  /v1/pipeline/trigger, /v1/risk/{halt,reinstate}, /v1/import/*, and reads of
+  /v1/pipeline/trigger, /v1/risk/{halt,reinstate}, /v1/import/*, POST /v1/agent/runs, and reads of
   the admin audit log / backup listing.
 - read:  every GET/HEAD, plus POST /v1/analytics/* — analytics endpoints are
   pure computations over the request body (no persistence, no side effects),
@@ -162,6 +162,7 @@ _ADMIN_POST_EXACT = {
     "/v1/pipeline/trigger",
     "/v1/risk/halt",
     "/v1/risk/reinstate",
+    "/v1/agent/runs",   # starts an LLM agent run (spends budget; agent must not self-spawn)
 }
 _ADMIN_POST_PREFIX = ("/v1/quarantine/", "/v1/import/")
 _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")

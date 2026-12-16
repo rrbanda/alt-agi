@@ -19,10 +19,11 @@ router = APIRouter(prefix="/v1/skills", tags=["skills"])
 
 _SKILLS_DIR = Path(__file__).parent.parent.parent / "skills"
 
+# Agent-tier skills (advisory, off the order path) — same set as agent_tier.service.AGENT_SKILLS.
 _SKILL_NAMES = [
-    "market-regime",
-    "catalyst-research",
-    "opportunity-ranking",
+    "session-debrief",
+    "regime-review",
+    "catalyst-review",
     "portfolio-analysis",
     "execution-analysis",
     "performance-evaluation",

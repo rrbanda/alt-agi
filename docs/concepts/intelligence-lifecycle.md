@@ -57,54 +57,40 @@ Every intelligence record carries a list of `EvidenceEntry` objects. Each entry 
 
 ## Supersession pattern
 
-When the agent tier runs after the deterministic pipeline, it publishes a new record with `supersedes_id` pointing to the deterministic one. This is how the two-tier system works without deleting or overwriting records.
+A producer revises one of **its own** records by publishing a new record with
+`supersedes_id` pointing to the old one (same strategy, environment and skill). Nothing is
+deleted or overwritten. For example, the pipeline's 09:35 run supersedes its own
+pre-market regime record with one that includes the opening gap.
 
-**Tier 1 record (deterministic):**
+The agent tier never supersedes deterministic records: agent principals may only publish
+advisory typed outputs (`AdvisoryAnalysis`, `ExecutionAnalysis`, `PerformanceEvaluation`,
+experiments), every agent write must carry the `producer_run_id` of an active alt-agi
+agent run, and a producer may only supersede records it produced (admin excepted).
+
+**Advisory record written by the agent's post-close debrief:**
 ```json
 {
-  "intelligence_id": "intel-regime-2024-01-15-det",
-  "skill_name": "market-regime",
-  "model_id": "deterministic",
-  "as_of": "2024-01-15T14:30:00Z",
-  "valid_until": "2024-01-15T23:59:59Z",
+  "intelligence_id": "agr_5c1e...-advisoryanalysis-1a2b3c4d",
+  "producer_run_id": "agr_5c1e...",
+  "skill_name": "session-debrief",
+  "model_id": "agent:hermes-agent",
+  "typed_output_type": "AdvisoryAnalysis",
   "typed_output": {
-    "direction": "BULLISH",
-    "structure": "TRENDING",
-    "volatility": "NORMAL"
+    "advisory_only": true,
+    "analysis_kind": "SESSION_DEBRIEF",
+    "reviewed_record_ids": ["<deterministic ranking id>"],
+    "observations": [{"statement": "...", "grounded_in": ["<snapshot id>"], "kind": "observation"}],
+    "hypotheses": [{"statement": "...", "test_plan": "...", "experiment_id": "exp-..."}]
   },
   "supersedes_id": null
 }
 ```
 
-**Tier 2 record (agent tier):**
-```json
-{
-  "intelligence_id": "intel-regime-2024-01-15-agent",
-  "skill_name": "market-regime",
-  "model_id": "<your-model-id>",
-  "as_of": "2024-01-15T14:35:00Z",
-  "valid_until": "2024-01-15T23:59:59Z",
-  "typed_output": {
-    "direction": "BULLISH",
-    "structure": "TRENDING",
-    "volatility": "NORMAL",
-    "quantitative_features": {
-      "spy_rsi_14": 62.3,
-      "sector_breadth": 0.78,
-      "ftd_count_last_25": 2
-    }
-  },
-  "supersedes_id": "intel-regime-2024-01-15-det"
-}
-```
-
-After this write, the default query returns only the agent tier record. The deterministic record is still in DuckDB and visible via `GET /v1/intelligence/history`.
-
-The strategy engine doesn't need to know which tier produced the record it reads. It queries by `skill_name` and gets the best available record for that moment.
+The deterministic records remain the current records; strategies query them by `skill_name` / `typed_output_type` and never receive advisory records in their place.
 
 ## Expiry and purge
 
-**`valid_until`** is set by the producer. The deterministic pipeline sets it to end of the trading day (23:59 ET). Agent tier skills typically set it to 4–6 hours. When `valid_until` passes, the record stops appearing in default queries automatically — no job or cron needed.
+**`valid_until`** is set by the producer. The deterministic pipeline sets it to end of the trading day (23:59 ET). Agent advisory records default to 30 days (debriefs and execution analyses 90). When `valid_until` passes, the record stops appearing in default queries automatically — no job or cron needed.
 
 **Retention and purge** — `POST /v1/db/purge` deletes records that are both expired and older than the retention window. The retention windows:
 
