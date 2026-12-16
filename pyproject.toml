@@ -46,6 +46,10 @@ include = ["alt_agi*"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "agent_eval: end-to-end agent skill tests (require live alt-agi server)",
+    "requires_hermes: subset of agent_eval that calls hermes -z (skipped when Hermes unavailable)",
+]
 
 [dependency-groups]
 dev = [
