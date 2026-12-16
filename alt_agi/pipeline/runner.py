@@ -413,15 +413,17 @@ async def run_forever() -> None:
 
 # CANDIDATES snapshots are account-scoped (PAPER_ACTUAL / LIVE_ACTUAL), and
 # GET /v1/snapshots only returns them when the matching environment is requested.
-_TRADING_ENVIRONMENTS = ("paper", "live")
+# Only the configured environments are polled (ALT_AGI_PIPELINE_ENVIRONMENTS, default
+# paper): the deployed pipeline principal is restricted to its environments, so
+# polling any other one is a guaranteed 403 every poll.
 
 
 async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_date: str) -> list[dict]:
-    """CANDIDATES snapshots for a session across trading environments (fixtures excluded)."""
+    """CANDIDATES snapshots for a session across the configured environments (fixtures excluded)."""
     snapshots: list[dict] = []
     seen: set[str] = set()
     async with httpx.AsyncClient(timeout=15) as client:
-        for env in _TRADING_ENVIRONMENTS:
+        for env in settings.pipeline_environments:
             resp = await client.get(
                 f"{base}/v1/snapshots",
                 params={"snapshot_type": "CANDIDATES", "session_date": session_date,

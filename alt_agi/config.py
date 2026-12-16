@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
     # occupy the default executor used by API request handlers.
     PIPELINE_EXECUTOR_WORKERS: int = 4
+    # Trading environments whose CANDIDATES snapshots the pipeline polls (comma list of
+    # paper|live). Must match the pipeline principal's token environments — a principal
+    # restricted to ["paper"] gets 403 on every live poll otherwise.
+    PIPELINE_ENVIRONMENTS: str = "paper"
 
     # LLM extractors (alt_agi/extractors) — schema-constrained classification of
     # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
@@ -201,6 +205,16 @@ class Settings(BaseSettings):
     def mcp_enabled(self) -> bool:
         """/mcp is served when MCP_ENABLED is true, or when it is unset and AGENT_URL is set."""
         return self.MCP_ENABLED if self.MCP_ENABLED is not None else bool(self.AGENT_URL)
+
+    @property
+    def pipeline_environments(self) -> tuple[str, ...]:
+        """PIPELINE_ENVIRONMENTS parsed (order kept, duplicates dropped). Raises ValueError."""
+        envs = [e.strip().lower() for e in self.PIPELINE_ENVIRONMENTS.split(",") if e.strip()]
+        bad = [e for e in envs if e not in ("paper", "live")]
+        if bad or not envs:
+            raise ValueError(f"ALT_AGI_PIPELINE_ENVIRONMENTS must be a comma list of paper|live, "
+                             f"got {self.PIPELINE_ENVIRONMENTS!r}")
+        return tuple(dict.fromkeys(envs))
 
     @property
     def require_auth(self) -> bool:

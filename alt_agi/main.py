@@ -143,6 +143,20 @@ def _agent_tier_problems(tokens) -> list[str]:
     return problems
 
 
+def _pipeline_environment_problem() -> str | None:
+    """PIPELINE_ENVIRONMENTS the pipeline principal may not read (every poll would 403)."""
+    from alt_agi.api.auth import authenticate  # noqa: PLC0415
+    principal = authenticate(settings.pipeline_token) if settings.pipeline_token else None
+    allowed = getattr(principal, "environments", None)
+    if principal is None or allowed is None:
+        return None
+    denied = [e for e in settings.pipeline_environments if e not in allowed]
+    if denied:
+        return (f"ALT_AGI_PIPELINE_ENVIRONMENTS includes {denied} but the pipeline principal "
+                f"{principal.name!r} is restricted to {sorted(allowed)}")
+    return None
+
+
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
     try:
@@ -150,6 +164,14 @@ def _validate_startup_config() -> None:
     except TokenConfigError as exc:
         raise RuntimeError(f"Invalid token configuration: {exc}") from None
     validate_limits()
+    try:
+        settings.pipeline_environments
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if settings.PIPELINE_ENABLED and tokens:
+        env_problem = _pipeline_environment_problem()
+        if env_problem:
+            logger.warning("config: %s — those polls would fail with 403", env_problem)
 
     if settings.API_TOKEN:
         logger.warning(
