@@ -84,6 +84,16 @@ DB_ROW_THRESHOLD = _get_or_create(
     Gauge, "altagi_db_row_threshold", "Configured ALT_AGI_DB_ALERT_ROW_THRESHOLD",
 )
 
+# ── agent tier (advisory, off the order path) ────────────────────────────────
+AGENT_GATEWAY_UP = _get_or_create(
+    Gauge, "altagi_agent_gateway_up",
+    "1 when the agent gateway answered GET /v1/models with 2xx on the last probe",
+)
+AGENT_TIER_REQUIRED = _get_or_create(
+    Gauge, "altagi_agent_tier_required", "1 when the agent tier is mandatory (AGENT_REQUIRED)",
+)
+AGENT_GATEWAY_UP.set(0)
+
 _job_lock = threading.Lock()
 _job_failures: dict[str, int] = {}
 

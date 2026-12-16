@@ -251,6 +251,11 @@ def _publish(event: str, payload: dict[str, Any]) -> None:
         pass
 
 
+async def status_extras() -> dict[str, Any]:
+    """Extra fields for GET /v1/agent/status (schedule, budget) — extended by later features."""
+    return {}
+
+
 # ── Post-close debrief scheduler ─────────────────────────────────────────────
 
 def _debrief_time() -> dtime:
@@ -291,7 +296,14 @@ async def run_scheduler() -> None:
             logger.warning("agent_tier: marked %d orphaned run(s) as error", n)
     except Exception:
         logger.warning("agent_tier: orphan sweep failed", exc_info=True)
+    from alt_agi.agent_tier import gateway  # noqa: PLC0415
     while True:
+        try:
+            await gateway.probe()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("agent_tier: gateway probe error", exc_info=True)
         try:
             run_id = await maybe_start_debrief()
             if run_id:

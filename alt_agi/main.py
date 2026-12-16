@@ -100,6 +100,38 @@ def _pipeline_token_problem() -> str | None:
     return None
 
 
+def _agent_tier_problems(tokens) -> list[str]:
+    """Why the (mandatory) agent tier could not run, or [] when it is fully configured.
+
+    Owner mandate: the advisory agent tier is ON in every deployment. It needs a gateway
+    (AGENT_URL + AGENT_API_KEY), the in-process MCP server (its only interface) and a
+    write-scoped — never admin — agent principal in ALT_AGI_API_TOKENS. No secret values
+    are included in the messages.
+    """
+    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+    from alt_agi.config import KNOWN_DEFAULT_TOKENS  # noqa: PLC0415
+
+    problems: list[str] = []
+    if not settings.AGENT_URL:
+        problems.append("ALT_AGI_AGENT_URL is not set (agent gateway)")
+    if not settings.AGENT_API_KEY:
+        problems.append("ALT_AGI_AGENT_API_KEY is not set (agent gateway bearer)")
+    elif settings.AGENT_API_KEY.strip() in KNOWN_DEFAULT_TOKENS:
+        problems.append("ALT_AGI_AGENT_API_KEY is a known default/placeholder value")
+    if not settings.mcp_enabled:
+        problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
+    names = agent_principals()
+    agents = [e for e in tokens if e.name in names]
+    writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
+    if not writers:
+        problems.append(f"no ALT_AGI_AGENT_PRINCIPALS principal {sorted(names)} with write scope "
+                        "in ALT_AGI_API_TOKENS")
+    admins = sorted(e.name for e in agents if "admin" in e.scopes)
+    if admins:
+        problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
+    return problems
+
+
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
     try:
@@ -129,6 +161,11 @@ def _validate_startup_config() -> None:
             pipeline_problem = _pipeline_token_problem()
             if pipeline_problem:
                 problems.append(pipeline_problem)
+        if settings.agent_required:
+            problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
+        else:
+            logger.warning("config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
+                           "requires the advisory agent tier ON in every deployment")
         if problems:
             raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
         if not origins:
@@ -144,17 +181,15 @@ def _validate_startup_config() -> None:
         logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
     if not settings.SEC_EDGAR_USER_AGENT:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
-    if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
-        logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
-    if settings.AGENT_URL:
-        from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
-        if not ({e.name for e in tokens} & agent_principals()):
-            logger.warning(
-                "config: AGENT_URL set but no ALT_AGI_API_TOKENS entry named %s — the agent "
-                "cannot authenticate to /mcp", sorted(agent_principals()),
-            )
-    if settings.AGENT_URL and not settings.mcp_enabled:
-        logger.warning("config: AGENT_URL set but MCP_ENABLED=false — the agent has no tools to publish with")
+    try:
+        from alt_agi.observability import AGENT_TIER_REQUIRED  # noqa: PLC0415
+        AGENT_TIER_REQUIRED.set(1 if settings.agent_required else 0)
+    except Exception:
+        pass
+    if settings.ENVIRONMENT != "production" and not settings.is_test:
+        for problem in _agent_tier_problems(tokens):
+            logger.warning("config: agent tier %s: %s",
+                           "REQUIRED" if settings.agent_required else "mandated ON", problem)
     if settings.mcp_enabled and not settings.AGENT_URL:
         logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
 

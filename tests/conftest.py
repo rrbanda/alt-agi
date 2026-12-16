@@ -16,6 +16,9 @@ _TEST_ENV = {
     "ALT_AGI_PIPELINE_API_TOKEN": "",
     "ALT_AGI_PIPELINE_ENABLED": "false",
     "ALT_AGI_AGENT_URL": "",
+    "ALT_AGI_AGENT_API_KEY": "",
+    "ALT_AGI_AGENT_REQUIRED": "",
+    "ALT_AGI_MCP_ENABLED": "",
     "ALT_AGI_EXTRACTOR_ENABLED": "false",
     "ALT_AGI_CORS_ORIGINS": "",
 }

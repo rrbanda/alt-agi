@@ -1,5 +1,6 @@
 """Agent-tier run ledger and on-demand trigger.
 
+GET  /v1/agent/status        (read)  — is the (mandatory) agent tier configured and its gateway up?
 GET  /v1/agent/runs          (read)  — recent runs with status / verification
 GET  /v1/agent/runs/{run_id} (read)
 POST /v1/agent/runs          (admin) — run one named agent skill now with JSON args.
@@ -25,6 +26,31 @@ class AgentRunRequest(BaseModel):
     skill: str = Field(description="Agent skill name (skills/<name>/SKILL.md)")
     args: dict[str, Any] = Field(default_factory=dict, description="Skill arguments (JSON data)")
     session_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.get("/status")
+async def agent_status(
+    refresh: bool = Query(False, description="Probe the gateway now instead of using the cached result"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Agent-tier liveness: configuration, gateway reachability (cached probe of
+    GET {AGENT_URL}/v1/models), the active run. alt-agi's own liveness never depends on it."""
+    from alt_agi.agent_tier import gateway  # noqa: PLC0415
+    from alt_agi.config import settings  # noqa: PLC0415
+    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+
+    gw = await gateway.probe(force=refresh)
+    active = service.current_run()
+    return {
+        "required": settings.agent_required,
+        "configured": bool(settings.AGENT_URL and settings.AGENT_API_KEY),
+        "mcp_enabled": settings.mcp_enabled,
+        "agent_principals": sorted(agent_principals()),
+        "gateway": gw,
+        "active_run": ({"run_id": active.run_id, "skill": active.skill} if active else None),
+        "advisory_only": True,
+        **(await service.status_extras()),
+    }
 
 
 @router.get("/runs")

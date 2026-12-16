@@ -232,6 +232,8 @@ def _prod(monkeypatch, *, tokens="", legacy="", cors=""):
     monkeypatch.setattr(settings, "API_TOKEN", legacy)
     monkeypatch.setattr(settings, "CORS_ORIGINS", cors)
     monkeypatch.setattr(settings, "PIPELINE_ENABLED", False)   # hermetic vs. a local .env
+    # The mandatory-agent-tier checks have their own tests (test_agent_mandate.py).
+    monkeypatch.setattr(settings, "AGENT_REQUIRED", False)
 
 
 def test_production_refuses_empty_token(monkeypatch):

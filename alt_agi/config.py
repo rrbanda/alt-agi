@@ -124,6 +124,11 @@ class Settings(BaseSettings):
     # through the typed tools of the in-process MCP server (/mcp), authenticated with its
     # own write-scoped principal. Agent output is advisory: it never supersedes or
     # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
+    # OWNER MANDATE: the agent tier is ON in every deployment (advisory, off the order
+    # path). Unset (default) → required when ENVIRONMENT=production: startup refuses to
+    # run without AGENT_URL, AGENT_API_KEY, MCP and a write-scoped agent principal.
+    # Non-production only warns. See ``agent_required``.
+    AGENT_REQUIRED: bool | None = None
     AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
     AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
     # Provider model the gateway should use for runs. Empty (default) = the agent
@@ -137,6 +142,11 @@ class Settings(BaseSettings):
     AGENT_DEBRIEF_STRATEGY_ID: str = "ALT-ORB-01"
     AGENT_DEBRIEF_ENVIRONMENT: str = "paper"
     AGENT_POLL_INTERVAL_SECONDS: int = 60
+    # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
+    # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
+    # liveness (/health) never depends on it.
+    AGENT_GATEWAY_PROBE_TTL_SECONDS: int = 60
+    AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS: float = 5.0
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
     AGENT_PRINCIPALS: str = "hermes"
@@ -159,10 +169,17 @@ class Settings(BaseSettings):
     # "*" permits any origin (acceptable for local dev only).
     CORS_ORIGINS: str = ""
 
-    @field_validator("MCP_ENABLED", mode="before")
+    @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
-    def _empty_mcp_is_unset(cls, v):
+    def _empty_bool_is_unset(cls, v):
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def agent_required(self) -> bool:
+        """AGENT_REQUIRED when set, else true exactly when ENVIRONMENT=production."""
+        if self.AGENT_REQUIRED is not None:
+            return self.AGENT_REQUIRED
+        return self.ENVIRONMENT == "production"
 
     @property
     def mcp_enabled(self) -> bool:
