@@ -62,17 +62,11 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
     src = sqlite3.connect(sqlite_path)
     src.row_factory = sqlite3.Row
 
-    # Import schema from duckdb_database to avoid duplication
-    from alt_agi.storage.duckdb_database import _SCHEMA
+    # Bring the target to the current schema via the same migration runner the
+    # service uses (even for dry-run so we can check existence)
+    from alt_agi.storage.duckdb_database import apply_schema, backfill_digests
     duck = duckdb.connect(duckdb_path)
-    # Always create schema (even for dry-run so we can check existence)
-    for stmt in _SCHEMA.strip().split(";\n"):
-        stmt = stmt.strip()
-        if stmt:
-            try:
-                duck.execute(stmt)
-            except Exception:
-                pass
+    apply_schema(duck)
 
     # ── Migrate snapshots ─────────────────────────────────────────────────
     try:
@@ -96,7 +90,11 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
                 continue
             if not dry_run:
                 duck.execute(
-                    "INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO snapshots (snapshot_id, snapshot_type, installation_id, environment, "
+                    "account_ref, strategy_id, strategy_version, config_digest, session_id, session_date, "
+                    "data_feed, source_type, quality, content_digest, observed_at, available_at, "
+                    "recorded_at, payload, limitations, source_ref) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
                         snap_id, snap["snapshot_type"],
                         snap["installation_id"], snap["environment"],
@@ -160,7 +158,12 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
 
             if not dry_run:
                 duck.execute(
-                    "INSERT INTO intelligence VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO intelligence (intelligence_id, producer_run_id, skill_name, skill_version, "
+                    "model_id, installation_id, environment, account_ref, strategy_id, strategy_version, "
+                    "config_digest, session_id, session_date, data_feed, source_type, input_snapshot_ids, "
+                    "as_of, valid_until, status, evidence, findings, metrics, typed_output, "
+                    "typed_output_type, summary, limitations, supersedes_id, recorded_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
                         intel_id,
                         intel["producer_run_id"] or "",
@@ -209,7 +212,8 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
                 continue
             if not dry_run:
                 duck.execute(
-                    "INSERT INTO experiments VALUES (?,?,?,?,?)",
+                    "INSERT INTO experiments (experiment_id, hypothesis, spec, created_at, recorded_at) "
+                    "VALUES (?,?,?,?,?)",
                     [exp["experiment_id"], exp["hypothesis"], exp["spec_json"],
                      _parse_ts(exp["created_at"]), _parse_ts(exp["recorded_at"])],
                 )
@@ -222,7 +226,8 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
             existing = duck.execute("SELECT result_id FROM experiment_results WHERE result_id=?", [res["result_id"]]).fetchone()
             if not existing and not dry_run:
                 duck.execute(
-                    "INSERT INTO experiment_results VALUES (?,?,?,?,?)",
+                    "INSERT INTO experiment_results (result_id, experiment_id, source_type, result, "
+                    "recorded_at) VALUES (?,?,?,?,?)",
                     [res["result_id"], res["experiment_id"], res["source_type"],
                      res["result_json"], _parse_ts(res["recorded_at"])],
                 )
@@ -230,6 +235,8 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
     except Exception as e:
         report["experiments"]["errors"].append(str(e))
 
+    if not dry_run:
+        backfill_digests(duck)  # rows inserted above bypassed the repositories
     src.close()
     duck.close()
     return report

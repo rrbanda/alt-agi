@@ -15,9 +15,11 @@ from alt_agi.contracts.core import (
     ExperimentSpecification, ExperimentResult,
     IntelligenceConsumptionEvent, TradeOutcomeFeedback,
     PremktScanResult, PerformanceEvaluation,
-    TradeSignal, PositionSizeRecommendation,
+    TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
     StrategyContext, EvidenceEntry,
+    EventCalendar, EligibilityAssessment,
 )
+from alt_agi.contracts.advisory import AdvisoryAnalysis
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
@@ -38,6 +40,10 @@ _MODELS = {
     "performance_evaluation": PerformanceEvaluation,
     "trade_signal": TradeSignal,
     "position_size_recommendation": PositionSizeRecommendation,
+    "execution_analysis": ExecutionAnalysis,
+    "event_calendar": EventCalendar,
+    "eligibility_assessment": EligibilityAssessment,
+    "advisory_analysis": AdvisoryAnalysis,
 }
 
 

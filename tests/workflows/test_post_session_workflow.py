@@ -36,10 +36,15 @@ class TestTradeOutcomePublication:
 
     async def test_trade_outcome_retrievable_via_list(self, api_client: AsyncClient):
         snap_id = await seed_trade_outcome(api_client, source_type="PAPER_ACTUAL", environment="paper")
-        r = await api_client.get("/v1/snapshots", params={"snapshot_type": "TRADE_OUTCOME"})
+        r = await api_client.get("/v1/snapshots", params={"snapshot_type": "TRADE_OUTCOME",
+                                                          "environment": "paper"})
         assert r.status_code == 200
         ids = [s["snapshot_id"] for s in r.json()["items"]]
         assert snap_id in ids
+        # PAPER_ACTUAL is account-scoped: not visible to live or unscoped reads
+        for params in ({"environment": "live"}, {}):
+            r = await api_client.get("/v1/snapshots", params={"snapshot_type": "TRADE_OUTCOME", **params})
+            assert snap_id not in [s["snapshot_id"] for s in r.json()["items"]]
 
 
 def _exp_spec(exp_id: str) -> dict:

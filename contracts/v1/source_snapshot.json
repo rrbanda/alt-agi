@@ -20,7 +20,8 @@
         "NEWS",
         "RESEARCH",
         "DECISION",
-        "TRADE_OUTCOME"
+        "TRADE_OUTCOME",
+        "UNIVERSE"
       ],
       "title": "SnapshotType",
       "type": "string"

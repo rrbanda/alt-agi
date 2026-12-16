@@ -80,7 +80,8 @@ async def market_analytics(body: dict[str, Any], _auth=Depends(require_token)) -
 async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     """Rank candidates deterministically.
 
-    Input: {candidates: [...], weights: {feature: weight}}
+    Input: {candidates: [...], weights: {feature: weight},
+            normalization: "percentile" (default, outlier-robust) | "minmax"}
     Default feature extractors: relative_volume, atr (inverted for sizing), or_volume.
     """
     candidates = body.get("candidates", [])
@@ -141,7 +142,10 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
         "spy_gap_match": lambda c: float(c.get("spy_gap_match") or 0),
     }
 
-    ranked = rnk.rank_candidates(candidates, weights, extractors)
+    normalization = body.get("normalization", "percentile")
+    if normalization not in ("percentile", "minmax"):
+        raise HTTPException(status_code=422, detail="normalization must be 'percentile' or 'minmax'")
+    ranked = rnk.rank_candidates(candidates, weights, extractors, normalization=normalization)
     return {"rankings": ranked, "candidate_count": len(ranked)}
 
 
@@ -171,6 +175,10 @@ async def portfolio_analytics(body: dict[str, Any], _auth=Depends(require_token)
 async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     """Compute execution quality metrics and optional pre-trade market impact estimate.
 
+    Output fields match the ``ExecutionAnalysis`` typed output: outcome counts,
+    fill_ratio_mean, no_fill_rate, avg/max adverse slippage (bps, positive = adverse),
+    mean/max latency (seconds), ``orders[]`` per-order rows and ``no_trade``.
+
     Optional pre-trade impact (square-root model):
         participation_rate:   shares_to_trade / avg_daily_volume (float, e.g. 0.005)
         daily_volatility_pct: daily sigma as decimal (e.g. 0.02 for 2% daily vol).
@@ -179,10 +187,17 @@ async def execution_analytics(body: dict[str, Any], _auth=Depends(require_token)
     """
     orders = body.get("orders", [])
     summary = exc_.order_outcome_summary(orders)
-    result = {
-        k: str(v) if isinstance(v, Decimal) else v
-        for k, v in summary.items()
-    }
+    order_rows = exc_.per_order_metrics(orders)
+    summary.update(exc_.execution_quality_stats(order_rows))
+
+    def _s(v):
+        return str(v) if isinstance(v, Decimal) else v
+
+    result = {k: _s(v) for k, v in summary.items()}
+    # Per-order rows + no_trade flag: the response is a valid ExecutionAnalysis
+    # typed_output once the producer adds evidence_ids.
+    result["orders"] = [{k: _s(v) for k, v in r.items()} for r in order_rows]
+    result["no_trade"] = len(orders) == 0
 
     participation_rate = body.get("participation_rate")
     daily_vol = body.get("daily_volatility_pct")
@@ -294,6 +309,7 @@ async def timeseries(
     strategy_id: str = Query(..., description="Strategy identifier"),
     skill: str = Query(..., description="Skill name, e.g. market-regime"),
     days: int = Query(90, ge=7, le=365, description="Days of history"),
+    environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
     _auth=Depends(require_token),
 ) -> dict:
     """Session-level time-series of typed_output for dashboard charting.
@@ -310,9 +326,12 @@ async def timeseries(
     from alt_agi.storage.duckdb_repositories import IntelligenceRepo  # noqa: PLC0415
 
     repo = IntelligenceRepo(get_duck())
-    points = await repo.timeseries_query(strategy_id=strategy_id, skill_name=skill, days=days)
+    points = await repo.timeseries_query(
+        strategy_id=strategy_id, skill_name=skill, days=days, environment=environment,
+    )
     return {
         "strategy_id": strategy_id,
+        "environment": environment,
         "skill": skill,
         "days": days,
         "point_count": len(points),

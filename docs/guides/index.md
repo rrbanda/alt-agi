@@ -29,12 +29,12 @@ Build a monitoring UI on top of alt-agi. Covers the single-call session dashboar
 
 Enable and configure the autonomous three-skill pipeline. Covers shadow mode vs active mode, the deterministic 3-skill chain, the agent tier configuration, Nemotron catalyst classification, circuit breaker tuning, and monitoring pipeline runs.
 
-**Use this if:** You want intelligence published automatically on each session, with or without agent tier enrichment.
+**Use this if:** You want intelligence published automatically on each session, with or without the advisory agent tier.
 
 ---
 
 ### [Skill Development](skill-development.md)
 
-Write a custom agent skill that publishes a new typed output type. Covers the SKILL.md frontmatter schema (including the ≤60-character description constraint), the standard httpx pattern, registering a new typed output in 4 steps, and testing a skill standalone.
+Write an advisory agent skill. Covers the SKILL.md frontmatter, the alt-agi MCP tools a skill may use, the untrusted-content and numbers rules, and running a skill on demand via POST /v1/agent/runs.
 
 **Use this if:** You want to extend alt-agi with custom intelligence beyond the 8 built-in skills.

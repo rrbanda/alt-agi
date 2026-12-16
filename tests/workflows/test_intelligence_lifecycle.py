@@ -42,7 +42,7 @@ async def _publish_expired_regime(client: AsyncClient, market_snap_id: str) -> s
         "valid_until": _past_ts(3600),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Expired regime."],
+        "findings": [{"finding": "Expired regime.", "evidence_ids": []}],
         "metrics": {},
         "typed_output_type": "MarketRegimeAssessment",
         "typed_output": {
@@ -116,12 +116,21 @@ class TestHistoryAndCoverage:
 
         r = await api_client.get("/v1/intelligence/history", params={
             "strategy_id": STRATEGY_ID,
+            "exclude_fixtures": "false",
             "limit": "50",
         })
         assert r.status_code == 200
         returned_ids = [item["intelligence_id"] for item in r.json()["items"]]
         for intel_id in ids:
             assert intel_id in returned_ids
+
+    async def test_history_without_audit_flag_hides_fixtures(self, api_client: AsyncClient):
+        mkt_snap = await seed_market_snap(api_client)
+        fixture_id = await seed_deterministic_regime(api_client, mkt_snap)
+        r = await api_client.get("/v1/intelligence/history", params={"strategy_id": STRATEGY_ID})
+        assert r.status_code == 200
+        assert fixture_id not in [i["intelligence_id"] for i in r.json()["items"]]
+        assert r.json()["isolation"]["public_only"] is True
 
     async def test_skill_coverage_counts_all_runs(self, api_client: AsyncClient):
         mkt_snap = await seed_market_snap(api_client)
@@ -161,9 +170,10 @@ class TestSessionDashboard:
         body = r.json()
         assert body["count"] == 8
         names = [s["name"] for s in body["skills"]]
-        assert "market-regime" in names
-        assert "catalyst-research" in names
-        assert "opportunity-ranking" in names
+        assert "session-debrief" in names
+        # order-path skills are deterministic pipeline skills, not agent skills
+        assert "market-regime" not in names
+        assert "opportunity-ranking" not in names
 
 
 class TestDbAdmin:

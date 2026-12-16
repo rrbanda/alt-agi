@@ -33,7 +33,7 @@ async def pipeline_status(_auth=Depends(require_token)) -> dict:
 async def trigger_pipeline(
     session_date: str | None = Query(
         None,
-        description="Session date YYYY-MM-DD (defaults to today UTC)",
+        description="Session date YYYY-MM-DD (defaults to today's US/Eastern session date)",
     ),
     _auth=Depends(require_token),
 ) -> dict:

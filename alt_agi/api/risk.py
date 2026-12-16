@@ -1,33 +1,67 @@
 """Risk endpoints — kill switch and position sizing.
 
-GET  /v1/risk/status      — trading halt signal for strategy engines
-POST /v1/risk/halt        — set/clear halt flag (admin)
+GET  /v1/risk/status        — trading halt signal for strategy engines (read)
+POST /v1/risk/halt          — set/clear halt flag (admin)
+POST /v1/risk/reinstate     — clear halt flag (admin)
+GET  /v1/risk/halt-events   — append-only halt/reinstate history (read)
 GET  /v1/risk/position-size — ATR-based Kelly position sizing
+
+Kill-switch state is persisted in DuckDB (``risk_halt_state`` + append-only
+``risk_halt_events``, see storage/ops_store.py). A halted system stays halted
+across restarts. The actor is always the authenticated principal — any
+``set_by`` in the request body is ignored. If the persisted state cannot be read,
+``/status`` returns 503, which strategy engines must treat as a halt.
 """
 from __future__ import annotations
 
-import threading
-from datetime import datetime, timezone
+import asyncio
+import logging
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import Principal, require_scope, require_token
 from alt_agi.analytics.risk import kelly_position_size
+from alt_agi.storage.duckdb_database import DuckDatabase, get_duck
+from alt_agi.storage.ops_store import OpsRepo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/risk", tags=["risk"])
 
-# In-memory halt state — persists for process lifetime.
-# A container restart clears the halt; that's intentional (safe-to-trade default).
-_halt_lock = threading.Lock()
-_halt_state: dict[str, Any] = {
-    "trading_allowed": True,
-    "halt_reason": None,
-    "halted_at": None,
-    "reinstated_at": None,
-    "set_by": None,
-}
+# Read-through cache of the persisted state, keyed by the DuckDatabase instance so a
+# fresh database (restart, tests) always reloads from disk. Writes go to DuckDB first.
+_cache_lock = asyncio.Lock()
+_cache: dict[str, Any] = {"db": None, "state": None}
+
+
+async def load_halt_state(db: DuckDatabase | None = None, *, force: bool = False) -> dict[str, Any]:
+    db = db or get_duck()
+    async with _cache_lock:
+        if force or _cache["db"] is not db or _cache["state"] is None:
+            state = await OpsRepo(db).get_halt_state()
+            _cache.update(db=db, state=state)
+            if not state["trading_allowed"]:
+                logger.warning(
+                    "risk: trading HALTED (persisted) reason=%r set_by=%s halted_at=%s",
+                    state["halt_reason"], state["set_by"], state["halted_at"],
+                )
+        return dict(_cache["state"])
+
+
+async def _apply(halt: bool, reason: str | None, principal: Principal, request: Request) -> dict:
+    db = get_duck()
+    async with _cache_lock:
+        state = await OpsRepo(db).set_halt(
+            halt=halt, reason=reason, actor=principal.name,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        _cache.update(db=db, state=state)
+    logger.warning(
+        "risk: trading %s by=%s reason=%r", "HALTED" if halt else "REINSTATED", principal.name, reason,
+    )
+    return state
 
 
 @router.get("/status")
@@ -39,39 +73,55 @@ async def risk_status(_auth=Depends(require_token)) -> dict:
 
     Example:
         GET /v1/risk/status
-        → {"trading_allowed": true, "halt_reason": null, "halted_at": null}
+        → {"trading_allowed": true, "halt_reason": null, "halted_at": null, ...}
     """
-    with _halt_lock:
-        return dict(_halt_state)
+    try:
+        return await load_halt_state()
+    except Exception as exc:
+        logger.error("risk: cannot read persisted halt state: %s", exc)
+        raise HTTPException(status_code=503, detail="Halt state unavailable — treat as HALTED") from exc
 
 
 @router.post("/halt")
-async def set_halt(body: dict[str, Any], _auth=Depends(require_token)) -> dict:
-    """Set or clear the trading halt flag.
+async def set_halt(
+    body: dict[str, Any],
+    request: Request,
+    principal: Principal = Depends(require_scope("admin")),
+) -> dict:
+    """Set or clear the trading halt flag (admin scope; persisted; audited).
 
     Body:
-        {"halt": true, "reason": "Circuit breaker — VIX spike", "set_by": "admin"}
+        {"halt": true, "reason": "Circuit breaker — VIX spike"}
         {"halt": false}  — reinstate trading
     """
     halt = bool(body.get("halt", True))
     reason = body.get("reason") or ("Manual halt" if halt else None)
-    set_by = body.get("set_by", "api")
-    now = datetime.now(timezone.utc).isoformat()
+    if reason is not None:
+        reason = str(reason)[:500]
+    state = await _apply(halt, reason, principal, request)
+    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"],
+            "set_by": state["set_by"]}
 
-    with _halt_lock:
-        _halt_state["trading_allowed"] = not halt
-        if halt:
-            _halt_state["halt_reason"] = reason
-            _halt_state["halted_at"] = now
-            _halt_state["reinstated_at"] = None
-            _halt_state["set_by"] = set_by
-        else:
-            _halt_state["halt_reason"] = None
-            _halt_state["halted_at"] = None
-            _halt_state["reinstated_at"] = now
-            _halt_state["set_by"] = set_by
 
-    return {"trading_allowed": not halt, "updated_at": now}
+@router.post("/reinstate")
+async def reinstate(
+    request: Request,
+    principal: Principal = Depends(require_scope("admin")),
+) -> dict:
+    """Clear the trading halt (admin scope; persisted; audited)."""
+    state = await _apply(False, None, principal, request)
+    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"],
+            "set_by": state["set_by"]}
+
+
+@router.get("/halt-events")
+async def halt_events(
+    limit: int = Query(100, ge=1, le=1000),
+    _auth=Depends(require_token),
+) -> dict:
+    """Append-only history of HALT / REINSTATE actions (newest first)."""
+    items = await OpsRepo(get_duck()).list_halt_events(limit)
+    return {"items": items, "count": len(items)}
 
 
 @router.get("/position-size")

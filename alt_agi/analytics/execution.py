@@ -169,3 +169,78 @@ def order_outcome_summary(orders: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_adverse_slippage_bps": slip_mean,
         "no_fill_rate": no_fill_rate,
     }
+
+
+_OUTCOME_BY_STATUS = {
+    "filled": "FILLED",
+    "partially_filled": "PARTIALLY_FILLED",
+    "partial_fill": "PARTIALLY_FILLED",
+    "rejected": "REJECTED",
+    "cancelled": "CANCELLED",
+    "canceled": "CANCELLED",
+    "new": "OPEN",
+    "accepted": "OPEN",
+    "pending_new": "OPEN",
+    "submitted": "OPEN",
+}
+
+
+def _parse_dt(v: Any) -> datetime | None:
+    if isinstance(v, datetime):
+        return v if v.tzinfo is not None else None
+    if isinstance(v, str) and v:
+        try:
+            dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt if dt.tzinfo is not None else None
+    return None
+
+
+def per_order_metrics(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One execution-quality row per order (ExecutionAnalysis.orders shape).
+
+    fill_ratio is None when requested_qty is 0/missing; slippage_bps is None
+    without a positive reference price or a fill; latency_seconds is None unless
+    both submitted_at and filled_at are timezone-aware timestamps.
+    """
+    rows: list[dict[str, Any]] = []
+    for o in orders:
+        req = _d(o.get("requested_qty") or 0)
+        done = _d(o.get("filled_qty") or 0)
+        side = str(o.get("side") or "")
+        ref = o.get("reference_price")
+        fp = o.get("fill_price")
+        slip: Decimal | None = None
+        if ref and fp and side and done > 0:
+            try:
+                slip = slippage_bps(_d(ref), _d(fp), side)
+            except (ValueError, ArithmeticError):
+                slip = None
+        sub, fil = _parse_dt(o.get("submitted_at")), _parse_dt(o.get("filled_at"))
+        latency = execution_latency_seconds(sub, fil) if sub and fil else None
+        rows.append({
+            "order_id": o.get("order_id"),
+            "symbol": o.get("symbol", ""),
+            "side": side,
+            "outcome": _OUTCOME_BY_STATUS.get(str(o.get("status", "")).lower(), "UNKNOWN"),
+            "requested_qty": req if o.get("requested_qty") is not None else None,
+            "filled_qty": done if o.get("filled_qty") is not None else None,
+            "fill_ratio": fill_ratio(done, req) if req > 0 else None,
+            "reference_price": _d(ref) if ref else None,
+            "fill_price": _d(fp) if fp else None,
+            "slippage_bps": slip,
+            "latency_seconds": latency,
+        })
+    return rows
+
+
+def execution_quality_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate per-order rows: worst slippage and latency mean/max (None when absent)."""
+    slips = [r["slippage_bps"] for r in rows if r.get("slippage_bps") is not None]
+    lats = [r["latency_seconds"] for r in rows if r.get("latency_seconds") is not None]
+    return {
+        "max_adverse_slippage_bps": max(slips) if slips else None,
+        "mean_latency_seconds": (sum(lats) / _d(len(lats))) if lats else None,
+        "max_latency_seconds": max(lats) if lats else None,
+    }

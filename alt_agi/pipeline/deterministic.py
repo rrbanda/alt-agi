@@ -15,12 +15,17 @@ import json
 import logging
 import math
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
+
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +46,13 @@ CATALYST_BOOST_BY_TYPE: dict[str, float] = {
     "FILING_ONLY":       0.08,
     "SECTOR_CATALYST":   0.05,
     "NONE":              0.00,
+    # Negative catalysts for a long-only gap-up strategy: dilution caps gap-ups
+    # and bearish news makes gaps fade. Published as status=CONFLICTING.
+    "OFFERING":         -0.20,
+    "BEARISH_NEWS":     -0.15,
 }
+_ET_TZ = ZoneInfo("America/New_York")
+NEGATIVE_CATALYST_TYPES = frozenset({"OFFERING", "BEARISH_NEWS"})
 
 
 def _gap_quality_score(
@@ -124,7 +135,7 @@ def _spy_gap_match_score(spy_direction: str, gap_pct: float | None, catalyst_typ
 
 _CATALYST_TYPE_OPTIONS = [
     "EARNINGS_SURPRISE", "ANALYST_ACTION", "REGULATORY_EVENT",
-    "SECTOR_CATALYST", "FILING_ONLY", "NEWS_ONLY", "NONE",
+    "SECTOR_CATALYST", "FILING_ONLY", "NEWS_ONLY", "OFFERING", "BEARISH_NEWS", "NONE",
 ]
 
 # Regime multipliers for ATR-based return projection.
@@ -274,6 +285,30 @@ def _is_earnings_8k(filing: dict[str, Any]) -> bool | None:
     return "2.02" in items
 
 
+def _is_fresh_for_session(filing: dict[str, Any], session_date: str) -> bool:
+    """True when the filing became public between the prior session's close
+    (16:00 ET) and this session's open (09:30 ET) — i.e. it can explain today's
+    gap. Uses EDGAR acceptance time; without it, falls back to the filing date
+    being the session date or the previous trading day."""
+    from alt_agi.market_calendar import previous_trading_day  # noqa: PLC0415
+
+    sess = datetime.strptime(session_date, _SESSION_DATE_FMT).date()
+    prev = previous_trading_day(sess)
+    start = datetime(prev.year, prev.month, prev.day, 16, 0, tzinfo=_ET_TZ)
+    end = datetime(sess.year, sess.month, sess.day, 9, 30, tzinfo=_ET_TZ)
+    accepted = filing.get("accepted_at")
+    if accepted:
+        try:
+            ts = datetime.fromisoformat(str(accepted).replace("Z", "+00:00"))
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            return start <= ts.astimezone(_ET_TZ) <= end
+        except ValueError:
+            pass
+    filed = filing.get("filed_at")
+    return filed in (session_date, prev.strftime(_SESSION_DATE_FMT))
+
+
 def _kw_match(text: str, words: list[str]) -> bool:
     """Whole-word keyword match allowing common inflections (upgrade → upgrades,
     upgraded). A trailing '*' marks an explicit prefix ('initiat*' → initiates,
@@ -314,8 +349,14 @@ def _classify_catalyst_type(
         if f.get("form") == "8-K" and (age := _filing_age_days(f, session_dt)) is not None and 0 <= age <= 4
     ]
     has_recent_filing = bool(recent_8ks)
-    has_earnings_8k = any(_is_earnings_8k(f) is True for f in recent_8ks)
+    session_date = session_dt.strftime(_SESSION_DATE_FMT)
+    # Earnings only count when the 2.02 8-K is fresh (prior close → today's open)
+    has_earnings_8k = any(
+        _is_earnings_8k(f) is True and _is_fresh_for_session(f, session_date) for f in recent_8ks
+    )
     has_unknown_items_8k = any(_is_earnings_8k(f) is None for f in recent_8ks)
+    # Item 3.02 = unregistered sale of equity securities → dilution
+    has_offering_8k = any("3.02" in (f.get("items") or []) for f in recent_8ks)
 
     # Try Nemotron Decision model first
     if nemotron is not None and nemotron.available() and (filings or articles):
@@ -358,23 +399,38 @@ def _classify_catalyst_type(
             symbol,
         )
 
-    # Keyword matching fallback
+    # Keyword matching fallback. Order matters: negative catalysts first — for a
+    # long-only gap-up strategy, dilution or bearish news dominates any positive tag.
+    if has_offering_8k:
+        return "OFFERING", 1.0
+    all_text = " ".join(
+        ((a.get("title") or "") + " " + (a.get("description") or "")).lower()
+        for a in articles
+    )
+    offering_keywords = ["offering", "registered direct", "at-the-market", "atm program",
+                         "private placement", "shelf registration", "dilution", "dilutive",
+                         "convertible note"]
+    bearish_keywords = ["downgrade", "cut to", "pt cut", "price target cut", "lowers price target",
+                        "lowered price target", "misses", "missed", "below estimates",
+                        "lowers guidance", "cuts guidance", "guidance cut", "weak guidance",
+                        "subpoena", "sec investigation", "investigation", "probe", "antitrust",
+                        "lawsuit", "recall", "complete response letter", "crl", "rejected",
+                        "rejection", "delist*", "bankruptcy", "going concern"]
+    if articles and _kw_match(all_text, offering_keywords):
+        return "OFFERING", 1.0
+    if articles and _kw_match(all_text, bearish_keywords):
+        return "BEARISH_NEWS", 1.0
     if has_earnings_8k:
         return "EARNINGS_SURPRISE", 1.0
     if not articles:
         return ("FILING_ONLY" if has_recent_filing else "NONE"), 1.0
 
-    all_text = " ".join(
-        ((a.get("title") or "") + " " + (a.get("description") or "")).lower()
-        for a in articles
-    )
-
-    analyst_keywords = ["upgrade", "downgrade", "initiat*", "overweight", "buy rating",
-                        "price target", "pt raised", "pt cut", "outperform", "analyst"]
-    regulatory_keywords = ["fda", "approval", "clearance", "merger", "acquisition",
-                           "sec investigation", "subpoena", "antitrust"]
-    earnings_keywords = ["earnings", "eps", "revenue", "beats", "misses", "guidance",
-                         "quarterly", "results", "profit", "loss"]
+    analyst_keywords = ["upgrade", "initiat*", "overweight", "outperform", "buy rating",
+                        "raises price target", "price target raised", "pt raised"]
+    regulatory_keywords = ["fda approval", "approval", "approved", "clearance", "cleared",
+                           "merger", "to acquire", "acquired by", "buyout", "acquisition"]
+    earnings_keywords = ["earnings", "eps", "revenue", "beats", "tops estimates",
+                         "raises guidance", "guidance", "quarterly", "results", "profit"]
     sector_keywords = ["etf", "sector", "index", "macro", "fed", "federal reserve",
                        "inflation", "rate cut", "rate hike", "interest rate"]
 
@@ -387,9 +443,7 @@ def _classify_catalyst_type(
         return ("EARNINGS_SURPRISE" if has_unknown_items_8k else "NEWS_ONLY"), 1.0
     if _kw_match(all_text, sector_keywords):
         return "SECTOR_CATALYST", 1.0
-    if articles:
-        return "NEWS_ONLY", 1.0
-    return "NONE", 1.0
+    return "NEWS_ONLY", 1.0
 
 
 def _isoformat(dt: datetime) -> str:
@@ -401,6 +455,18 @@ def _intel_id(skill: str, session_date: str, suffix: str = "") -> str:
     if suffix:
         base = f"{base}-{suffix}"
     return base
+
+
+def _strategy_tag(strategy_id: str | None) -> str:
+    """Id-safe strategy component for strategy-scoped intelligence ids."""
+    tag = re.sub(r"[^a-z0-9]+", "-", (strategy_id or "").lower()).strip("-")
+    return tag or "nostrategy"
+
+_EXTRACTOR_FROM_SETTINGS = object()  # sentinel: build the extractor from settings
+
+
+class PipelineDeadlineExceeded(TimeoutError):
+    """Raised instead of publishing once the pipeline circuit breaker has tripped."""
 
 
 class DeterministicSkillRunner:
@@ -415,8 +481,13 @@ class DeterministicSkillRunner:
         timeout: float = 30.0,
         nemotron: "Any | None" = None,
         nemotron_confidence_threshold: float = 0.75,
+        deadline: float | None = None,
+        extractor: "Any | None" = _EXTRACTOR_FROM_SETTINGS,
     ) -> None:
         self._base = base_url.rstrip("/")
+        # time.monotonic() instant after which nothing may be published (circuit breaker).
+        self._deadline = deadline
+        self._cancelled = threading.Event()
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -426,20 +497,115 @@ class DeterministicSkillRunner:
         self._timeout = timeout
         self._nemotron = nemotron
         self._nemotron_threshold = nemotron_confidence_threshold
+        # ── LLM extractor hook (shadow only; alt_agi/extractors) ──────────────
+        # Default: built from settings (None unless ALT_AGI_EXTRACTOR_ENABLED=true).
+        # Pass extractor=None to force-disable, or an Extractor instance in tests.
+        if extractor is _EXTRACTOR_FROM_SETTINGS:
+            from alt_agi.extractors.factory import build_pipeline_extractor  # noqa: PLC0415
+            extractor = build_pipeline_extractor(base_url, token)
+        self._extractor = extractor
+
+    # Read paths that apply environment isolation server-side. Without an
+    # environment they return PUBLIC_OBSERVATION only, so the runner always scopes
+    # its reads to the environment it writes under.
+    _ISOLATED_READ_PATHS = ("/v1/intelligence", "/v1/snapshots")
 
     def _get(self, path: str, params: dict | None = None) -> dict[str, Any]:
         url = f"{self._base}{path}"
-        resp = httpx.get(url, headers=self._headers, params=params or {}, timeout=self._timeout)
+        params = dict(params or {})
+        if path in self._ISOLATED_READ_PATHS and "environment" not in params:
+            env = self._ctx.get("environment")
+            if env:
+                params["environment"] = env
+        resp = httpx.get(url, headers=self._headers, params=params, timeout=self._timeout)
         resp.raise_for_status()
         return resp.json()
 
+    def _supersedable(self, prev: dict[str, Any], skill_name: str) -> bool:
+        """alt-agi only accepts supersession within one (strategy, environment, skill)
+        scope. PUBLIC_OBSERVATION reads span environments, so check before linking."""
+        ctx = prev.get("context") or {}
+        ok = (
+            prev.get("skill_name") == skill_name
+            and ctx.get("strategy_id") == self._ctx.get("strategy_id")
+            and ctx.get("environment") == self._ctx.get("environment")
+        )
+        if not ok:
+            logger.info(
+                "pipeline: not superseding %s — different scope (skill=%s env=%s strategy=%s)",
+                prev.get("intelligence_id"), prev.get("skill_name"),
+                ctx.get("environment"), ctx.get("strategy_id"),
+            )
+        return ok
+
+    def _stored(self, post_result: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+        """Return the published record itself (with typed_output), not the POST ack.
+
+        Downstream skills (opportunity-ranking) read regime/catalyst typed_output; the
+        POST response only carries {created, intelligence_id}. Falls back to the record
+        we just sent if the read-back fails. Keeps "created" for callers/logging.
+        """
+        rid = post_result.get("intelligence_id") or record.get("intelligence_id")
+        stored: dict[str, Any] = record
+        try:
+            fetched = self._get(f"/v1/intelligence/{rid}")
+            if isinstance(fetched, dict) and fetched.get("typed_output") is not None:
+                stored = fetched
+        except Exception as exc:
+            logger.debug("pipeline: read-back of %s failed, using sent record: %s", rid, exc)
+        return {**stored, "created": post_result.get("created", True)}
+
+    def cancel(self) -> None:
+        """Stop this runner from publishing anything further (circuit breaker tripped)."""
+        self._cancelled.set()
+
+    def _check_publish_allowed(self, path: str) -> None:
+        if self._cancelled.is_set() or (
+            self._deadline is not None and time.monotonic() > self._deadline
+        ):
+            logger.warning("pipeline: discarding late publish to %s — circuit breaker deadline passed", path)
+            raise PipelineDeadlineExceeded(f"publish to {path} after circuit-breaker deadline")
+
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        self._check_publish_allowed(path)
         url = f"{self._base}{path}"
         resp = httpx.post(url, headers=self._headers, json=body, timeout=self._timeout)
         if not resp.is_success:
             logger.error("pipeline: POST %s failed %d: %s", path, resp.status_code, resp.text[:500])
         resp.raise_for_status()
         return resp.json()
+
+    def _publish_fixed_id(self, record: dict[str, Any]) -> dict[str, Any]:
+        """POST a record whose intelligence_id is fixed per session (regime, catalysts).
+
+        The idempotency read uses exclude_expired, so once the session's record has
+        expired (4h) a re-run misses it and its POST with the same id conflicts (409).
+        On 409 the record is re-published under ``<id>-r<unix_ts>``, superseding the
+        existing (expired) record when it is in the same (strategy, environment, skill)
+        scope — the same pattern as the event-calendar / premarket-scan refresh.
+        """
+        try:
+            return self._post("/v1/intelligence", record)
+        except httpx.HTTPStatusError as exc:
+            if exc.response is None or exc.response.status_code != 409:
+                raise
+        base_id = record["intelligence_id"]
+        supersedes = record.get("supersedes_id")
+        try:
+            prev = self._get(f"/v1/intelligence/{base_id}")
+        except Exception:
+            prev = None
+        if isinstance(prev, dict):
+            pctx, rctx = prev.get("context") or {}, record.get("context") or {}
+            if (prev.get("skill_name") == record.get("skill_name")
+                    and pctx.get("strategy_id") == rctx.get("strategy_id")
+                    and pctx.get("environment") == rctx.get("environment")):
+                supersedes = base_id
+        fresh = {**record, "intelligence_id": f"{base_id}-r{int(_now_utc().timestamp())}",
+                 "supersedes_id": supersedes}
+        logger.info("pipeline: %s exists with different content (expired) — publishing %s "
+                    "superseding %s", base_id, fresh["intelligence_id"], supersedes)
+        return self._post("/v1/intelligence", fresh)
 
     # ── Market regime ──────────────────────────────────────────────────────────
 
@@ -448,21 +614,52 @@ class DeterministicSkillRunner:
         logger.info("pipeline: running market-regime session=%s", self._session_date)
         now = _now_utc()
 
-        # Idempotency check
+        # Idempotency check — the regime is market-wide (strategy_id __market__), so
+        # any strategy's run finds the shared record instead of 409-ing on its id.
         existing = self._get("/v1/intelligence", params={
             "typed_output_type": "MarketRegimeAssessment",
-            "strategy_id": self._ctx["strategy_id"],
+            "strategy_id": MARKET_WIDE_STRATEGY_ID,
             "session_date": self._session_date,
             "exclude_expired": "true",
             "exclude_fixtures": "true",
             "limit": "1",
         })
+        from alt_agi.adapters.tradingview_screener import current_session_phase  # noqa: PLC0415
+
+        phase = current_session_phase(now)
+        # Regime is public market data: one record per session, shared by every
+        # account environment (the premarket run has no account context at all).
+        record_ctx = {**self._ctx, "environment": "public", "source_type": "PUBLIC_OBSERVATION",
+                      "strategy_id": MARKET_WIDE_STRATEGY_ID, "account_ref": "", "config_digest": ""}
+        regime_supersedes_id: str | None = None
         if existing.get("items"):
-            logger.info("pipeline: market-regime already exists session=%s", self._session_date)
-            return {"created": False, "existing": existing["items"][0]}
+            prev = existing["items"][0]
+            prev_phase = (prev.get("metrics") or {}).get("regime_phase", "regular")
+            if not (prev_phase == "premarket" and phase == "regular"):
+                logger.info("pipeline: market-regime already exists session=%s", self._session_date)
+                return {"created": False, "existing": prev}
+            # Premarket record → refresh at the open with the opening gap
+            if (prev.get("context") or {}).get("environment") == record_ctx["environment"]:
+                regime_supersedes_id = prev.get("intelligence_id")
 
         # Fetch SPY regime inputs from Yahoo Finance
         regime_inputs = self._get("/v1/market-data/regime-inputs", params={"days": "10"})
+        # Daily SPY bars for trend strength (ADX) and short-term trend (EMA20)
+        try:
+            daily = self._get("/v1/market-data/daily", params={"symbols": "SPY", "days": "60"})
+            spy_d = (daily.get("symbols") or {}).get("SPY") or {}
+            highs, lows, closes = spy_d.get("highs", []), spy_d.get("lows", []), spy_d.get("closes", [])
+            if len(closes) >= 28:
+                from alt_agi.analytics.technical import adx as _adx, ema as _ema  # noqa: PLC0415
+                adx_val = _adx(highs, lows, closes, 14)[-1]
+                ema20 = _ema(closes, 20)[-1]
+                if not adx_val.is_nan():
+                    regime_inputs["spy_adx_14"] = str(round(adx_val, 2))
+                if not ema20.is_nan():
+                    regime_inputs["spy_ema_20"] = str(round(ema20, 4))
+                    regime_inputs["spy_above_ema_20"] = Decimal(str(closes[-1])) > ema20
+        except Exception as exc:
+            logger.debug("pipeline: SPY daily bars for ADX/EMA unavailable: %s", exc)
         spy_available = regime_inputs.get("spy_available", False)
         limitations = list(regime_inputs.get("limitations", []))
 
@@ -511,12 +708,15 @@ class DeterministicSkillRunner:
         tail_scenarios_list = _tail_scenarios(vix_close_val, rv_ann_val)
 
         record = {
-            "intelligence_id": _intel_id("market-regime", self._session_date),
+            "intelligence_id": _intel_id(
+                "market-regime", self._session_date, "" if phase == "premarket" else "open",
+            ),
+            "supersedes_id": regime_supersedes_id,
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "market-regime",
-            "skill_version": "1.0.0",
+            "skill_version": "2.0.0",
             "model_id": "deterministic",
-            "context": self._ctx,
+            "context": record_ctx,
             "input_snapshot_ids": [],
             "as_of": as_of,
             "valid_until": valid_until,
@@ -546,8 +746,8 @@ class DeterministicSkillRunner:
                 },
                 {
                     "finding": (
-                        f"structure={structure} (observation: intraday consistency ratio, "
-                        f"inference: TRENDING if ratio>=0.65)"
+                        f"structure={structure} (observation: SPY daily ADX(14)="
+                        f"{regime_inputs.get('spy_adx_14', 'n/a')}, inference: TRENDING if ADX>20)"
                     ),
                     "evidence_ids": [evidence_id],
                 },
@@ -559,7 +759,14 @@ class DeterministicSkillRunner:
                     "evidence_ids": [evidence_id],
                 },
             ],
-            "metrics": analytics,
+            "metrics": {
+                **analytics,
+                "regime_phase": phase,
+                "spy_adx_14": regime_inputs.get("spy_adx_14"),
+                "spy_above_ema_20": regime_inputs.get("spy_above_ema_20"),
+                "spy_above_sma_50": regime_inputs.get("spy_above_sma_50"),
+                "spy_above_sma_200": regime_inputs.get("spy_above_sma_200"),
+            },
             "typed_output": {
                 "direction": direction,
                 "structure": structure,
@@ -588,12 +795,12 @@ class DeterministicSkillRunner:
             ],
         }
 
-        result = self._post("/v1/intelligence", record)
+        result = self._publish_fixed_id(record)
         logger.info(
             "pipeline: market-regime published session=%s created=%s",
             self._session_date, result.get("created"),
         )
-        return result
+        return self._stored(result, record)
 
     # ── Catalyst research ──────────────────────────────────────────────────────
 
@@ -627,7 +834,8 @@ class DeterministicSkillRunner:
                 return {"created": False, "existing": prev}
             # A later candidate snapshot added symbols — research the new set and
             # supersede, instead of serving the first snapshot's symbols all day.
-            catalyst_supersedes_id = prev.get("intelligence_id")
+            if self._supersedable(prev, "catalyst-research"):
+                catalyst_supersedes_id = prev.get("intelligence_id")
             logger.info(
                 "pipeline: catalyst-research re-running for %d uncovered symbols session=%s",
                 len(set(symbols) - covered), self._session_date,
@@ -674,21 +882,6 @@ class DeterministicSkillRunner:
         if not news_available and news_result.get("limitations"):
             limitations.extend(news_result["limitations"])
 
-        # Upcoming earnings dates (Yahoo calendar) — pre-earnings is the real
-        # binary-event risk for an intraday ORB position.
-        earnings_dates: dict[str, str] = {}
-        try:
-            cal = self._get("/v1/market-data/earnings-calendar", params={"symbols": ",".join(symbols)})
-            for res in cal.get("results", []):
-                if res.get("available") and res.get("earnings_date"):
-                    earnings_dates[res["symbol"]] = res["earnings_date"]
-        except Exception as exc:
-            limitations.append(f"Earnings calendar unavailable: {type(exc).__name__}")
-        next_session = session_dt + timedelta(days=1)
-        while next_session.weekday() >= 5:
-            next_session += timedelta(days=1)
-        earnings_due_dates = {self._session_date, next_session.strftime(_SESSION_DATE_FMT)}
-
         # Build per-symbol news lookup: symbol → list of articles
         sym_set = set(symbols)
         news_by_symbol: dict[str, list[dict]] = {}
@@ -697,11 +890,13 @@ class DeterministicSkillRunner:
                 if art_sym in sym_set:
                     news_by_symbol.setdefault(art_sym, []).append(article)
 
+        extractor_inputs: dict[str, tuple[list[dict], list[dict]]] = {}
         for sym in symbols:
             data = symbol_data.get(sym, {})
             filings = data.get("filings", [])
             edgar_available = data.get("available", False)
             sym_articles = news_by_symbol.get(sym, [])
+            extractor_inputs[sym] = (filings, sym_articles)
 
             if not edgar_available and not sym_articles:
                 limitations.append(
@@ -716,14 +911,15 @@ class DeterministicSkillRunner:
                 if f.get("form") == "8-K"
                 and (age := _filing_age_days(f, session_dt)) is not None and 0 <= age <= 3
             ]
-            # Item 2.02 = earnings released → post-earnings gap, a positive ORB catalyst.
-            post_earnings_filings = [f for f in recent_8ks if _is_earnings_8k(f) is True]
-            # Items unknown → cannot tell; keep the cautious proximity treatment.
-            earnings_filings = [f for f in recent_8ks if _is_earnings_8k(f) is None]
-            upcoming_earnings_date = earnings_dates.get(sym)
-            earnings_due = (
-                upcoming_earnings_date in earnings_due_dates and not post_earnings_filings
-            )
+            # Item 2.02 accepted between the prior close and today's open = earnings
+            # released for THIS session's gap — the strongest positive ORB catalyst.
+            # Older 2.02s (day 2-3 after earnings) do not explain today's gap.
+            post_earnings_filings = [
+                f for f in recent_8ks
+                if _is_earnings_8k(f) is True and _is_fresh_for_session(f, self._session_date)
+            ]
+            # Note: upcoming earnings (after today's close or later) are deliberately not
+            # penalised — the strategy is flat 15 minutes before the close.
 
             recent_filings = [
                 f for f in filings
@@ -770,79 +966,22 @@ class DeterministicSkillRunner:
                     catalyst_type="EARNINGS_SURPRISE",
                     catalyst_confidence=1.0,
                 ))
-            elif earnings_due:
+            elif catalyst_type in NEGATIVE_CATALYST_TYPES:
+                neg_ev_ids = [
+                    f"{ev_id}-{f.get('accession_no', 'unknown')[-8:]}" for f in recent_filings[:2]
+                ]
+                desc = (
+                    "dilutive equity offering (8-K Item 3.02 or offering news)"
+                    if catalyst_type == "OFFERING"
+                    else "bearish news (downgrade/miss/guidance cut/regulatory or legal setback)"
+                )
                 catalysts.append(_catalyst_item(
-                    sym, "CONFLICTING", "EARNINGS", [],
-                    f"Earnings scheduled {upcoming_earnings_date} (Yahoo Finance calendar) and not yet "
-                    f"released — binary event risk during/after this session (inference).",
+                    sym, "CONFLICTING", catalyst_type, neg_ev_ids,
+                    f"catalyst_type={catalyst_type}: {desc}. Inference: gap-ups on this news "
+                    f"tend to be capped or fade — negative for a long-only ORB entry.",
                     catalyst_type=catalyst_type,
                     catalyst_confidence=catalyst_confidence,
                 ))
-            elif earnings_filings:
-                # 8-K with unknown items within 3 days → CONFLICTING by default.
-                # When Nemotron is configured, ask it to verify the 8-K actually discloses earnings.
-                # A high-confidence NO from Nemotron (e.g. Item 9.01 exhibit) overrides the date gate
-                # and allows the candidate through as a regular catalyst.
-                is_earnings_disclosure = True
-                conflicting_override_note = ""
-                if self._nemotron is not None and self._nemotron.available():
-                    ef = earnings_filings[0]
-                    ef_desc = ef.get("description") or ef.get("form", "8-K filing")
-                    state = (
-                        f"{sym} 8-K filed {ef.get('filed_at', 'unknown')}.\n"
-                        f"Filing description: {ef_desc[:500]}"
-                    )
-                    gate_answers = self._nemotron.decide(state, {
-                        "is_earnings_disclosure": {
-                            "instructions": "Does this 8-K disclose earnings results?",
-                            "criteria": {"YES": None, "NO": None},
-                        },
-                    })
-                    gate_result = gate_answers.get("is_earnings_disclosure") if gate_answers else None
-                    if (gate_result
-                            and gate_result.label == "NO"
-                            and gate_result.meets_threshold(self._nemotron_threshold)):
-                        is_earnings_disclosure = False
-                        conflicting_override_note = (
-                            f" Nemotron Decision: earnings_disclosure=NO "
-                            f"(confidence={gate_result.confidence:.3f}) — "
-                            f"earnings proximity gate overridden."
-                        )
-                        logger.info(
-                            "pipeline: CONFLICTING gate overridden by Nemotron sym=%s "
-                            "confidence=%.3f filing=%s",
-                            sym, gate_result.confidence, ef.get("accession_no"),
-                        )
-
-                ev_ids = [
-                    f"{ev_id}-{f.get('accession_no', 'unknown')[-8:]}"
-                    for f in earnings_filings
-                ]
-                ef = earnings_filings[0]
-
-                if is_earnings_disclosure:
-                    catalysts.append(_catalyst_item(
-                        sym, "CONFLICTING", "EARNINGS", ev_ids,
-                        f"8-K (items unknown) within 3 calendar days of session — ORB signal "
-                        f"invalidated per earnings proximity rule (inference). "
-                        f"Filing: {ef.get('accession_no')} filed {ef.get('filed_at')}. "
-                        f"catalyst_type={catalyst_type}.",
-                        catalyst_type=catalyst_type,
-                        catalyst_confidence=catalyst_confidence,
-                    ))
-                else:
-                    # Nemotron confirmed this is not an earnings disclosure — treat as regular catalyst
-                    desc_parts = [
-                        f"catalyst_type={catalyst_type}",
-                        f"8-K filed {ef.get('filed_at')} (accession {ef.get('accession_no')})",
-                        conflicting_override_note.strip(),
-                    ]
-                    catalysts.append(_catalyst_item(
-                        sym, "CONFIRMED", catalyst_type, ev_ids,
-                        ". ".join(p for p in desc_parts if p) + ". Inference: non-earnings material event.",
-                        catalyst_type=catalyst_type,
-                        catalyst_confidence=catalyst_confidence,
-                    ))
             elif catalyst_type in ("EARNINGS_SURPRISE", "ANALYST_ACTION", "REGULATORY_EVENT",
                                    "NEWS_ONLY", "FILING_ONLY", "SECTOR_CATALYST"):
                 desc_parts = [f"catalyst_type={catalyst_type}"]
@@ -875,9 +1014,13 @@ class DeterministicSkillRunner:
                 ))
 
         symbols_digest = hashlib.sha256(",".join(sorted(symbols)).encode()).hexdigest()[:12]
-        intel_id = _intel_id("catalyst-research", self._session_date, symbols_digest)
+        intel_id = _intel_id("catalyst-research", self._session_date,
+                             f"{_strategy_tag(self._ctx.get('strategy_id'))}-{symbols_digest}")
         as_of = _isoformat(now)
         valid_until = _isoformat(now + timedelta(hours=4))
+
+        extractor_summary = self._annotate_with_extractor(catalysts, extractor_inputs, now, intel_id)
+        limitations.extend(extractor_summary.get("limitations", []))
 
         n_confirmed = sum(1 for c in catalysts if c["status"] == "CONFIRMED")
         n_conflicting = sum(1 for c in catalysts if c["status"] == "CONFLICTING")
@@ -919,6 +1062,9 @@ class DeterministicSkillRunner:
                 "confirmed": n_confirmed,
                 "conflicting": n_conflicting,
                 "none_found": n_none,
+                **({"llm_shadow_annotated": extractor_summary["annotated"],
+                    "llm_shadow_runs": extractor_summary["runs"]}
+                   if self._extractor is not None else {}),
             },
             "typed_output": {"catalysts": catalysts},
             "typed_output_type": "CatalystAssessment",
@@ -944,12 +1090,46 @@ class DeterministicSkillRunner:
             ],
         }
 
-        result = self._post("/v1/intelligence", record)
+        result = self._publish_fixed_id(record)
         logger.info(
             "pipeline: catalyst-research published session=%s created=%s",
             self._session_date, result.get("created"),
         )
-        return result
+        return self._stored(result, record)
+
+    def _annotate_with_extractor(
+        self,
+        catalysts: list[dict[str, Any]],
+        inputs: dict[str, tuple[list[dict], list[dict]]],
+        as_of: datetime,
+        intel_id: str,
+    ) -> dict[str, Any]:
+        """Shadow LLM labels on catalyst items (adds llm_* keys only; fail open).
+
+        Never alters status/catalyst_type/catalyst_confidence, which drive the
+        deterministic ranking boost. Bounded by EXTRACTOR_BUDGET_SECONDS and the
+        pipeline circuit-breaker deadline.
+        """
+        if self._extractor is None:
+            return {}
+        from alt_agi.config import settings as _settings  # noqa: PLC0415
+        from alt_agi.extractors.pipeline_hook import annotate_catalysts  # noqa: PLC0415
+
+        budget = _settings.EXTRACTOR_BUDGET_SECONDS
+        if self._deadline is not None:
+            # Leave headroom to publish the deterministic record before the breaker trips.
+            budget = min(budget, max(0.0, self._deadline - time.monotonic() - 5.0))
+        try:
+            return annotate_catalysts(
+                self._extractor, catalysts, inputs, as_of, intel_id,
+                task_names=[t.strip() for t in _settings.EXTRACTOR_PIPELINE_TASKS.split(",") if t.strip()],
+                budget_seconds=budget,
+                max_concurrency=_settings.EXTRACTOR_MAX_CONCURRENCY,
+            )
+        except Exception as exc:
+            logger.warning("pipeline: extractor annotation failed (deterministic unaffected): %s", exc)
+            return {"limitations": [f"LLM_EXTRACTOR_ERROR: {type(exc).__name__} — shadow labels omitted"],
+                    "annotated": 0, "runs": 0}
 
     # ── Opportunity ranking ────────────────────────────────────────────────────
 
@@ -958,8 +1138,15 @@ class DeterministicSkillRunner:
         candidates_snapshot: dict[str, Any],
         regime_record: dict[str, Any] | None,
         catalyst_record: dict[str, Any] | None,
+        upstream_errors: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Opportunity ranking with full off-market signal integration.
+
+        ``upstream_errors`` ({"market_regime": msg, "catalyst_research": msg}) names the
+        upstream skills that failed in this run. A missing/failed regime or catalyst
+        input is recorded as a REGIME_UNAVAILABLE / CATALYST_UNAVAILABLE limitation and
+        in ``metrics.degraded_inputs`` — the ranking never reads as catalyst-aware when
+        catalyst research did not produce a record.
 
         Signals used (in addition to OR-time features):
         - gap_quality: pre-market gap size [0-8%] with regime adjustment
@@ -1014,6 +1201,14 @@ class DeterministicSkillRunner:
             regime_direction = rto.get("direction", "NEUTRAL")
             regime_structure = rto.get("structure", "UNKNOWN")
             regime_volatility = rto.get("volatility", "NORMAL")
+
+        degraded_limitations = _degraded_input_limitations(
+            regime_record, catalyst_record, upstream_errors or {},
+        )
+        degraded_inputs = [lim.split(":", 1)[0] for lim in degraded_limitations]
+        if degraded_inputs:
+            logger.warning("pipeline: opportunity-ranking with degraded inputs %s session=%s",
+                           degraded_inputs, self._session_date)
 
         # ── Pre-market gap lookup from PremktScanResult ───────────────────────────
         # Fetched once per session (idempotent). Gap data stored at 08:00-09:28 ET.
@@ -1096,7 +1291,8 @@ class DeterministicSkillRunner:
                     catalyst_boosts[sym] = 0.05 * confidence
                     catalyst_evidence_ids[sym] = item.get("evidence_ids", [])
                 elif status == "CONFLICTING":
-                    catalyst_boosts[sym] = -0.10  # earnings proximity — ORB signal invalidated
+                    # Negative catalyst (offering / bearish news): type-specific penalty
+                    catalyst_boosts[sym] = CATALYST_BOOST_BY_TYPE.get(ctype, -0.10) * confidence
 
         # ── Enrich candidates with all off-market signals ─────────────────────────
         enriched = []
@@ -1141,15 +1337,18 @@ class DeterministicSkillRunner:
         ranking_resp = self._post("/v1/analytics/ranking", {
             "candidates": enriched,
             "weights": {
-                "relative_volume":   "1.0",
-                "dollar_or_volume":  "0.5",   # price-normalized (was raw-share or_volume)
-                "atr_pct_inverted":  "0.3",   # price-normalized (was dollar ATR)
-                "gap_quality":       "0.7",
-                "premarket_vol":     "0.3",
+                # RVOL is the primary ORB selection feature (Zarattini et al., SSRN 4729284).
+                # No inverted-ATR term: stops are ATR-scaled, so preferring low ATR%
+                # buys no risk benefit and just selects quiet names.
+                "relative_volume":   "2.0",
+                "premarket_vol":     "0.5",   # premarket volume / ADV — pre-open RVOL proxy
+                "dollar_or_volume":  "0.5",   # liquidity, price-normalized
+                "gap_quality":       "0.3",   # bigger gaps fade more often — floor, not driver
                 "catalyst_gap_term": "0.2",
-                "ah_confirmation":   "0.25",
+                "ah_confirmation":   "0.15",
                 "spy_gap_match":     "0.10",
             },
+            "normalization": "percentile",
         })
 
         raw_rankings = ranking_resp.get("rankings", [])
@@ -1306,7 +1505,7 @@ class DeterministicSkillRunner:
             # (consumers match on candidate_snapshot_id) instead of a 409.
             "intelligence_id": _intel_id(
                 "opportunity-ranking", self._session_date,
-                (content_digest or snap_id)[:16],
+                f"{_strategy_tag(self._ctx.get('strategy_id'))}-{(content_digest or snap_id)[:16]}",
             ),
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "opportunity-ranking",
@@ -1371,6 +1570,7 @@ class DeterministicSkillRunner:
                 "regime_direction": regime_direction,
                 "regime_volatility": regime_volatility,
                 "completeness": completeness,
+                "degraded_inputs": degraded_inputs,
             },
             "typed_output": {
                 "candidate_snapshot_id": snap_id,
@@ -1390,9 +1590,10 @@ class DeterministicSkillRunner:
                 f"SPY: {spy_direction}. "
                 f"Regime: {regime_direction} {regime_structure} {regime_volatility}. "
                 f"Catalyst boosts: {boosted_syms}. Conflicts: {conflicting_syms}. "
-                f"Agent tier may supersede with enriched analysis and refined projections."
+                + (f"DEGRADED inputs: {', '.join(degraded_inputs)}. " if degraded_inputs else "")
+                + f"Agent tier may supersede with enriched analysis and refined projections."
             ),
-            "limitations": [
+            "limitations": degraded_limitations + [
                 "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",
                 f"GAP_COVERAGE: pre-market gap data for {len(premarket_lookup)}/{expected} candidates — missing gap defaults to 0 (neutral, not penalized)",
                 f"AH_COVERAGE: AH data for {sum(1 for v in ah_data.values() if v.get('available'))}/{len(all_symbols)} candidates — missing defaults to 0 (neutral)",
@@ -1402,6 +1603,7 @@ class DeterministicSkillRunner:
         }
 
         result = self._post("/v1/intelligence", record)
+        result = {**result, "degraded_inputs": degraded_inputs}
         logger.info(
             "pipeline: opportunity-ranking v2 published session=%s created=%s completeness=%s "
             "gap_coverage=%d/%d ah_confirmed=%d spy=%s",
@@ -1416,8 +1618,12 @@ class DeterministicSkillRunner:
         self,
         min_gap_pct: float = 1.5,
         min_price: float = 5.0,
-        min_volume: int = 300_000,
+        min_volume: int = 1_000_000,          # PUBLISHED_RULE universe_adv_min_shares
         limit: int = 200,
+        min_atr: float = 0.50,                # matches the worker's ATR > $0.50 floor
+        min_premarket_volume: int = 50_000,
+        min_premarket_dollar_volume: float = 1_000_000.0,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         """Pre-market scanner: find catalyst movers before market open (08:00–09:28 ET).
 
@@ -1448,17 +1654,23 @@ class DeterministicSkillRunner:
             "limit": "1",
         })
         supersedes_id: str | None = None
+        replacing = False
         if existing.get("items"):
             prev = existing["items"][0]
             prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
             broken = scan_filters_look_broken(prev_candidates, min_price=min_price)
-            if prev.get("status") == "COMPLETE" and not broken:
+            prev_slot = (prev.get("metrics") or {}).get("scan_slot", "early")
+            if prev.get("status") == "COMPLETE" and not broken and (not refresh or prev_slot == "late"):
                 logger.info("pipeline: premarket-scan already exists session=%s", self._session_date)
                 return {"created": False, "existing": prev}
-            supersedes_id = prev.get("intelligence_id")
+            replacing = True
+            if self._supersedable(prev, "premarket-scan"):
+                supersedes_id = prev.get("intelligence_id")
             logger.warning(
                 "pipeline: premarket-scan existing record %s superseded (%s)",
-                supersedes_id, "filters looked broken" if broken else f"status={prev.get('status')}",
+                prev.get("intelligence_id"),
+                "filters looked broken" if broken
+                else ("late pre-open refresh" if refresh else f"status={prev.get('status')}"),
             )
 
         scan_result = _run_scan_sync(
@@ -1468,6 +1680,10 @@ class DeterministicSkillRunner:
             min_volume=min_volume,
             limit=limit,
             exchanges=["NASDAQ", "NYSE", "AMEX"],
+            min_premarket_volume=min_premarket_volume,
+            min_atr=min_atr,
+            min_premarket_dollar_volume=min_premarket_dollar_volume,
+            sort_by="premarket_rvol",
         )
 
         tv_available = scan_result.get("available", False)
@@ -1502,6 +1718,9 @@ class DeterministicSkillRunner:
                     "atr": row.get("atr"),
                     "market_cap": row.get("market_cap"),
                     "avg_volume_10d": row.get("avg_volume_10d"),
+                    "premarket_rvol": row.get("premarket_rvol"),
+                    "premarket_dollar_volume": row.get("premarket_dollar_volume"),
+                    "sector": row.get("sector"),
                     "static_eligible": True,  # alt-backend uses this field to filter eligible candidates
                 })
         else:
@@ -1510,6 +1729,14 @@ class DeterministicSkillRunner:
             )
 
         status = "COMPLETE" if tv_available and candidates else "INSUFFICIENT_DATA"
+        if refresh and status != "COMPLETE" and existing.get("items"):
+            prev = existing["items"][0]
+            if prev.get("status") == "COMPLETE":
+                logger.warning(
+                    "pipeline: late premarket re-scan produced no candidates — keeping %s",
+                    prev.get("intelligence_id"),
+                )
+                return {"created": False, "existing": prev}
 
         # valid_until = 16:30 ET on session date (or as_of + 10h if session already ended)
         try:
@@ -1525,7 +1752,7 @@ class DeterministicSkillRunner:
         record = {
             "intelligence_id": (
                 _intel_id("premarket-scan", self._session_date)
-                if supersedes_id is None
+                if not replacing
                 else f"{_intel_id('premarket-scan', self._session_date)}-r{int(now.timestamp())}"
             ),
             "supersedes_id": supersedes_id,
@@ -1564,6 +1791,11 @@ class DeterministicSkillRunner:
                 "min_gap_pct": min_gap_pct,
                 "min_price": min_price,
                 "min_volume": min_volume,
+                "min_atr": min_atr,
+                "min_premarket_volume": min_premarket_volume,
+                "min_premarket_dollar_volume": min_premarket_dollar_volume,
+                "sorted_by": scan_result.get("sorted_by"),
+                "scan_slot": "late" if refresh else "early",
             },
             "typed_output": {
                 "session_date": self._session_date,
@@ -1586,6 +1818,205 @@ class DeterministicSkillRunner:
         )
         return result
 
+    # ── Event calendar & eligibility (premarket, PUBLIC_OBSERVATION) ───────────
+
+    def _latest_public(self, typed_output_type: str) -> dict[str, Any] | None:
+        items = self._get("/v1/intelligence", params={
+            "typed_output_type": typed_output_type,
+            "strategy_id": self._ctx.get("strategy_id", ""),
+            "session_date": self._session_date,
+            "exclude_expired": "true",
+            "limit": "1",
+        }).get("items") or []
+        return items[0] if items else None
+
+    def _session_valid_until(self, now: datetime) -> str:
+        sess = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
+        eod = sess.replace(hour=16, minute=30, tzinfo=_ET_TZ).astimezone(timezone.utc)
+        return _isoformat(eod if eod > now else now + timedelta(hours=10))
+
+    def _source_evidence(self, skill: str, sources: list[dict[str, Any]], as_of: datetime) -> list[dict[str, Any]]:
+        evidence, seen = [], set()
+        for src in sources:
+            if not src.get("available") or not src.get("retrieved_at"):
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", src["name"].lower()).strip("-")[:48]
+            eid = f"ev-{skill}-{self._session_date}-{slug}"
+            if eid in seen:
+                continue
+            seen.add(eid)
+            observed = min(datetime.fromisoformat(src["retrieved_at"]), as_of)
+            evidence.append({
+                "evidence_id": eid, "source": src["name"],
+                "source_reference": src.get("url") or "computed",
+                "observed_at": _isoformat(observed), "available_at": _isoformat(observed),
+                "description": f"{src['name']} read at {src['retrieved_at']}",
+            })
+        return evidence
+
+    def run_event_calendar(self, refresh: bool = False, providers: Any = None) -> dict[str, Any]:
+        """Publish the session's EventCalendar (macro events + scan-symbol earnings).
+
+        Idempotent per session date. ``refresh=True`` (late-scan slot) supersedes the
+        existing record only when the latest premarket scan has symbols it did not check.
+        """
+        from alt_agi.pipeline.event_risk import build_event_calendar  # noqa: PLC0415
+
+        existing = self._latest_public("EventCalendar")
+        scan = self._latest_public("PremktScanResult")
+        symbols = [c.get("symbol") for c in ((scan or {}).get("typed_output") or {}).get("candidates", [])
+                   if c.get("symbol")]
+        if existing is not None:
+            checked = set(((existing.get("typed_output") or {}).get("symbols_checked")) or [])
+            missing = set(symbols) - checked
+            if existing.get("status") == "COMPLETE" and not (refresh and missing) and not (symbols and not checked):
+                return {"created": False, "existing": existing}
+            symbols = sorted(checked | set(symbols))
+
+        typed, limitations, macro_ok = build_event_calendar(
+            self._session_date, symbols, _now_utc(), providers=providers,
+        )
+        now = _now_utc()
+        status = "COMPLETE" if macro_ok else "INSUFFICIENT_DATA"
+        if existing is not None and not macro_ok and existing.get("status") != "COMPLETE":
+            # Sources still down: do not stack identical INSUFFICIENT_DATA records every poll.
+            return {"created": False, "existing": existing, "status": existing.get("status")}
+        base_id = _intel_id("event-calendar", self._session_date)
+        supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "event-calendar") else None
+        n_high = sum(1 for e in typed["market_events"] if e["importance"] == "HIGH")
+        record = {
+            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "supersedes_id": supersedes,
+            "producer_run_id": f"pipeline-runner-{self._session_date}",
+            "skill_name": "event-calendar",
+            "skill_version": "1.0.0",
+            "model_id": "deterministic",
+            "context": self._ctx,
+            "input_snapshot_ids": [],
+            "as_of": _isoformat(now),
+            "valid_until": self._session_valid_until(now),
+            "status": status,
+            "evidence": self._source_evidence("event-calendar", typed["sources"], now),
+            "findings": [{
+                "finding": (f"{len(typed['market_events'])} market events ({n_high} HIGH), "
+                            f"{len(typed['earnings'])} scan-symbol earnings reports."),
+            }],
+            "metrics": {
+                "market_event_count": len(typed["market_events"]),
+                "high_importance_count": n_high,
+                "earnings_count": len(typed["earnings"]),
+                "symbols_checked": len(typed["symbols_checked"]),
+                "high_importance_in_session": typed["high_importance_in_session"],
+                "is_early_close": typed["is_early_close"],
+            },
+            "typed_output": typed,
+            "typed_output_type": "EventCalendar",
+            "summary": (
+                f"Event calendar {self._session_date}: "
+                + (", ".join(f"{e['event_type']}@{e['time_et']}" for e in typed["market_events"]) or "no market events")
+                + f"; earnings for {len(typed['earnings'])} scan symbols."
+            ),
+            "limitations": limitations,
+        }
+        result = self._post("/v1/intelligence", record)
+        logger.info("pipeline: event-calendar published session=%s events=%d earnings=%d status=%s",
+                    self._session_date, len(typed["market_events"]), len(typed["earnings"]), status)
+        return {**result, "status": status}
+
+    def run_eligibility(self, providers: Any = None) -> dict[str, Any]:
+        """Publish EligibilityAssessment for the latest premarket scan (log-only for the worker).
+
+        Re-runs (superseding) whenever the scan record it assessed has been superseded.
+        Returns {"skipped": ...} without publishing when no scan exists yet.
+        """
+        from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
+
+        scan = self._latest_public("PremktScanResult")
+        if scan is None or scan.get("status") != "COMPLETE":
+            return {"created": False, "skipped": "no COMPLETE premarket scan for session"}
+        existing = self._latest_public("EligibilityAssessment")
+        if existing is not None and existing.get("status") == "COMPLETE" and (
+            (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
+        ):
+            return {"created": False, "existing": existing}
+
+        rows = (scan.get("typed_output") or {}).get("candidates", [])
+        typed, limitations, halts_ok = build_eligibility(
+            self._session_date, rows, _now_utc(), providers=providers,
+            scan_intelligence_id=scan.get("intelligence_id"),
+        )
+        now = _now_utc()
+        status = "COMPLETE" if halts_ok else "INSUFFICIENT_DATA"
+        if existing is not None and not halts_ok and (
+            (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
+        ):
+            # Halts feed still down for the same scan: keep the existing record.
+            return {"created": False, "existing": existing, "status": existing.get("status")}
+        base_id = _intel_id("eligibility", self._session_date)
+        supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "eligibility") else None
+        blocked = [s["symbol"] for s in typed["symbols"] if not s["eligible"]]
+        record = {
+            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "supersedes_id": supersedes,
+            "producer_run_id": f"pipeline-runner-{self._session_date}",
+            "skill_name": "eligibility",
+            "skill_version": "1.0.0",
+            "model_id": "deterministic",
+            "context": self._ctx,
+            "input_snapshot_ids": [],
+            "as_of": _isoformat(now),
+            "valid_until": self._session_valid_until(now),
+            "status": status,
+            "evidence": self._source_evidence("eligibility", typed["sources"], now),
+            "findings": [{"finding": f"{typed['eligible_count']} eligible, {typed['ineligible_count']} ineligible "
+                                     f"of {len(typed['symbols'])} scan symbols.", "ineligible": blocked[:50]}],
+            "metrics": {
+                "symbol_count": len(typed["symbols"]),
+                "eligible_count": typed["eligible_count"],
+                "ineligible_count": typed["ineligible_count"],
+                "halted_count": sum(1 for s in typed["symbols"] if s["halt_status"] == "HALTED"),
+                "split_flag_count": sum(1 for s in typed["symbols"] if s["split_within_2_sessions"]),
+            },
+            "typed_output": typed,
+            "typed_output_type": "EligibilityAssessment",
+            "summary": (f"Eligibility {self._session_date}: {typed['eligible_count']}/{len(typed['symbols'])} "
+                        f"eligible; blocked: {', '.join(blocked[:10]) or 'none'}."),
+            "limitations": limitations,
+        }
+        result = self._post("/v1/intelligence", record)
+        logger.info("pipeline: eligibility published session=%s eligible=%d/%d status=%s",
+                    self._session_date, typed["eligible_count"], len(typed["symbols"]), status)
+        return {**result, "status": status}
+
+
+def _degraded_input_limitations(
+    regime_record: dict[str, Any] | None,
+    catalyst_record: dict[str, Any] | None,
+    upstream_errors: dict[str, str],
+) -> list[str]:
+    """Limitations for ranking inputs that are missing because an upstream skill failed
+    (or produced no usable record). Each entry starts with its code (``CODE: ...``)."""
+    out: list[str] = []
+
+    def _why(key: str, rec: dict[str, Any] | None) -> str | None:
+        if upstream_errors.get(key):
+            return f"failed ({str(upstream_errors[key])[:200]})"
+        if rec is None:
+            return "produced no record"
+        if rec.get("status") == "INSUFFICIENT_DATA":
+            return "record is INSUFFICIENT_DATA"
+        return None
+
+    why = _why("market_regime", regime_record)
+    if why:
+        out.append(f"REGIME_UNAVAILABLE: market-regime {why} — regime features defaulted to "
+                   "NEUTRAL/UNKNOWN/NORMAL")
+    why = _why("catalyst_research", catalyst_record)
+    if why:
+        out.append(f"CATALYST_UNAVAILABLE: catalyst-research {why} — no catalyst boosts or "
+                   "conflicts applied; this ranking is NOT catalyst-aware")
+    return out
+
 
 def _classify_regime(
     analytics: dict[str, Any],
@@ -1596,13 +2027,13 @@ def _classify_regime(
     Rules from market-regime SKILL.md:
     - volatility: SPY realized vol < 0.12 → LOW; 0.12-0.25 → NORMAL; > 0.25 → HIGH
                   VIX > 25 overrides toward HIGH
-    - direction:  opening_gap > +0.01 → BULLISH; < -0.01 → BEARISH
+    - direction:  opening_gap > +0.003 → BULLISH; < -0.003 → BEARISH
                   breadth.ad_ratio > 2.0 → BULLISH; < 0.5 → BEARISH
                   spy_above_sma_200=True → BULLISH; False → BEARISH
                   spy_above_sma_50=True → BULLISH; False → BEARISH
+                  spy_above_ema_20=True → BULLISH; False → BEARISH
                   Majority vote; < 2 signals or tie → UNKNOWN / NEUTRAL
-    - structure:  intraday_trend.consistency_ratio >= 0.65 → TRENDING; else RANGING
-                  no intraday data → UNKNOWN
+    - structure:  SPY daily ADX(14) > 20 → TRENDING; else RANGING; no ADX → UNKNOWN
     """
     # Volatility
     vol_str = analytics.get("spy_realized_vol_annualized")
@@ -1633,9 +2064,10 @@ def _classify_regime(
     if gap_str:
         try:
             gap = Decimal(str(gap_str))
-            if gap > Decimal("0.01"):
+            # ±0.3%: a ±1% SPY gap happens only a few percent of days
+            if gap > Decimal("0.003"):
                 signals.append("BULLISH")
-            elif gap < Decimal("-0.01"):
+            elif gap < Decimal("-0.003"):
                 signals.append("BEARISH")
         except Exception:
             pass
@@ -1665,6 +2097,12 @@ def _classify_regime(
     elif spy_above_50 is False:
         signals.append("BEARISH")
 
+    spy_above_ema20 = regime_inputs.get("spy_above_ema_20")
+    if spy_above_ema20 is True:
+        signals.append("BULLISH")
+    elif spy_above_ema20 is False:
+        signals.append("BEARISH")
+
     if len(signals) < 2:
         direction = "UNKNOWN"
     else:
@@ -1677,13 +2115,13 @@ def _classify_regime(
         else:
             direction = "NEUTRAL"
 
-    # Structure
-    intraday = analytics.get("intraday_trend", {})
+    # Structure: daily trend strength. A few 1-minute bars after the open are noise;
+    # Wilder ADX(14) on daily bars is the standard trend/range discriminator.
     structure = "UNKNOWN"
-    if isinstance(intraday, dict) and intraday:
+    adx_str = regime_inputs.get("spy_adx_14")
+    if adx_str is not None:
         try:
-            cr = Decimal(str(intraday.get("consistency_ratio", 0)))
-            structure = "TRENDING" if cr >= Decimal("0.65") else "RANGING"
+            structure = "TRENDING" if Decimal(str(adx_str)) > Decimal("20") else "RANGING"
         except Exception:
             pass
 
@@ -1697,6 +2135,8 @@ _CATALYST_TYPE_TO_CATEGORY: dict[str, str] = {
     "NEWS_ONLY": "INDUSTRY",
     "FILING_ONLY": "SEC_FILING",
     "SECTOR_CATALYST": "INDUSTRY",
+    "OFFERING": "SEC_FILING",
+    "BEARISH_NEWS": "OTHER",
     "NONE": "OTHER",
 }
 

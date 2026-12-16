@@ -57,6 +57,8 @@ def test_premarket_scan_supersedes_broken_record():
     runner = _make_runner()
     junk = [{"symbol": f"OTC{i}", "close": 0.0001, "gap_pct": 9900.0} for i in range(10)]
     existing = {"intelligence_id": "premarket-scan-2026-12-16", "status": "COMPLETE",
+                "skill_name": "premarket-scan",
+                "context": {"strategy_id": "ALT-ORB-01", "environment": "test"},
                 "typed_output": {"candidates": junk}}
     good = [{"symbol": "PLAY", "close": 6.05, "gap_pct": 7.2, "gap_basis": "premarket_change"}]
     with patch.object(runner, "_get", return_value={"items": [existing]}), \
@@ -68,6 +70,50 @@ def test_premarket_scan_supersedes_broken_record():
     assert body["supersedes_id"] == "premarket-scan-2026-12-16"
     assert body["intelligence_id"] != "premarket-scan-2026-12-16"
     assert [c["symbol"] for c in body["typed_output"]["candidates"]] == ["PLAY"]
+
+
+def test_premarket_scan_does_not_supersede_across_environments():
+    """alt-agi rejects cross-environment supersession, so the runner must not link
+    to a broken record written under another environment — but still uses a fresh id."""
+    runner = _make_runner()
+    junk = [{"symbol": f"OTC{i}", "close": 0.0001, "gap_pct": 9900.0} for i in range(10)]
+    existing = {"intelligence_id": "premarket-scan-2024-01-02", "status": "COMPLETE",
+                "skill_name": "premarket-scan",
+                "context": {"strategy_id": "ALT-ORB-01", "environment": "production"},
+                "typed_output": {"candidates": junk}}
+    good = [{"symbol": "PLAY", "close": 6.05, "gap_pct": 7.2, "gap_basis": "premarket_change"}]
+    with patch.object(runner, "_get", return_value={"items": [existing]}), \
+         patch.object(runner, "_post", return_value={"intelligence_id": "new"}) as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": good, "total_matching": 1}):
+        runner.run_premarket_scan()
+    body = post.call_args[0][1]
+    assert body["supersedes_id"] is None
+    assert body["intelligence_id"] != "premarket-scan-2024-01-02"
+
+
+def test_runner_reads_are_scoped_to_its_environment():
+    """Pipeline GETs on isolated read paths carry the environment it writes under."""
+    runner = _make_runner()
+    runner._ctx = {**runner._ctx, "environment": "paper"}
+    captured = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"items": []}
+
+    def _fake_get(url, headers=None, params=None, timeout=None):
+        captured[url] = params
+        return _Resp()
+
+    with patch("alt_agi.pipeline.deterministic.httpx.get", side_effect=_fake_get):
+        runner._get("/v1/intelligence", params={"typed_output_type": "CandidateRanking"})
+        runner._get("/v1/market-data/regime-inputs", params={"days": "10"})
+    assert captured["http://localhost:9999/v1/intelligence"]["environment"] == "paper"
+    assert "environment" not in captured["http://localhost:9999/v1/market-data/regime-inputs"]
 
 
 def test_premarket_scan_refuses_to_publish_when_filters_broken():
@@ -254,21 +300,49 @@ def test_valid_typed_output_types_includes_premarket():
 
 # ── _run_premarket_scan_if_needed: guard conditions ─────────────────────────
 
-def test_premarket_scan_runner_skips_if_already_done():
-    """_run_premarket_scan_if_needed skips if _last_premarket_scan_date == today."""
+def _run_guard(fake_hhmm, last_value):
+    """Drive _run_premarket_scan_if_needed at a fixed ET time on a trading day."""
     import asyncio
+    from zoneinfo import ZoneInfo
     import alt_agi.pipeline.runner as runner_mod
 
+    h, m = fake_hhmm
+    fake_now = datetime(2026, 12, 16, h, m, 0, tzinfo=ZoneInfo("America/New_York"))
     original = runner_mod._last_premarket_scan_date
-    runner_mod._last_premarket_scan_date = "2024-01-02"
+    runner_mod._last_premarket_scan_date = last_value
 
     async def run():
-        with patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as mock_cls:
-            await runner_mod._run_premarket_scan_if_needed("2024-01-02", "http://base", "token")
-            mock_cls.assert_not_called()
+        with patch("alt_agi.pipeline.runner.datetime") as mock_dt, \
+             patch("alt_agi.pipeline.runner.httpx.AsyncClient", side_effect=RuntimeError("no network")), \
+             patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as mock_cls:
+            mock_dt.now.return_value = fake_now
+            mock_cls.return_value.run_premarket_scan.return_value = {"intelligence_id": "x"}
+            await runner_mod._run_premarket_scan_if_needed("2026-12-16", "http://base", "token")
+            return mock_cls, runner_mod._last_premarket_scan_date
 
-    asyncio.run(run())
-    runner_mod._last_premarket_scan_date = original
+    try:
+        return asyncio.run(run())
+    finally:
+        runner_mod._last_premarket_scan_date = original
+
+
+def test_premarket_early_slot_runs_once():
+    mock_cls, last = _run_guard((8, 20), None)
+    mock_cls.return_value.run_premarket_scan.assert_called_once_with(refresh=False)
+    assert last == "2026-12-16:early"
+    mock_cls, _ = _run_guard((8, 40), "2026-12-16:early")
+    mock_cls.assert_not_called()
+
+
+def test_premarket_late_slot_refreshes_after_early_scan():
+    mock_cls, last = _run_guard((9, 20), "2026-12-16:early")
+    mock_cls.return_value.run_premarket_scan.assert_called_once_with(refresh=True)
+    assert last == "2026-12-16:late"
+
+
+def test_premarket_scan_skipped_once_late_refresh_done():
+    mock_cls, _ = _run_guard((9, 25), "2026-12-16:late")
+    mock_cls.assert_not_called()
 
 
 def test_premarket_scan_runner_skips_outside_window():
@@ -292,3 +366,81 @@ def test_premarket_scan_runner_skips_outside_window():
 
     asyncio.run(run())
     runner_mod._last_premarket_scan_date = original
+
+
+def _scan_runner():
+    return _make_runner()
+
+
+def test_late_refresh_supersedes_good_early_scan():
+    runner = _scan_runner()
+    early = {"intelligence_id": "premarket-scan-2026-12-16", "status": "COMPLETE",
+             "metrics": {"scan_slot": "early"},
+             "context": runner._ctx,
+             "skill_name": "premarket-scan",
+             "typed_output": {"candidates": [{"symbol": "OLD", "close": 50.0, "gap_pct": 3.0}]}}
+    fresh = [{"symbol": "NEW", "close": 40.0, "gap_pct": 6.0, "premarket_rvol": 0.2}]
+    with patch.object(runner, "_get", return_value={"items": [early]}), \
+         patch.object(runner, "_post", side_effect=lambda p, b: b) as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": fresh, "total_matching": 1,
+                             "sorted_by": "premarket_rvol"}):
+        runner.run_premarket_scan(refresh=True)
+    body = post.call_args[0][1]
+    assert body["metrics"]["scan_slot"] == "late"
+    assert [c["symbol"] for c in body["typed_output"]["candidates"]] == ["NEW"]
+
+
+def test_failed_late_refresh_keeps_good_early_scan():
+    runner = _scan_runner()
+    early = {"intelligence_id": "premarket-scan-2026-12-16", "status": "COMPLETE",
+             "metrics": {"scan_slot": "early"},
+             "typed_output": {"candidates": [{"symbol": "OLD", "close": 50.0, "gap_pct": 3.0}]}}
+    with patch.object(runner, "_get", return_value={"items": [early]}), \
+         patch.object(runner, "_post") as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": False, "results": [], "limitations": ["down"]}):
+        result = runner.run_premarket_scan(refresh=True)
+    post.assert_not_called()
+    assert result == {"created": False, "existing": early}
+
+
+def test_scan_uses_published_universe_floors_and_rvol_proxy_sort():
+    runner = _scan_runner()
+    with patch.object(runner, "_get", return_value={"items": []}), \
+         patch.object(runner, "_post", side_effect=lambda p, b: b), \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": [{"symbol": "A", "close": 10.0, "gap_pct": 2.0}],
+                             "total_matching": 1}) as scan:
+        runner.run_premarket_scan()
+    kw = scan.call_args.kwargs
+    assert kw["min_volume"] == 1_000_000 and kw["min_atr"] == 0.50
+    assert kw["min_premarket_volume"] == 50_000 and kw["min_premarket_dollar_volume"] == 1_000_000.0
+    assert kw["sort_by"] == "premarket_rvol"
+
+
+def test_premarket_regime_runs_once_in_window():
+    import asyncio
+    from zoneinfo import ZoneInfo
+    import alt_agi.pipeline.runner as runner_mod
+
+    fake_now = datetime(2026, 12, 16, 8, 30, tzinfo=ZoneInfo("America/New_York"))
+    original = runner_mod._last_premarket_regime_date
+    runner_mod._last_premarket_regime_date = None
+
+    async def run():
+        with patch("alt_agi.pipeline.runner.datetime") as mock_dt, \
+             patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as mock_cls:
+            mock_dt.now.return_value = fake_now
+            mock_cls.return_value.run_market_regime.return_value = {"intelligence_id": "r"}
+            await runner_mod._run_premarket_regime_if_needed("2026-12-16", "http://b", "t")
+            await runner_mod._run_premarket_regime_if_needed("2026-12-16", "http://b", "t")
+            return mock_cls
+
+    try:
+        mock_cls = asyncio.run(run())
+        assert mock_cls.return_value.run_market_regime.call_count == 1
+        ctx = mock_cls.call_args.kwargs["strategy_context"]
+        assert ctx["environment"] == "public" and ctx["source_type"] == "PUBLIC_OBSERVATION"
+    finally:
+        runner_mod._last_premarket_regime_date = original

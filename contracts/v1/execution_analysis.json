@@ -1,0 +1,331 @@
+{
+  "$defs": {
+    "ExecutionOrderMetrics": {
+      "description": "Per-order execution quality row (POST /v1/analytics/execution ``orders[]``).",
+      "properties": {
+        "fill_price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Price"
+        },
+        "fill_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Ratio"
+        },
+        "filled_qty": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filled Qty"
+        },
+        "latency_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Seconds"
+        },
+        "order_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order Id"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ExecutionOutcome"
+        },
+        "reference_price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Price"
+        },
+        "requested_qty": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requested Qty"
+        },
+        "side": {
+          "title": "Side",
+          "type": "string"
+        },
+        "slippage_bps": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slippage Bps"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "side",
+        "outcome"
+      ],
+      "title": "ExecutionOrderMetrics",
+      "type": "object"
+    },
+    "ExecutionOutcome": {
+      "enum": [
+        "FILLED",
+        "PARTIALLY_FILLED",
+        "REJECTED",
+        "CANCELLED",
+        "OPEN",
+        "UNKNOWN"
+      ],
+      "title": "ExecutionOutcome",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed output of the execution-analysis skill.\n\nField names match POST /v1/analytics/execution so a producer can pass the\nanalytics response through and add ``evidence_ids``. Decimal values may be sent\nas strings (the analytics endpoint serializes Decimals as strings).",
+  "properties": {
+    "avg_adverse_slippage_bps": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Avg Adverse Slippage Bps"
+    },
+    "cancelled": {
+      "default": 0,
+      "title": "Cancelled",
+      "type": "integer"
+    },
+    "evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evidence Ids",
+      "type": "array"
+    },
+    "fill_ratio_mean": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Fill Ratio Mean"
+    },
+    "filled": {
+      "default": 0,
+      "title": "Filled",
+      "type": "integer"
+    },
+    "market_impact_estimate_bps": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Market Impact Estimate Bps"
+    },
+    "max_adverse_slippage_bps": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Adverse Slippage Bps"
+    },
+    "max_latency_seconds": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Latency Seconds"
+    },
+    "mean_latency_seconds": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mean Latency Seconds"
+    },
+    "methodology_id": {
+      "default": "execution-analysis-v1",
+      "title": "Methodology Id",
+      "type": "string"
+    },
+    "no_fill_rate": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "No Fill Rate"
+    },
+    "no_trade": {
+      "default": false,
+      "title": "No Trade",
+      "type": "boolean"
+    },
+    "orders": {
+      "items": {
+        "$ref": "#/$defs/ExecutionOrderMetrics"
+      },
+      "title": "Orders",
+      "type": "array"
+    },
+    "partially_filled": {
+      "default": 0,
+      "title": "Partially Filled",
+      "type": "integer"
+    },
+    "rejected": {
+      "default": 0,
+      "title": "Rejected",
+      "type": "integer"
+    },
+    "session_date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Session Date"
+    },
+    "total_orders": {
+      "title": "Total Orders",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "total_orders"
+  ],
+  "title": "ExecutionAnalysis",
+  "type": "object",
+  "x_schema_version": "v1"
+}

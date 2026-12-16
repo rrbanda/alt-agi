@@ -9,36 +9,70 @@ Design:
 - Idempotent: candidate_content_digest checked before every run
 - Circuit breaker: aborts if skill chain exceeds PIPELINE_MAX_RUNTIME_SECONDS
 - Observable: in-memory run log (last 100 entries) accessible at /v1/pipeline/runs
-- Agent tier: if ALT_AGI_AGENT_URL is set, fires a non-blocking async task after
-  the deterministic run; sends skill slash-commands to the agent gateway; the agent
-  loads SKILL.md files, runs Python via its terminal tool, and publishes superseding
-  intelligence records to the alt-agi REST API.
+- No agent on the order path: the deterministic records published here are the
+  decision of record. The agent tier (alt_agi/agent_tier) runs only after the close
+  (session debrief) or on demand, and writes advisory records that never supersede
+  these.
 """
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
+import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from alt_agi.adapters.agent_harness import invoke_skill
 from alt_agi.config import settings
+
+# Environment label for PUBLIC_OBSERVATION records that are not tied to an account
+PUBLIC_DATA_ENVIRONMENT = "public"
+from alt_agi.market_calendar import is_trading_day, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 from alt_agi import events as event_bus
+from alt_agi import observability
 
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 _last_auto_import_date: str | None = None      # prevents duplicate imports per session day
 _last_premarket_scan_date: str | None = None   # prevents duplicate pre-market scans per day
+_last_premarket_regime_date: str | None = None  # one premarket regime per session day
 
 _run_log: deque[dict[str, Any]] = deque(maxlen=100)
+
+# Dedicated, bounded executor for pipeline skill execution. Provider calls that hang
+# (yfinance, SEC, TradingView) occupy at most PIPELINE_EXECUTOR_WORKERS threads here and
+# can never starve the default executor that API request handlers use.
+_executor: ThreadPoolExecutor | None = None
+_executor_lock = threading.Lock()
+
+
+def get_executor() -> ThreadPoolExecutor:
+    global _executor
+    with _executor_lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(
+                max_workers=max(1, settings.PIPELINE_EXECUTOR_WORKERS),
+                thread_name_prefix="pipeline",
+            )
+        return _executor
+
+
+def shutdown_executor() -> None:
+    global _executor
+    with _executor_lock:
+        if _executor is not None:
+            _executor.shutdown(wait=False, cancel_futures=True)
+            _executor = None
 _pipeline_status: dict[str, Any] = {
     "enabled": False,
     "running": False,
@@ -65,6 +99,9 @@ async def _auto_import_if_needed(today: str) -> None:
     global _last_auto_import_date
     if _last_auto_import_date == today:
         return  # already imported for this session date
+
+    if not is_trading_day(today):
+        return  # weekend / NYSE holiday — alt-backend has no session to export
 
     if not settings.BACKEND_BASE_URL:
         logger.debug("pipeline: auto-import skipped — BACKEND_BASE_URL not configured")
@@ -153,16 +190,20 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
     instead of using ADV top-30. Falls back gracefully if TradingView is unavailable.
     """
     global _last_premarket_scan_date
-    if _last_premarket_scan_date == today:
-        return  # already scanned today
-
     now_et = datetime.now(_ET)
-    if now_et.weekday() >= 5:
-        return  # weekend — no session
+    if not is_trading_day(now_et):
+        return  # weekend or NYSE holiday — no session
     window_start = now_et.replace(hour=8,  minute=0,  second=0, microsecond=0)
+    late_start   = now_et.replace(hour=9,  minute=15, second=0, microsecond=0)
     window_end   = now_et.replace(hour=9,  minute=28, second=0, microsecond=0)
     if not (window_start <= now_et <= window_end):
         return  # outside pre-market scan window
+    # Two slots: an early scan (08:00–09:14) and a late refresh (09:15–09:28) that
+    # supersedes it with post-08:30 premarket data for the worker's ~09:25 freeze.
+    slot = "late" if now_et >= late_start else "early"
+    slot_key = f"{today}:{slot}"
+    if _last_premarket_scan_date in (slot_key, f"{today}:late"):
+        return  # this slot (or the late refresh) already done today
 
     # Quick idempotency check via API — avoid re-running if another process already published
     try:
@@ -171,6 +212,8 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 f"{base}/v1/intelligence",
                 params={
                     "typed_output_type": "PremktScanResult",
+                    "strategy_id": MARKET_WIDE_STRATEGY_ID,
+                    "environment": PUBLIC_DATA_ENVIRONMENT,  # same context the scan is written under
                     "session_date": today,
                     "exclude_expired": "true",
                     "limit": "1",
@@ -183,10 +226,11 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 prev = items[0]
                 prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
                 prev_min_price = float((prev.get("metrics") or {}).get("min_price") or 5.0)
+                prev_slot = (prev.get("metrics") or {}).get("scan_slot", "early")
                 if prev.get("status") == "COMPLETE" and not scan_filters_look_broken(
                     prev_candidates, min_price=prev_min_price,
-                ):
-                    _last_premarket_scan_date = today
+                ) and (slot == "early" or prev_slot == "late"):
+                    _last_premarket_scan_date = f"{today}:{prev_slot}"
                     logger.debug("pipeline: premarket-scan already published session=%s", today)
                     return
                 # Existing record fails the quality gate — fall through; the
@@ -196,17 +240,9 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
 
     logger.info("pipeline: running premarket-scan session=%s", today)
     try:
-        ctx = {
-            "installation_id": settings.PIPELINE_INSTALLATION_ID,
-            "environment": settings.ENVIRONMENT,
-            "account_ref": "",
-            "strategy_id": "ALT-ORB-01",
-            "strategy_version": "1.1.0",
-            "config_digest": "",
-            "session_date": today,
-            "data_feed": "public",
-            "source_type": "PUBLIC_OBSERVATION",
-        }
+        # Public market data has no trading environment (settings.ENVIRONMENT is the
+        # *service* deployment mode) and no strategy: the scan is market-wide.
+        ctx = _public_ctx(today)
         runner = DeterministicSkillRunner(
             base_url=base,
             token=token,
@@ -215,19 +251,142 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
             timeout=30.0,
         )
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, runner.run_premarket_scan)
+        result = await loop.run_in_executor(
+            get_executor(), functools.partial(runner.run_premarket_scan, refresh=(slot == "late")),
+        )
         if isinstance(result, Exception):
             raise result
-        _last_premarket_scan_date = today
+        _last_premarket_scan_date = slot_key
+        observability.mark_job_success("premarket_scan")
         logger.info(
             "pipeline: premarket-scan complete session=%s created=%s intelligence_id=%s",
             today, result.get("created", True),
             result.get("intelligence_id") or (result.get("existing") or {}).get("intelligence_id"),
         )
     except Exception as exc:
+        observability.mark_job_failure("premarket_scan")
         logger.warning("pipeline: premarket-scan failed (non-critical): %s", exc)
         # Do NOT set _last_premarket_scan_date — allow retry on next poll cycle
 
+
+def _public_ctx(today: str) -> dict[str, Any]:
+    return {
+        "installation_id": settings.PIPELINE_INSTALLATION_ID,
+        "environment": PUBLIC_DATA_ENVIRONMENT,
+        "account_ref": "",
+        "strategy_id": MARKET_WIDE_STRATEGY_ID,  # market-wide public record, strategy-neutral
+        "strategy_version": "1.1.0",
+        "config_digest": "",
+        "session_date": today,
+        "data_feed": "public",
+        "source_type": "PUBLIC_OBSERVATION",
+    }
+
+
+async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> None:
+    """Publish the market regime before the open (08:00–09:28 ET).
+
+    The ORB worker reads the regime at session start (~08:55 ET); producing it only
+    after the 09:35 candidate snapshot meant the worker never saw it. The 09:35
+    pipeline run refreshes this record with the opening gap (superseding it).
+    """
+    global _last_premarket_regime_date
+    if _last_premarket_regime_date == today:
+        return
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    if not (now_et.replace(hour=8, minute=0, second=0, microsecond=0)
+            <= now_et <= now_et.replace(hour=9, minute=28, second=0, microsecond=0)):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(get_executor(), runner.run_market_regime)
+        _last_premarket_regime_date = today
+        observability.mark_job_success("premarket_regime")
+        logger.info(
+            "pipeline: premarket market-regime session=%s created=%s",
+            today, result.get("created", True),
+        )
+    except Exception as exc:
+        observability.mark_job_failure("premarket_regime")
+        logger.warning("pipeline: premarket market-regime failed (retry next poll): %s", exc)
+
+
+_last_event_calendar_key: str | None = None   # "<date>:early" / "<date>:late"
+
+
+async def _run_event_calendar_if_needed(today: str, base: str, token: str) -> None:
+    """Publish the EventCalendar premarket (08:00–09:28 ET, deadline 09:00).
+
+    Early slot waits for the premarket scan (so scan symbols get earnings timing)
+    but publishes regardless from 08:45 to meet the 09:00 deadline. The late slot
+    (09:15+) refreshes it only if the late re-scan added symbols.
+    """
+    global _last_event_calendar_key
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    start = now_et.replace(hour=8, minute=0, second=0, microsecond=0)
+    end = now_et.replace(hour=9, minute=28, second=0, microsecond=0)
+    if not (start <= now_et <= end):
+        return
+    slot = "late" if now_et >= now_et.replace(hour=9, minute=15, second=0, microsecond=0) else "early"
+    if _last_event_calendar_key in (f"{today}:{slot}", f"{today}:late"):
+        return
+    scan_ready = _last_premarket_scan_date is not None and _last_premarket_scan_date.startswith(today)
+    if slot == "early" and not scan_ready and now_et < now_et.replace(hour=8, minute=45, second=0, microsecond=0):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            get_executor(), functools.partial(runner.run_event_calendar, refresh=(slot == "late")),
+        )
+        if result.get("status") == "COMPLETE" or (result.get("existing") or {}).get("status") == "COMPLETE":
+            _last_event_calendar_key = f"{today}:{slot}"   # INSUFFICIENT_DATA → retry next poll
+        observability.mark_job_success("event_calendar")
+        logger.info("pipeline: event-calendar session=%s slot=%s created=%s",
+                    today, slot, result.get("created", True))
+    except Exception as exc:
+        observability.mark_job_failure("event_calendar")
+        logger.warning("pipeline: event-calendar failed (retry next poll): %s", exc)
+
+
+async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
+    """Publish EligibilityAssessment after the late re-scan (09:15–09:28 ET).
+
+    Idempotent on the scan record id, so calling every poll in the window only
+    publishes when a new (superseding) scan appears.
+    """
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return
+    if not (now_et.replace(hour=9, minute=15, second=0, microsecond=0)
+            <= now_et <= now_et.replace(hour=9, minute=28, second=0, microsecond=0)):
+        return
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(get_executor(), runner.run_eligibility)
+        if result.get("skipped"):
+            return
+        observability.mark_job_success("eligibility")
+        if result.get("created") is not False:
+            logger.info("pipeline: eligibility published session=%s status=%s", today, result.get("status"))
+    except Exception as exc:
+        observability.mark_job_failure("eligibility")
+        logger.warning("pipeline: eligibility failed (retry next poll): %s", exc)
 
 async def run_forever() -> None:
     """Main background loop — runs until cancelled by lifespan shutdown."""
@@ -252,32 +411,75 @@ async def run_forever() -> None:
         await asyncio.sleep(settings.PIPELINE_POLL_INTERVAL_SECONDS)
 
 
+# CANDIDATES snapshots are account-scoped (PAPER_ACTUAL / LIVE_ACTUAL), and
+# GET /v1/snapshots only returns them when the matching environment is requested.
+_TRADING_ENVIRONMENTS = ("paper", "live")
+
+
+async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_date: str) -> list[dict]:
+    """CANDIDATES snapshots for a session across trading environments (fixtures excluded)."""
+    snapshots: list[dict] = []
+    seen: set[str] = set()
+    async with httpx.AsyncClient(timeout=15) as client:
+        for env in _TRADING_ENVIRONMENTS:
+            resp = await client.get(
+                f"{base}/v1/snapshots",
+                params={"snapshot_type": "CANDIDATES", "session_date": session_date,
+                        "environment": env, "limit": "10"},
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"snapshots list returned HTTP {resp.status_code}")
+            for snap in resp.json().get("items", []):
+                # PUBLIC_OBSERVATION snapshots appear under every environment — keep once
+                if snap.get("snapshot_id") not in seen:
+                    seen.add(snap.get("snapshot_id"))
+                    snapshots.append(snap)
+    return snapshots
+
+
+# Consecutive poll-failure counters per kind. The first failure and every
+# POLL_FAILURE_WARN_EVERY-th consecutive one are logged at WARNING (a broken pipeline
+# token must be visible), the rest at DEBUG. A success resets the counter.
+POLL_FAILURE_WARN_EVERY = 20
+_poll_failures: dict[str, int] = {}
+
+
+def _warn_throttled(kind: str, msg: str, *args: Any) -> None:
+    n = _poll_failures.get(kind, 0) + 1
+    _poll_failures[kind] = n
+    if n == 1 or n % POLL_FAILURE_WARN_EVERY == 0:
+        logger.warning(msg + " (consecutive failures: %d)", *args, n)
+    else:
+        logger.debug(msg, *args)
+
+
 async def _poll_and_run() -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Session dates are US/Eastern trading days, never UTC dates.
+    today = session_date_et()
+    if not is_trading_day(today):
+        logger.debug("pipeline: %s is not an NYSE trading day — skipping poll", today)
+        return
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     await _auto_import_if_needed(today)
     await _run_premarket_scan_if_needed(today, base, token)
+    await _run_premarket_regime_if_needed(today, base, token)
+    await _run_event_calendar_if_needed(today, base, token)
+    await _run_eligibility_if_needed(today, base, token)
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{base}/v1/snapshots",
-                params={"snapshot_type": "CANDIDATES", "session_date": today, "limit": "10"},
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                logger.debug("pipeline: snapshots list returned %d", resp.status_code)
-                return
-            snapshots = resp.json().get("items", [])
+        snapshots = await _list_candidate_snapshots(base, headers, today)
     except Exception as exc:
-        logger.debug("pipeline: failed to fetch snapshots: %s", exc)
+        _warn_throttled("snapshot-list", "pipeline: failed to list CANDIDATES snapshots "
+                        "(check ALT_AGI_PIPELINE_API_TOKEN scope/validity): %s", exc)
         return
+    _poll_failures.pop("snapshot-list", None)
 
     if not snapshots:
         logger.debug("pipeline: no CANDIDATES snapshots for session=%s", today)
@@ -305,6 +507,9 @@ async def _poll_and_run() -> None:
                     },
                     headers=headers,
                 )
+                if r.status_code != 200:
+                    raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
+                _poll_failures.pop("ranking-check", None)
                 if r.status_code == 200:
                     for rec in r.json().get("items", []):
                         ranked_digest = (rec.get("typed_output") or {}).get(
@@ -319,7 +524,8 @@ async def _poll_and_run() -> None:
                     else:
                         await _run_pipeline_for_snapshot(snap, base, token, today)
         except Exception as exc:
-            logger.debug("pipeline: check failed for snap=%s: %s", snap_id, exc)
+            _warn_throttled("ranking-check", "pipeline: ranking check failed for snap=%s: %s",
+                            snap_id, exc)
 
 
 async def _run_pipeline_for_snapshot(
@@ -387,6 +593,10 @@ async def _run_pipeline_for_snapshot(
         )
         logger.info("pipeline: Nemotron Decision adapter configured url=%s", settings.PIPELINE_NEMOTRON_URL)
 
+    # Hard deadline shared by every skill in this run: once it passes, the runners
+    # refuse to publish (see DeterministicSkillRunner._post), so a result computed by a
+    # thread that outlived the circuit breaker is discarded instead of written.
+    deadline = start + settings.PIPELINE_MAX_RUNTIME_SECONDS
     runner = DeterministicSkillRunner(
         base_url=base,
         token=token,
@@ -395,6 +605,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
     runner_paper = DeterministicSkillRunner(
         base_url=base,
@@ -404,6 +615,7 @@ async def _run_pipeline_for_snapshot(
         timeout=skill_timeout,
         nemotron=nemotron,
         nemotron_confidence_threshold=settings.PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD,
+        deadline=deadline,
     )
 
     payload = snap.get("payload", {})
@@ -435,29 +647,40 @@ async def _run_pipeline_for_snapshot(
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
 
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_started",
                 {"snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "market-regime", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "catalyst-research", "snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass  # event publish failure must never affect the pipeline
 
-        regime_fut = loop.run_in_executor(None, runner.run_market_regime)
-        catalyst_fut = loop.run_in_executor(None, runner.run_catalyst_research, symbols)
-        regime_result, catalyst_result = await asyncio.gather(
-            regime_fut, catalyst_fut, return_exceptions=True
-        )
+        pool = get_executor()
+        regime_fut = loop.run_in_executor(pool, runner.run_market_regime)
+        catalyst_fut = loop.run_in_executor(pool, runner.run_catalyst_research, symbols)
+        # Bounded by the overall deadline: on timeout the threads may keep running, but
+        # the shared deadline makes them refuse to publish, and we stop waiting here.
+        try:
+            regime_result, catalyst_result = await asyncio.wait_for(
+                asyncio.gather(regime_fut, catalyst_fut, return_exceptions=True),
+                timeout=max(deadline - time.monotonic(), 0.1),
+            )
+        except asyncio.TimeoutError:
+            runner.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during market-regime/catalyst-research"
+            ) from None
 
         complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
         complete_generation(strategy_id, session_date, "CatalystAssessment")
@@ -466,23 +689,23 @@ async def _run_pipeline_for_snapshot(
 
         # Notify UI of parallel step completions
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "market-regime", "snapshot_id": snap_id,
                  "status": "error" if isinstance(regime_result, Exception) else "ok"},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "catalyst-research", "snapshot_id": snap_id,
                  "status": "error" if isinstance(catalyst_result, Exception) else "ok"},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_step_started",
                 {"step": "opportunity-ranking", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
 
@@ -516,18 +739,33 @@ async def _run_pipeline_for_snapshot(
                 else catalyst_result
             )
 
+        upstream_errors = {
+            key: run_entry["steps"][key]["error"]
+            for key in ("market_regime", "catalyst_research")
+            if run_entry["steps"].get(key, {}).get("status") == "error"
+        }
+
         # Step 3: ranking — bounded by remaining budget so yfinance calls can't hang the pipeline
         _check_circuit_breaker()
         register_generation(strategy_id, session_date, "CandidateRanking",
                             producer=settings.PIPELINE_INSTALLATION_ID, snapshot_id=snap_id)
-        remaining_budget = settings.PIPELINE_MAX_RUNTIME_SECONDS - (time.monotonic() - start)
-        ranking_timeout = max(remaining_budget - 2.0, 25.0)  # at least 25s regardless of budget
-        ranking_result = await asyncio.wait_for(
-            loop.run_in_executor(
-                None, runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record
-            ),
-            timeout=ranking_timeout,
-        )
+        ranking_timeout = max(deadline - time.monotonic(), 0.1)
+        try:
+            ranking_result = await asyncio.wait_for(
+                loop.run_in_executor(
+                    pool, functools.partial(
+                        runner_paper.run_opportunity_ranking, snap, regime_record, catalyst_record,
+                        upstream_errors=upstream_errors,
+                    ),
+                ),
+                timeout=ranking_timeout,
+            )
+        except asyncio.TimeoutError:
+            runner_paper.cancel()
+            raise TimeoutError(
+                f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
+                "during opportunity-ranking"
+            ) from None
         complete_generation(strategy_id, session_date, "CandidateRanking")
 
         if isinstance(ranking_result, Exception):
@@ -539,18 +777,29 @@ async def _run_pipeline_for_snapshot(
             if created is not False
             else "existing"
         )
+        degraded_inputs = list(ranking_result.get("degraded_inputs") or [])
         run_entry["steps"]["opportunity_ranking"] = {
-            "status": "ok",
+            "status": "degraded" if degraded_inputs else "ok",
             "created": created,
             "completeness": completeness,
+            **({"degraded_inputs": degraded_inputs} if degraded_inputs else {}),
         }
 
+        # An upstream failure (regime / catalysts) means the ranking was published
+        # without those inputs: the run is "degraded", not "complete".
+        degraded = bool(upstream_errors or degraded_inputs)
         elapsed = time.monotonic() - start
-        run_entry["status"] = "complete"
+        run_entry["status"] = "degraded" if degraded else "complete"
         run_entry["elapsed_seconds"] = round(elapsed, 1)
         run_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
         _pipeline_status["last_run_session"] = session_date
-        _pipeline_status["last_run_result"] = "complete"
+        _pipeline_status["last_run_result"] = run_entry["status"]
+        if upstream_errors:
+            observability.mark_job_failure("snapshot_chain")
+            logger.warning("pipeline: skill chain DEGRADED snap=%s upstream failures=%s",
+                           snap_id, sorted(upstream_errors))
+        else:
+            observability.mark_job_success("snapshot_chain")
 
         logger.info(
             "pipeline: skill chain complete snap=%s elapsed=%.1fs "
@@ -562,44 +811,35 @@ async def _run_pipeline_for_snapshot(
         )
 
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_step_complete",
                 {"step": "opportunity-ranking", "snapshot_id": snap_id,
                  "status": run_entry["steps"].get("opportunity_ranking", {}).get("status"),
                  "completeness": run_entry["steps"].get("opportunity_ranking", {}).get("completeness")},
                 strategy_id=strategy_id,
-            ))
-            asyncio.create_task(event_bus.publish(
+            )
+            event_bus.publish_nowait(
                 "pipeline_complete",
                 {"snapshot_id": snap_id, "session_date": session_date,
                  "elapsed_seconds": round(elapsed, 1), "steps": run_entry["steps"]},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
 
-        # Optional: fire agent tier — non-blocking, best-effort.
-        # Agent loads SKILL.md, runs Python via terminal tool, publishes superseding records.
-        if settings.AGENT_URL:
-            asyncio.create_task(
-                _trigger_agent_enhancement(
-                    snap_id, session_date, strategy_id,
-                    candidates=candidates,
-                )
-            )
-
     except (TimeoutError, Exception) as exc:
+        observability.mark_job_failure("snapshot_chain")
         # Always clear generation registry on any failure path
         complete_generation(strategy_id, session_date, "MarketRegimeAssessment")
         complete_generation(strategy_id, session_date, "CatalystAssessment")
         complete_generation(strategy_id, session_date, "CandidateRanking")
         elapsed = time.monotonic() - start
         try:
-            asyncio.create_task(event_bus.publish(
+            event_bus.publish_nowait(
                 "pipeline_error",
                 {"snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
                 strategy_id=strategy_id,
-            ))
+            )
         except Exception:
             pass
         if isinstance(exc, TimeoutError):
@@ -619,87 +859,17 @@ async def _run_pipeline_for_snapshot(
         _pipeline_status["running"] = False
 
 
-async def _trigger_agent_enhancement(
-    snap_id: str,
-    session_date: str,
-    strategy_id: str,
-    candidates: list[dict] | None = None,
-) -> None:
-    """Fire-and-forget agent tier — sends skill tasks to the agent gateway.
-
-    The agent harness (any pluggable implementation with OpenAI-compatible
-    /v1/chat/completions) auto-loads SKILL.md from its external_dirs, executes
-    the procedure using its terminal tool, and publishes superseding intelligence
-    records to the alt-agi REST API. This function's only job is to trigger the
-    agent and log the outcome.
-
-    Skills run sequentially so each skill's intelligence is available when the
-    next runs: market-regime → catalyst-research → opportunity-ranking.
-    Each skill is independently exception-guarded.
-    """
-    agent_url = settings.AGENT_URL
-    agent_key = settings.AGENT_API_KEY
-    model = settings.AGENT_MODEL
-    symbols = [c["symbol"] for c in (candidates or []) if c.get("static_eligible", True)]
-
-    logger.info(
-        "pipeline: agent tier starting session=%s strategy=%s symbols=%d",
-        session_date, strategy_id, len(symbols),
-    )
-
-    invocation_mode = settings.AGENT_INVOCATION_MODE
-    completions_path = settings.AGENT_COMPLETIONS_PATH
-    runs_path = settings.AGENT_RUNS_PATH
-
-    for skill_name, args in [
-        ("market-regime",      f"session={session_date} strategy={strategy_id}"),
-        ("catalyst-research",  f"session={session_date} strategy={strategy_id} symbols={','.join(symbols[:20])}"),
-        ("opportunity-ranking", f"session={session_date} strategy={strategy_id} snap={snap_id}"),
-    ]:
-        try:
-            await invoke_skill(
-                agent_url=agent_url,
-                api_key=agent_key,
-                skill_name=skill_name,
-                args=args,
-                model=model,
-                timeout=300.0,
-                mode=invocation_mode,
-                completions_path=completions_path,
-                runs_path=runs_path,
-            )
-            logger.info(
-                "pipeline: agent skill=%s complete session=%s", skill_name, session_date
-            )
-        except Exception as exc:
-            logger.warning(
-                "pipeline: agent skill=%s failed (non-critical) session=%s: %s",
-                skill_name, session_date, exc,
-            )
-
-    logger.info("pipeline: agent tier complete session=%s", session_date)
-
-
 async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
     """Manually trigger the pipeline — called by POST /v1/pipeline/trigger."""
-    today = session_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # Manual trigger is explicit operator intent, so it is allowed on any date;
+    # the default is today's US/Eastern session date.
+    today = session_date or session_date_et()
     base = settings.API_URL
-    token = settings.API_TOKEN
+    token = settings.pipeline_token
     headers = {"Authorization": f"Bearer {token}"}
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(
-                f"{base}/v1/snapshots",
-                params={"snapshot_type": "CANDIDATES", "session_date": today, "limit": "10"},
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                return {
-                    "triggered": False,
-                    "reason": f"snapshots list returned HTTP {resp.status_code}",
-                }
-            snapshots = resp.json().get("items", [])
+        snapshots = await _list_candidate_snapshots(base, headers, today)
     except Exception as exc:
         return {"triggered": False, "reason": f"snapshots list failed: {exc}"}
 
@@ -709,7 +879,7 @@ async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
             "reason": f"no CANDIDATES snapshots for session={today}",
         }
 
-    asyncio.create_task(_poll_and_run())
+    event_bus.spawn(_poll_and_run())
     return {
         "triggered": True,
         "session_date": today,

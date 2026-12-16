@@ -35,6 +35,12 @@ DEFAULT_SYMBOLS = ["SPY", "QQQ", "IWM", "^VIX"]
 _TICKER_MAP = {"VIX": "^VIX", "^VIX": "^VIX"}
 
 
+def _yf_timeout() -> float:
+    """Per-request yfinance HTTP timeout (seconds) — ALT_AGI_YAHOO_TIMEOUT_SECONDS."""
+    from alt_agi.config import settings  # noqa: PLC0415
+    return float(settings.YAHOO_TIMEOUT_SECONDS)
+
+
 def _now_utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -84,6 +90,7 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
         fetch_sessions = max(days, _SMA_LOOKBACK_SESSIONS)
         df = ticker.history(
             period=f"{fetch_sessions * 7 // 5 + 20}d", auto_adjust=True, actions=False,
+            timeout=_yf_timeout(),
         )
         if df is None or df.empty:
             return {
@@ -181,7 +188,8 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
         period_map = {1: "1d", 2: "2d", 3: "5d", 4: "5d", 5: "5d"}
         period = period_map.get(days, "5d")
         ticker = yf.Ticker(yf_symbol)
-        df = ticker.history(period=period, interval=interval, auto_adjust=True, actions=False)
+        df = ticker.history(period=period, interval=interval, auto_adjust=True, actions=False,
+                            timeout=_yf_timeout())
         if df is None or df.empty:
             return {
                 "available": False, "symbol": symbol, "interval": interval,
@@ -545,7 +553,8 @@ def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
 
         ET = ZoneInfo("America/New_York")
         ticker = yf.Ticker(symbol)
-        df = ticker.history(period="2d", interval="1m", prepost=True, auto_adjust=True, actions=False)
+        df = ticker.history(period="2d", interval="1m", prepost=True, auto_adjust=True, actions=False,
+                            timeout=_yf_timeout())
         if df is None or df.empty:
             return {"available": False, "symbol": symbol, "limitations": ["NO_DATA"]}
 
@@ -657,7 +666,7 @@ def _fetch_spy_premarket_gap_sync() -> dict[str, Any]:
         from concurrent.futures import ThreadPoolExecutor as _TP, TimeoutError as _FT  # noqa: PLC0415
         with _TP(max_workers=1) as _p:
             _fut = _p.submit(ticker.history, period="2d", interval="1m", prepost=True,
-                             auto_adjust=True, actions=False)
+                             auto_adjust=True, actions=False, timeout=_yf_timeout())
             try:
                 df = _fut.result(timeout=15)
             except _FT:

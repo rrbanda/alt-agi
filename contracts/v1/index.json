@@ -1,8 +1,12 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "candidate_ranking": "7600866e52d289aa",
+    "advisory_analysis": "f0ff921b89c36198",
+    "candidate_ranking": "bd6b70ac96c03b4d",
     "catalyst_assessment": "6ec2bbf149148b4f",
+    "eligibility_assessment": "6becaac09c2dab76",
+    "event_calendar": "3033e72765913a10",
+    "execution_analysis": "83bb6155ef56d522",
     "execution_profile_recommendation": "4978e14755a1b553",
     "experiment_result": "9b26c685fb3fa90c",
     "experiment_specification": "34bfcacabc45b139",
@@ -13,7 +17,7 @@
     "portfolio_context": "fd610776ebef88f2",
     "position_size_recommendation": "5223299ef9badc7c",
     "premkt_scan_result": "3b43e69d72385b53",
-    "source_snapshot": "84ca79c143f791c6",
+    "source_snapshot": "5ca95281d1d9f265",
     "strategy_profile_recommendation": "3d02e7df93ff664b",
     "trade_outcome_feedback": "82b34c6b79e04bc0",
     "trade_signal": "4bbc00640b8b544f"

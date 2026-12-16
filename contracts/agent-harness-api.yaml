@@ -1,349 +1,241 @@
 openapi: 3.1.0
 info:
-  title: Agent Harness Gateway API
-  version: 1.0.0
+  title: Agent Harness Gateway API (subset used by alt-agi)
+  version: 2.0.0
   description: |
-    Minimum API contract that any pluggable agent harness must implement to
-    integrate with alt-agi's agent tier.
+    Minimum contract an agent gateway must implement for alt-agi's agent tier
+    (alt_agi/adapters/agent_harness.py). The reference implementation is the Hermes API
+    server (`hermes gateway run` with `API_SERVER_ENABLED=true`), verified against Hermes
+    gateway/platforms/api_server_runs.py (main @ 4ff69a6e). NousResearch publishes no
+    OpenAPI document for this REST surface; this file is alt-agi's contract.
 
-    ## How alt-agi uses the agent harness
+    ## Role of the agent tier
 
-    The alt-agi pipeline sends skill invocation tasks to the harness gateway.
-    A "skill" is a directory containing a `SKILL.md` file that the harness
-    auto-discovers via `external_dirs` configuration. When the user message
-    content begins with `/{skill-name}`, the harness resolves it to the
-    matching `SKILL.md`, loads the procedure, executes Python code via its
-    terminal tool (Python + httpx), and publishes intelligence records to the
-    alt-agi REST API before returning a response.
+    The agent tier is OFF the order path. alt-agi starts runs only for the post-close
+    session debrief (once per NYSE trading day, >= 16:15 ET) and for on-demand advisory
+    work (POST /v1/agent/runs on alt-agi, admin scope). Agent output is advisory and
+    never supersedes deterministic operational records.
 
-    ## Skill invocation convention
+    ## Skill invocation
 
-    The user message content MUST begin with `/{skill-name}`:
+    The API server does NOT expand `/skill args` slash commands for `/v1/runs` input
+    (Hermes docs user-guide/features/api-server.md: structured content "is not
+    interpreted as a gateway slash command"). alt-agi therefore sends an explicit
+    instruction to call `skill_view` with the skill name and follow it, plus the run
+    arguments as a JSON block (data, not instructions). alt-agi checks the event
+    stream for a `tool.started` event with `tool == "skill_view"` naming the skill; a
+    run without it is recorded as unverified.
 
-    ```
-    /market-regime session=2026-12-15 strategy=ALT-ORB-01
-    /catalyst-research session=2026-12-15 strategy=ALT-ORB-01 symbols=AAPL,TSLA
-    /opportunity-ranking session=2026-12-15 strategy=ALT-ORB-01 snap=snap123
-    ```
+    ## Tools and provenance
 
-    Arguments follow in `key=value` format, space-separated. The harness maps
-    the slash command to `skills/{skill-name}/SKILL.md` in its `external_dirs`.
+    The agent reaches alt-agi only through alt-agi's MCP server (streamable HTTP at
+    `{alt-agi}/mcp`), configured in the gateway profile (`mcp_servers.altagi`) with the
+    agent's own write-scoped token. Write tools stamp `producer_run_id` with the active
+    alt-agi run id, which alt-agi also sends as `session_id` (fresh conversation per
+    run) and `Idempotency-Key`.
 
-    ## Record publishing contract
+    ## Event stream wire format
 
-    Intelligence records are published to alt-agi's REST API **during** skill
-    execution (before this endpoint returns), not after. The caller does not
-    parse the response body for records — by the time the response arrives,
-    records are already committed to DuckDB.
+    `GET /v1/runs/{run_id}/events` is `text/event-stream`:
+      * comment frames: `: open` (first), `: keepalive` (about every 10 s while idle),
+        `: stream closed` (last). There is no `[DONE]` sentinel.
+      * data frames: `id: <seq>` then `data: <json>` where the JSON object always has
+        `event` (the event name), `run_id`, `timestamp`, `seq`.
+      * terminal events: `run.completed`, `run.failed`, `run.cancelled`,
+        `run.interrupted`. A stream that closes without one is an error for alt-agi.
+      * `approval.request`: the run parks in `waiting_for_approval`. alt-agi never
+        approves on the agent's behalf: it answers `deny` and stops the run.
 
-    ## Pluggable harness compatibility
+    ## Timeouts
 
-    Any agent harness that:
-    - Accepts `POST /v1/chat/completions` with OpenAI message format
-    - Resolves `/{skill-name}` user messages to SKILL.md procedures from its external_dirs
-    - Executes Python via a terminal tool (httpx calls to alt-agi REST API)
-
-    is a compatible agent harness. The reference implementation is Hermes
-    (NousResearch, `nousresearch/hermes-agent:stable`).
-
-    ## What Hermes does and does not formally spec
-
-    Hermes provides:
-    - **OpenRPC spec** (`gateway-contract.openrpc.json`) — covers the WebSocket/JSON-RPC
-      gateway at `/api/ws` with 53 canonical methods (session.create, prompt.submit, etc.)
-      This is NOT the integration path alt-agi uses.
-    - **Programmatic integration doc** (`apps/docs/content/en/developer-guide/programmatic-integration.md`)
-      — covers all three integration protocols in markdown. No machine-readable REST spec.
-
-    The REST HTTP API (`/v1/chat/completions`, `/v1/runs`) has **no published OpenAPI spec**
-    from NousResearch. This file is the authoritative contract for what alt-agi requires.
-
-    ## Future: WebSocket integration
-
-    The OpenRPC spec describes an alternative integration path via WebSocket JSON-RPC at
-    `/api/ws`. Methods like `prompt.submit` and `session.create` could replace the REST
-    path for real-time streaming skill execution. This is not currently implemented in
-    alt-agi's adapter but is documented here as a known alternative path.
+    HTTP read timeouts never fire on a stream with keepalives, so alt-agi enforces a
+    wall-clock budget (ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS) and calls
+    `POST /v1/runs/{run_id}/stop` on expiry.
 
 servers:
-  - url: http://agent:8642
-    description: Agent gateway — REST HTTP (compose service)
-  - url: http://localhost:8642
-    description: Agent gateway — REST HTTP (local development)
-  - url: ws://agent:8642/api/ws
-    description: Agent gateway — WebSocket JSON-RPC (OpenRPC; not used by alt-agi's current adapter)
+  - url: http://hermes:8642
+    description: Hermes API server on the compose bridge network
+  - url: http://127.0.0.1:8642
+    description: Local development
 
 security:
   - bearerAuth: []
 
 paths:
-  /v1/chat/completions:
-    post:
-      operationId: invokeSkillSync
-      summary: Invoke a skill synchronously
-      description: |
-        Send a skill slash-command to the agent gateway. The gateway loads the
-        matching SKILL.md, executes the procedure using its terminal tool, and
-        returns when the skill completes. Intelligence records are published to
-        alt-agi before the response arrives.
-
-        **Required by alt-agi.** This is the endpoint `invoke_skill()` calls.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ChatCompletionRequest'
-            examples:
-              market_regime:
-                summary: Invoke market-regime skill
-                value:
-                  model: hermes-agent
-                  messages:
-                    - role: user
-                      content: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
-              catalyst_research:
-                summary: Invoke catalyst-research skill
-                value:
-                  model: hermes-agent
-                  messages:
-                    - role: user
-                      content: "/catalyst-research session=2026-12-15 strategy=ALT-ORB-01 symbols=AAPL,TSLA,NVDA"
-              opportunity_ranking:
-                summary: Invoke opportunity-ranking skill
-                value:
-                  model: hermes-agent
-                  messages:
-                    - role: user
-                      content: "/opportunity-ranking session=2026-12-15 strategy=ALT-ORB-01 snap=snap-abc123"
-      responses:
-        '200':
-          description: Skill completed — records already published to alt-agi
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChatCompletionResponse'
-        '400':
-          description: Invalid request (malformed JSON, missing required fields)
-        '401':
-          description: Unauthorized (invalid or missing Bearer token)
-        '404':
-          description: Skill not found in external_dirs
-        '500':
-          description: Skill execution failed
-
   /v1/runs:
     post:
-      operationId: invokeSkillAsync
-      summary: Invoke a skill asynchronously
-      description: |
-        Submit a skill task and receive a run_id immediately. Poll
-        `GET /v1/runs/{id}` or stream `GET /v1/runs/{id}/events` for status.
-        Use when skill execution may exceed HTTP client timeout thresholds.
-
-        **Optional.** alt-agi uses synchronous completions by default.
-        Set `ALT_AGI_AGENT_INVOCATION_MODE=async` to use this path instead.
+      operationId: createRun
+      summary: Start an agent run (asynchronous)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: alt-agi sends its run id; a retried submit returns the same run.
+          schema: {type: string, maxLength: 255}
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RunRequest'
+              type: object
+              required: [input]
+              properties:
+                input:
+                  type: string
+                  description: User message — the explicit skill invocation built by alt-agi.
+                instructions:
+                  type: string
+                  description: Ephemeral system prompt (alt-agi's advisory/untrusted-content rules).
+                session_id:
+                  type: string
+                  description: alt-agi run id — a fresh conversation per run.
+                model:
+                  type: string
+                  description: Model name the gateway advertises (ALT_AGI_AGENT_MODEL).
       responses:
-        '202':
+        "202":
           description: Run accepted
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RunCreated'
-        '401':
-          description: Unauthorized
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: {type: string, examples: ["run_3f2a..."]}
+                  status: {$ref: "#/components/schemas/RunStatus"}
+                  replayed:
+                    type: boolean
+                    description: true when an Idempotency-Key replay returned an existing run
+        "400": {description: Invalid request}
+        "401": {description: Missing/invalid API_SERVER_KEY}
+        "429": {description: Concurrency limit reached}
 
   /v1/runs/{run_id}:
     get:
-      operationId: getRunStatus
-      summary: Poll async run status
-      description: |
-        Poll the status of an async skill run. Status transitions:
-        `started → running → completed | failed | cancelled`.
+      operationId: getRun
+      summary: Poll run status (used by alt-agi to confirm completion)
       parameters:
-        - name: run_id
-          in: path
-          required: true
-          schema:
-            type: string
+        - {name: run_id, in: path, required: true, schema: {type: string}}
       responses:
-        '200':
-          description: Run status
+        "200":
+          description: Run status object
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RunStatus'
-        '404':
-          description: Run not found
+                type: object
+                required: [run_id, status]
+                properties:
+                  run_id: {type: string}
+                  status: {$ref: "#/components/schemas/RunStatus"}
+                  output: {type: string}
+                  error: {type: string}
+                  usage: {$ref: "#/components/schemas/Usage"}
+                  last_event: {type: string}
+        "404": {description: Unknown run}
 
   /v1/runs/{run_id}/events:
     get:
       operationId: streamRunEvents
-      summary: Stream async run events via SSE
-      description: |
-        Server-Sent Events stream for a running skill task. Events include:
-        `tool.started`, `tool.completed`, `message.delta`, `run.completed`,
-        `run.failed`. Connect with `Accept: text/event-stream`.
+      summary: Server-sent events for one run
       parameters:
-        - name: run_id
-          in: path
-          required: true
-          schema:
-            type: string
+        - {name: run_id, in: path, required: true, schema: {type: string}}
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Resume after this seq (replay from the retained buffer)
+          schema: {type: string}
       responses:
-        '200':
-          description: SSE event stream
+        "200":
+          description: SSE stream (see info.description for framing)
           content:
             text/event-stream:
-              schema:
-                type: string
-        '404':
-          description: Run not found
+              schema: {$ref: "#/components/schemas/RunEvent"}
 
   /v1/runs/{run_id}/stop:
     post:
       operationId: stopRun
-      summary: Stop an async run
+      summary: Stop a run (alt-agi calls this on timeout, approval denial or a broken stream)
       parameters:
-        - name: run_id
-          in: path
-          required: true
-          schema:
-            type: string
+        - {name: run_id, in: path, required: true, schema: {type: string}}
       responses:
-        '200':
-          description: Run cancelled
+        "200": {description: Stop requested}
+        "404": {description: Unknown run}
+
+  /v1/runs/{run_id}/approval:
+    post:
+      operationId: resolveApproval
+      summary: Resolve a pending approval (alt-agi only ever sends "deny")
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [choice]
+              properties:
+                choice: {type: string, enum: [once, session, always, deny]}
+                request_id: {type: string}
+      responses:
+        "200": {description: Approval resolved}
 
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Bearer token — set via ALT_AGI_AGENT_API_KEY in alt-agi config
+      description: Hermes API_SERVER_KEY (alt-agi setting ALT_AGI_AGENT_API_KEY)
 
   schemas:
-    ChatCompletionRequest:
-      type: object
-      required: [model, messages]
-      properties:
-        model:
-          type: string
-          description: |
-            Model name the gateway exposes. Configure via ALT_AGI_AGENT_MODEL.
-            For Hermes: "hermes-agent".
-          example: hermes-agent
-        messages:
-          type: array
-          minItems: 1
-          items:
-            $ref: '#/components/schemas/Message'
-          description: |
-            Message history. The last user message triggers skill invocation
-            when its content begins with /{skill-name}.
-        max_tokens:
-          type: integer
-          description: Maximum tokens in the response (agent summary, not records)
-          default: 1024
-        stream:
-          type: boolean
-          default: false
-          description: If true, stream tokens via SSE (not used by alt-agi's adapter)
-
-    Message:
-      type: object
-      required: [role, content]
-      properties:
-        role:
-          type: string
-          enum: [system, user, assistant]
-        content:
-          type: string
-          description: |
-            For skill invocation: MUST begin with /{skill-name} followed by
-            space-separated key=value arguments.
-            Example: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
-
-    ChatCompletionResponse:
-      type: object
-      properties:
-        id:
-          type: string
-          example: chatcmpl-abc123
-        object:
-          type: string
-          enum: [chat.completion]
-        choices:
-          type: array
-          items:
-            $ref: '#/components/schemas/Choice'
-        usage:
-          $ref: '#/components/schemas/Usage'
-
-    Choice:
-      type: object
-      properties:
-        index:
-          type: integer
-        message:
-          $ref: '#/components/schemas/Message'
-        finish_reason:
-          type: string
-          enum: [stop, length, tool_calls]
+    RunStatus:
+      type: string
+      enum: [queued, started, running, waiting_for_approval, completed, failed, cancelled, interrupted, unknown]
+      description: |
+        `started` appears only in the 202 admission response; polling returns the others.
 
     Usage:
       type: object
-      properties:
-        prompt_tokens:
-          type: integer
-        completion_tokens:
-          type: integer
-        total_tokens:
-          type: integer
+      additionalProperties: {type: integer}
+      examples:
+        - {input_tokens: 1200, output_tokens: 300, total_tokens: 1500}
 
-    RunRequest:
+    RunEvent:
       type: object
-      required: [input]
+      description: JSON payload of one `data:` frame. Key order on the wire is event, run_id, timestamp, ...fields, seq.
+      required: [event, run_id, timestamp, seq]
       properties:
-        input:
+        event:
           type: string
-          description: |
-            Skill invocation string. MUST begin with /{skill-name}.
-            Example: "/market-regime session=2026-12-15 strategy=ALT-ORB-01"
-        model:
-          type: string
-          description: Model name the gateway exposes
-          example: hermes-agent
-
-    RunCreated:
-      type: object
-      required: [run_id, status]
-      properties:
-        run_id:
-          type: string
-          description: Unique run identifier for polling and SSE subscription
-          example: run_abc123
-        status:
-          type: string
-          enum: [started]
-
-    RunStatus:
-      type: object
-      required: [run_id, status]
-      properties:
-        run_id:
-          type: string
-        status:
-          type: string
-          enum: [started, running, completed, failed, cancelled]
-        output:
-          type: string
-          description: Agent response text (only present when status=completed)
+          description: Event name.
+          examples: [tool.started, tool.completed, message.delta, message.interim, reasoning.available,
+                     approval.request, approval.responded, run.steered, replay.truncated,
+                     run.completed, run.failed, run.cancelled, run.interrupted]
+        run_id: {type: string}
+        timestamp: {type: number, description: Unix epoch seconds}
+        seq: {type: integer, description: Monotonic per run; also the SSE id}
+        tool: {type: string, description: "tool.started / tool.completed: tool name (MCP tools are prefixed, e.g. mcp_altagi_<tool>)"}
+        preview: {type: string, description: "tool.started: redacted argument preview; tool.completed: redacted result preview"}
+        tool_call_id: {type: string}
+        duration: {type: number, description: "tool.completed: seconds"}
         error:
-          type: string
-          description: Error message (only present when status=failed)
+          description: "tool.completed: boolean failure flag; run.failed / run.interrupted: error text"
+          oneOf: [{type: boolean}, {type: string}]
+        delta: {type: string, description: "message.delta: streamed text"}
+        output: {type: string, description: "run.completed: final response"}
+        usage: {$ref: "#/components/schemas/Usage"}
+        runtime:
+          type: object
+          description: "run.completed: provider/model that served the turn"
+          properties:
+            provider: {type: string}
+            model: {type: string}
+        completed: {type: boolean}
+        partial: {type: boolean}
+        interrupted: {type: boolean}
+        turn_exit_reason: {type: string}
+        request_id: {type: string, description: "approval.request: id to send back with the decision"}
+        choices:
+          type: array
+          items: {type: string}
+          description: "approval.request: allowed decisions"

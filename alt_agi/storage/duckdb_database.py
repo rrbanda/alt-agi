@@ -6,8 +6,8 @@ Design:
 - Native TIMESTAMPTZ columns; no string-based timestamp comparisons.
 - Explicit BEGIN/COMMIT/ROLLBACK for all multi-statement operations.
 - Reconnect on transient connection errors (one retry, then re-raise).
-- Schema version tracked in metadata table.
-- All tables — including quarantine_log — created atomically at startup.
+- Schema version tracked in metadata.schema_version; ordered, idempotent
+  migrations (``MIGRATIONS``) upgrade an existing file in place at connect.
 """
 from __future__ import annotations
 
@@ -24,12 +24,14 @@ import duckdb
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
+# Version-1 base schema. Never edit: it is the starting point every database is
+# brought up from (fresh files run it, then all migrations). Schema changes go in
+# MIGRATIONS below so existing production files are upgraded in place.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata (
     key    VARCHAR PRIMARY KEY,
     value  VARCHAR NOT NULL
 );
-INSERT OR IGNORE INTO metadata VALUES ('schema_version', '1');
 
 CREATE TABLE IF NOT EXISTS snapshots (
     snapshot_id      VARCHAR PRIMARY KEY,
@@ -130,6 +132,230 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_at  ON quarantine_log (quarantined_at)
 """
 
 
+def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
+    """Compute content digests for rows that do not have one yet (idempotent).
+
+    Used by migration 2 and by out-of-band loaders (migrate_sqlite) that insert
+    rows without going through the repositories.
+    """
+    from alt_agi.storage.digests import (  # noqa: PLC0415
+        experiment_digest, experiment_result_digest, intelligence_digest, resolve_snapshot_digests,
+    )
+
+    cur = conn.execute("SELECT * FROM intelligence WHERE content_digest IS NULL")
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        conn.execute(
+            "UPDATE intelligence SET content_digest=? WHERE intelligence_id=?",
+            [intelligence_digest(row), row["intelligence_id"]],
+        )
+
+    cur = conn.execute("SELECT * FROM snapshots WHERE canonical_digest IS NULL")
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        canonical, content = resolve_snapshot_digests(row, row.get("content_digest"))
+        conn.execute(
+            "UPDATE snapshots SET canonical_digest=?, content_digest=? WHERE snapshot_id=?",
+            [canonical, content, row["snapshot_id"]],
+        )
+
+    for exp_id, spec in conn.execute(
+        "SELECT experiment_id, spec FROM experiments WHERE content_digest IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE experiments SET content_digest=? WHERE experiment_id=?",
+            [experiment_digest(spec), exp_id],
+        )
+    for res_id, exp_id, result in conn.execute(
+        "SELECT result_id, experiment_id, result FROM experiment_results WHERE content_digest IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE experiment_results SET content_digest=? WHERE result_id=?",
+            [experiment_result_digest(exp_id, result), res_id],
+        )
+
+
+def _migration_2_content_digests(conn: duckdb.DuckDBPyConnection) -> None:
+    """Add server-computed content digest columns and backfill existing rows."""
+    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS canonical_digest VARCHAR")
+    conn.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    conn.execute("ALTER TABLE experiment_results ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    backfill_digests(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_supersedes ON intelligence (supersedes_id)")
+
+
+def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
+    """Server-assigned provenance: the authenticated principal that wrote each record."""
+    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
+
+
+def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
+    """Strategy-neutral market-wide public records + point-in-time read indexes.
+
+    1. PUBLIC_OBSERVATION MarketRegimeAssessment / PremktScanResult rows written with a
+       concrete strategy_id (e.g. ALT-ORB-01) are re-stamped with the reserved
+       MARKET_WIDE_STRATEGY_ID, and their content_digest is recomputed, so the
+       deploy-day pipeline run (which now writes __market__) finds, supersedes and
+       idempotently replays them instead of 409-ing. Quarantined rows are left as-is
+       (audit-only). Idempotent: only rows not already stamped are touched.
+    2. Indexes for known_at reads: quarantine_log (record_type, record_id) for the
+       as-of-known_at source_type join, and intelligence (strategy_id,
+       typed_output_type, recorded_at) for strategy-scoped point-in-time listings.
+    """
+    _restamp_market_wide(conn, ("MarketRegimeAssessment", "PremktScanResult"))
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
+        "ON intelligence (strategy_id, typed_output_type, recorded_at)"
+    )
+
+
+def _restamp_market_wide(conn: duckdb.DuckDBPyConnection, typed_output_types) -> None:
+    """Re-stamp PUBLIC_OBSERVATION rows of ``typed_output_types`` with __market__ and
+    recompute their content_digest. Idempotent (only unstamped rows are touched)."""
+    from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID  # noqa: PLC0415
+    from alt_agi.storage.digests import intelligence_digest  # noqa: PLC0415
+
+    types = sorted(typed_output_types)
+    placeholders = ",".join("?" * len(types))
+    cur = conn.execute(
+        f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "
+        f"AND typed_output_type IN ({placeholders}) AND strategy_id <> ?",
+        [*types, MARKET_WIDE_STRATEGY_ID],
+    )
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        row["strategy_id"] = MARKET_WIDE_STRATEGY_ID
+        conn.execute(
+            "UPDATE intelligence SET strategy_id=?, content_digest=? WHERE intelligence_id=?",
+            [MARKET_WIDE_STRATEGY_ID, intelligence_digest(row), row["intelligence_id"]],
+        )
+
+
+def _migration_8_market_wide_event_risk(conn: duckdb.DuckDBPyConnection) -> None:
+    """EventCalendar / EligibilityAssessment became market-wide typed outputs: re-stamp
+    any PUBLIC_OBSERVATION row written with a concrete strategy_id as __market__ (the
+    pipeline already wrote them as __market__, so this normally touches nothing)."""
+    _restamp_market_wide(conn, ("EventCalendar", "EligibilityAssessment"))
+
+def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
+    """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
+    from alt_agi.extractors.store import migration_6_extractor_runs  # noqa: PLC0415
+    migration_6_extractor_runs(conn)
+def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_runs — one row per agent-tier run (post-close debrief / on-demand skill).
+
+    ``run_id`` is minted by alt-agi before the run is submitted and is the
+    producer_run_id stamped on every record the run writes; ``harness_run_id`` is the
+    gateway's own id (Hermes ``run_…``) used for status/stop calls.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            run_id              VARCHAR PRIMARY KEY,
+            harness_run_id      VARCHAR,
+            skill               VARCHAR NOT NULL,
+            trigger             VARCHAR NOT NULL,
+            args                JSON,
+            session_date        VARCHAR,
+            status              VARCHAR NOT NULL,
+            started_at          TIMESTAMPTZ NOT NULL,
+            finished_at         TIMESTAMPTZ,
+            usage               JSON,
+            runtime             JSON,
+            tools_called        JSON,
+            skill_loaded        BOOLEAN NOT NULL DEFAULT FALSE,
+            verified            BOOLEAN NOT NULL DEFAULT FALSE,
+            error               VARCHAR,
+            produced_record_ids JSON,
+            requested_by        VARCHAR
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_skill ON agent_runs (skill, session_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_started ON agent_runs (started_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_producer_run ON intelligence (producer_run_id)")
+
+
+# Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
+# backfill only NULLs) so a crash between DDL and the version bump is safe.
+MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
+    (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
+    (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
+    (4, "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
+     _migration_4_market_wide_and_pit),
+    # 5 intentionally unused (the eligibility/alerting work needed no schema change).
+    (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
+    (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
+    (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
+]
+
+BASE_SCHEMA_VERSION = 1
+LATEST_SCHEMA_VERSION = max([BASE_SCHEMA_VERSION] + [m[0] for m in MIGRATIONS])
+
+
+def _exec_script(conn: duckdb.DuckDBPyConnection, script: str) -> None:
+    for stmt in script.strip().split(";\n"):
+        stmt = stmt.strip()
+        if stmt:
+            conn.execute(stmt)
+
+
+def read_schema_version(conn: duckdb.DuckDBPyConnection) -> int | None:
+    try:
+        row = conn.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
+    except duckdb.CatalogException:
+        return None
+    return int(row[0]) if row else None
+
+
+def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
+    """Create the base schema if needed, then apply pending migrations in order.
+
+    Returns the resulting schema version. Raises if the file was written by a
+    newer schema than this code understands, or if a migration fails (the
+    failing migration is rolled back and the version is not bumped).
+    """
+    _exec_script(conn, _SCHEMA)
+    conn.execute(
+        "INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", [str(BASE_SCHEMA_VERSION)]
+    )
+    current = read_schema_version(conn) or BASE_SCHEMA_VERSION
+    if current > LATEST_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema_version={current} is newer than this build supports "
+            f"({LATEST_SCHEMA_VERSION}); refusing to start"
+        )
+    for version, description, fn in MIGRATIONS:
+        if version <= current:
+            continue
+        logger.info("duckdb migrating schema %d -> %d: %s", current, version, description)
+        conn.execute("BEGIN")
+        try:
+            fn(conn)
+            conn.execute(
+                "UPDATE metadata SET value=? WHERE key='schema_version'", [str(version)]
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO metadata VALUES (?, ?)",
+                [f"migration_{version}_applied_at", datetime.now(timezone.utc).isoformat()],
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            logger.error("duckdb migration to schema %d failed", version, exc_info=True)
+            raise
+        current = version
+    return current
+
+
 class DuckDatabase:
     """Thread-safe DuckDB database with async interface and reconnect resilience."""
 
@@ -138,19 +364,20 @@ class DuckDatabase:
         self._conn: duckdb.DuckDBPyConnection | None = None
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="duckdb")
+        self.schema_version: int | None = None
 
     # ── Schema ────────────────────────────────────────────────────────────────
 
     def _init_schema(self) -> None:
         assert self._conn is not None
-        for stmt in _SCHEMA.strip().split(";\n"):
-            stmt = stmt.strip()
-            if stmt:
-                try:
-                    self._conn.execute(stmt)
-                except Exception as e:
-                    if "already exists" not in str(e).lower():
-                        raise
+        self.schema_version = apply_schema(self._conn)
+
+    def _init_ops_schema(self) -> None:
+        # Security/ops tables (kill switch, audit trails) live in storage/ops_store.py,
+        # independent of the intelligence schema above.
+        from alt_agi.storage.ops_store import init_ops_schema  # noqa: PLC0415
+        assert self._conn is not None
+        init_ops_schema(self._conn)
 
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
@@ -158,6 +385,7 @@ class DuckDatabase:
         """Open DuckDB connection and initialise schema. Call from thread pool."""
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb connected path=%s", self._path)
 
     def _reconnect(self) -> None:
@@ -170,6 +398,7 @@ class DuckDatabase:
             pass
         self._conn = duckdb.connect(self._path)
         self._init_schema()
+        self._init_ops_schema()
         logger.info("duckdb reconnected path=%s", self._path)
 
     def close(self) -> None:
@@ -215,6 +444,10 @@ class DuckDatabase:
             )
         except Exception:
             return False
+
+    async def current_schema_version(self) -> int | None:
+        """Schema version as recorded in the database file (metadata.schema_version)."""
+        return await self.run_async(lambda: read_schema_version(self._db))
 
     # ── Maintenance ───────────────────────────────────────────────────────────
 

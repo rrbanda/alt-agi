@@ -100,3 +100,34 @@ def test_broken_filter_detection():
     assert scan_filters_look_broken(junk, min_price=5.0) is True
     assert scan_filters_look_broken([{"close": 50.0}, {"close": 3.0}], min_price=5.0) is False
     assert scan_filters_look_broken([], min_price=5.0) is False
+
+
+def test_premarket_rvol_sort_and_dollar_floor_apply_to_full_set():
+    """Ranking by premarket volume / ADV happens locally over the whole filtered set,
+    and the $ premarket-volume floor drops thin names."""
+    def row(sym, pm_vol, adv, px, sector):
+        return {"ticker": f"NASDAQ:{sym}", "name": sym, "close": px, "open": px, "gap": 0.1,
+                "change": 0.1, "relative_volume_10d_calc": 1.0, "volume": adv,
+                "average_volume_10d_calc": adv, "market_cap_basic": 1e9, "EMA20": px, "EMA50": px,
+                "RSI": 50, "ATR": 1.0, "premarket_close": px, "premarket_change": 3.0,
+                "premarket_gap": 2.0, "premarket_volume": pm_vol, "sector": sector}
+    df = pd.DataFrame([
+        row("BIGGAP", 60_000, 10_000_000, 30.0, "Technology"),   # rvol 0.006
+        row("INPLAY", 900_000, 3_000_000, 20.0, "Health Technology"),  # rvol 0.30
+        row("THIN", 60_000, 1_200_000, 10.0, "Finance"),          # $600k < $1M floor
+    ])
+    captured = {}
+
+    def fake(self, **_kw):
+        captured["limit"] = self.query.get("range")
+        return 3, df
+
+    with patch("tradingview_screener.Query.get_scanner_data", fake):
+        r = _run_scan_sync(1.5, 1.0, 5.0, 1_000_000, 1, ["NASDAQ"], phase="premarket",
+                           min_premarket_volume=50_000, min_atr=0.5,
+                           min_premarket_dollar_volume=1_000_000, sort_by="premarket_rvol")
+    assert captured["limit"][1] > 1                      # fetched the full set, not top-1 by gap
+    assert [x["symbol"] for x in r["results"]] == ["INPLAY"]
+    assert r["results"][0]["sector"] == "Health Technology"
+    assert r["results"][0]["premarket_rvol"] == pytest.approx(0.3)
+    assert r["sorted_by"] == "premarket_rvol"

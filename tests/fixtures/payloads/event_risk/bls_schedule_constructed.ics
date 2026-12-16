@@ -1,0 +1,31 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Bureau of Labor Statistics//Release Schedule//EN
+X-COMMENT:Constructed in the RFC 5545 shape of https://www.bls.gov/schedule/news_release/bls.ics (live fetch from the build host returned HTTP 403). Dates are illustrative.
+BEGIN:VEVENT
+DTSTART;TZID=US-Eastern:20270108T083000
+SUMMARY:Employment Situation for December 2026
+UID:bls-1
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=US-Eastern:20270113T083000
+SUMMARY:Consumer Price Index for December 20
+ 26
+UID:bls-2
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=US-Eastern:20270114T083000
+SUMMARY:Producer Price Index for December 2026
+UID:bls-3
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=US-Eastern:20270114T100000
+SUMMARY:Job Openings and Labor Turnover Survey for November 2026
+UID:bls-4
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20270115
+SUMMARY:Real Earnings for December 2026
+UID:bls-5
+END:VEVENT
+END:VCALENDAR

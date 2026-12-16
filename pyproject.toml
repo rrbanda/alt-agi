@@ -13,19 +13,23 @@ dependencies = [
     "pydantic>=2.9.0",
     "pydantic-settings>=2.5.0",
     "httpx>=0.27.0",
-    "aiosqlite>=0.20.0",
     "click>=8.1.0",
     "python-dotenv>=1.0.0",
-    "duckdb>=0.10.0",
+    # Pinned exactly: the on-disk DuckDB file format must match the engine that
+    # wrote it. Upgrade deliberately (backup first, see docs/deployment/backup-restore.md).
+    "duckdb==2.0.1",
     "yfinance>=0.2.40",
     # tradingview-screener removed from PyPI Dec 2026 — vendored at vendor/tradingview_screener/
+    # (see vendor/tradingview_screener/PROVENANCE.md). Its query.py imports requests directly.
+    "requests>=2.31,<3",
     "arch>=5.0",
     # Structured logging — JSON output + context propagation across async tasks
     "structlog>=26.0",
     # Prometheus metrics scrape endpoint
     "prometheus-fastapi-instrumentator>=7.0",
-    # Rate limiting — token bucket per consumer token
-    "slowapi>=0.1.9",
+    # Moving-window rate limits for upstream-provider fan-out endpoints (alt_agi/api/ratelimit.py)
+    "limits>=3.0",
+    "mcp>=1.12,<2",
 ]
 
 [project.optional-dependencies]
@@ -60,6 +64,15 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
 ]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["vendor"]
+
+[tool.ruff.lint]
+# CI gate: syntax errors, undefined names and other real-bug classes only.
+# Widen deliberately once the existing style backlog is cleaned up.
+select = ["E9", "F63", "F7", "F82"]
 
 [tool.setuptools.package-data]
 "alt_agi" = ["py.typed"]

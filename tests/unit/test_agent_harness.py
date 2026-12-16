@@ -1,236 +1,144 @@
-"""Unit tests for the agent harness adapter — async SSE runs and sync completions."""
-import asyncio
+"""Agent harness against a fake Hermes API server speaking the real /v1/runs wire format."""
+from __future__ import annotations
+
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
-def _sse_lines(*events: dict) -> list[str]:
-    """Build SSE data lines from event dicts."""
-    return [f"data: {json.dumps(e)}" for e in events]
+from alt_agi.adapters import agent_harness
+from tests.fakes.fake_hermes import API_KEY, FakeHermes, completed_scenario
 
 
-def _make_stream_mock(lines: list[str]):
-    """Mock httpx stream context manager that yields SSE lines."""
-    async def _aiter_lines():
-        for line in lines:
-            yield line
-
-    mock_stream = MagicMock()
-    mock_stream.aiter_lines = _aiter_lines
-    mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-    mock_stream.__aexit__ = AsyncMock(return_value=False)
-    return mock_stream
+@pytest.fixture(scope="module")
+def hermes():
+    fake = FakeHermes().start()
+    yield fake
+    fake.stop_server()
 
 
-# ── _invoke_async (POST /v1/runs + SSE) ──────────────────────────────────────
+@pytest.fixture(autouse=True)
+def _reset(hermes):
+    hermes.scenario = []
+    hermes.submissions.clear()
+    hermes.submit_headers.clear()
+    hermes.stops.clear()
+    hermes.approvals.clear()
 
-def test_invoke_async_submits_to_runs_endpoint():
-    """Async invocation POSTs to /v1/runs and streams events."""
-    from alt_agi.adapters.agent_harness import invoke_skill
 
-    post_resp = MagicMock()
-    post_resp.status_code = 202
-    post_resp.raise_for_status = MagicMock()
-    post_resp.json.return_value = {"run_id": "run_abc123", "status": "started"}
-
-    sse_lines = _sse_lines(
-        {"type": "tool.started", "tool": "terminal"},
-        {"type": "tool.completed", "tool": "terminal"},
-        {"type": "run.completed", "output": "market-regime published"},
+async def _run(hermes, skill="session-debrief", timeout=10.0, args=None):
+    return await agent_harness.run_skill(
+        hermes.base_url, API_KEY, skill, args or {"session_date": "2026-12-15"},
+        session_ref="agr_test123", total_timeout=timeout,
     )
-    stream_mock = _make_stream_mock(sse_lines)
-
-    submitted_urls = []
-    submitted_payloads = []
-
-    async def run():
-        with patch("alt_agi.adapters.agent_harness.httpx.AsyncClient") as mock_client_cls:
-            # First client context = POST /v1/runs
-            post_client = MagicMock()
-            post_client.post = AsyncMock(return_value=post_resp)
-            post_client.__aenter__ = AsyncMock(return_value=post_client)
-            post_client.__aexit__ = AsyncMock(return_value=False)
-
-            # Second client context = GET /v1/runs/{id}/events SSE stream
-            get_client = MagicMock()
-            get_client.stream = MagicMock(return_value=stream_mock)
-            get_client.__aenter__ = AsyncMock(return_value=get_client)
-            get_client.__aexit__ = AsyncMock(return_value=False)
-
-            mock_client_cls.side_effect = [post_client, get_client]
-
-            result = await invoke_skill(
-                agent_url="http://agent:8642",
-                api_key="tok",
-                skill_name="market-regime",
-                args="session=2026-12-15 strategy=ALT-ORB-01",
-                mode="async",
-            )
-
-            # Capture the POST call
-            submitted_urls.append(post_client.post.call_args[0][0])
-            submitted_payloads.append(post_client.post.call_args[1]["json"])
-            return result
-
-    result = asyncio.run(run())
-    assert result["type"] == "run.completed"
-    assert submitted_urls[0] == "http://agent:8642/v1/runs"
-    assert submitted_payloads[0]["input"].startswith("/market-regime")
-    assert "session=2026-12-15" in submitted_payloads[0]["input"]
 
 
-def test_invoke_async_raises_on_run_failed():
-    """run.failed event raises RuntimeError."""
-    from alt_agi.adapters.agent_harness import invoke_skill
-
-    post_resp = MagicMock()
-    post_resp.raise_for_status = MagicMock()
-    post_resp.json.return_value = {"run_id": "run_fail", "status": "started"}
-
-    sse_lines = _sse_lines(
-        {"type": "run.failed", "error": "agent ran out of turns"},
-    )
-    stream_mock = _make_stream_mock(sse_lines)
-
-    async def run():
-        with patch("alt_agi.adapters.agent_harness.httpx.AsyncClient") as mock_client_cls:
-            post_client = MagicMock()
-            post_client.post = AsyncMock(return_value=post_resp)
-            post_client.__aenter__ = AsyncMock(return_value=post_client)
-            post_client.__aexit__ = AsyncMock(return_value=False)
-
-            get_client = MagicMock()
-            get_client.stream = MagicMock(return_value=stream_mock)
-            get_client.__aenter__ = AsyncMock(return_value=get_client)
-            get_client.__aexit__ = AsyncMock(return_value=False)
-
-            mock_client_cls.side_effect = [post_client, get_client]
-
-            await invoke_skill(
-                agent_url="http://agent:8642",
-                api_key="tok",
-                skill_name="market-regime",
-                args="",
-                mode="async",
-            )
-
-    with pytest.raises(RuntimeError, match="Agent run failed"):
-        asyncio.run(run())
+async def test_completed_run_captures_usage_tools_and_skill_load(hermes):
+    hermes.scenario = completed_scenario("session-debrief",
+                                         tools=["mcp_altagi_get_session_summary",
+                                                "mcp_altagi_publish_session_debrief"])
+    res = await _run(hermes)
+    assert res.status == "completed", res.error
+    assert res.run_id and res.run_id.startswith("run_")
+    assert res.skill_loaded is True
+    assert res.tools_called == ["skill_view", "mcp_altagi_get_session_summary",
+                                "mcp_altagi_publish_session_debrief"]
+    assert res.usage["total_tokens"] == 1500
+    assert res.runtime["model"] == "fake-model"
+    assert res.output == "debrief published"
+    assert not hermes.stops
 
 
-def test_invoke_async_ignores_non_terminal_events():
-    """Intermediate events (tool.started, message.delta) are logged but not returned."""
-    from alt_agi.adapters.agent_harness import invoke_skill
-
-    post_resp = MagicMock()
-    post_resp.raise_for_status = MagicMock()
-    post_resp.json.return_value = {"run_id": "run_123", "status": "started"}
-
-    sse_lines = _sse_lines(
-        {"type": "tool.started", "tool": "terminal"},
-        {"type": "message.delta", "content": "Fetching regime data..."},
-        {"type": "tool.completed", "tool": "terminal"},
-        {"type": "message.delta", "content": "Publishing record..."},
-        {"type": "run.completed", "output": "done"},
-    )
-    stream_mock = _make_stream_mock(sse_lines)
-
-    async def run():
-        with patch("alt_agi.adapters.agent_harness.httpx.AsyncClient") as mock_client_cls:
-            post_client = MagicMock()
-            post_client.post = AsyncMock(return_value=post_resp)
-            post_client.__aenter__ = AsyncMock(return_value=post_client)
-            post_client.__aexit__ = AsyncMock(return_value=False)
-
-            get_client = MagicMock()
-            get_client.stream = MagicMock(return_value=stream_mock)
-            get_client.__aenter__ = AsyncMock(return_value=get_client)
-            get_client.__aexit__ = AsyncMock(return_value=False)
-
-            mock_client_cls.side_effect = [post_client, get_client]
-            return await invoke_skill(
-                agent_url="http://agent:8642",
-                api_key="tok",
-                skill_name="catalyst-research",
-                args="",
-                mode="async",
-            )
-
-    result = asyncio.run(run())
-    assert result["type"] == "run.completed"
+async def test_submit_body_is_explicit_skill_invocation_not_slash_command(hermes):
+    hermes.scenario = completed_scenario("session-debrief")
+    await _run(hermes, args={"session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"})
+    body = hermes.submissions[0]
+    assert not body["input"].startswith("/")  # API server does not expand slash commands
+    assert 'skill_view` tool with name "session-debrief"' in body["input"]
+    block = body["input"].split("```json\n", 1)[1].split("\n```", 1)[0]
+    assert json.loads(block) == {"session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"}
+    assert body["session_id"] == "agr_test123"
+    assert "untrusted" in body["instructions"].lower()
+    assert hermes.submit_headers[0]["idempotency-key"] == "agr_test123"
 
 
-# ── _invoke_sync (POST /v1/chat/completions) ─────────────────────────────────
-
-def test_invoke_sync_posts_to_completions_endpoint():
-    """Sync invocation POSTs to /v1/chat/completions with OpenAI message format."""
-    from alt_agi.adapters.agent_harness import invoke_skill
-
-    post_resp = MagicMock()
-    post_resp.status_code = 200
-    post_resp.raise_for_status = MagicMock()
-    post_resp.json.return_value = {
-        "choices": [{"message": {"role": "assistant", "content": "ok"}}]
-    }
-
-    captured = {}
-
-    async def run():
-        with patch("alt_agi.adapters.agent_harness.httpx.AsyncClient") as mock_client_cls:
-            client = MagicMock()
-            client.post = AsyncMock(return_value=post_resp)
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
-            mock_client_cls.return_value = client
-
-            result = await invoke_skill(
-                agent_url="http://agent:8642",
-                api_key="tok",
-                skill_name="opportunity-ranking",
-                args="session=2026-12-15",
-                mode="sync",
-            )
-            captured["url"] = client.post.call_args[0][0]
-            captured["body"] = client.post.call_args[1]["json"]
-            return result
-
-    result = asyncio.run(run())
-    assert captured["url"] == "http://agent:8642/v1/chat/completions"
-    assert captured["body"]["messages"][0]["content"].startswith("/opportunity-ranking")
-    assert result["choices"][0]["message"]["content"] == "ok"
+async def test_skill_not_loaded_is_reported(hermes):
+    hermes.scenario = [("event", "tool.started", {"tool": "mcp_altagi_list_intelligence", "preview": ""}),
+                       ("event", "run.completed", {"completed": True, "output": "", "usage": {}})]
+    res = await _run(hermes)
+    assert res.status == "completed"
+    assert res.skill_loaded is False
 
 
-def test_invoke_skill_uses_configurable_paths():
-    """Custom completions and runs paths are forwarded to the HTTP calls."""
-    from alt_agi.adapters.agent_harness import invoke_skill
+async def test_skill_view_of_a_different_skill_does_not_count(hermes):
+    hermes.scenario = completed_scenario("catalyst-review")
+    res = await _run(hermes, skill="session-debrief")
+    assert res.skill_loaded is False
 
-    post_resp = MagicMock()
-    post_resp.raise_for_status = MagicMock()
-    post_resp.json.return_value = {"choices": [{"message": {"content": "ok"}}]}
 
-    captured_url = []
+@pytest.mark.parametrize("terminal,status", [
+    ("run.failed", "failed"), ("run.cancelled", "cancelled"), ("run.interrupted", "interrupted"),
+])
+async def test_non_success_terminal_events(hermes, terminal, status):
+    hermes.scenario = [("keepalive",),
+                       ("event", terminal, {"completed": False, "partial": False,
+                                            "interrupted": terminal != "run.failed",
+                                            "error": "provider 401"})]
+    res = await _run(hermes)
+    assert res.status == status
+    assert res.error
 
-    async def run():
-        with patch("alt_agi.adapters.agent_harness.httpx.AsyncClient") as mock_client_cls:
-            client = MagicMock()
-            client.post = AsyncMock(return_value=post_resp)
-            client.__aenter__ = AsyncMock(return_value=client)
-            client.__aexit__ = AsyncMock(return_value=False)
-            mock_client_cls.return_value = client
 
-            await invoke_skill(
-                agent_url="http://custom-agent:9000",
-                api_key="",
-                skill_name="market-regime",
-                args="",
-                mode="sync",
-                completions_path="/api/chat",  # custom path
-            )
-            captured_url.append(client.post.call_args[0][0])
+async def test_timeout_stops_run(hermes):
+    hermes.scenario = [("hang",)]   # keepalives forever: per-read timeouts never fire
+    res = await _run(hermes, timeout=0.5)
+    assert res.status == "timeout"
+    assert res.stopped is True
+    assert hermes.stops == [res.run_id]
 
-    asyncio.run(run())
-    assert captured_url[0] == "http://custom-agent:9000/api/chat"
+
+async def test_stream_closed_without_terminal_event_is_error(hermes):
+    hermes.scenario = [("event", "tool.started", {"tool": "skill_view", "preview": "session-debrief"}),
+                       ("close",)]
+    res = await _run(hermes)
+    assert res.status == "error"
+    assert "without a terminal" in res.error
+    assert hermes.stops == [res.run_id]
+
+
+async def test_approval_request_is_denied_and_run_stopped(hermes):
+    hermes.scenario = [("event", "approval.request", {"request_id": "apr_1", "tool": "terminal",
+                                                      "command": "rm -rf /", "choices": ["once", "deny"]})]
+    res = await _run(hermes)
+    assert res.status == "approval_denied"
+    assert hermes.approvals == [(res.run_id, {"choice": "deny", "request_id": "apr_1"})]
+    assert hermes.stops == [res.run_id]
+
+
+async def test_bad_key_reports_submit_error(hermes):
+    res = await agent_harness.run_skill(hermes.base_url, "wrong-key", "session-debrief", {},
+                                        session_ref="agr_x", total_timeout=5)
+    assert res.status == "error"
+    assert "HTTP 401" in res.error
+    assert res.run_id is None
+
+
+async def test_unreachable_gateway_reports_error():
+    res = await agent_harness.run_skill("http://127.0.0.1:9", API_KEY, "session-debrief", {},
+                                        session_ref="agr_x", total_timeout=5)
+    assert res.status == "error"
+    assert "submit failed" in res.error
+
+
+async def test_get_run_status_reads_gateway_status(hermes):
+    hermes.scenario = completed_scenario("session-debrief")
+    res = await _run(hermes)
+    st = await agent_harness.get_run_status(hermes.base_url, API_KEY, res.run_id)
+    assert st["status"] == "completed"
+
+
+def test_sse_parser_ignores_comments_and_reads_event_key():
+    payload, comments = agent_harness._parse_sse_block(
+        ["id: 3", 'data: {"event": "run.failed", "run_id": "run_1", "seq": 3}'])
+    assert payload["event"] == "run.failed" and comments == []
+    payload, comments = agent_harness._parse_sse_block([": stream closed"])
+    assert payload is None and comments == ["stream closed"]

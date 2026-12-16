@@ -1,15 +1,31 @@
 """
-Agent eval fixtures — shared server + seeding helpers for pytest agent tests.
+Agent eval fixtures — a live alt-agi process plus seeding helpers.
 
-Run with:
-    uv run pytest tests/agent/ -m agent_eval -v
+Part 1 (deterministic, no agent) always runs:
+    uv run pytest tests/agent/ -m "agent_eval and not requires_hermes" -v
 
-Skip when Hermes is unavailable:
-    uv run pytest tests/agent/ -m agent_eval --ignore-glob='*hermes*'
+Part 2 (requires_hermes) drives a REAL Hermes API server end to end:
 
-The `agent_eval` marker is registered in pyproject.toml. Tests that call
-`hermes_client` are skipped automatically when Hermes is unreachable.
+    alt-agi ──POST /v1/runs──▶ hermes gateway ──MCP (streamable HTTP)──▶ alt-agi /mcp
+
+Setup (once):
+  1. Start Hermes with the checked-in profile and the API server enabled, e.g.
+       podman compose --profile hermes up -d hermes   (see compose.yaml), or locally:
+       HERMES_HOME=<dir with agent-profiles/hermes/altagi/config.yaml as config.yaml>
+       API_SERVER_ENABLED=true API_SERVER_KEY=<key> ALT_AGI_HERMES_TOKEN=<hermes token> \
+       ALT_AGI_MCP_URL=http://127.0.0.1:<ALT_AGI_EVAL_PORT>/mcp hermes gateway run
+     The profile's mcp_servers.altagi entry must point at this eval server's /mcp.
+  2. Export for pytest:
+       HERMES_GATEWAY_URL=http://127.0.0.1:8642
+       HERMES_API_SERVER_KEY=<key>
+       ALT_AGI_HERMES_TOKEN=<same hermes token, >= 16 chars>
+       ALT_AGI_EVAL_PORT=<fixed port Hermes's MCP config points at>   (default: random)
+  3. uv run pytest tests/agent/ -m requires_hermes -v
+
+The eval server runs with auth ON: the seeding client uses an admin token; Hermes
+connects to /mcp with its own write-scoped `hermes` principal.
 """
+import json
 import os
 import signal
 import socket
@@ -22,7 +38,10 @@ import httpx
 import pytest
 
 STRATEGY_ID = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
-EVAL_TOKEN = "agent-eval-token"
+EVAL_TOKEN = "agent-eval-admin-token-0123456789"
+HERMES_TOKEN = os.environ.get("ALT_AGI_HERMES_TOKEN", "agent-eval-hermes-token-0123456789")
+HERMES_GATEWAY_URL = os.environ.get("HERMES_GATEWAY_URL", "")
+HERMES_API_SERVER_KEY = os.environ.get("HERMES_API_SERVER_KEY", "")
 
 
 def _free_port() -> int:
@@ -54,15 +73,24 @@ def _ts(dt: datetime) -> str:
 @pytest.fixture(scope="module")
 def live_server():
     """Start alt-agi on a free port with in-memory DuckDB. Yield (base_url, token)."""
-    port = _free_port()
+    port = int(os.environ.get("ALT_AGI_EVAL_PORT") or _free_port())
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
     env.update({
         "ALT_AGI_PORT": str(port),
         "ALT_AGI_DB_PATH": ":memory:",
-        "ALT_AGI_ENVIRONMENT": "test",
-        "ALT_AGI_API_TOKEN": EVAL_TOKEN,
+        "ALT_AGI_ENVIRONMENT": "development",       # auth ON
+        "ALT_AGI_API_TOKENS": json.dumps([
+            {"name": "operator", "token": EVAL_TOKEN, "scopes": ["admin"]},
+            {"name": "hermes", "token": HERMES_TOKEN, "scopes": ["write"]},
+        ]),
+        "ALT_AGI_DETERMINISTIC_PRODUCERS": "operator",   # seeding plays the pipeline
+        "ALT_AGI_AGENT_URL": HERMES_GATEWAY_URL,
+        "ALT_AGI_AGENT_API_KEY": HERMES_API_SERVER_KEY,
+        "ALT_AGI_AGENT_DEBRIEF_ENABLED": "false",       # tests trigger runs explicitly
+        "ALT_AGI_MCP_ENABLED": "true",                  # /mcp even when no gateway URL is set
         "ALT_AGI_PIPELINE_ENABLED": "false",
+        "ALT_AGI_BACKUP_SCHEDULE_ENABLED": "false",
         "ALT_AGI_LOG_LEVEL": "WARNING",
     })
     proc = subprocess.Popen(
@@ -98,50 +126,46 @@ def api(live_server):
 
 
 @pytest.fixture
-def hermes_client(live_server):
-    """
-    Return a function that runs `hermes -z <prompt>` with the eval server env.
-    Skips the test automatically if Hermes is not available.
-    """
-    base_url, token = live_server
-
-    # Check Hermes is reachable
+def agent_run(api):
+    """Trigger an agent skill through alt-agi (POST /v1/agent/runs) against the real
+    Hermes gateway and wait for the run ledger entry to finish. Skips unless
+    HERMES_GATEWAY_URL / HERMES_API_SERVER_KEY are set and the gateway answers."""
+    if not (HERMES_GATEWAY_URL and HERMES_API_SERVER_KEY):
+        pytest.skip("HERMES_GATEWAY_URL / HERMES_API_SERVER_KEY not set — skipping real-gateway eval")
     try:
-        result = subprocess.run(
-            ["hermes", "-z", "Reply with just the word: pong"],
-            capture_output=True, text=True, timeout=15,
-        )
-        if "pong" not in result.stdout.lower():
-            pytest.skip("hermes -z pong did not respond — skipping agent eval")
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pytest.skip("hermes CLI not found or timed out — skipping agent eval")
+        r = httpx.get(f"{HERMES_GATEWAY_URL.rstrip('/')}/v1/models",
+                      headers={"Authorization": f"Bearer {HERMES_API_SERVER_KEY}"}, timeout=5)
+        if r.status_code != 200:
+            pytest.skip(f"Hermes gateway answered HTTP {r.status_code}")
+    except httpx.HTTPError as exc:
+        pytest.skip(f"Hermes gateway unreachable: {exc}")
 
-    def _run(prompt: str, timeout: int = 240) -> tuple[str, int]:
-        env = os.environ.copy()
-        env.update({
-            "ALT_AGI_API_URL": base_url,
-            "ALT_AGI_API_TOKEN": token,
-            "ALT_AGI_STRATEGY_ID": STRATEGY_ID,
-            "ALT_AGI_ENVIRONMENT": "test",
-        })
-        try:
-            r = subprocess.run(
-                ["hermes", "-z", prompt],
-                capture_output=True, text=True, timeout=timeout, env=env,
-            )
-            return (r.stdout.strip() or r.stderr.strip()), r.returncode
-        except subprocess.TimeoutExpired:
-            return "", -1
+    def _run(skill: str, args: dict, timeout: int = 900) -> dict:
+        r = api("POST", "/v1/agent/runs", json={"skill": skill, "args": args,
+                                               "session_date": args.get("session_date")})
+        assert r.status_code == 202, r.text
+        run_id = r.json()["run_id"]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            row = api("GET", f"/v1/agent/runs/{run_id}").json()
+            if row["status"] not in ("queued", "running"):
+                return row
+            time.sleep(3)
+        pytest.fail(f"agent run {run_id} did not finish in {timeout}s")
 
     return _run
 
 
 # ── seed helpers shared across tests ──────────────────────────────────────────
 
-def _ctx(source_type: str = "SYNTHETIC_FIXTURE") -> dict:
+def _ctx(source_type: str = "PAPER_ACTUAL") -> dict:
+    # Operational source types (not fixtures) so the agent's default, fixture-excluding
+    # reads see the seeded session exactly like a real one.
+    from zoneinfo import ZoneInfo
     return {
         "installation_id": "agent-eval",
-        "environment": "test",
+        "environment": {"PAPER_ACTUAL": "paper", "PUBLIC_OBSERVATION": "public"}.get(source_type, "test"),
+        "session_date": datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d"),
         "account_ref": "eval",
         "strategy_id": STRATEGY_ID,
         "strategy_version": "1.0.0",
@@ -215,7 +239,7 @@ def seed_deterministic_regime(api, market_snap_id: str) -> str:
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic regime: BULLISH+TRENDING+NORMAL."],
+        "findings": [{"finding": "Deterministic regime: BULLISH+TRENDING+NORMAL.", "evidence_ids": []}],
         "metrics": {"spy_gap_pct": 0.69},
         "typed_output_type": "MarketRegimeAssessment",
         "typed_output": {
@@ -254,7 +278,7 @@ def seed_deterministic_catalyst(api, candidate_snap_id: str) -> str:
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Keyword classification — agent may supersede."],
+        "findings": [{"finding": "Keyword classification — agent may supersede.", "evidence_ids": []}],
         "metrics": {"confirmed_count": 1},
         "typed_output_type": "CatalystAssessment",
         "typed_output": {
@@ -304,7 +328,7 @@ def seed_deterministic_ranking(
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic ranking. Agent may supersede."],
+        "findings": [{"finding": "Deterministic ranking. Agent may supersede.", "evidence_ids": []}],
         "metrics": {"ranked_count": 2},
         "typed_output_type": "CandidateRanking",
         "typed_output": {

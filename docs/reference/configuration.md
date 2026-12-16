@@ -30,9 +30,13 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_HOST` | `str` | `0.0.0.0` | Bind address for uvicorn. | Rarely changed; `127.0.0.1` for local-only. |
 | `ALT_AGI_PORT` | `int` | `8090` | Listen port. | Change if 8090 conflicts with another service. |
 | `ALT_AGI_DB_PATH` | `str` | `/data/intelligence.duckdb` | Absolute path to the DuckDB file. Use `:memory:` for tests. | Always set in production to point to a named volume mount. |
-| `ALT_AGI_API_TOKEN` | `str` | `""` | Bearer token for all authenticated endpoints. Empty disables auth in `development`/`test`. | **Required in production.** Generate with `openssl rand -hex 32`. |
+| `ALT_AGI_API_TOKENS` | `str` (JSON) | `""` | Scoped tokens: `[{"name","token_sha256"|"token","scopes":["read"|"write"|"admin"],"environments":["paper"]}]`. Scopes nest: admin includes write, write includes read. `environments` is optional: absent = unrestricted; a list restricts the account environments the principal may query (`environment=` outside the list → 403), fetch by id, or write (PUBLIC_OBSERVATION is always allowed; LIVE_ACTUAL needs `live`). | **Preferred in production.** One entry per consumer; `hermes` and `alt-ui` → `["paper"]`. |
+| `ALT_AGI_API_TOKEN` | `str` | `""` | **Deprecated.** One shared token with full (admin) access. Still works and logs a warning at startup. Auth is skipped only in `test`/`fixture`. | Only during migration to `API_TOKENS`. |
+| `ALT_AGI_PIPELINE_API_TOKEN` | `str` | `""` | Plaintext token (write scope) the in-process pipeline uses to call the API. Falls back to `API_TOKEN`. Production with `PIPELINE_ENABLED=true` refuses to start unless it authenticates to a write-scoped principal listed in `ALT_AGI_DETERMINISTIC_PRODUCERS`. | Set when you use `API_TOKENS` and `PIPELINE_ENABLED=true`. |
+| `ALT_AGI_METRICS_PUBLIC` | `bool` | `false` | Serve `/metrics` without auth (otherwise read scope is required). | Only for a scraper on a trusted network. |
+| `ALT_AGI_DOCS_ENABLED` | `bool` | `true` | Serve `/docs`, `/redoc`, `/openapi.json`. | Set `false` on internet-reachable hosts. |
 | `ALT_AGI_API_URL` | `str` | `http://localhost:8090` | Base URL the service uses for self-referential links and pipeline callbacks. | Set to the external URL when behind a reverse proxy. |
-| `ALT_AGI_CORS_ORIGINS` | `str` | `""` | Comma-separated origins allowed for browser requests. `*` = allow all (dev only). Empty = block all cross-origin. | Set to your dashboard origin in production: `https://dashboard.example.com`. |
+| `ALT_AGI_CORS_ORIGINS` | `str` | `""` | Comma-separated origins allowed for browser requests. `*` = allow all (dev only; **production refuses to start**). Empty = block all cross-origin. | Set to your dashboard origin in production: `https://dashboard.example.com`. |
 
 ---
 
@@ -43,8 +47,37 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_BACKEND_BASE_URL` | `str` | `""` | Base URL of the alt-backend intelligence-export API (`:8000`). Empty disables the import endpoint (returns 503). | Set when you have an alt-backend instance and want to import trading observations. |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `str` | `""` | Bearer token for the alt-backend reader API. | Required when `BACKEND_BASE_URL` is set. |
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `float` | `15.0` | Timeout for all outbound HTTP requests (Marketaux, SEC EDGAR, backend). | Increase if SEC EDGAR or backend is slow. |
-| `MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
-| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). | Always set. Without it, SEC EDGAR may throttle or block requests. |
+| `ALT_AGI_MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. The unprefixed `MARKETAUX_API_TOKEN` is also accepted. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
+| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). The unprefixed name is also accepted. | Always set. Without it, SEC EDGAR may throttle or block requests. |
+| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `float` | `10.0` | Per-request timeout for yfinance `history()` calls. | Raise only if Yahoo is consistently slow. |
+
+---
+
+## Upstream-provider rate limits
+
+These limits protect Yahoo, SEC and other providers from bursts that get the host IP banned. They are not meant to slow down normal use. Limits apply per authenticated principal, using a moving window.
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `ALT_AGI_RATE_LIMIT_ENABLED` | `bool` | `true` | Master off switch. |
+| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `str` | `300/minute` | All `/v1/market-data/*` endpoints (responses are cached upstream for 5 minutes). |
+| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
+| `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
+
+When a limit is exceeded the response is `429` with a `Retry-After` header.
+
+---
+
+## Backups
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `ALT_AGI_BACKUP_DIR` | `str` | `/data/backups` | Where `POST /v1/db/backup` and the daily schedule write `alt-agi-<ts>` directories. |
+| `ALT_AGI_BACKUP_RETENTION_COUNT` | `int` | `7` | Number of newest backups kept. |
+| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `bool` | `true` | Run a daily backup on NYSE trading days. |
+| `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `str` | `16:30` | US/Eastern time for the daily backup. |
+
+See [Backup and restore](../deployment/backup-restore.md).
 
 ---
 
@@ -72,15 +105,49 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 
 ---
 
-## Agent tier
+## LLM extractors (shadow features)
 
-The agent tier is optional. When configured, it sends skill slash-commands to the agent gateway after the deterministic run. The agent auto-loads SKILL.md files, executes them via its terminal tool, and publishes superseding intelligence records with richer analysis.
+Schema-constrained classification of point-in-time text, recorded as `llm_*` shadow fields on catalyst items. Never changes deterministic status, `catalyst_type` or ranking boost. See [Extractors](../concepts/extractors.md).
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_URL` | `str` | `""` | Base URL of the agent gateway endpoint (e.g. `http://agent:8642`). | Required to enable the agent tier. |
-| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer token for the agent gateway. | Required when the gateway requires auth. |
-| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the agent gateway exposes (e.g. `hermes-agent`). | Change only when using a non-Hermes agent gateway. |
+| `ALT_AGI_EXTRACTOR_ENABLED` | `bool` | `false` | Run extractors inside catalyst research. | Only after an evaluation report exists for the configured model + prompt hash. |
+| `ALT_AGI_EXTRACTOR_PROVIDER` | `str` | `openai` | `openai` (any OpenAI-compatible endpoint) or `nemotron` (Decision model). | |
+| `ALT_AGI_EXTRACTOR_URL` | `str` | `""` | Base URL (e.g. `https://host/v1`). `nemotron` falls back to `ALT_AGI_PIPELINE_NEMOTRON_URL`. | |
+| `ALT_AGI_EXTRACTOR_API_KEY` | `str` | `""` | Bearer token for the endpoint. Never logged or recorded. | |
+| `ALT_AGI_EXTRACTOR_MODEL` | `str` | `""` | Pinned model id/version. Avoid floating aliases. | |
+| `ALT_AGI_EXTRACTOR_TIMEOUT` | `float` | `8.0` | Hard wall-clock timeout per call (seconds). | |
+| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | `str` | `json_schema` | `json_schema` (strict), `json_object`, or `none` for endpoints without structured output. | |
+| `ALT_AGI_EXTRACTOR_SEED` | `int` | `7` | Fixed seed sent where supported. | |
+| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | `int` | `600` | Reply token cap. | |
+| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | `float` | `20.0` | Total wall-clock per catalyst-research run (also capped by the pipeline deadline). | |
+| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | `int` | `4` | Parallel extractor calls. | |
+| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | `str` | `catalyst_classification,dilution_detection` | Tasks run per symbol. | |
+| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | `int` | `43200` | Reuse a valid result for byte-identical inputs. | |
+
+---
+
+## Agent tier
+
+Optional and **off the order path**. When `ALT_AGI_AGENT_URL` is set, alt-agi runs the
+post-close `session-debrief` once per trading day and accepts on-demand runs via
+`POST /v1/agent/runs` (admin). The agent uses only alt-agi's typed MCP tools (`/mcp`)
+and publishes advisory records that never supersede deterministic ones.
+
+| Variable | Type | Default | Description | When to set |
+|---|---|---|---|---|
+| `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required to enable the agent tier. |
+| `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Always with Hermes. |
+| `ALT_AGI_AGENT_MODEL` | `str` | `hermes-agent` | Model name the gateway advertises; agent records get `model_id="agent:<model>"`. | Non-Hermes gateways. |
+| `ALT_AGI_AGENT_RUNS_PATH` | `str` | `/v1/runs` | Runs path on the gateway. | Rarely. |
+| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `float` | `900` | Wall-clock budget per run; on expiry the run is stopped. | Long research runs. |
+| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `bool` | `true` | Post-close debrief scheduler. | Disable to run on demand only. |
+| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `str` | `16:15` | Debrief start time (clamped to ≥ 16:00 ET). | |
+| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy the debrief reviews. | |
+| `ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT` | `str` | `paper` | Account environment the debrief reviews. | |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Scheduler poll interval. | |
+| `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
+| `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. | `true` only for an external agent without `AGENT_URL`. |
 
 ---
 
@@ -111,7 +178,7 @@ ALT_AGI_SEC_EDGAR_USER_AGENT=YourApp contact@example.com
 ALT_AGI_API_URL=https://agi.your-domain.example.com
 
 # Optional — external data sources
-# MARKETAUX_API_TOKEN=<your marketaux key>
+# ALT_AGI_MARKETAUX_API_TOKEN=<your marketaux key>
 # ALT_AGI_BACKEND_BASE_URL=http://alt-backend:8000
 # ALT_AGI_BACKEND_READ_TOKEN=<your backend read token>
 

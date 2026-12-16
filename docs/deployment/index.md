@@ -20,6 +20,14 @@ A 10-step operational runbook: create the persistent volume, write your `.env`, 
 
 ---
 
+### [Backup and restore](backup-restore.md)
+
+In-process `EXPORT DATABASE` backups (on demand, plus daily after the close), retention, and the offline restore + verification procedure.
+
+**Use this for:** Disaster recovery, pre-upgrade backups.
+
+---
+
 ### [Monitoring](monitoring.md)
 
 Prometheus scrape config, available metrics from `prometheus-fastapi-instrumentator`, Grafana dashboard panel descriptions (request rate, P95 latency, pipeline run duration, table row counts), alerting rules for `AltAgiDown` / `HighErrorRate` / `HighLatency`, and Loki/Promtail configuration for JSON structured log aggregation.

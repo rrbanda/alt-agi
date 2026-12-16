@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`). The agent calls the REST API directly via its `terminal` tool with httpx — there is no MCP adapter, no custom tool wrappers, no subprocess in the agent.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`, API server on :8642). The agent tier is **off the order path**: it runs the post-session debrief (after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -20,13 +20,21 @@ The agent tier uses a pluggable agent harness. The reference implementation is *
 ```
 alt_agi/
 ├── api/
+│   ├── agent_runs.py     # GET /v1/agent/runs[/{id}] (read), POST /v1/agent/runs (admin) — agent run ledger + on-demand trigger
 │   ├── analytics.py      # POST /v1/analytics/{market,ranking,portfolio,execution,performance}
-│   ├── auth.py           # Bearer token enforcement (requires ALT_AGI_API_TOKEN in production)
+│   ├── provenance.py     # producer_run_id rules for non-deterministic/agent writes; advisory-only typed outputs for agents
+│   ├── auth.py           # Scoped Bearer tokens (read/write/admin), central endpoint→scope policy
+│   ├── audit.py          # AdminAuditMiddleware + GET /v1/audit/admin (append-only admin_audit_log)
+│   ├── backup.py         # POST /v1/db/backup, GET /v1/db/backups (EXPORT DATABASE, retention)
+│   ├── ratelimit.py      # Per-principal limits on /v1/market-data/* and analytics/performance
+│   ├── risk.py           # Persisted kill switch (/v1/risk/status|halt|reinstate|halt-events), position sizing
 │   ├── experiments.py    # POST/GET /v1/experiments and /{id}/results
-│   ├── health.py         # GET /health → {status, database, schema_version, db_engine}
+│   ├── health.py         # GET /health → {status, database, schema_version (int, DuckDB migrations), contract_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
+│   ├── event_risk.py     # GET /v1/market-data/{event-calendar,eligibility}
+│   ├── ops.py            # GET /v1/ops/freshness — expected premarket records vs ET deadlines
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   └── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — UI dashboard + SSE
@@ -43,8 +51,18 @@ alt_agi/
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
+├── agent_tier/
+│   └── service.py        # start_run (one active run), verification, post-close debrief scheduler, AGENT_SKILLS allowlist
+├── mcp_server/
+│   ├── server.py         # FastMCP (official `mcp` SDK 1.x) typed tools — thin wrappers over REST, provenance stamped
+│   └── asgi.py           # /mcp route: bearer auth in front of the stateless streamable-HTTP transport; lifespan
 ├── adapters/
+│   ├── agent_harness.py        # Hermes /v1/runs client: SSE (event key, comments, terminal set), timeout+stop, approvals denied, RunResult
 │   ├── backend.py              # BackendAdapter — HTTP client for alt-backend intelligence-export API
+│   ├── econ_calendar.py        # Fed (calendar.json + FOMC page), BLS/BEA iCal, Census — macro release dates (12h cache)
+│   ├── nasdaq_public.py        # Nasdaq earnings calendar (BMO/AMC), split calendar, Nasdaq Trader halts RSS
+│   ├── public_http.py          # fetch() with timeout + per-provider Prometheus counters; TTLCache (short fail TTL)
+│   ├── yahoo_events.py         # yfinance earnings timing fallback + recent splits/dividends
 │   ├── fixture.py              # FixtureAdapter — synthetic SYNTHETIC_FIXTURE observations for tests
 │   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
 │   ├── nemotron_decision.py    # NemotronDecisionAdapter — Nemotron 3.5 Decision 8B POST /v1/systemone (optional)
@@ -54,16 +72,29 @@ alt_agi/
 │   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
+│   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
-│   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, WAL mode
-│   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo — idempotent, ConflictError→409
+│   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
+│   ├── duckdb_database.py    # DuckDatabase class — single-writer ThreadPoolExecutor, versioned migrations (MIGRATIONS)
+│   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
+│   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
+│   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
+│   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
 ├── pipeline/
 │   ├── __init__.py
-│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
+│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking,
+│   │                     # premarket-scan, event-calendar, eligibility (no LLM)
+│   ├── event_risk.py     # build_event_calendar(), build_eligibility() — injectable EventProviders
 │   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, LLM enhancement (fetches data → structured prompt → parse JSON → publish)
+├── market_calendar.py # NYSE holidays + early closes (algorithmic), is_trading_day, session_close_et, monthly_opex_date, session_date_et
+├── observability.py   # altagi_* Prometheus metrics (provider counters, freshness gauges, pipeline/kill-switch/backup collector)
+├── ops/freshness.py   # freshness evaluation + 60s monitor loop that refreshes gauges
+│   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
+│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker; deterministic only (no agent calls)
+├── market_calendar.py # NYSE holidays (algorithmic), is_trading_day, next_trading_day, session_date_et
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
@@ -71,7 +102,11 @@ alt_agi/
 └── cli.py        # `alt-agi serve` CLI entry point
 
 contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
-skills/              # 8 Hermes skill definitions (SKILL.md files)
+skills/              # 8 advisory agent skills (SKILL.md) using the MCP tools — session-debrief, regime-review,
+                     # catalyst-review, performance-evaluation, execution-analysis, portfolio-analysis,
+                     # quantitative-research, strategy-optimization. market-regime / catalyst-research /
+                     # opportunity-ranking agent skills are retired (those are deterministic pipeline skills)
+agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP server connection, disabled toolsets, skills dir
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
 ├── contract/        # 57 tests — Pydantic validation, API contract enforcement, schema drift
@@ -96,14 +131,30 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_HOST` | `0.0.0.0` | No |
 | `ALT_AGI_PORT` | `8090` | No |
 | `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | No |
-| `ALT_AGI_API_TOKEN` | `""` | **Yes** (empty skips auth only in `test`/`fixture` environments; `development` requires auth) |
+| `ALT_AGI_API_TOKENS` | `""` | **Yes** (or legacy token). JSON list `[{"name","token_sha256"\|"token","scopes":["read"\|"write"\|"admin"],"environments":["paper"]}]`; admin ⊇ write ⊇ read; `environments` optional (absent = unrestricted; see Security model) |
+| `ALT_AGI_API_TOKEN` | `""` | Deprecated single full-access (admin) token; still honoured with a startup warning. Auth is skipped only in `test`/`fixture` |
+| `ALT_AGI_PIPELINE_API_TOKEN` | `""` | Yes when `API_TOKENS` + pipeline are used (write-scope plaintext token for the in-process pipeline; falls back to `API_TOKEN`). Production + `PIPELINE_ENABLED=true` refuses to start unless it authenticates to a write-scoped principal in `DETERMINISTIC_PRODUCERS` |
+| `ALT_AGI_DETERMINISTIC_PRODUCERS` | `"pipeline,legacy-api-token,anonymous-test"` | No (principals that may claim `model_id=deterministic`, write operational typed outputs and supersede legacy/other-deterministic records) |
+| `ALT_AGI_METRICS_PUBLIC` | `false` | No (`/metrics` requires read scope unless true) |
+| `ALT_AGI_DOCS_ENABLED` | `true` | No (`/docs`, `/redoc`, `/openapi.json`) |
+| `ALT_AGI_RATE_LIMIT_ENABLED` | `true` | No (upstream-provider protection; off switch) |
+| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `300/minute` | No (per principal, `/v1/market-data/*`) |
+| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | No (per principal, `POST /v1/analytics/performance`) |
+| `ALT_AGI_RATE_LIMIT_MCP` | `300/minute` | No (per principal, `/mcp`) |
+| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `10.0` | No (yfinance `history(timeout=)`) |
+| `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | No (dedicated pipeline thread pool) |
+| `ALT_AGI_BACKUP_DIR` | `/data/backups` | No |
+| `ALT_AGI_BACKUP_RETENTION_COUNT` | `7` | No |
+| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `true` | No (daily backup on NYSE trading days) |
+| `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `16:30` | No |
 | `ALT_AGI_API_URL` | `http://localhost:8090` | No |
 | `ALT_AGI_BACKEND_BASE_URL` | `""` | No (import endpoint returns 503 if unset) |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `""` | No |
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `15.0` | No |
 | `ALT_AGI_LOG_LEVEL` | `INFO` | No |
-| `MARKETAUX_API_TOKEN` | `""` | No |
-| `SEC_EDGAR_USER_AGENT` | `""` | No |
+| `ALT_AGI_MARKETAUX_API_TOKEN` | `""` | No (unprefixed `MARKETAUX_API_TOKEN` also accepted) |
+| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `""` | No (unprefixed `SEC_EDGAR_USER_AGENT` also accepted) |
+| `ALT_AGI_BLS_USER_AGENT` | `""` | No (contact UA for the BLS release iCal; falls back to SEC UA; empty → CPI/PPI/NFP dates skipped) |
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | No (purge eligibility window for intelligence records) |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | No (purge eligibility window for snapshots) |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
@@ -113,33 +164,87 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | No |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | No (circuit breaker) |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | No |
-| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway endpoint; enables agent tier when set) |
-| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer token for agent gateway) |
-| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway exposes) |
-| `ALT_AGI_AGENT_INVOCATION_MODE` | `"async"` | No (`"async"` = POST /v1/runs + SSE; `"sync"` = POST /v1/chat/completions) |
-| `ALT_AGI_AGENT_COMPLETIONS_PATH` | `"/v1/chat/completions"` | No (sync invocation path) |
-| `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No (async invocation path) |
+| `ALT_AGI_AGENT_URL` | `""` | No (agent gateway base URL, e.g. `http://hermes:8642`; enables the agent tier + debrief scheduler) |
+| `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer for the gateway = Hermes `API_SERVER_KEY`) |
+| `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway advertises; records get `model_id="agent:<model>"`) |
+| `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No |
+| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
+| `ALT_AGI_AGENT_DEBRIEF_ENABLED` | `true` | No (post-close session-debrief once per trading day) |
+| `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `"16:15"` | No (clamped to ≥ 16:00 ET) |
+| `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
+| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs) |
+| `ALT_AGI_MCP_ENABLED` | unset | No (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
-| `ALT_AGI_CORS_ORIGINS` | `""` | **Yes in production** (empty blocks all CORS; set to comma-separated origins or `"*"` for local dev only) |
+| `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
 
 Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 
-Auth is required when `ENVIRONMENT` is not `test` or `fixture` AND `API_TOKEN` is non-empty.
+Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens configured → 503). In `production` the service refuses to start with no token, a known default token (e.g. `altagi-dev-token`), or CORS `*`. Endpoint scopes: GETs and `POST /v1/analytics/*` = read; other POSTs = write; purge/checkpoint/backup/quarantine/pipeline trigger/risk halt+reinstate/import/audit = admin. `/health` is the only always-unauthenticated endpoint.
+
+### Security model (principals, provenance, environment access)
+
+- **Principals** come from `ALT_AGI_API_TOKENS` entries (`name`, `token_sha256`|`token`, `scopes`,
+  optional `environments`); the legacy `ALT_AGI_API_TOKEN` is the admin principal `legacy-api-token`.
+  `produced_by` on every intelligence record is the authenticated principal (never the body).
+- **Deterministic producers** (`DETERMINISTIC_PRODUCERS`) alone may: claim `model_id=deterministic`
+  (403); write the operational typed outputs `MarketRegimeAssessment`, `CatalystAssessment`,
+  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment` (403 for anyone else,
+  admin included, whatever model_id — correct a bad record by quarantining it); supersede records whose
+  `produced_by` is NULL, `legacy-api-token` or another deterministic producer (deploy-day refresh of
+  legacy-token rows). Everyone else may supersede only its own records (admin: any).
+- An idempotent replay (same id + same content digest) returns `created: false` before the ownership
+  rule is evaluated.
+- **Agent principals** (`AGENT_PRINCIPALS`): writes must cite the active agent run's
+  `producer_run_id`, advisory typed outputs only, never `POST /v1/snapshots` or
+  `POST /v1/extractors/runs` (403 `AGENT_WRITE_FORBIDDEN`). Conversely a non-agent principal may not cite
+  an agent run id (`agr_…` or the active run) as `producer_run_id` (422).
+- **Environment access**: a token entry with `environments` (e.g. `["paper"]`) gets 403
+  `ENVIRONMENT_FORBIDDEN` for any `environment=` query outside the list (session/health endpoints that
+  default to `paper` are checked too), for `exclude_fixtures=false` without an `environment`, and for
+  by-id reads / writes of a record outside the list (`GET /v1/intelligence/{id}`, `GET /v1/snapshots/{id}`,
+  `POST /v1/intelligence`, `POST /v1/snapshots`). PUBLIC_OBSERVATION is always allowed; LIVE_ACTUAL is
+  never returned to a principal whose list excludes `live`. No list = unrestricted (backward compatible).
+  Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker → its own environment.
+- **/mcp** is authenticated by `mcp_server/asgi.py` (read scope to connect; tools forward the same token
+  to REST, so writes need write scope and every rule above applies) and rate limited per principal.
+
+Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`), never UTC dates.
 
 ---
 
-## DuckDB schema (6 tables)
+## DuckDB schema (6 intelligence tables + 3 ops tables)
 
 DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, `ThreadPoolExecutor(max_workers=1)` serializes all database operations to a single thread. **Never run more than one uvicorn worker** (`--workers 1`); additional workers will fail with a DuckDB IOException on startup.
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
 
+Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_database.py` is the frozen
+version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g. `ALTER TABLE ... ADD
+COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Existing files upgrade in place;
+a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
+Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-stamped `__market__`
+(digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`),
+6 `extractor_runs`, 7 `agent_runs`, 8 `EventCalendar`/`EligibilityAssessment` public rows re-stamped `__market__`.
+
+Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
+
+Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
+
+Backups: `POST /v1/db/backup` (admin) runs CHECKPOINT + `EXPORT DATABASE` in-process into `BACKUP_DIR/alt-agi-<ts>`; restore offline with `python -m alt_agi.cli db-restore` — see `docs/deployment/backup-restore.md`. Never copy the live `.duckdb` file.
+
 Key invariants enforced by `duckdb_repositories.py`:
-- Same ID + same content → idempotent ("exists")
-- Same ID + different content → HTTP 409 ConflictError
+- Same ID + same content → idempotent ("exists"); same ID + different content → HTTP 409 ConflictError.
+  "Content" is a server-computed SHA-256 over every client-supplied field (timestamps normalised to UTC),
+  stored in `intelligence.content_digest` / `snapshots.canonical_digest` / `experiments.content_digest` /
+  `experiment_results.content_digest`. A client snapshot `content_digest` is kept verbatim as the
+  producer's domain digest (alt-backend's candidate digest) and folded into the canonical hash — it is
+  never trusted for idempotency.
+- Intelligence records are immutable; revise by publishing a new id with `supersedes_id`
 - `recorded_at` is always server-assigned (never from client)
 - Timestamps stored as TIMESTAMPTZ (native UTC)
+- Purge never deletes experiments, quarantine_log or QUARANTINED_FIXTURE rows; retention 0 = disabled
 
 ---
 
@@ -149,9 +254,10 @@ Key invariants enforced by `duckdb_repositories.py`:
 
 **Core models:** `StrategyContext`, `SourceSnapshot`, `IntelligenceRecord`, `EvidenceEntry`
 
-**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s), `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
+**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s; optional `tier: approved|doubtful`), `ExecutionAnalysis` (contains `ExecutionOrderMetrics`; same field names as `POST /v1/analytics/execution` + `evidence_ids`), `PremktScanResult`, `PerformanceEvaluation`, `TradeSignal`, `PositionSizeRecommendation`, `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`
+**Typed outputs:** `MarketRegimeAssessment`, `CatalystAssessment` (contains `CatalystItem`s), `CandidateRanking` (contains `RankingEntry`s), `PortfolioContext`, `StrategyProfileRecommendation`, `ExecutionProfileRecommendation`, `ExperimentSpecification`, `ExperimentResult`, `IntelligenceConsumptionEvent`, `TradeOutcomeFeedback`, `EventCalendar` (contains `MarketEvent`s, `SymbolEarningsEvent`s), `EligibilityAssessment` (contains `SymbolEligibility`s)
 
-**Payload models:** `CandidateEntry`, `CandidatesPayload`, `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
+**Payload models:** `CandidateEntry`, `CandidatesPayload`, `UniverseSymbol`, `UniversePayload` (UNIVERSE snapshot from alt-backend), `PortfolioPosition`, `PortfolioPayload`, `OrderRecord`, `ExecutionsPayload`, `ClosedTrade`, `PerformancePayload`
 
 All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥ `observed_at`. `IntelligenceRecord.valid_until` must be > `as_of`.
 
@@ -169,19 +275,66 @@ All timestamps must be timezone-aware. `SourceSnapshot.available_at` must be ≥
 | `SYNTHETIC_FIXTURE` | Test/development data — always excluded from operational retrieval |
 | `QUARANTINED_FIXTURE` | Mislabeled data — preserved for audit, excluded from all retrieval |
 
-Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
-- `LIVE_ACTUAL` intelligence is only consumable when `environment=live`
-- `PAPER_ACTUAL` intelligence is only consumable when `environment=paper`
-- `PUBLIC_OBSERVATION` (market regime, catalysts) is shareable — always returned when querying with any `environment=` parameter, regardless of which environment the pipeline wrote the record under
-- `HISTORICAL_REPLAY` and `SHADOW_SIMULATION` are research-only; excluded by `exclude_fixtures=True` (the default)
-- `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` are always excluded by the `exclude_fixtures` filter
-- Pass `exclude_fixtures=false` explicitly to retrieve research/fixture source types (admin/audit use only)
+Retrieval isolation rules (`isolation_clause()` in `duckdb_repositories.py`, applied to every read path:
+`/v1/intelligence`, `/history`, `/export`, `/v1/premarket-scan`, `/v1/snapshots`, `/v1/session/*`,
+`/health/trading-ready`, `/v1/analytics/timeseries`):
+- `LIVE_ACTUAL` is returned only when `environment=live` is requested
+- `PAPER_ACTUAL` is returned only when `environment=paper` is requested
+- `PUBLIC_OBSERVATION` (market regime, catalysts, premarket scan) is always returned
+- **No `environment` → only `PUBLIC_OBSERVATION` (fail closed)**; list responses carry an `isolation` field saying so
+- `HISTORICAL_REPLAY`, `SHADOW_SIMULATION`, `SYNTHETIC_FIXTURE`, `QUARANTINED_FIXTURE` only with `exclude_fixtures=false`
+- Supersession: a record is hidden only by a superseder visible under the same isolation; a
+  non-operational superseder can never hide an operational record
+- Quarantining a snapshot also quarantines every intelligence record citing it in `input_snapshot_ids`
+
+### Market-wide public records (strategy-neutral)
+
+`PUBLIC_OBSERVATION` records of the market-wide typed outputs (`MarketRegimeAssessment`, `PremktScanResult`,
+`EventCalendar`, `EligibilityAssessment` — `MARKET_WIDE_TYPED_OUTPUT_TYPES` in `contracts/core.py`) describe the market, not a strategy. There is one per
+session, shared by every strategy:
+- `POST /v1/intelligence` stamps `context.strategy_id = "__market__"` (`MARKET_WIDE_STRATEGY_ID`) on them,
+  whatever the producer sent — so ids (`market-regime-{date}[-open]`, `premarket-scan-{date}`), supersession
+  and idempotent replays never depend on which strategy's run produced them, and their SSE events broadcast
+  to every subscriber.
+- `strategy_id="__market__"` is reserved: any other record (another type, or a non-PUBLIC_OBSERVATION
+  source) that sends it → 422.
+- Any `strategy_id=` filter (list, history, export, skill-coverage, session, timeseries) also returns
+  `PUBLIC_OBSERVATION` rows of a market-wide type (`strategy_clause()`); a legacy `__market__` row of any
+  other type is not shared.
+  `GET /v1/intelligence?strategy_id=ALT-ORB-01&environment=paper&typed_output_type=MarketRegimeAssessment`
+  (the ORB worker's query) and `GET /v1/premarket-scan?session_date=...` work unchanged.
+- Strategy-specific records stay strategy-scoped and carry the strategy in their id:
+  `catalyst-research-{date}-{strategy}-{symbols_digest}`, `opportunity-ranking-{date}-{strategy}-{digest16}`.
+  `PAPER_ACTUAL`/`LIVE_ACTUAL` records of any type are never shared across strategies.
+- Fixed per-session ids (`market-regime-{date}[-open]`, `catalyst-research-…`) are re-published as
+  `<id>-r<unix_ts>` superseding the old record when a re-run after expiry hits 409.
+- When market-regime or catalyst-research fails (or yields no usable record) the ranking still publishes
+  but carries `REGIME_UNAVAILABLE` / `CATALYST_UNAVAILABLE` limitations and `metrics.degraded_inputs`;
+  the pipeline run entry is `degraded` (ranking step `degraded`) and `snapshot_chain` is marked failed.
+
+### Point-in-time (bitemporal) reads — `known_at`
+
+Every record has two times: producer time (`as_of`, `valid_until`) and transaction time (server-assigned
+`recorded_at`; `quarantine_log.quarantined_at`). `known_at` (ISO-8601, tz-aware; 422 otherwise) on
+`GET /v1/intelligence`, `/v1/intelligence/history`, `/v1/intelligence/export`, `/v1/premarket-scan` and
+`GET /v1/snapshots` returns exactly what that call would have returned at the instant `known_at`:
+- only rows with `recorded_at <= known_at`;
+- expiry is evaluated as `valid_until > known_at` (not now) — a record expired today is visible at an earlier known_at;
+- a record counts as superseded only if its superseder has `recorded_at <= known_at`;
+- a quarantine applies only if logged at/before `known_at`; before that the row is visible with its
+  `original_source_type` (from `quarantine_log`) and isolated accordingly;
+- `/export` measures its `days` window back from `known_at`; `/premarket-scan` without `session_date` uses
+  the ET date of `known_at`.
+Default (no `known_at`) is the current state, unchanged. `as_of_before` is a different, producer-time filter
+(`as_of <= value`) and does not give point-in-time semantics. Backtests replay what live consumers saw by
+passing the consumer's decision instant as `known_at` (`pit_relation()` in `duckdb_repositories.py`).
+Limitation: purged rows are gone, so replays are exact only within the retention window.
 
 ---
 
 ## Validation rules enforced at API boundaries
 
-1. `snapshot_type` must be one of 10 valid values
+1. `snapshot_type` must be one of 11 valid values (incl. `UNIVERSE`)
 2. `quality` must be COMPLETE, PARTIAL, or UNAVAILABLE
 3. `available_at` ≥ `observed_at` (time cannot flow backwards)
 4. `valid_until` > `as_of`
@@ -193,7 +346,19 @@ Retrieval isolation rules (enforced by `IntelligenceRepo.list()`):
 10. INSUFFICIENT_DATA records cannot publish StrategyProfileRecommendation or ExecutionProfileRecommendation
 11. COMPLETE CandidateRanking requires valid typed_output dict with candidate_snapshot_id
 12. Backend import with `is_production_deployment: false` → 422 PROVENANCE_REJECTED
-13. `context.source_type` must be a valid SourceType (enforced at write time on intelligence records)
+13. `context.source_type` is required and must be a valid SourceType
+14. `LIVE_ACTUAL` requires `context.environment=live`; `PAPER_ACTUAL` requires `paper` (intelligence and snapshots)
+15. `supersedes_id` must exist and share strategy_id, environment and skill_name
+16. COMPLETE records require non-null `typed_output`; bodies are validated through `IntelligenceRecord` / `SourceSnapshot` (findings must be objects, metrics finite)
+17. `input_snapshot_ids` may not cite a quarantined snapshot
+18. Experiments: tz-aware `created_at`; results need a valid `source_type` and finite metrics; same id + different content → 409
+19. Intelligence/experiment writes with `model_id != "deterministic"` require a non-empty `producer_run_id` (422)
+20. Agent principals (`AGENT_PRINCIPALS`) must cite the `producer_run_id` of an **active** agent run (422 otherwise) and may only publish advisory typed outputs: AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation, ExperimentSpecification, ExperimentResult
+21. Operational typed outputs (MarketRegimeAssessment, CatalystAssessment, CandidateRanking, PremktScanResult, EventCalendar, EligibilityAssessment) only from `DETERMINISTIC_PRODUCERS` principals (403)
+22. `strategy_id="__market__"` only on PUBLIC_OBSERVATION records of a market-wide type (422)
+23. Supersession ownership: own records; deterministic producers also NULL / `legacy-api-token` / other deterministic owners; admin any (422) — checked after the idempotent-replay short-circuit
+24. Non-agent principals may not cite an agent run id as `producer_run_id` (422); agents may not write snapshots or extractor runs (403)
+25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
 
 ---
 
@@ -213,7 +378,7 @@ There is one REST API. Any authorized consumer uses it with a Bearer token.
 
 | Consumer | Pattern |
 |---|---|
-| Agent harness | Publishes intelligence via `POST /v1/intelligence` using `terminal` tool + httpx |
+| Agent harness | Typed MCP tools at `/mcp` only (its own write-scoped `hermes` token); alt-agi starts its runs via the gateway |
 | ORB worker / trading backend | Reads `GET /v1/intelligence` to adjust decisions (never waits in hot path) |
 | Dashboard / UI | Reads intelligence, skill coverage, experiments for display |
 | Backend services | Calls `POST /v1/analytics/*` for deterministic math without LLM |
@@ -240,7 +405,7 @@ GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
 ```
 
-**All 43 endpoints:**
+**All endpoints:**
 ```
 GET    /health
 GET    /health/trading-ready                 ← lightweight liveness probe (no DB query)
@@ -267,6 +432,9 @@ GET    /v1/market-data/news                  ← Marketaux proxy, 5-min cache
 GET    /v1/market-data/etf-flow              ← TickerTrace ETF institutional flow (free, no key)
 GET    /v1/market-data/gap-scanner           ← TradingView gap scanner (ORB candidate pre-filter)
 GET    /v1/market-data/sector-uptrend        ← % sectors in confirmed uptrend (Price > SMA50 > SMA200)
+GET    /v1/market-data/event-calendar        ← EventCalendar for a session (published record or live=true)
+GET    /v1/market-data/eligibility           ← EligibilityAssessment for a session (published or live=true)
+GET    /v1/ops/freshness                     ← expected premarket records vs ET deadlines (OK/LATE/MISSING/...)
 GET    /v1/db/stats                          ← row counts, file size, alert status, retention config
 POST   /v1/db/purge                          ← data lifecycle purge (dry_run=true default)
 POST   /v1/db/checkpoint                     ← flush WAL, write clean checkpoint file
@@ -282,112 +450,100 @@ POST   /v1/experiments
 GET    /v1/experiments
 POST   /v1/experiments/{experiment_id}/results
 GET    /v1/experiments/{experiment_id}
+GET    /v1/risk/status                       ← kill switch (persisted); non-200 must be treated as HALTED
+POST   /v1/risk/halt                         ← admin; actor = authenticated principal
+POST   /v1/risk/reinstate                    ← admin
+GET    /v1/risk/halt-events                  ← append-only halt history
+GET    /v1/risk/position-size
+GET    /v1/audit/admin                       ← admin; append-only admin action log
+POST   /v1/db/backup                         ← admin; EXPORT DATABASE to BACKUP_DIR
+GET    /v1/db/backups                        ← admin
+GET    /metrics                              ← read scope unless METRICS_PUBLIC=true
 POST   /v1/import/backend
 POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
+GET    /v1/agent/runs                        ← agent run ledger (read)
+GET    /v1/agent/runs/{run_id}               ← one run: status, verified, tools_called, produced_record_ids
+POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202
+POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
 
 ---
 
-## How Hermes uses this service — decoupling model
-
-The agent harness is fully decoupled from alt-agi's internals. The only integration point is the REST API.
+## How the agent tier uses this service — typed MCP tools, off the order path
 
 ```
-Agent harness (e.g. nousresearch/hermes-agent:stable)
-    │
-    │  terminal tool (Python) → httpx → REST API (:8090)
-    │
-    ▼
-alt-agi FastAPI service
-    │
-    ├── /v1/analytics/*      deterministic math (no LLM)
-    ├── /v1/market-data/*    Yahoo Finance, SEC EDGAR, Marketaux proxy
-    ├── /v1/intelligence/*   read + write typed intelligence records
-    ├── /v1/snapshots/*      read observation snapshots
-    └── /v1/experiments/*    experiment specification + results
+alt-agi agent_tier ──POST /v1/runs (+SSE)──▶ Hermes API server (:8642)
+        ▲                                          │ skill_view(<skill>) → follows SKILL.md
+        │ agent_runs ledger / verification          │
+        └──────────── MCP streamable HTTP ◀─────────┘  /mcp on alt-agi, Bearer <hermes token>
+                       typed tools → in-process REST (same auth, validation, isolation)
 ```
 
-**No MCP adapter. No custom tool wrappers. No subprocess in the agent. No Python imports from alt-agi.**
+**Why MCP tools instead of terminal + httpx:** every call is schema-checked (typed tool
+inputs, then the REST validators); credentials are scoped (the agent's own write-only
+`hermes` principal, held in the Hermes MCP connection config — never in the model's
+context, never the admin/legacy token); no secrets in LLM-written code (the profile
+disables terminal/code/file/web toolsets, so there is no code path holding a token);
+provenance is stamped by the tool, not trusted from the model.
+
+**Tools** (`alt_agi/mcp_server/server.py`, `TOOL_NAMES`): read — `get_session_summary`,
+`list_intelligence` (with `known_at` passthrough), `get_intelligence`, `list_snapshots`,
+`get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
+(analytics take a snapshot id — numbers come from stored data, never typed by the model),
+`list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
+sec-filings); write — `publish_session_debrief`, `publish_advisory_analysis`,
+`publish_execution_analysis`, `create_experiment`, `publish_experiment_result`. No raw
+SQL, no generic HTTP tool, no operational typed outputs.
+
+**Provenance flow:** `agent_tier.service.start_run` mints `agr_<hex>` and inserts an
+`agent_runs` row *before* calling the gateway; that run becomes the single active run
+(a concurrent request → 409). Write tools stamp `producer_run_id = active run` and
+`model_id = agent:<model>`; the REST layer rejects agent writes citing a run that is not
+active. The harness sends the run id as Hermes `session_id` (fresh conversation) and
+`Idempotency-Key`. After the terminal event the run is **verified** only if the stream
+ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, a `skill_view`
+call naming the skill was observed, and ≥ 1 record carries the run id; otherwise it is
+stored with `verified=false` and the reason.
+
+**Triggers:** (1) post-close debrief — `session-debrief`, once per NYSE trading day at
+≥ `AGENT_DEBRIEF_TIME_ET` (16:15), deduplicated through `agent_runs`; (2) on demand —
+`POST /v1/agent/runs` (admin). Both are fire-and-forget with results captured in
+`agent_runs`. The 09:35 market-regime → catalyst-research → opportunity-ranking agent
+chain is retired; the pipeline never calls the harness.
+
+**Skill invocation:** the Hermes API server does not expand `/skill` slash commands, so
+the run input instructs the agent to call `skill_view("<skill>")` and passes args as a
+JSON block. Skills (`skills/*/SKILL.md`) reference only MCP tools, contain no example
+numbers to copy, no threshold rules re-derived from code, and treat news/filing text as
+untrusted data (`skills/_shared/context.md`).
+
+**Approvals:** alt-agi never auto-approves. An `approval.request` event is answered
+`deny` and the run is stopped (`approval_denied`). With the checked-in profile
+(MCP server `trust: full`, terminal/code/file toolsets disabled) none should occur.
 
 ### Agent harness setup (Hermes reference implementation)
 
-The Hermes profile config is checked in at `agent-profiles/hermes/default/config.yaml`. Copy it to the Hermes profiles directory:
-
-```bash
-# On the machine running Hermes
-mkdir -p ~/.hermes/profiles/default
-cp agent-profiles/hermes/default/config.yaml ~/.hermes/profiles/default/config.yaml
-
-# Create a .env in the profile directory for credentials
-# LLM_BASE_URL: any OpenAI-compatible endpoint (e.g. https://api.openai.com/v1)
-cat > ~/.hermes/profiles/default/.env << 'EOF'
-LLM_API_KEY=<your-llm-api-key>
-LLM_BASE_URL=<your-openai-compatible-base-url>
-LLM_MODEL=<your-model-id>
-ALT_AGI_API_URL=http://127.0.0.1:8090
-ALT_AGI_API_TOKEN=<your-alt-agi-token>
-ALT_AGI_STRATEGY_ID=ALT-ORB-01
-EOF
-
-# Mount the skills directory into Hermes workspace
-# The profile sets skills.external_dirs: [/workspace/skills]
-# Bind-mount this repo's skills/ directory to /workspace/skills in the Hermes container
-```
-
-In compose.dev.yaml this is handled via volume mount — the `agent` service bind-mounts `./skills:/workspace/skills`.
-
-### Standard skill pattern — every skill uses exactly this
-
-```python
-import httpx, os, json
-
-BASE    = os.environ.get("ALT_AGI_API_URL", "http://127.0.0.1:8090")
-TOKEN   = os.environ.get("ALT_AGI_API_TOKEN", "")
-STRAT   = os.environ.get("ALT_AGI_STRATEGY_ID", "ALT-ORB-01")
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-
-# Read intelligence
-r = httpx.get(f"{BASE}/v1/intelligence",
-              params={"typed_output_type": "MarketRegimeAssessment",
-                      "strategy_id": STRAT, "exclude_expired": "true"},
-              headers=HEADERS, timeout=15)
-
-# Run analytics
-analytics = httpx.post(f"{BASE}/v1/analytics/market",
-                        json={"spy_returns": [...], "advance": 1800, "decline": 900},
-                        headers=HEADERS, timeout=15).json()
-
-# Publish intelligence (typed_output validated against Pydantic schema at write time)
-result = httpx.post(f"{BASE}/v1/intelligence",
-                    json={"typed_output_type": "MarketRegimeAssessment",
-                          "typed_output": {"direction": "BULLISH", ...}, ...},
-                    headers=HEADERS, timeout=30).json()
-```
-
-Skills are loaded by Hermes based on description match to the task prompt. See `skills/_shared/context.md` for all endpoints, the structured output schema requirements for each typed_output_type, and the parallel call pattern for multi-symbol research.
-
-### How to run Hermes manually against a session
-
-```bash
-# Start Hermes with the default profile
-hermes --profile default
-
-# Prompt examples:
-# "Assess today's market regime for ALT-ORB-01 and publish the intelligence record"
-# "Research catalysts for today's ORB candidates: NVDA, AAPL, TSLA, AMD, MSFT"
-# "Rank today's candidates using available market regime and catalyst intelligence"
-# "Evaluate performance for the past 20 sessions and generate any improvement hypotheses"
-```
+`compose.yaml` (`--profile hermes`) / `compose.dev.yaml` (`--profile agent`) run
+`nousresearch/hermes-agent:stable` with the image's own ENTRYPOINT and `command:
+["gateway", "run"]`, `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`,
+`API_SERVER_KEY` (= alt-agi `ALT_AGI_AGENT_API_KEY`), port 8642 exposed on the bridge
+network only, and mount `agent-profiles/hermes/altagi/config.yaml` at
+`/opt/data/config.yaml` (`HERMES_HOME=/opt/data`). The profile's
+`mcp_servers.altagi` entry connects to `${ALT_AGI_MCP_URL}` with
+`Authorization: Bearer ${ALT_AGI_HERMES_TOKEN}` — the plaintext of the `hermes` entry
+(`scopes: ["write"]`) in alt-agi's `ALT_AGI_API_TOKENS`. Set `ALT_AGI_AGENT_URL=http://hermes:8642`
+on alt-agi. Hermes docs: reference/mcp-config-reference.md (url/headers, streamable HTTP
+default, `trust`, `tools.include`), user-guide/features/api-server.md (`/v1/runs`,
+`API_SERVER_*`), user-guide/docker.md (`gateway run`), reference/toolsets-reference.md.
 
 ### Autonomous pipeline vs agent — which runs when
 
 | Mode | What runs | When |
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
-| `PIPELINE_ENABLED=true` | Deterministic pipeline only | Gate fires in ~30s, `model_id=deterministic` |
-| `AGENT_URL=<url>` set | Pipeline + agent tier (async) | Deterministic fires in ~30s; agent invokes skills via gateway, supersedes Tier 1 records |
-| Agent prompted manually | Agent only | Gate gets agent intelligence; timing unpredictable |
+| `PIPELINE_ENABLED=true` | Deterministic pipeline (decision of record) | Premarket regime 08:00–09:28 ET, chain at the 09:35 freeze |
+| `AGENT_URL=<url>` set | + agent tier, off the order path | Post-close debrief ≥ 16:15 ET on trading days; on-demand via `POST /v1/agent/runs` |
 
 ### Nemotron Decision model — deterministic tier enhancement
 
@@ -456,6 +612,56 @@ The ORB worker uses PostgreSQL role `alt_paper_executor` (write).
 
 ---
 
+## Event calendar & eligibility contract (premarket, log-only for the worker)
+
+Both are `PUBLIC_OBSERVATION` intelligence records published by the deterministic
+pipeline under environment `public` (one per ET session date; refreshes supersede).
+Read them with the convenience endpoints (flat, no isolation parameters needed) or
+`GET /v1/intelligence?typed_output_type=EventCalendar&session_date=...`.
+
+**`EventCalendar`** — published 08:00–09:28 ET (deadline 09:00; skill `event-calendar`).
+Waits for the premarket scan until 08:45, then publishes regardless; the 09:15+ slot
+supersedes it only if the late re-scan added symbols.
+`GET /v1/market-data/event-calendar?session_date=YYYY-MM-DD[&live=true&symbols=A,B]`
+- `market_events[]`: `event_type` ∈ FOMC_DECISION (14:00), FOMC_MINUTES, FOMC_PRESS_CONFERENCE,
+  CPI / PPI / EMPLOYMENT_SITUATION (08:30), RETAIL_SALES, GDP, PCE, MONTHLY_OPEX,
+  QUARTERLY_OPEX (triple witching), INDEX_REBALANCE (S&P/Nasdaq-100, effective after close),
+  EARLY_CLOSE (13:00); `scheduled_at` (UTC), `time_et`, `importance` HIGH|MEDIUM|LOW,
+  `during_regular_session`, `source`, `source_url`, `retrieved_at`.
+- `earnings[]` (scan symbols only): `timing` BMO|AMC|DURING_MARKET|UNKNOWN,
+  `affects_session_open` = BMO/UNKNOWN today or AMC on the previous trading day.
+- Flags: `is_early_close`, `session_close_et`, `high_importance_in_session`,
+  `high_importance_premarket`; `sources[]` lists every source with `available` / `error`.
+- Sources: federalreserve.gov `json/calendar.json` + FOMC calendar page, BLS release
+  iCal (needs `ALT_AGI_BLS_USER_AGENT`), BEA release iCal, Census indicator calendar,
+  Nasdaq earnings calendar (yfinance fallback), computed NYSE rules (`market_calendar.py`).
+
+**`EligibilityAssessment`** — published 09:15–09:28 ET after the late re-scan (skill
+`eligibility`; re-published whenever the scan record it assessed is superseded).
+`GET /v1/market-data/eligibility?session_date=YYYY-MM-DD[&live=true&symbols=A,B]`
+- per symbol: `eligible`, `reasons[]`, `halt_status` HALTED|RESUMED_TODAY|NOT_HALTED|UNKNOWN
+  (Nasdaq Trader halts RSS), `corporate_actions[]` (Nasdaq split calendar + yfinance
+  splits/dividends, `sessions_from_session_date`), `split_within_2_sessions`,
+  `liquidity_tier` TIER_1 (≥$500M ADV) / TIER_2 (≥$100M) / TIER_3 (≥$20M) / ILLIQUID / UNKNOWN,
+  `avg_dollar_volume`, `price`, `data_complete`.
+- Blocking reasons (`eligible=false`): `HALTED`, `SPLIT_WITHIN_2_SESSIONS`, `PRICE_BELOW_MIN` (<$5),
+  `ILLIQUID`. Informational: `RESUMED_TODAY_AFTER_HALT`, `EX_DIVIDEND_TODAY`,
+  `HALT_STATUS_UNKNOWN`, `CORPORATE_ACTIONS_UNKNOWN`, `LIQUIDITY_UNKNOWN`.
+- `status=INSUFFICIENT_DATA` when the halts feed was unavailable.
+
+**Worker adoption (not yet done — alt-backend unchanged):** read both at the ~09:25
+freeze; log `eligible=false` symbols and `high_importance_in_session` /
+`affects_session_open` alongside the decision attribution. A missing or stale record
+must fail open (trade baseline), exactly like the other intelligence types.
+
+**Freshness:** `GET /v1/ops/freshness?session_date=` reports each expected premarket
+record (regime 08:55, event calendar 09:00, scan + late re-scan 09:28, eligibility 09:28,
+ranking ≤5 min after each CANDIDATES snapshot) as OK | LATE | DEGRADED | MISSING |
+PENDING | NOT_EXPECTED | NOT_A_SESSION. Prometheus gauges + alert rules:
+`deploy/alerts/alt-agi.rules.yml`, documented in `docs/deployment/monitoring.md`.
+
+---
+
 ## ORB worker intelligence integration
 
 The `altoguarda-orb-worker` container reads from a local validated cache (populated by a background refresh task). It never waits for Hermes in the order-critical path.
@@ -472,8 +678,9 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 ## Running tests
 
 ```bash
-uv run pytest tests/ -v
-# 233 passed: 57 contract, 130 unit, 46 integration
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
+# 782 passed: 401 unit, 89 contract, 238 integration, 42 workflows, 12 eval
+# (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
 Tests use in-memory DuckDB — no external services required. Integration tests use `ASGITransport` to test the full API stack without a live server.
@@ -501,7 +708,8 @@ Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
 ## What NOT to do
 
 - Do not give the agent direct DuckDB access or write raw SQL — use the REST API
-- Do not add an MCP adapter — the agent calls REST directly via its terminal tool
+- Do not give the agent terminal + httpx (or any generic HTTP/SQL tool) or an alt-agi token in its prompt/env — it uses only the typed MCP tools, with its own write-scoped principal
+- Do not put the agent on the order path or let agent output supersede deterministic records — agent output is advisory (AdvisoryAnalysis / experiments)
 - Do not share the trading PostgreSQL database — alt-agi uses DuckDB only
 - Do not import from alt-backend Python modules — only HTTP API calls
 - Do not submit broker orders or modify the trading strategy

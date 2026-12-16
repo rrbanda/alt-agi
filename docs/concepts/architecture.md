@@ -33,17 +33,14 @@ The sequence below shows a typical ORB session. The numbers are illustrative —
 9:28 AM   Your strategy calls GET /v1/intelligence
           Reads Tier 1 intelligence. Gate opens. Execution begins.
 
-9:40 AM   Tier 2 — Agent-enhanced intelligence arrives
-          LLM reads full 8-K text, verifies earnings numbers, updates catalyst confidence
-          New MarketRegimeAssessment published with supersedes_id → Tier 1 record
-          Next gate decision uses the richer Tier 2 view
-
-4:30 PM   TRADE_OUTCOME snapshot published by backend
-          session-debrief skill compares predictions vs. actuals
-          ranking_weight_patches generated for tomorrow's session
+4:15 PM   Agent tier (advisory, off the order path) — post-close debrief
+          alt-agi starts the session-debrief skill on the agent gateway; the agent
+          reads the day's deterministic records and outcomes through alt-agi's MCP
+          tools and publishes an AdvisoryAnalysis + experiment proposals
 ```
 
-The strategy never waits for Tier 2. If the LLM is unavailable, slow, or returns below-confidence output, Tier 1 intelligence is already there. The gate never blocks.
+The deterministic records are the decision of record. The agent never runs between the
+open and the close for the decision chain, and its output never supersedes them.
 
 ---
 
@@ -54,16 +51,16 @@ graph TB
     SE["Strategy Engine\n(ORB worker / any algo)"]
     AGI["alt-agi :8090"]
     DET["Tier 1 — Deterministic Pipeline\nmarket-regime · catalyst-research\nopportunity-ranking\n~25s, always fires"]
-    LLM["Tier 2 — Agent Tier\nany OpenAI-compatible gateway\nasync, supersedes Tier 1"]
+    LLM["Agent tier (advisory)\nHermes API server\npost-close debrief · on demand"]
     DB[("DuckDB\nintelligence · snapshots\nexperiments · quarantine")]
     MD["Market Data Proxies\nYahoo Finance · SEC EDGAR\nMarketaux · TickerTrace"]
 
     SE -->|"POST /v1/snapshots"| AGI
     AGI -->|"GET /v1/intelligence"| SE
     AGI --> DET
-    DET -->|"supersedes_id →"| LLM
     DET --> DB
-    LLM --> DB
+    AGI -->|"POST /v1/runs"| LLM
+    LLM -->|"MCP tools /mcp\n(advisory records)"| AGI
     MD -->|"cached 5 min"| AGI
 ```
 
@@ -73,42 +70,31 @@ graph TB
 
 **Deterministic pipeline** — three skills run in sequence using only math and public data. No LLM required. Always fires when `PIPELINE_ENABLED=true`.
 
-**Agent tier** — fires asynchronously after Tier 1. Reads filings in full text, reasons over news, and produces higher-quality intelligence. Its output supersedes the deterministic record via `supersedes_id`. The strategy engine reads whichever non-superseded, non-expired record exists when it queries — usually Tier 2 by the time the opening bell rings.
+**Agent tier** — off the order path. Runs the post-close debrief and on-demand research / performance / execution / portfolio analysis. It reaches alt-agi only through typed MCP tools with its own write-scoped token; every record it writes carries the alt-agi run id (`producer_run_id`) and is advisory (`AdvisoryAnalysis`, experiments). It never supersedes deterministic records.
 
 **DuckDB** — embedded analytics database. Runs inside the FastAPI process on a named Podman volume. The strategy engine reads from it via the REST API; nothing talks to DuckDB directly.
 
 ---
 
-## Skill coverage by tier
+## Who produces what
 
-| Skill | Tier 1 (deterministic) | Tier 2 (agent) | Typed output |
-|---|---|---|---|
-| `market-regime` | Full — math + breadth indicators | Enhances with narrative context | `MarketRegimeAssessment` |
-| `catalyst-research` | Keyword classification only | Reads full filing/news text | `CatalystAssessment` |
-| `opportunity-ranking` | Full — ATR, RVOL, regime fit | Enhances with qualitative factors | `CandidateRanking` |
-| `portfolio-analysis` | No output | Required | `PortfolioContext` |
-| `execution-analysis` | No output | Required | `ExecutionProfileRecommendation` |
-| `performance-evaluation` | Math only (Sortino, VaR, GARCH) | Interprets patterns, identifies regime | `PerformanceEvaluation` |
-| `strategy-optimization` | No output | Required | `ExperimentSpecification` |
-| `quantitative-research` | No output | Required | `ExperimentResult` |
-
-`PIPELINE_ENABLED=true` runs the deterministic tier. Setting `AGENT_URL` enables the agent tier for all 8 skills. For the core ORB use case — market regime + catalyst + ranking — the deterministic tier alone is a functional baseline.
+| Producer | When | Output |
+|---|---|---|
+| Deterministic pipeline (`market-regime`, `catalyst-research`, `opportunity-ranking`, `premarket-scan`) | Pre-open and at the 09:35 freeze | `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `PremktScanResult` — the decision of record |
+| Agent `session-debrief` | After the close (≥ 16:15 ET, trading days) | `AdvisoryAnalysis` (SESSION_DEBRIEF), experiment proposals |
+| Agent `regime-review`, `catalyst-review` | On demand | `AdvisoryAnalysis` reviewing the deterministic records |
+| Agent `performance-evaluation`, `execution-analysis`, `portfolio-analysis` | On demand | `AdvisoryAnalysis` / `ExecutionAnalysis` |
+| Agent `quantitative-research`, `strategy-optimization` | On demand | `ExperimentSpecification` / `ExperimentResult` proposals |
 
 ---
 
-## The superseding model
+## Supersession
 
-When an agent-enhanced record supersedes a deterministic record, both records remain in the database. The deterministic record is not deleted — it becomes the evidence baseline for the agent record.
-
-```
-GET /v1/intelligence?exclude_superseded=true
-→ Returns the agent-enhanced record (if available), or the deterministic record if not
-
-GET /v1/intelligence/history
-→ Returns both records; superseded record shows superseded_by field
-```
-
-Your backend should always pass `exclude_superseded=true` in production queries. This ensures it reads the best available intelligence without needing to know whether Tier 2 has fired.
+Records are immutable; a producer revises its own record by publishing a new id with
+`supersedes_id`. A producer may only supersede its own records (admin excepted), and
+agent principals cannot publish operational typed outputs at all, so an agent can never
+hide the deterministic decision of record. Production queries should pass
+`exclude_superseded=true`.
 
 ---
 

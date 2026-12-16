@@ -1,7 +1,24 @@
 from __future__ import annotations
 
 import os
+
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Tokens that have appeared in checked-in compose files / docs. Production refuses them.
+KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset({
+    "altagi-dev-token",
+    "altagi-dev-hermes-token",
+    "altagi-dev-hermes-gateway-key",
+    "changeme",
+    "change-me",
+    "placeholder-set-agent-api-key",
+    "your-alt-agi-token",
+    "<your-alt-agi-token>",
+    "test",
+    "token",
+    "secret",
+})
 
 
 class Settings(BaseSettings):
@@ -11,14 +28,57 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8090
     DB_PATH: str = "/data/intelligence.duckdb"
+    # Legacy single shared token — full (admin) access. Deprecated: use API_TOKENS.
     API_TOKEN: str = ""
+    # Scoped tokens (JSON list). Each entry: {"name": str, "scopes": ["read"|"write"|"admin"],
+    # and exactly one of "token" (plaintext) or "token_sha256" (hex digest, preferred)}.
+    # Scopes are hierarchical: admin ⊇ write ⊇ read.
+    API_TOKENS: str = ""
+    # Token the in-process pipeline uses to call this API (needs write). Falls back to API_TOKEN.
+    PIPELINE_API_TOKEN: str = ""
+    # Principal names (from ALT_AGI_API_TOKENS) allowed to publish model_id="deterministic".
+    # Consumers treat deterministic records as the decision of record, so the claim must
+    # be tied to the pipeline's identity rather than asserted by any writer.
+    DETERMINISTIC_PRODUCERS: str = "pipeline,legacy-api-token,anonymous-test"
     API_URL: str = "http://localhost:8090"
     BACKEND_BASE_URL: str = ""
     BACKEND_READ_TOKEN: str = ""
     HTTP_TIMEOUT_SECONDS: float = 15.0
     LOG_LEVEL: str = "INFO"
-    MARKETAUX_API_TOKEN: str = ""
-    SEC_EDGAR_USER_AGENT: str = ""
+    # Canonical names carry the ALT_AGI_ prefix; the unprefixed names are accepted for
+    # backwards compatibility with older compose files.
+    MARKETAUX_API_TOKEN: str = Field(
+        default="",
+        validation_alias=AliasChoices("ALT_AGI_MARKETAUX_API_TOKEN", "MARKETAUX_API_TOKEN"),
+    )
+    SEC_EDGAR_USER_AGENT: str = Field(
+        default="",
+        validation_alias=AliasChoices("ALT_AGI_SEC_EDGAR_USER_AGENT", "SEC_EDGAR_USER_AGENT"),
+    )
+    # BLS rejects anonymous scripted clients; its policy asks for a User-Agent with contact
+    # details. Used for the BLS release-schedule iCal (CPI/PPI/NFP dates in EventCalendar).
+    # Falls back to SEC_EDGAR_USER_AGENT; when both are empty the BLS source is skipped.
+    BLS_USER_AGENT: str = ""
+    YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
+
+    # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated
+    # (only for a scraper on a trusted network — the port is bound to 127.0.0.1 in kube).
+    METRICS_PUBLIC: bool = False
+    # Interactive API docs (/docs, /redoc, /openapi.json). They describe the API surface but
+    # expose no data; disable on internet-reachable deployments.
+    DOCS_ENABLED: bool = True
+
+    # Rate limits protect UPSTREAM providers (Yahoo/SEC ban abusive IPs), not alt-agi itself.
+    # Per authenticated principal, moving window, "limits" syntax (e.g. "300/minute").
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_MARKET_DATA: str = "300/minute"       # /v1/market-data/* (cached 5 min upstream)
+    RATE_LIMIT_HEAVY_ANALYTICS: str = "60/minute"    # POST /v1/analytics/performance (GARCH)
+
+    # Backups — DuckDB EXPORT DATABASE into timestamped dirs on the data volume.
+    BACKUP_DIR: str = "/data/backups"
+    BACKUP_RETENTION_COUNT: int = 7
+    BACKUP_SCHEDULE_ENABLED: bool = True
+    BACKUP_SCHEDULE_TIME_ET: str = "16:30"      # daily, after the 16:00 ET close (trading days)
 
     # Data retention windows (days). Set to 0 to disable category from automatic purge.
     INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
@@ -33,16 +93,52 @@ class Settings(BaseSettings):
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
     PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
     PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
+    # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
+    # occupy the default executor used by API request handlers.
+    PIPELINE_EXECUTOR_WORKERS: int = 4
 
-    # Agent harness — pluggable tier-2 intelligence via any OpenAI-compatible agent gateway.
-    # Set AGENT_URL to enable the agent tier. The agent auto-loads SKILL.md files from its
-    # external_dirs and executes them via its terminal tool (Python + httpx calls to alt-agi).
-    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway endpoint
-    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer token for agent gateway
-    AGENT_MODEL: str = "hermes-agent"         # model name the gateway exposes (e.g. "hermes-agent")
-    AGENT_INVOCATION_MODE: str = "async"      # "async" (POST /v1/runs + SSE) or "sync" (POST /v1/chat/completions)
-    AGENT_COMPLETIONS_PATH: str = "/v1/chat/completions"  # sync path (per contracts/agent-harness-api.yaml)
-    AGENT_RUNS_PATH: str = "/v1/runs"         # async path (per contracts/agent-harness-api.yaml)
+    # LLM extractors (alt_agi/extractors) — schema-constrained classification of
+    # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
+    # items. Never changes deterministic status/boost. See docs/concepts/extractors.md.
+    EXTRACTOR_ENABLED: bool = False            # must explicitly opt in
+    EXTRACTOR_PROVIDER: str = "openai"         # "openai" (any OpenAI-compatible endpoint) | "nemotron"
+    EXTRACTOR_URL: str = ""                    # base URL, e.g. https://api.example.com/v1
+    EXTRACTOR_API_KEY: str = ""                # bearer token for the endpoint (never logged/recorded)
+    EXTRACTOR_MODEL: str = ""                  # pinned model id/version, e.g. "gpt-4.1-2025-04-14"
+    EXTRACTOR_TIMEOUT: float = 8.0             # hard per-call wall-clock timeout (seconds)
+    EXTRACTOR_RESPONSE_FORMAT: str = "json_schema"  # json_schema | json_object | none
+    EXTRACTOR_SEED: int | None = 7             # fixed seed where the provider supports it
+    EXTRACTOR_MAX_TOKENS: int = 600
+    EXTRACTOR_BUDGET_SECONDS: float = 20.0     # total wall-clock per catalyst-research run
+    EXTRACTOR_MAX_CONCURRENCY: int = 4
+    EXTRACTOR_PIPELINE_TASKS: str = "catalyst_classification,dilution_detection"
+    EXTRACTOR_CACHE_TTL_SECONDS: int = 43200   # reuse a valid result for identical inputs (12h)
+
+    # Agent tier — OFF the order path. The agent (reference: Hermes API server) runs the
+    # post-session debrief and on-demand research/analysis skills. It reaches alt-agi only
+    # through the typed tools of the in-process MCP server (/mcp), authenticated with its
+    # own write-scoped principal. Agent output is advisory: it never supersedes or
+    # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
+    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
+    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
+    AGENT_MODEL: str = "hermes-agent"         # model name the gateway advertises
+    AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
+    AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
+    # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).
+    AGENT_DEBRIEF_ENABLED: bool = True
+    AGENT_DEBRIEF_TIME_ET: str = "16:15"
+    AGENT_DEBRIEF_STRATEGY_ID: str = "ALT-ORB-01"
+    AGENT_DEBRIEF_ENVIRONMENT: str = "paper"
+    AGENT_POLL_INTERVAL_SECONDS: int = 60
+    # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
+    # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
+    AGENT_PRINCIPALS: str = "hermes"
+    # In-process MCP server (streamable HTTP) at /mcp — the agent's only interface.
+    # Unset (default) → served only when the agent tier is on (AGENT_URL set);
+    # true/false forces it on/off. See ``mcp_enabled``.
+    MCP_ENABLED: bool | None = None
+    # Per-principal rate limit on /mcp (same moving-window syntax as the market-data limit).
+    RATE_LIMIT_MCP: str = "300/minute"
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"
@@ -50,9 +146,23 @@ class Settings(BaseSettings):
     # "*" permits any origin (acceptable for local dev only).
     CORS_ORIGINS: str = ""
 
+    @field_validator("MCP_ENABLED", mode="before")
+    @classmethod
+    def _empty_mcp_is_unset(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def mcp_enabled(self) -> bool:
+        """/mcp is served when MCP_ENABLED is true, or when it is unset and AGENT_URL is set."""
+        return self.MCP_ENABLED if self.MCP_ENABLED is not None else bool(self.AGENT_URL)
+
     @property
     def require_auth(self) -> bool:
         return self.ENVIRONMENT not in ("test", "fixture")
+
+    @property
+    def pipeline_token(self) -> str:
+        return self.PIPELINE_API_TOKEN or self.API_TOKEN
 
     @property
     def db_url(self) -> str:

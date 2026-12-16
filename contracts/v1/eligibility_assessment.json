@@ -1,0 +1,331 @@
+{
+  "$defs": {
+    "CorporateAction": {
+      "properties": {
+        "action_type": {
+          "$ref": "#/$defs/CorporateActionType"
+        },
+        "ex_date": {
+          "title": "Ex Date",
+          "type": "string"
+        },
+        "ratio": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ratio"
+        },
+        "retrieved_at": {
+          "format": "date-time",
+          "title": "Retrieved At",
+          "type": "string"
+        },
+        "sessions_from_session_date": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sessions From Session Date"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "action_type",
+        "ex_date",
+        "source",
+        "retrieved_at"
+      ],
+      "title": "CorporateAction",
+      "type": "object"
+    },
+    "CorporateActionType": {
+      "enum": [
+        "SPLIT",
+        "REVERSE_SPLIT",
+        "STOCK_DIVIDEND",
+        "DIVIDEND"
+      ],
+      "title": "CorporateActionType",
+      "type": "string"
+    },
+    "EventSourceStatus": {
+      "description": "Per-source fetch outcome \u2014 makes gaps in the calendar explicit.",
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retrieved At"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "name",
+        "available"
+      ],
+      "title": "EventSourceStatus",
+      "type": "object"
+    },
+    "HaltStatus": {
+      "enum": [
+        "HALTED",
+        "RESUMED_TODAY",
+        "NOT_HALTED",
+        "UNKNOWN"
+      ],
+      "title": "HaltStatus",
+      "type": "string"
+    },
+    "LiquidityTier": {
+      "enum": [
+        "TIER_1",
+        "TIER_2",
+        "TIER_3",
+        "ILLIQUID",
+        "UNKNOWN"
+      ],
+      "title": "LiquidityTier",
+      "type": "string"
+    },
+    "SymbolEligibility": {
+      "properties": {
+        "avg_dollar_volume": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avg Dollar Volume"
+        },
+        "corporate_actions": {
+          "items": {
+            "$ref": "#/$defs/CorporateAction"
+          },
+          "title": "Corporate Actions",
+          "type": "array"
+        },
+        "data_complete": {
+          "title": "Data Complete",
+          "type": "boolean"
+        },
+        "eligible": {
+          "title": "Eligible",
+          "type": "boolean"
+        },
+        "halt_reason_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Halt Reason Code"
+        },
+        "halt_status": {
+          "$ref": "#/$defs/HaltStatus"
+        },
+        "halted_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Halted At"
+        },
+        "liquidity_tier": {
+          "$ref": "#/$defs/LiquidityTier"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "resumption_trade_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resumption Trade At"
+        },
+        "split_within_2_sessions": {
+          "default": false,
+          "title": "Split Within 2 Sessions",
+          "type": "boolean"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol",
+        "eligible",
+        "reasons",
+        "halt_status",
+        "liquidity_tier",
+        "data_complete"
+      ],
+      "title": "SymbolEligibility",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Typed output \u2014 per-symbol tradability for the premarket scan universe.\n\nLog-only for the ORB worker until it adopts the contract (see AGENTS.md).",
+  "properties": {
+    "eligible_count": {
+      "title": "Eligible Count",
+      "type": "integer"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "ineligible_count": {
+      "title": "Ineligible Count",
+      "type": "integer"
+    },
+    "policy_version": {
+      "default": "eligibility-v1",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "scan_intelligence_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scan Intelligence Id"
+    },
+    "session_date": {
+      "title": "Session Date",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/EventSourceStatus"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "symbols": {
+      "items": {
+        "$ref": "#/$defs/SymbolEligibility"
+      },
+      "title": "Symbols",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_date",
+    "generated_at",
+    "symbols",
+    "eligible_count",
+    "ineligible_count",
+    "sources"
+  ],
+  "title": "EligibilityAssessment",
+  "type": "object",
+  "x_schema_version": "v1"
+}

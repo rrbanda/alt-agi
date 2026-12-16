@@ -45,27 +45,45 @@ class TestSnapshotPublishing:
         assert symbols == {"NVDA", "AMD"}
 
     async def test_duplicate_snapshot_is_idempotent(self, api_client: AsyncClient):
-        snap_id = await seed_market_snap(api_client)
-        # Second call with same ID and same content_digest must not fail
         from tests.workflows.conftest import _past, _now, _ctx
-        r2 = await api_client.post("/v1/snapshots", json={
-            "snapshot_id": snap_id,
+        body = {
+            "snapshot_id": "wf-mkt-dup",
             "snapshot_type": "MARKET",
             "context": _ctx(),
             "source_ref": "yahoo-wf",
-            "content_digest": f"mkt-{snap_id}",
             "observed_at": _past(10),
             "available_at": _now(),
             "quality": "COMPLETE",
-            "payload": {
-                "spy_close": 585.0, "spy_prev_close": 581.0,
-                "qqq_close": 490.0, "vix_close": 18.5,
-                "spy_returns": [0.002, -0.001, 0.003, 0.001, 0.0015,
-                                -0.0005, 0.002, 0.001, 0.003, 0.001],
-                "advance": 2100, "decline": 950,
-            },
-        })
+            "payload": {"spy_close": 585.0, "advance": 2100, "decline": 950},
+        }
+        r1 = await api_client.post("/v1/snapshots", json=body)
+        assert r1.status_code == 201 and r1.json()["created"] is True
+        r2 = await api_client.post("/v1/snapshots", json=body)
         assert r2.status_code in (200, 201)
+        assert r2.json()["created"] is False
+        assert r2.json()["canonical_digest"] == r1.json()["canonical_digest"]
+
+    async def test_same_id_same_client_digest_different_payload_conflicts(self, api_client: AsyncClient):
+        """A matching client content_digest no longer masks a changed payload."""
+        from tests.workflows.conftest import _past, _now, _ctx
+        body = {
+            "snapshot_id": "wf-mkt-dup2",
+            "snapshot_type": "MARKET",
+            "context": _ctx(),
+            "source_ref": "yahoo-wf",
+            "content_digest": "producer-digest-1",
+            "observed_at": _past(10),
+            "available_at": _now(),
+            "quality": "COMPLETE",
+            "payload": {"spy_close": 585.0},
+        }
+        assert (await api_client.post("/v1/snapshots", json=body)).status_code == 201
+        changed = {**body, "payload": {"spy_close": 999.0}}
+        r = await api_client.post("/v1/snapshots", json=changed)
+        assert r.status_code == 409
+        stored = (await api_client.get("/v1/snapshots/wf-mkt-dup2")).json()
+        assert stored["payload"] == {"spy_close": 585.0}
+        assert stored["content_digest"] == "producer-digest-1"
 
 
 class TestDeterministicIntelligence:

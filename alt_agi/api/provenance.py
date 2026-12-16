@@ -1,0 +1,145 @@
+"""Write-side provenance rules for non-deterministic (model/agent) producers.
+
+1. Any intelligence/experiment write whose model_id is not "deterministic" must carry a
+   non-empty ``producer_run_id`` — a model output without a run reference cannot be
+   audited or reproduced.
+2. Writes by an agent principal (``ALT_AGI_AGENT_PRINCIPALS``, default ``hermes``) must
+   reference an alt-agi agent run that is currently active (queued/running). The MCP
+   server stamps this automatically; a forged, finished or unknown run id is rejected.
+3. Agent principals may only publish advisory typed outputs — never the operational
+   records the ORB worker consumes (regime, catalysts, ranking, signals, sizing).
+4. The operational typed outputs in ``OPERATIONAL_TYPED_OUTPUTS`` (regime, catalysts,
+   ranking, premarket scan, event calendar, eligibility) may only be written by a
+   ``ALT_AGI_DETERMINISTIC_PRODUCERS`` principal — whatever model_id it declares. Any
+   other principal (worker, researcher, agent, even admin) gets 403: these records are
+   shared with every strategy / consumed by the ORB worker, so they must come from the
+   pipeline's identity. Operators correct a bad record by quarantining it.
+5. Agent principals never write observations: POST /v1/snapshots and
+   POST /v1/extractors/runs return 403 for them (``forbid_agent_principal``). Agent
+   inputs are read from snapshots the backend / pipeline recorded.
+6. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
+   active run) as producer_run_id — another principal cannot borrow the agent's run.
+
+The "deterministic" claim itself is restricted to DETERMINISTIC_PRODUCERS in
+api/intelligence.py.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import HTTPException
+
+from alt_agi.config import settings
+
+# Typed outputs an agent principal may publish. Everything else (MarketRegimeAssessment,
+# CatalystAssessment, CandidateRanking, PremktScanResult, TradeSignal,
+# PositionSizeRecommendation, ...) is operational and deterministic-only for agents.
+ADVISORY_TYPED_OUTPUTS = frozenset({
+    "AdvisoryAnalysis",
+    "ExecutionAnalysis",        # model added by the contracts track (Track A)
+    "PerformanceEvaluation",
+    "ExperimentSpecification",
+    "ExperimentResult",
+})
+
+
+# Operational records: shared market-wide or consumed by the ORB worker. Writable only
+# by DETERMINISTIC_PRODUCERS principals (rule 4).
+OPERATIONAL_TYPED_OUTPUTS = frozenset({
+    "MarketRegimeAssessment",
+    "CatalystAssessment",
+    "CandidateRanking",
+    "PremktScanResult",
+    "EventCalendar",
+    "EligibilityAssessment",
+})
+
+AGENT_RUN_ID_PREFIX = "agr_"
+
+
+def deterministic_producers() -> set[str]:
+    return {p.strip() for p in settings.DETERMINISTIC_PRODUCERS.split(",") if p.strip()}
+
+
+def is_deterministic_producer(name: str | None) -> bool:
+    return bool(name) and name in deterministic_producers()
+
+
+def agent_principals() -> set[str]:
+    return {p.strip() for p in settings.AGENT_PRINCIPALS.split(",") if p.strip()}
+
+
+def is_agent_principal(name: str | None) -> bool:
+    return bool(name) and name in agent_principals()
+
+
+def forbid_agent_principal(principal: Any, what: str) -> None:
+    """403 when an agent principal attempts an observation write (rule 5)."""
+    name = getattr(principal, "name", None)
+    if is_agent_principal(name):
+        raise HTTPException(status_code=403, detail={
+            "error": "AGENT_WRITE_FORBIDDEN", "principal": name,
+            "detail": f"agent principals may not write {what}; agents publish advisory "
+                      "intelligence only (via the MCP tools) and read observations recorded "
+                      "by the backend/pipeline",
+        })
+
+
+async def provenance_errors(
+    *,
+    producer: str | None,
+    model_id: str | None,
+    producer_run_id: str | None,
+    typed_output_type: str | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    model = model_id or "deterministic"
+    run_ref = (producer_run_id or "").strip()
+    agent = is_agent_principal(producer)
+
+    if (model != "deterministic" or agent) and not run_ref:
+        errors.append(
+            "producer_run_id is required for non-deterministic producers "
+            f"(model_id={model!r}, principal={producer!r})"
+        )
+    if run_ref and not agent and _cites_agent_run(run_ref):
+        errors.append(
+            f"producer_run_id {run_ref!r} is an alt-agi agent run; only agent principals "
+            f"{sorted(agent_principals())} may cite it (principal={producer!r})"
+        )
+    if agent:
+        if typed_output_type is not None and typed_output_type not in ADVISORY_TYPED_OUTPUTS:
+            errors.append(
+                f"agent principal {producer!r} may only publish advisory typed outputs "
+                f"{sorted(ADVISORY_TYPED_OUTPUTS)}; got {typed_output_type!r}"
+            )
+        if run_ref and not await _run_is_active(run_ref):
+            errors.append(
+                f"producer_run_id {run_ref!r} is not an active alt-agi agent run"
+            )
+    return errors
+
+
+def _cites_agent_run(run_ref: str) -> bool:
+    """True when run_ref is an agent run id (minted ``agr_…``) or the active run."""
+    if run_ref.startswith(AGENT_RUN_ID_PREFIX):
+        return True
+    try:
+        from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
+        active = current_run()
+    except Exception:
+        return False
+    return active is not None and active.run_id == run_ref
+
+
+async def _run_is_active(run_id: str) -> bool:
+    from alt_agi.storage.agent_runs import AgentRunRepo  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+    try:
+        return await AgentRunRepo(get_duck()).is_active(run_id)
+    except Exception:
+        return False
+
+
+def body_model_id(body: dict[str, Any]) -> str:
+    return body.get("model_id") or "deterministic"

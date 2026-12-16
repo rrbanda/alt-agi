@@ -11,22 +11,91 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+permissions:
+  contents: read
+
+# Third-party actions are pinned to full commit SHAs (resolved from the tag noted
+# in the trailing comment via the GitHub API on 2026-12-16). Bump deliberately.
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Ruff (rules in pyproject [tool.ruff.lint])
+        run: uvx ruff check .
+      - name: Lockfile is in sync with pyproject.toml
+        run: uv lock --check
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: "3.11"
+      - name: Install locked dependencies (incl. dev group)
+        run: uv sync --frozen
+      - name: Run tests
+        run: uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
+        env:
+          PYTHONPATH: vendor
+          ALT_AGI_ENVIRONMENT: test
+          ALT_AGI_DB_PATH: ":memory:"
+          ALT_AGI_API_TOKEN: ""
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: pip-audit on the locked runtime dependency set
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements.lock.txt
+          uvx pip-audit -r requirements.lock.txt --require-hashes --disable-pip --progress-spinner off
+
   build:
+    # The image is only built/pushed after lint, tests and the dependency audit pass.
+    needs: [lint, test, dependency-audit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build amd64 image for scanning (not pushed)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Containerfile
+          load: true
+          push: false
+          tags: alt-agi:scan
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy image scan (fail on fixable HIGH/CRITICAL)
+        # TODO: re-verify this SHA against aquasecurity's published release before
+        # bumping; trivy-action tags have been force-pushed in the past.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: alt-agi:scan
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -34,17 +103,18 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
+            type=sha,prefix=,format=long
             type=sha,prefix=,format=short
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build and push
-        uses: docker/build-push-action@v5
+      - name: Build and push (multi-arch)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: Containerfile
@@ -52,28 +122,6 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64,linux/arm64
+          provenance: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install uv
-        run: pip install uv
-
-      - name: Install dependencies
-        run: uv pip install -e ".[dev]" --system
-
-      - name: Run tests
-        run: pytest tests/ -q
-        env:
-          ALT_AGI_ENVIRONMENT: test
-          ALT_AGI_DB_PATH: ":memory:"
-          ALT_AGI_API_TOKEN: ""

@@ -184,3 +184,59 @@ def bollinger_bands(
             upper[i] = avg + k * std
             lower[i] = avg - k * std
     return upper, middle, lower
+
+
+# ── ADX (Wilder) ──────────────────────────────────────────────────────────────
+
+def adx(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> list[Decimal]:
+    """Wilder's Average Directional Index (trend strength, 0-100).
+
+    +DM/-DM and TR are Wilder-smoothed (seed = sum of the first `period` values,
+    then S_t = S_{t-1} - S_{t-1}/period + x_t); DI± = 100·S(±DM)/S(TR);
+    DX = 100·|DI+ − DI−|/(DI+ + DI−); ADX seed = mean of the first `period` DX,
+    then ADX_t = (ADX_{t-1}·(period−1) + DX_t)/period.
+
+    Returns len(closes) values; NaN during warm-up (first valid index = 2·period − 1).
+    Requires >= 2·period bars. Conventional reading: ADX > 20–25 = trending.
+    """
+    n = len(closes)
+    if len(highs) != n or len(lows) != n:
+        raise ValueError("highs/lows/closes must have equal length")
+    if n < 2 * period:
+        raise ValueError(f"ADX({period}) requires >= {2 * period} bars, got {n}")
+
+    result: list[Decimal] = [Decimal("NaN")] * n
+    with localcontext() as ctx:
+        ctx.prec = 60
+        p = _d(period)
+        tr, pdm, mdm = [], [], []
+        for i in range(1, n):
+            h, lo, ph, pl, pc = _d(highs[i]), _d(lows[i]), _d(highs[i - 1]), _d(lows[i - 1]), _d(closes[i - 1])
+            up, down = h - ph, pl - lo
+            pdm.append(up if up > down and up > 0 else Decimal(0))
+            mdm.append(down if down > up and down > 0 else Decimal(0))
+            tr.append(max(h - lo, abs(h - pc), abs(lo - pc)))
+
+        s_tr, s_p, s_m = sum(tr[:period]), sum(pdm[:period]), sum(mdm[:period])
+        dxs: list[Decimal] = []
+
+        def _dx(st: Decimal, sp: Decimal, sm: Decimal) -> Decimal:
+            if st == 0:
+                return Decimal(0)
+            pdi, mdi = 100 * sp / st, 100 * sm / st
+            return Decimal(0) if pdi + mdi == 0 else 100 * abs(pdi - mdi) / (pdi + mdi)
+
+        dxs.append(_dx(s_tr, s_p, s_m))          # DX at bar index `period`
+        for j in range(period, len(tr)):
+            s_tr = s_tr - s_tr / p + tr[j]
+            s_p = s_p - s_p / p + pdm[j]
+            s_m = s_m - s_m / p + mdm[j]
+            dxs.append(_dx(s_tr, s_p, s_m))      # DX at bar index j+1
+
+        first = 2 * period - 1                   # bar index where ADX is first defined
+        adx_val = sum(dxs[:period]) / p
+        result[first] = adx_val
+        for k in range(period, len(dxs)):
+            adx_val = (adx_val * (p - 1) + dxs[k]) / p
+            result[period + k] = adx_val
+    return result

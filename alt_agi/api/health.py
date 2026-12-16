@@ -1,10 +1,13 @@
+import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.config import settings
+from alt_agi.market_calendar import session_date_et
 from alt_agi.pipeline import runner as pipeline_runner
+from alt_agi.contracts.core import SCHEMA_VERSION as CONTRACT_SCHEMA_VERSION
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
 
@@ -13,12 +16,27 @@ router = APIRouter()
 
 @router.get("/health")
 async def health() -> dict:
+    """Unauthenticated liveness check — cheap: a SELECT 1 bounded to 2 seconds.
+
+    If the DuckDB writer thread is busy (e.g. a large backup export) the probe still
+    answers promptly with status=degraded instead of hanging the liveness probe.
+    """
     db = get_duck()
-    db_ok = await db.ready()
+    try:
+        db_ok = await asyncio.wait_for(db.ready(), timeout=2.0)
+    except asyncio.TimeoutError:
+        db_ok = False
+    schema_version = None
+    if db_ok:
+        try:
+            schema_version = await asyncio.wait_for(db.current_schema_version(), timeout=2.0)
+        except asyncio.TimeoutError:
+            db_ok = False
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ready" if db_ok else "unavailable",
-        "schema_version": "v1",
+        "schema_version": schema_version,  # DuckDB metadata.schema_version (migrations applied)
+        "contract_version": CONTRACT_SCHEMA_VERSION,
         "db_engine": "duckdb",
     }
 
@@ -43,9 +61,10 @@ async def trading_ready(
     Returns HTTP 200 with ready=false when blocked — not a 503 — so callers can
     read the blockers list rather than handling an exception.
     """
+    enforce_environment(_auth, environment)
     db = get_duck()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     now = datetime.now(timezone.utc)
+    today = session_date_et(now)
     blockers: list[str] = []
     notes: list[str] = []
     checks: dict = {}
@@ -79,6 +98,8 @@ async def trading_ready(
         snapshot_type="CANDIDATES",
         strategy_id=strategy_id,
         session_date=today,
+        environment=environment,
+        exclude_fixtures=True,
         limit=1,
     )
     if snaps:
@@ -142,8 +163,11 @@ async def trading_ready(
             blockers.append(f"RANKING_NOT_COMPLETE: status={status}")
         if expired:
             blockers.append("RANKING_EXPIRED — pipeline must rerun to refresh")
-        if is_deterministic and settings.AGENT_URL:
-            notes.append("Ranking is deterministic floor — agent tier enrichment has not arrived yet")
+        if not is_deterministic:
+            notes.append(
+                f"Ranking model_id={model_id!r} is not deterministic — the agent tier is off the "
+                "order path and must not produce rankings; investigate the producer"
+            )
     else:
         checks["candidate_ranking"] = {"ok": False}
         blockers.append(
@@ -154,7 +178,9 @@ async def trading_ready(
     premarket_records = await intel_repo.list(
         skill_name="premarket-scan",
         strategy_id=strategy_id,
+        environment=environment,
         session_date=today,
+        exclude_fixtures=True,
         limit=1,
     )
     if premarket_records:
@@ -184,10 +210,11 @@ async def trading_ready(
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
         "agent_enabled": bool(settings.AGENT_URL),
     }
-    if settings.AGENT_URL:
-        notes.append("Agent tier configured — gate will use enriched ranking when available")
-    else:
-        notes.append("Agent tier not configured — gate uses deterministic ranking only")
+    notes.append(
+        "Gate uses the deterministic ranking only — the agent tier "
+        f"({'configured' if settings.AGENT_URL else 'not configured'}) is off the order path "
+        "(post-close debrief and on-demand advisory analysis)"
+    )
     notes.append(
         "ORB worker gate status (AUTONOMOUS_APPROVED, Alpaca keys, PostgreSQL) — "
         "check alt-backend GET /api/v1/health/ready"

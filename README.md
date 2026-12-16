@@ -75,7 +75,7 @@ Your trading backend
          alt-agi :8090
               │
               ├── Deterministic pipeline   (~25s, always fires, no LLM)
-              ├── Agent tier (optional)    (async, supersedes deterministic)
+              ├── Agent tier (optional)    (advisory, off the order path; typed MCP tools)
               ├── Yahoo Finance / SEC EDGAR / Marketaux proxy
               └── DuckDB (embedded, no separate server)
 ```
@@ -88,9 +88,7 @@ alt-agi never submits orders. It has no access to broker APIs or account credent
 
 **Tier 1 — Deterministic** fires on a fixed schedule using only math and cached public data. It always produces market regime, catalyst classification, and candidate rankings within ~25 seconds. No LLM, no external dependency beyond Yahoo Finance.
 
-**Tier 2 — Agent-enhanced** fires asynchronously after Tier 1. It reads SEC filings in full, reasons over news sentiment, and produces higher-quality intelligence. When it finishes, it supersedes the Tier 1 record. Your strategy reads whichever record exists when it queries — usually Tier 2 by the time the opening bell rings.
-
-If the agent tier is unavailable, Tier 1 intelligence is still there. The gate never blocks.
+**Agent tier (advisory)** runs off the order path: a post-close session debrief on every trading day and on-demand research, experiment evaluation and performance / execution / portfolio analysis. It calls alt-agi only through typed MCP tools with its own write-scoped token, and its output (advisory analyses, experiment proposals) never supersedes the deterministic records your strategy trades on.
 
 ---
 
@@ -139,7 +137,7 @@ ALT_AGI_ENVIRONMENT=test ALT_AGI_DB_PATH=:memory: uv run alt-agi serve
 ## Capabilities
 
 - **12 typed output types** — schema-validated at write time, every field typed and meaningful
-- **Two-tier intelligence** — deterministic baseline (~25s) + LLM-enhanced (async, supersedes)
+- **Deterministic decision records + advisory agent tier** — the pipeline (~25s, no LLM) is the decision of record; an optional agent debriefs after the close via typed MCP tools
 - **Paper / Live isolation** — live intelligence never contaminates paper decisions, enforced at the database layer
 - **Kill switch + position sizing** — ATR-based Kelly sizing and trading halt signal for risk-aware execution
 - **Full market data proxy** — Yahoo Finance, SEC EDGAR, Marketaux, TickerTrace ETF flow, TradingView gap scanner
