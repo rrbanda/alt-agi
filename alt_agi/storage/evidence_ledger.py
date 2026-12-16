@@ -68,7 +68,7 @@ def payload_digest(value: Any) -> str:
 def mint_evidence_id(run_id: str, seq: int) -> str:
     """``ev_<run>_<n>_<nonce>`` — the nonce makes ids unguessable before they are returned."""
     run_part = run_id.removeprefix("agr_")[:12] or "run"
-    return f"ev_{run_part}_{seq}_{secrets.token_hex(2)}"
+    return f"ev_{run_part}_{seq}_{secrets.token_hex(8)}"
 
 
 def _row(row: tuple) -> dict[str, Any]:

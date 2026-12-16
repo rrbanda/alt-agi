@@ -153,3 +153,14 @@ def test_calc_fuzz_raises_only_calc_error():
         except CalcError:
             continue
         assert isinstance(value, float)
+
+
+def test_evidence_id_nonce_is_64_bits():
+    import re
+
+    from alt_agi.storage.evidence_ledger import mint_evidence_id
+    ids = {mint_evidence_id("agr_0123456789abcdef", 7) for _ in range(50)}
+    assert len(ids) == 50
+    for eid in ids:
+        assert re.fullmatch(r"ev_0123456789ab_7_[0-9a-f]{16}", eid), eid
+        assert len(eid) <= 80
