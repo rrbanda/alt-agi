@@ -125,7 +125,7 @@ deterministic records are never touched.
 
 ```bash
 # .env: HERMES_API_SERVER_KEY, ALT_AGI_HERMES_TOKEN, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
-podman-compose --profile hermes up -d hermes          # production compose
+podman-compose up -d hermes                            # production compose (mandatory tier)
 podman compose -f compose.dev.yaml --profile agent up -d agent   # dev stack
 ```
 

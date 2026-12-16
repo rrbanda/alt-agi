@@ -602,7 +602,7 @@ untrusted data (`skills/_shared/context.md`).
 
 ### Agent harness setup (Hermes reference implementation)
 
-`compose.yaml` (`--profile hermes`) / `compose.dev.yaml` (`--profile agent`) run
+`compose.yaml` (service `hermes`, started with the stack) / `compose.dev.yaml` (`--profile agent`) run
 `nousresearch/hermes-agent:stable` with the image's own ENTRYPOINT and `command:
 ["gateway", "run"]`, `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`,
 `API_SERVER_KEY` (= alt-agi `ALT_AGI_AGENT_API_KEY`), port 8642 exposed on the bridge
@@ -841,7 +841,7 @@ Tests use in-memory DuckDB — no external services required. Integration tests 
 podman compose -f compose.dev.yaml up -d
 
 # Production (connects to existing alpharadar-basic-observe-db network)
-podman compose up -d alt-agi alt-backend
+podman compose up -d alt-agi alt-backend hermes   # the agent tier is mandatory in production
 ```
 
 Images on GHCR:

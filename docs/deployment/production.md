@@ -58,7 +58,7 @@ podman compose -f compose.dev.yaml up -d alt-agi
 Or using the production compose file:
 
 ```bash
-podman compose up -d alt-agi
+podman compose up -d alt-agi hermes   # agent tier is mandatory in production
 ```
 
 Verify it started:
