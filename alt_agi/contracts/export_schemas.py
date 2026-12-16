@@ -18,6 +18,7 @@ from alt_agi.contracts.core import (
     TradeSignal, PositionSizeRecommendation,
     StrategyContext, EvidenceEntry,
 )
+from alt_agi.contracts.advisory import AdvisoryAnalysis
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
@@ -38,6 +39,7 @@ _MODELS = {
     "performance_evaluation": PerformanceEvaluation,
     "trade_signal": TradeSignal,
     "position_size_recommendation": PositionSizeRecommendation,
+    "advisory_analysis": AdvisoryAnalysis,
 }
 
 

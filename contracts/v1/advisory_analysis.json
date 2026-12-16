@@ -1,0 +1,156 @@
+{
+  "$defs": {
+    "AdvisoryKind": {
+      "enum": [
+        "SESSION_DEBRIEF",
+        "REGIME_REVIEW",
+        "CATALYST_REVIEW",
+        "PERFORMANCE_ANALYSIS",
+        "EXECUTION_ANALYSIS",
+        "PORTFOLIO_ANALYSIS",
+        "RESEARCH",
+        "STRATEGY_PROPOSAL"
+      ],
+      "title": "AdvisoryKind",
+      "type": "string"
+    },
+    "Hypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "experiment_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Experiment Id"
+        },
+        "statement": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        },
+        "test_plan": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Test Plan",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement"
+      ],
+      "title": "Hypothesis",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "kind": {
+          "default": "observation",
+          "enum": [
+            "observation",
+            "inference"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "statement": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement"
+      ],
+      "title": "Observation",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "advisory_only": {
+      "const": true,
+      "default": true,
+      "title": "Advisory Only",
+      "type": "boolean"
+    },
+    "analysis_kind": {
+      "$ref": "#/$defs/AdvisoryKind"
+    },
+    "disagreements": {
+      "items": {
+        "$ref": "#/$defs/Observation"
+      },
+      "maxItems": 20,
+      "title": "Disagreements",
+      "type": "array"
+    },
+    "hypotheses": {
+      "items": {
+        "$ref": "#/$defs/Hypothesis"
+      },
+      "maxItems": 20,
+      "title": "Hypotheses",
+      "type": "array"
+    },
+    "observations": {
+      "items": {
+        "$ref": "#/$defs/Observation"
+      },
+      "maxItems": 50,
+      "title": "Observations",
+      "type": "array"
+    },
+    "open_questions": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Open Questions",
+      "type": "array"
+    },
+    "reviewed_record_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Reviewed Record Ids",
+      "type": "array"
+    },
+    "session_date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Session Date"
+    }
+  },
+  "required": [
+    "analysis_kind"
+  ],
+  "title": "AdvisoryAnalysis",
+  "type": "object",
+  "x_schema_version": "v1"
+}

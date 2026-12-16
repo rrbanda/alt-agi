@@ -162,8 +162,11 @@ async def trading_ready(
             blockers.append(f"RANKING_NOT_COMPLETE: status={status}")
         if expired:
             blockers.append("RANKING_EXPIRED — pipeline must rerun to refresh")
-        if is_deterministic and settings.AGENT_URL:
-            notes.append("Ranking is deterministic floor — agent tier enrichment has not arrived yet")
+        if not is_deterministic:
+            notes.append(
+                f"Ranking model_id={model_id!r} is not deterministic — the agent tier is off the "
+                "order path and must not produce rankings; investigate the producer"
+            )
     else:
         checks["candidate_ranking"] = {"ok": False}
         blockers.append(
@@ -206,10 +209,11 @@ async def trading_ready(
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
         "agent_enabled": bool(settings.AGENT_URL),
     }
-    if settings.AGENT_URL:
-        notes.append("Agent tier configured — gate will use enriched ranking when available")
-    else:
-        notes.append("Agent tier not configured — gate uses deterministic ranking only")
+    notes.append(
+        "Gate uses the deterministic ranking only — the agent tier "
+        f"({'configured' if settings.AGENT_URL else 'not configured'}) is off the order path "
+        "(post-close debrief and on-demand advisory analysis)"
+    )
     notes.append(
         "ORB worker gate status (AUTONOMOUS_APPROVED, Alpaca keys, PostgreSQL) — "
         "check alt-backend GET /api/v1/health/ready"

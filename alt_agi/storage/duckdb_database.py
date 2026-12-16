@@ -192,11 +192,45 @@ def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
 
 
+def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_runs — one row per agent-tier run (post-close debrief / on-demand skill).
+
+    ``run_id`` is minted by alt-agi before the run is submitted and is the
+    producer_run_id stamped on every record the run writes; ``harness_run_id`` is the
+    gateway's own id (Hermes ``run_…``) used for status/stop calls.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            run_id              VARCHAR PRIMARY KEY,
+            harness_run_id      VARCHAR,
+            skill               VARCHAR NOT NULL,
+            trigger             VARCHAR NOT NULL,
+            args                JSON,
+            session_date        VARCHAR,
+            status              VARCHAR NOT NULL,
+            started_at          TIMESTAMPTZ NOT NULL,
+            finished_at         TIMESTAMPTZ,
+            usage               JSON,
+            runtime             JSON,
+            tools_called        JSON,
+            skill_loaded        BOOLEAN NOT NULL DEFAULT FALSE,
+            verified            BOOLEAN NOT NULL DEFAULT FALSE,
+            error               VARCHAR,
+            produced_record_ids JSON,
+            requested_by        VARCHAR
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_skill ON agent_runs (skill, session_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_started ON agent_runs (started_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_producer_run ON intelligence (producer_run_id)")
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
     (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
+    (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
 ]
 
 BASE_SCHEMA_VERSION = 1
