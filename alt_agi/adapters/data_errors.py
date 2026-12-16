@@ -8,6 +8,12 @@ helpers make the failure explicit and machine-readable instead:
      "message": "marketaux timeout: ... This is a data-availability problem, NOT a fact
                  about the market: it does not mean there was no news."}
 
+Negative caching (``cache_put`` / ``cache_get``): a typed-error response is cached
+briefly under the same key a success would use — ``RETRYABLE_BACKOFF_SECONDS`` (45 s),
+or ``RATE_LIMITED_BACKOFF_SECONDS`` (5 min) / the provider's Retry-After for
+rate_limited — so a failing provider is attempted at most once per backoff window.
+A cached failure keeps its data_errors / data_status (it never looks like success).
+
 Responses keep their existing shape and add ``data_errors: [...]`` and
 ``data_status: ok | partial | unavailable``; each error message is also appended to
 ``limitations``. Consumers (the pipeline, agents) must treat a response with data
@@ -17,6 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 import httpx
@@ -25,8 +34,17 @@ DataErrorKind = Literal["unavailable", "timeout", "invalid", "rate_limited"]
 KINDS: tuple[str, ...] = ("unavailable", "timeout", "invalid", "rate_limited")
 
 
+RETRYABLE_BACKOFF_SECONDS = 45.0
+RATE_LIMITED_BACKOFF_SECONDS = 300.0
+MAX_RETRY_AFTER_SECONDS = 3600.0
+
+
 class ProviderRateLimited(RuntimeError):
     """Raised by adapters when a provider answers 429 / quota exceeded."""
+
+    def __init__(self, message: str = "", *, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class ProviderInvalidData(ValueError):
@@ -35,7 +53,7 @@ class ProviderInvalidData(ValueError):
 
 def data_error(provider: str, kind: DataErrorKind, message: str, *, retryable: bool | None = None,
                absence: str = "events, news, filings or movers", symbol: str | None = None,
-               reason: str | None = None) -> dict[str, Any]:
+               reason: str | None = None, retry_after_seconds: float | None = None) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"unknown data error kind {kind!r}")
     if retryable is None:
@@ -51,14 +69,45 @@ def data_error(provider: str, kind: DataErrorKind, message: str, *, retryable: b
         out["symbol"] = symbol
     if reason:
         out["reason"] = reason
+    if retry_after_seconds is not None:
+        out["retry_after_seconds"] = retry_after_seconds
     return out
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Retry-After header (delta-seconds or HTTP-date) → seconds, bounded; None if absent/bad."""
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = (when - datetime.now(timezone.utc)).total_seconds()
+    if not math.isfinite(seconds):
+        return None
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
+
+
+def _retry_after_of(exc: BaseException) -> float | None:
+    ra = getattr(exc, "retry_after", None)
+    if isinstance(ra, (int, float)) and not isinstance(ra, bool):
+        return min(max(float(ra), 0.0), MAX_RETRY_AFTER_SECONDS)
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        return parse_retry_after(exc.response.headers.get("retry-after"))
+    return None
 
 
 def classify_exception(exc: BaseException) -> DataErrorKind:
     if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
         return "timeout"
-    if isinstance(exc, ProviderRateLimited):
-        return "rate_limited"
+    if isinstance(exc, ProviderRateLimited) or "ratelimit" in type(exc).__name__.lower():
+        return "rate_limited"   # incl. yfinance YFRateLimitError
     if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code == 429:
         return "rate_limited"
     if isinstance(exc, (ProviderInvalidData, json.JSONDecodeError, KeyError, TypeError)):
@@ -69,7 +118,51 @@ def classify_exception(exc: BaseException) -> DataErrorKind:
 
 
 def error_from_exception(provider: str, exc: BaseException, **kw: Any) -> dict[str, Any]:
-    return data_error(provider, classify_exception(exc), f"{type(exc).__name__}: {exc}", **kw)
+    kind = classify_exception(exc)
+    if kind == "rate_limited" and "retry_after_seconds" not in kw:
+        kw["retry_after_seconds"] = _retry_after_of(exc)
+    return data_error(provider, kind, f"{type(exc).__name__}: {exc}", **kw)
+
+
+def failure_backoff(resp: dict[str, Any]) -> float | None:
+    """Seconds to cache a typed-error response (None when it carries no data errors)."""
+    errors = [e for e in resp.get("data_errors") or [] if isinstance(e, dict)]
+    if not errors:
+        return None
+    limited = [e for e in errors if e.get("kind") == "rate_limited"]
+    if limited:
+        hints = [float(e["retry_after_seconds"]) for e in limited
+                 if isinstance(e.get("retry_after_seconds"), (int, float))]
+        return min(max(hints), MAX_RETRY_AFTER_SECONDS) if hints else RATE_LIMITED_BACKOFF_SECONDS
+    return RETRYABLE_BACKOFF_SECONDS
+
+
+def cache_put(cache: dict, key: Any, now: float, value: dict[str, Any], ok_ttl: float) -> None:
+    """Cache a success for ``ok_ttl`` and a typed failure for its backoff window."""
+    backoff = failure_backoff(value)
+    cache[key] = (now, value, ok_ttl if backoff is None else backoff)
+
+
+def cache_get(cache: dict, key: Any, now: float, ok_ttl: float) -> dict[str, Any] | None:
+    """The cached response with ``cache_age_seconds`` (None when absent/expired).
+
+    A cached failure keeps data_errors / data_status and adds ``cached_failure`` and
+    ``backoff_remaining_seconds`` so it can never be mistaken for a fresh success.
+    Two-tuples ``(ts, value)`` (older callers / tests) use ``ok_ttl``.
+    """
+    hit = cache.get(key)
+    if not hit:
+        return None
+    ts, value = hit[0], hit[1]
+    ttl = hit[2] if len(hit) > 2 else ok_ttl
+    age = now - ts
+    if age >= ttl:
+        return None
+    out = {**value, "cache_age_seconds": int(age)}
+    if value.get("data_errors"):
+        out["cached_failure"] = True
+        out["backoff_remaining_seconds"] = max(0, math.ceil(ttl - age))
+    return out
 
 
 def with_errors(resp: dict[str, Any], errors: list[dict[str, Any]]) -> dict[str, Any]:

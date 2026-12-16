@@ -215,3 +215,36 @@ def test_all_sources_answered_and_empty_is_none_found():
     # an unconfigured news provider is reported as "not assessed", not as a failure
     cat, _ = _research(mx._not_configured(), EDGAR_EMPTY)
     assert cat["status"] == "NONE_FOUND" and "news not assessed" in cat["factual_summary"]
+
+
+# ── negative caching ─────────────────────────────────────────────────────────
+
+def test_failure_backoff_windows_and_retry_after():
+    ok = {"available": True, "data_errors": []}
+    assert de.failure_backoff(ok) is None
+    timeout = de.with_errors({"available": False}, [de.data_error("p", "timeout", "t")])
+    assert de.failure_backoff(timeout) == 45.0
+    limited = de.with_errors({"available": False}, [de.data_error("p", "rate_limited", "q")])
+    assert de.failure_backoff(limited) == 300.0
+    req = httpx.Request("GET", "http://x")
+    exc = httpx.HTTPStatusError("429", request=req,
+                                response=httpx.Response(429, headers={"Retry-After": "90"}, request=req))
+    err = de.error_from_exception("p", exc)
+    assert err["kind"] == "rate_limited" and err["retry_after_seconds"] == 90.0
+    assert de.failure_backoff(de.with_errors({"available": False}, [err])) == 90.0
+    assert de.error_from_exception("p", de.ProviderRateLimited("q", retry_after=7))["retry_after_seconds"] == 7.0
+    assert de.parse_retry_after("garbage") is None and de.parse_retry_after("999999") == 3600.0
+
+
+def test_cache_get_keeps_failure_typed_and_expires():
+    cache: dict = {}
+    fail = de.with_errors({"available": False, "articles": []}, [de.data_error("p", "timeout", "t")])
+    de.cache_put(cache, "k", 100.0, fail, 300.0)
+    hit = de.cache_get(cache, "k", 130.0, 300.0)
+    assert hit["data_status"] == "unavailable" and hit["data_errors"] == fail["data_errors"]
+    assert hit["cached_failure"] is True and hit["backoff_remaining_seconds"] == 15
+    assert de.cache_get(cache, "k", 145.0, 300.0) is None          # 45 s window over
+    de.cache_put(cache, "ok", 100.0, {"available": True, "articles": []}, 300.0)
+    assert "cached_failure" not in de.cache_get(cache, "ok", 399.0, 300.0)
+    cache["legacy"] = (100.0, {"available": True})                  # two-tuple entries still work
+    assert de.cache_get(cache, "legacy", 200.0, 300.0)["cache_age_seconds"] == 100

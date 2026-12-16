@@ -21,7 +21,13 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from alt_agi.adapters.data_errors import data_error, error_from_exception, with_errors
+from alt_agi.adapters.data_errors import (
+    cache_get,
+    cache_put,
+    data_error,
+    error_from_exception,
+    with_errors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -343,48 +349,53 @@ class YahooFinanceAdapter:
             symbols = list(DEFAULT_SYMBOLS)
         days = max(5, min(days, 252))
 
-        cache_key = f"yahoo:{','.join(sorted(symbols))}:{days}"
+        # Cached per symbol (successes 5 min; typed failures for their backoff window),
+        # so one persistently failing symbol never stops the others being cached and a
+        # failing symbol is attempted at most once per backoff window.
         now = time.monotonic()
-        if cache_key in _CACHE:
-            ts, cached = _CACHE[cache_key]
-            if now - ts < _CACHE_TTL:
-                return {**cached, "cache_age_seconds": int(now - ts)}
-
-        loop = asyncio.get_event_loop()
-        tasks = [
-            loop.run_in_executor(None, _fetch_bars_sync, symbol, days)
-            for symbol in symbols
-        ]
-        raw_results = await asyncio.gather(*tasks, return_exceptions=True)
-
         symbol_data: dict[str, Any] = {}
-        all_limitations: list[str] = []
-
-        for symbol, result in zip(symbols, raw_results):
-            if isinstance(result, Exception):
-                symbol_data[symbol] = with_errors({
-                    "available": False,
-                    "symbol": symbol,
-                    "limitations": [f"GATHER_ERROR: {result}"],
-                }, [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)])
-                all_limitations.append(f"{symbol}: GATHER_ERROR: {result}")
+        ages: list[int] = []
+        missing: list[str] = []
+        for symbol in symbols:
+            cached = cache_get(_CACHE, f"yahoo_bars:{symbol}:{days}", now, _CACHE_TTL)
+            if cached is None:
+                missing.append(symbol)
             else:
-                symbol_data[symbol] = result
-                if not result.get("available"):
-                    all_limitations.extend(result.get("limitations", []))
+                ages.append(cached.pop("cache_age_seconds", 0))
+                symbol_data[symbol] = cached
 
-        data_errors = [e for sd in symbol_data.values() for e in sd.get("data_errors") or []]
+        if missing:
+            loop = asyncio.get_event_loop()
+            tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days) for symbol in missing]
+            raw_results = await asyncio.gather(*tasks, return_exceptions=True)
+            for symbol, result in zip(missing, raw_results):
+                if isinstance(result, Exception):
+                    result = with_errors({
+                        "available": False,
+                        "symbol": symbol,
+                        "limitations": [f"{symbol}: GATHER_ERROR: {result}"],
+                    }, [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)])
+                cache_put(_CACHE, f"yahoo_bars:{symbol}:{days}", now, result, _CACHE_TTL)
+                symbol_data[symbol] = result
+                ages.append(0)
+
+        all_limitations: list[str] = []
+        for symbol in symbols:
+            sd = symbol_data[symbol]
+            if not sd.get("available"):
+                all_limitations.extend(sd.get("limitations", []))
+
+        ordered = {symbol: symbol_data[symbol] for symbol in symbols}
+        data_errors = [e for sd in ordered.values() for e in sd.get("data_errors") or []]
         output: dict[str, Any] = {
-            "symbols": symbol_data,
+            "symbols": ordered,
             "source_type": "PUBLIC_OBSERVATION",
             "retrieved_at": _now_utc(),
             "limitations": all_limitations,
             "data_errors": data_errors,
             "data_status": "partial" if data_errors else "ok",
         }
-        if not data_errors:   # a provider failure is retried, not served from cache as "no data"
-            _CACHE[cache_key] = (now, output)
-        return {**output, "cache_age_seconds": 0}
+        return {**output, "cache_age_seconds": max(ages, default=0)}
 
     async def spy_regime_inputs(self, *, days: int = 10) -> dict[str, Any]:
         """SPY + QQQ + VIX returns pre-formatted for direct use by the market-regime skill.
@@ -464,17 +475,15 @@ class YahooFinanceAdapter:
         """
         cache_key = f"intraday:{symbol}:{interval}:{days}"
         now = time.monotonic()
-        if cache_key in _CACHE:
-            ts, cached = _CACHE[cache_key]
-            if now - ts < _CACHE_TTL:
-                return {**cached, "cache_age_seconds": int(now - ts)}
+        cached = cache_get(_CACHE, cache_key, now, _CACHE_TTL)
+        if cached is not None:
+            return cached
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
             None, _fetch_intraday_sync, symbol, interval, days
         )
-        if not result.get("data_errors"):
-            _CACHE[cache_key] = (now, result)
+        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)   # failures: backoff window only
         return {**result, "cache_age_seconds": 0}
 
     async def earnings_calendar(self, symbol: str) -> dict[str, Any]:
@@ -485,15 +494,13 @@ class YahooFinanceAdapter:
         """
         cache_key = f"earnings:{symbol}"
         now = time.monotonic()
-        if cache_key in _CACHE:
-            ts, cached = _CACHE[cache_key]
-            if now - ts < _CACHE_TTL_EARNINGS:
-                return {**cached, "cache_age_seconds": int(now - ts)}
+        cached = cache_get(_CACHE, cache_key, now, _CACHE_TTL_EARNINGS)
+        if cached is not None:
+            return cached
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, _fetch_earnings_sync, symbol)
-        if not result.get("data_errors"):
-            _CACHE[cache_key] = (now, result)
+        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL_EARNINGS)   # failures: backoff window only
         return {**result, "cache_age_seconds": 0}
 
     async def sector_uptrend_data(self) -> dict[str, Any]:
