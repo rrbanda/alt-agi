@@ -29,10 +29,20 @@ FROM ${PYTHON_IMAGE}
 # Numeric non-root user (works with runAsNonRoot / runAsUser policies).
 # uid/gid 999 matches previously published images, so the existing alt-agi-data
 # volume (owned by 999) stays writable after upgrade.
+# Security: apply all Debian security updates on top of the base image (the Trivy
+# gate fails on fixable HIGH/CRITICAL), and remove pip/setuptools/wheel from the
+# system interpreter — the app runs from /opt/venv and needs no packaging tools at
+# runtime (they carried vulnerable vendored wheel/jaraco.context).
 RUN groupadd -r -g 999 altagi && \
     useradd -r -u 999 -g altagi -d /app -s /usr/sbin/nologin altagi && \
-    apt-get update && apt-get install -y --no-install-recommends libstdc++6 && \
-    rm -rf /var/lib/apt/lists/*
+    apt-get update && apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends libstdc++6 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    python -m pip uninstall -y pip setuptools wheel && \
+    rm -rf /usr/local/lib/python3.*/site-packages/pip* \
+           /usr/local/lib/python3.*/site-packages/setuptools* \
+           /usr/local/lib/python3.*/site-packages/wheel* \
+           /usr/local/lib/python3.*/ensurepip
 
 COPY --from=build /opt/venv /opt/venv
 
@@ -51,6 +61,7 @@ RUN PATH=/opt/venv/bin:$PATH PYTHONPATH=/app:/app/vendor PYTHONDONTWRITEBYTECODE
 import importlib.util, duckdb, alt_agi.main, tradingview_screener; \
 assert duckdb.__version__ == '2.0.1', duckdb.__version__; \
 assert importlib.util.find_spec('pytest') is None, 'dev dependency leaked into image'; \
+assert importlib.util.find_spec('pip') is None and importlib.util.find_spec('setuptools') is None, 'packaging tools in image'; \
 print('image smoke ok duckdb', duckdb.__version__)"
 
 # Read-only root filesystem support: the only writable paths needed are
