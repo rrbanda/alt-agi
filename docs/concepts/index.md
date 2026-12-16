@@ -1,0 +1,32 @@
+---
+title: Concepts
+description: Understand how alt-agi works before building against it.
+---
+
+# Concepts
+
+Understanding the design decisions behind alt-agi helps you use it correctly and debug unexpected behavior. These pages explain the *why* — read them before diving into the guides or reference.
+
+---
+
+### [Architecture](architecture.md)
+
+How the two-tier model works: the deterministic pipeline always fires first (~25 seconds, no LLM), and the agentic tier enhances it asynchronously. Covers DuckDB's single-writer constraint and what it means for deployment, the evidence chain, and what alt-agi explicitly never does.
+
+---
+
+### [Intelligence Lifecycle](intelligence-lifecycle.md)
+
+How a record moves from PUBLISHED → EXPIRED → SUPERSEDED → PURGED. Explains the evidence chain (`observed_at` vs `available_at`, why future evidence is rejected), idempotency rules (same ID + same content = 200; same ID + different content = 409), and how `valid_until` and retention windows interact.
+
+---
+
+### [Source Isolation](source-isolation.md)
+
+Why `LIVE_ACTUAL` and `PAPER_ACTUAL` intelligence are strictly separated, and why `PUBLIC_OBSERVATION` records (market regime, SEC filings, news) are shared across all environments. Explains what a strategy engine actually sees when it queries `environment=live` vs `environment=paper`, and the common mistake of using `SYNTHETIC_FIXTURE` for data you then try to retrieve.
+
+---
+
+### [Typed Outputs](typed-outputs.md)
+
+All 16 typed output types with field tables and example JSON. Covers what each type means, which skill produces it, and how to filter by `typed_output_type` in queries. Includes `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `TradeSignal`, `PositionSizeRecommendation`, and 11 others.

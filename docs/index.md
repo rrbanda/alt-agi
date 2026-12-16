@@ -1,71 +1,43 @@
+---
+title: alt-agi Documentation
+description: Typed, evidence-backed intelligence for any algorithmic trading strategy.
+---
+
 # alt-agi Documentation
 
-**Typed, evidence-backed intelligence for any algorithmic trading strategy.**
+alt-agi is a FastAPI REST service that provides typed, evidence-backed intelligence to any algorithmic trading strategy. It is not a trading engine — it publishes intelligence records that decision systems consume, with every assessment traceable to its raw data sources.
 
-alt-agi is a FastAPI REST service that provides structured, versioned market intelligence to execution engines. It is not a trading engine. It publishes intelligence records that strategy engines consume — from autonomous deterministic pipelines to LLM-enhanced Hermes skills to custom integrations.
-
----
-
-## Get started in 5 minutes
-
-→ **[Quickstart](quickstart.md)** — install, run, publish your first intelligence record, consume it.
+> [!TIP]
+> New here? Start with the [Quickstart](quickstart.md) — you'll have your first intelligence record published in under 5 minutes.
 
 ---
 
-## Learn the concepts
+## Concepts
 
-Understanding how alt-agi works before building against it saves debugging time.
+Understand how alt-agi works before building against it. Start with [Architecture](concepts/architecture.md) to understand the two-tier model (deterministic pipeline always fires first, LLM tier enhances asynchronously). Then read [Intelligence Lifecycle](concepts/intelligence-lifecycle.md) to understand how records are published, superseded, expired, and purged.
 
-| Guide | What it explains |
-|---|---|
-| [Architecture](concepts/architecture.md) | Two-tier design, DuckDB, evidence chain, source isolation |
-| [Intelligence lifecycle](concepts/intelligence-lifecycle.md) | publish → supersede → expire → purge |
-| [Source isolation](concepts/source-isolation.md) | LIVE_ACTUAL vs PAPER_ACTUAL vs PUBLIC_OBSERVATION |
-| [Typed outputs](concepts/typed-outputs.md) | All 16 output types with field reference |
+[Browse all concepts →](concepts/index.md)
 
 ---
 
-## How-to guides
+## Guides
 
-Task-oriented guides for specific integration scenarios.
+Task-oriented instructions for specific goals. [Strategy Integration](guides/strategy-integration.md) shows how to connect any execution engine to the intelligence layer without blocking your hot path. [Pipeline Setup](guides/pipeline-setup.md) configures the autonomous pipeline with any OpenAI-compatible LLM provider.
 
-| Guide | What it covers |
-|---|---|
-| [Strategy integration](guides/strategy-integration.md) | Connect any execution engine to the intelligence API |
-| [Dashboard integration](guides/dashboard-integration.md) | SSE push, timeseries queries, skill coverage charts |
-| [Pipeline setup](guides/pipeline-setup.md) | Autonomous deterministic pipeline + LLM enhancement |
-| [Skill development](guides/skill-development.md) | Write custom Hermes skills (SKILL.md format) |
+[Browse all guides →](guides/index.md)
 
 ---
 
 ## Reference
 
-Complete, authoritative specifications for all configurable behavior.
+Complete reference for every endpoint, configuration option, and error response. The API reference covers all 56 endpoints by domain — [Intelligence](reference/api/intelligence.md), [Analytics](reference/api/analytics.md), [Risk](reference/api/risk.md), [Market Data](reference/api/market-data.md), and more.
 
-| Reference | What it documents |
-|---|---|
-| [Configuration](reference/configuration.md) | All environment variables with types, defaults, production checklist |
-| [API reference](reference/api.md) | All 56 endpoints grouped by domain with request/response shapes |
-| [Error codes](reference/error-codes.md) | HTTP status codes, validation error envelope, common fixes |
+[Browse reference →](reference/index.md)
 
 ---
 
 ## Deployment
 
-Operational runbooks for running alt-agi in production.
+[Production deployment](deployment/production.md) covers Podman Compose, TLS termination, WAL checkpoint, backup, and the single-process DuckDB constraint. [Monitoring](deployment/monitoring.md) covers Prometheus scrape config and Grafana dashboards.
 
-| Guide | What it covers |
-|---|---|
-| [Production deployment](deployment/production.md) | Podman/Docker, TLS, backup, upgrade procedure |
-| [Monitoring](deployment/monitoring.md) | Prometheus metrics, Grafana dashboard, alerting rules |
-
----
-
-## Project
-
-| Document | Purpose |
-|---|---|
-| [Contributing](../CONTRIBUTING.md) | How to submit bugs, features, and pull requests |
-| [Changelog](../CHANGELOG.md) | Release history and migration notes |
-| [Security policy](../SECURITY.md) | Vulnerability reporting, responsible disclosure |
-| [AGENTS.md](../AGENTS.md) | Complete system specification — read before making changes |
+[Browse deployment guides →](deployment/index.md)
