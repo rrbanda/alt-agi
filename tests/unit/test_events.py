@@ -97,3 +97,77 @@ async def test_dead_subscriber_pruned_on_publish():
     await events.publish("heartbeat", {})
     # Subscriber has been pruned
     assert events.subscriber_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_intelligence_superseded_is_a_known_event_type():
+    """intelligence_superseded was missing from _EVENT_TYPES and silently dropped."""
+    q = events.subscribe()
+    await events.publish("intelligence_superseded", {"intelligence_id": "b", "supersedes_id": "a"})
+    event = q.get_nowait()
+    assert event["type"] == "intelligence_superseded"
+    assert event["data"]["supersedes_id"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_dropped_subscriber_is_flagged():
+    q = events.subscribe()
+    for _ in range(events._QUEUE_SIZE):
+        events.publish_nowait("heartbeat", {})
+    assert q.dropped is False
+    events.publish_nowait("heartbeat", {})  # overflow
+    assert q.dropped is True
+    assert events.subscriber_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_spawn_keeps_reference_until_done():
+    gate = asyncio.Event()
+
+    async def _work():
+        await gate.wait()
+        return 42
+
+    task = events.spawn(_work())
+    assert task in events._background_tasks
+    gate.set()
+    assert await task == 42
+    await asyncio.sleep(0)
+    assert task not in events._background_tasks
+
+
+async def _open_stream(**kwargs):
+    from alt_agi.api.session import session_stream
+    params = {"strategy_id": "S1", "event_types": None, "last_event_id": None,
+              "last_event_id_header": None, "_auth": None}
+    params.update(kwargs)
+    resp = await session_stream(**params)
+    return resp.body_iterator
+
+
+@pytest.mark.asyncio
+async def test_stream_terminates_with_resync_when_dropped():
+    """A dropped slow consumer used to heartbeat forever with no events."""
+    it = await _open_stream()
+    assert (await it.__anext__()).startswith("retry:")
+    (q, _, _), = list(events._subscribers)
+    for _ in range(events._QUEUE_SIZE + 1):
+        events.publish_nowait("heartbeat", {}, strategy_id="S1")
+    assert q.dropped is True
+    chunks = []
+    async for chunk in it:  # drains queued events, then must end
+        chunks.append(chunk)
+    assert chunks[-1].startswith("event: resync")
+    assert '"reason": "subscriber_too_slow"' in chunks[-1]
+
+
+@pytest.mark.asyncio
+async def test_stream_replays_from_last_event_id_header():
+    first = events.publish_nowait("pipeline_started", {"n": 1}, strategy_id="S1")
+    events.publish_nowait("pipeline_started", {"n": 2}, strategy_id="S1")
+    events.publish_nowait("pipeline_started", {"n": 3}, strategy_id="S1")
+    it = await _open_stream(last_event_id_header=str(first["id"]))
+    replayed = [await it.__anext__(), await it.__anext__()]
+    assert '"n": 2' in replayed[0] and '"n": 3' in replayed[1]
+    assert (await it.__anext__()).startswith("retry:")
+    await it.aclose()

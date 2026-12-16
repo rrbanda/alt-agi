@@ -294,6 +294,7 @@ async def timeseries(
     strategy_id: str = Query(..., description="Strategy identifier"),
     skill: str = Query(..., description="Skill name, e.g. market-regime"),
     days: int = Query(90, ge=7, le=365, description="Days of history"),
+    environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
     _auth=Depends(require_token),
 ) -> dict:
     """Session-level time-series of typed_output for dashboard charting.
@@ -310,9 +311,12 @@ async def timeseries(
     from alt_agi.storage.duckdb_repositories import IntelligenceRepo  # noqa: PLC0415
 
     repo = IntelligenceRepo(get_duck())
-    points = await repo.timeseries_query(strategy_id=strategy_id, skill_name=skill, days=days)
+    points = await repo.timeseries_query(
+        strategy_id=strategy_id, skill_name=skill, days=days, environment=environment,
+    )
     return {
         "strategy_id": strategy_id,
+        "environment": environment,
         "skill": skill,
         "days": days,
         "point_count": len(points),

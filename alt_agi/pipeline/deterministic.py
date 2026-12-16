@@ -427,11 +427,38 @@ class DeterministicSkillRunner:
         self._nemotron = nemotron
         self._nemotron_threshold = nemotron_confidence_threshold
 
+    # Read paths that apply environment isolation server-side. Without an
+    # environment they return PUBLIC_OBSERVATION only, so the runner always scopes
+    # its reads to the environment it writes under.
+    _ISOLATED_READ_PATHS = ("/v1/intelligence", "/v1/snapshots")
+
     def _get(self, path: str, params: dict | None = None) -> dict[str, Any]:
         url = f"{self._base}{path}"
-        resp = httpx.get(url, headers=self._headers, params=params or {}, timeout=self._timeout)
+        params = dict(params or {})
+        if path in self._ISOLATED_READ_PATHS and "environment" not in params:
+            env = self._ctx.get("environment")
+            if env:
+                params["environment"] = env
+        resp = httpx.get(url, headers=self._headers, params=params, timeout=self._timeout)
         resp.raise_for_status()
         return resp.json()
+
+    def _supersedable(self, prev: dict[str, Any], skill_name: str) -> bool:
+        """alt-agi only accepts supersession within one (strategy, environment, skill)
+        scope. PUBLIC_OBSERVATION reads span environments, so check before linking."""
+        ctx = prev.get("context") or {}
+        ok = (
+            prev.get("skill_name") == skill_name
+            and ctx.get("strategy_id") == self._ctx.get("strategy_id")
+            and ctx.get("environment") == self._ctx.get("environment")
+        )
+        if not ok:
+            logger.info(
+                "pipeline: not superseding %s — different scope (skill=%s env=%s strategy=%s)",
+                prev.get("intelligence_id"), prev.get("skill_name"),
+                ctx.get("environment"), ctx.get("strategy_id"),
+            )
+        return ok
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         url = f"{self._base}{path}"
@@ -627,7 +654,8 @@ class DeterministicSkillRunner:
                 return {"created": False, "existing": prev}
             # A later candidate snapshot added symbols — research the new set and
             # supersede, instead of serving the first snapshot's symbols all day.
-            catalyst_supersedes_id = prev.get("intelligence_id")
+            if self._supersedable(prev, "catalyst-research"):
+                catalyst_supersedes_id = prev.get("intelligence_id")
             logger.info(
                 "pipeline: catalyst-research re-running for %d uncovered symbols session=%s",
                 len(set(symbols) - covered), self._session_date,
@@ -1448,6 +1476,7 @@ class DeterministicSkillRunner:
             "limit": "1",
         })
         supersedes_id: str | None = None
+        replacing = False
         if existing.get("items"):
             prev = existing["items"][0]
             prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
@@ -1455,10 +1484,12 @@ class DeterministicSkillRunner:
             if prev.get("status") == "COMPLETE" and not broken:
                 logger.info("pipeline: premarket-scan already exists session=%s", self._session_date)
                 return {"created": False, "existing": prev}
-            supersedes_id = prev.get("intelligence_id")
+            replacing = True
+            if self._supersedable(prev, "premarket-scan"):
+                supersedes_id = prev.get("intelligence_id")
             logger.warning(
                 "pipeline: premarket-scan existing record %s superseded (%s)",
-                supersedes_id, "filters looked broken" if broken else f"status={prev.get('status')}",
+                prev.get("intelligence_id"), "filters looked broken" if broken else f"status={prev.get('status')}",
             )
 
         scan_result = _run_scan_sync(
@@ -1525,7 +1556,7 @@ class DeterministicSkillRunner:
         record = {
             "intelligence_id": (
                 _intel_id("premarket-scan", self._session_date)
-                if supersedes_id is None
+                if not replacing
                 else f"{_intel_id('premarket-scan', self._session_date)}-r{int(now.timestamp())}"
             ),
             "supersedes_id": supersedes_id,

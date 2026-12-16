@@ -167,7 +167,7 @@ class OrderRecord(BaseModel):
     filled_at: datetime | None
     cost_estimate: Decimal | None
 
-    @field_validator("submitted_at", "filled_at", mode="before")
+    @field_validator("submitted_at", "filled_at")
     @classmethod
     def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
         if v is None:
@@ -241,7 +241,7 @@ class SourceSnapshot(BaseModel):
     payload: Any
     limitations: list[str] = Field(default_factory=list)
 
-    @field_validator("observed_at", "available_at", "recorded_at", mode="before")
+    @field_validator("observed_at", "available_at", "recorded_at")
     @classmethod
     def tz_aware_optional(cls, v: datetime | None) -> datetime | None:
         if v is None:

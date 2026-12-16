@@ -2,7 +2,7 @@
 
 Operator-only endpoints. All require authentication.
 Purge defaults to dry_run=true to prevent accidental deletion.
-Experiment records and quarantine_log are never purged.
+Experiment records, quarantine_log and QUARANTINED_FIXTURE rows are never purged.
 """
 from __future__ import annotations
 
@@ -48,19 +48,21 @@ async def db_stats(_auth=Depends(require_token)) -> dict:
 @router.post("/purge")
 async def purge_old_data(
     dry_run: bool = Query(True, description="Preview deletions without committing (default: true — always preview first)"),
-    intel_retention_days: int = Query(None, description="Override intel retention days. Omit to use ALT_AGI_INTEL_RETENTION_DAYS."),
-    snapshot_retention_days: int = Query(None, description="Override snapshot retention days. Omit to use ALT_AGI_SNAPSHOT_RETENTION_DAYS."),
-    fixture_retention_days: int = Query(None, description="Override fixture retention days. Omit to use ALT_AGI_FIXTURE_RETENTION_DAYS."),
+    intel_retention_days: int | None = Query(None, ge=1, description="Override intel retention days (>=1). Omit to use ALT_AGI_INTEL_RETENTION_DAYS."),
+    snapshot_retention_days: int | None = Query(None, ge=1, description="Override snapshot retention days (>=1). Omit to use ALT_AGI_SNAPSHOT_RETENTION_DAYS."),
+    fixture_retention_days: int | None = Query(None, ge=1, description="Override fixture retention days (>=1). Omit to use ALT_AGI_FIXTURE_RETENTION_DAYS."),
     _auth=Depends(require_token),
 ) -> dict:
     """Purge expired and fixture data beyond retention windows.
 
     Eligibility:
-    - SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE older than fixture_retention_days
+    - SYNTHETIC_FIXTURE older than fixture_retention_days
     - Intelligence records where valid_until < NOW() - intel_retention_days
     - Snapshots with recorded_at < NOW() - snapshot_retention_days
 
-    Experiment records and quarantine_log are NEVER purged (permanent audit trail).
+    Experiment records, quarantine_log and QUARANTINED_FIXTURE rows are NEVER purged
+    (permanent audit trail). A configured retention of 0 disables that category;
+    query overrides must be >= 1.
 
     ALWAYS run with dry_run=true first to preview what will be deleted.
     Set dry_run=false to commit. A checkpoint runs automatically after a real purge.
@@ -76,9 +78,16 @@ async def purge_old_data(
     db = get_duck()
     purge_repo = PurgeRepo(db)
 
-    i_ret = intel_retention_days if intel_retention_days is not None else settings.INTEL_RETENTION_DAYS
-    s_ret = snapshot_retention_days if snapshot_retention_days is not None else settings.SNAPSHOT_RETENTION_DAYS
-    f_ret = fixture_retention_days if fixture_retention_days is not None else settings.FIXTURE_RETENTION_DAYS
+    def _resolve(override: int | None, configured: int) -> int | None:
+        if override is not None:
+            return override
+        # Config 0 (or a negative misconfiguration) disables the category rather
+        # than meaning "delete everything older than now".
+        return configured if configured and configured > 0 else None
+
+    i_ret = _resolve(intel_retention_days, settings.INTEL_RETENTION_DAYS)
+    s_ret = _resolve(snapshot_retention_days, settings.SNAPSHOT_RETENTION_DAYS)
+    f_ret = _resolve(fixture_retention_days, settings.FIXTURE_RETENTION_DAYS)
 
     intel_result = await purge_repo.purge_expired_intelligence(
         intel_retention_days=i_ret,

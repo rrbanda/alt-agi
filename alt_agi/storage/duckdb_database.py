@@ -6,8 +6,8 @@ Design:
 - Native TIMESTAMPTZ columns; no string-based timestamp comparisons.
 - Explicit BEGIN/COMMIT/ROLLBACK for all multi-statement operations.
 - Reconnect on transient connection errors (one retry, then re-raise).
-- Schema version tracked in metadata table.
-- All tables — including quarantine_log — created atomically at startup.
+- Schema version tracked in metadata.schema_version; ordered, idempotent
+  migrations (``MIGRATIONS``) upgrade an existing file in place at connect.
 """
 from __future__ import annotations
 
@@ -24,12 +24,14 @@ import duckdb
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
+# Version-1 base schema. Never edit: it is the starting point every database is
+# brought up from (fresh files run it, then all migrations). Schema changes go in
+# MIGRATIONS below so existing production files are upgraded in place.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata (
     key    VARCHAR PRIMARY KEY,
     value  VARCHAR NOT NULL
 );
-INSERT OR IGNORE INTO metadata VALUES ('schema_version', '1');
 
 CREATE TABLE IF NOT EXISTS snapshots (
     snapshot_id      VARCHAR PRIMARY KEY,
@@ -130,6 +132,129 @@ CREATE INDEX IF NOT EXISTS idx_quarantine_at  ON quarantine_log (quarantined_at)
 """
 
 
+def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
+    """Compute content digests for rows that do not have one yet (idempotent).
+
+    Used by migration 2 and by out-of-band loaders (migrate_sqlite) that insert
+    rows without going through the repositories.
+    """
+    from alt_agi.storage.digests import (  # noqa: PLC0415
+        experiment_digest, experiment_result_digest, intelligence_digest, resolve_snapshot_digests,
+    )
+
+    cur = conn.execute("SELECT * FROM intelligence WHERE content_digest IS NULL")
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        conn.execute(
+            "UPDATE intelligence SET content_digest=? WHERE intelligence_id=?",
+            [intelligence_digest(row), row["intelligence_id"]],
+        )
+
+    cur = conn.execute("SELECT * FROM snapshots WHERE canonical_digest IS NULL")
+    cols = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        row = dict(zip(cols, r))
+        canonical, content = resolve_snapshot_digests(row, row.get("content_digest"))
+        conn.execute(
+            "UPDATE snapshots SET canonical_digest=?, content_digest=? WHERE snapshot_id=?",
+            [canonical, content, row["snapshot_id"]],
+        )
+
+    for exp_id, spec in conn.execute(
+        "SELECT experiment_id, spec FROM experiments WHERE content_digest IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE experiments SET content_digest=? WHERE experiment_id=?",
+            [experiment_digest(spec), exp_id],
+        )
+    for res_id, exp_id, result in conn.execute(
+        "SELECT result_id, experiment_id, result FROM experiment_results WHERE content_digest IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE experiment_results SET content_digest=? WHERE result_id=?",
+            [experiment_result_digest(exp_id, result), res_id],
+        )
+
+
+def _migration_2_content_digests(conn: duckdb.DuckDBPyConnection) -> None:
+    """Add server-computed content digest columns and backfill existing rows."""
+    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS canonical_digest VARCHAR")
+    conn.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    conn.execute("ALTER TABLE experiment_results ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
+    backfill_digests(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_supersedes ON intelligence (supersedes_id)")
+
+
+# Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
+# backfill only NULLs) so a crash between DDL and the version bump is safe.
+MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
+    (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
+]
+
+BASE_SCHEMA_VERSION = 1
+LATEST_SCHEMA_VERSION = max([BASE_SCHEMA_VERSION] + [m[0] for m in MIGRATIONS])
+
+
+def _exec_script(conn: duckdb.DuckDBPyConnection, script: str) -> None:
+    for stmt in script.strip().split(";\n"):
+        stmt = stmt.strip()
+        if stmt:
+            conn.execute(stmt)
+
+
+def read_schema_version(conn: duckdb.DuckDBPyConnection) -> int | None:
+    try:
+        row = conn.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
+    except duckdb.CatalogException:
+        return None
+    return int(row[0]) if row else None
+
+
+def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
+    """Create the base schema if needed, then apply pending migrations in order.
+
+    Returns the resulting schema version. Raises if the file was written by a
+    newer schema than this code understands, or if a migration fails (the
+    failing migration is rolled back and the version is not bumped).
+    """
+    _exec_script(conn, _SCHEMA)
+    conn.execute(
+        "INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", [str(BASE_SCHEMA_VERSION)]
+    )
+    current = read_schema_version(conn) or BASE_SCHEMA_VERSION
+    if current > LATEST_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Database schema_version={current} is newer than this build supports "
+            f"({LATEST_SCHEMA_VERSION}); refusing to start"
+        )
+    for version, description, fn in MIGRATIONS:
+        if version <= current:
+            continue
+        logger.info("duckdb migrating schema %d -> %d: %s", current, version, description)
+        conn.execute("BEGIN")
+        try:
+            fn(conn)
+            conn.execute(
+                "UPDATE metadata SET value=? WHERE key='schema_version'", [str(version)]
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO metadata VALUES (?, ?)",
+                [f"migration_{version}_applied_at", datetime.now(timezone.utc).isoformat()],
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            logger.error("duckdb migration to schema %d failed", version, exc_info=True)
+            raise
+        current = version
+    return current
+
+
 class DuckDatabase:
     """Thread-safe DuckDB database with async interface and reconnect resilience."""
 
@@ -138,19 +263,13 @@ class DuckDatabase:
         self._conn: duckdb.DuckDBPyConnection | None = None
         self._lock = threading.RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="duckdb")
+        self.schema_version: int | None = None
 
     # ── Schema ────────────────────────────────────────────────────────────────
 
     def _init_schema(self) -> None:
         assert self._conn is not None
-        for stmt in _SCHEMA.strip().split(";\n"):
-            stmt = stmt.strip()
-            if stmt:
-                try:
-                    self._conn.execute(stmt)
-                except Exception as e:
-                    if "already exists" not in str(e).lower():
-                        raise
+        self.schema_version = apply_schema(self._conn)
 
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
@@ -215,6 +334,10 @@ class DuckDatabase:
             )
         except Exception:
             return False
+
+    async def current_schema_version(self) -> int | None:
+        """Schema version as recorded in the database file (metadata.schema_version)."""
+        return await self.run_async(lambda: read_schema_version(self._db))
 
     # ── Maintenance ───────────────────────────────────────────────────────────
 

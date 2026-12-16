@@ -10,9 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from alt_agi.api.auth import require_token
-from alt_agi.contracts.core import EvidenceEntry
+from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo, ConflictError
+from alt_agi.storage.duckdb_repositories import (
+    ENVIRONMENT_BOUND_SOURCE_TYPES,
+    ConflictError,
+    IntelligenceRepo,
+    SnapshotRepo,
+    isolation_description,
+)
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
@@ -53,10 +59,12 @@ async def history_query(
     source_type: str | None = Query(None),
     recorded_after: str | None = Query(None),
     recorded_before: str | None = Query(None),
+    environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
+    exclude_fixtures: bool = Query(True, description="false → also return research/fixture/quarantined records (audit)"),
     limit: int = Query(100, ge=1, le=500),
     _auth=Depends(require_token),
 ) -> dict:
-    """Historical audit retrieval — all records regardless of expiry or source_type."""
+    """Historical audit retrieval — ignores expiry and supersession; environment isolation applies."""
     repo = _intel_repo()
     rows = await repo.historical_query(
         strategy_id=strategy_id,
@@ -65,9 +73,15 @@ async def history_query(
         source_type=source_type,
         recorded_after=recorded_after,
         recorded_before=recorded_before,
+        environment=environment,
+        exclude_fixtures=exclude_fixtures,
         limit=limit,
     )
-    return {"items": rows, "count": len(rows)}
+    return {
+        "items": rows,
+        "count": len(rows),
+        "isolation": isolation_description(environment, exclude_fixtures),
+    }
 
 
 @router.get("/skill-coverage")
@@ -160,6 +174,30 @@ def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: li
         )
 
 
+def _normalized_record(body: dict[str, Any]) -> dict[str, Any]:
+    """Apply the API's documented defaults so the body can be validated by the
+    IntelligenceRecord contract model (the same model exported to contracts/v1)."""
+    ctx = body.get("context")
+    ctx = dict(ctx) if isinstance(ctx, dict) else {}
+    for f in ("installation_id", "environment", "account_ref", "strategy_id",
+              "strategy_version", "config_digest", "data_feed"):
+        if ctx.get(f) is None:
+            ctx[f] = ""
+    return {
+        **body,
+        "producer_run_id": body.get("producer_run_id") or "",
+        "skill_version": body.get("skill_version") or "",
+        "model_id": body.get("model_id") or "deterministic",
+        "context": ctx,
+        "input_snapshot_ids": body.get("input_snapshot_ids") if body.get("input_snapshot_ids") is not None else [],
+        "evidence": body.get("evidence") if body.get("evidence") is not None else [],
+        "findings": body.get("findings") if body.get("findings") is not None else [],
+        "metrics": body.get("metrics") if body.get("metrics") is not None else {},
+        "summary": body.get("summary") or "",
+        "limitations": body.get("limitations") if body.get("limitations") is not None else [],
+    }
+
+
 def _validate_record(body: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     for f in ["intelligence_id", "skill_name", "as_of", "valid_until", "status"]:
@@ -179,25 +217,41 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
                 errors.append("valid_until must be after as_of")
             else:
                 as_of_dt = ao
-        except ValueError:
+        except (ValueError, TypeError, AttributeError):
             errors.append("as_of and valid_until must be ISO 8601 timestamps")
 
     status = body.get("status", "")
     if status not in ("COMPLETE", "INSUFFICIENT_DATA"):
         errors.append(f"status must be COMPLETE or INSUFFICIENT_DATA, got {status!r}")
 
-    # Validate source_type at write time so isolation invariants are enforced on ingress
+    # source_type is required and must agree with the trading environment so the
+    # read-side isolation (LIVE_ACTUAL⇔live, PAPER_ACTUAL⇔paper) cannot be bypassed.
     _valid_source_types = {
         "LIVE_ACTUAL", "PAPER_ACTUAL", "HISTORICAL_REPLAY",
         "SHADOW_SIMULATION", "PUBLIC_OBSERVATION",
         "SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE",
     }
-    ctx_source_type = body.get("context", {}).get("source_type", "")
-    if ctx_source_type and ctx_source_type not in _valid_source_types:
+    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx_source_type = ctx.get("source_type") or ""
+    ctx_env = ctx.get("environment") or ""
+    if not ctx_source_type:
+        errors.append("Missing required field: context.source_type")
+    elif ctx_source_type not in _valid_source_types:
         errors.append(
             f"context.source_type {ctx_source_type!r} is not a valid SourceType; "
             f"must be one of {sorted(_valid_source_types)}"
         )
+    else:
+        errors.extend(_environment_consistency_errors(ctx_source_type, ctx_env))
+
+    # Contract-model validation (types, nested evidence, non-finite metrics, ...)
+    if not errors:
+        try:
+            IntelligenceRecord.model_validate(_normalized_record(body))
+        except ValidationError as exc:
+            for e in exc.errors():
+                loc = ".".join(str(part) for part in e["loc"])
+                errors.append(f"{loc}: {e['msg']}" if loc else e["msg"])
 
     tot = body.get("typed_output_type", "")
     if tot not in _VALID_TYPED_OUTPUT_TYPES:
@@ -271,10 +325,27 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
                     if cr is not None and (not isinstance(cr, int) or cr < 1):
                         errors.append(f"CandidateRanking.rankings[{r.get('symbol')}].contextual_rank must be a positive integer")
 
+    # A COMPLETE record must carry its typed output — consumers act on it.
+    if status == "COMPLETE" and body.get("typed_output") is None:
+        errors.append("COMPLETE records require a non-null typed_output")
+
     # Validate typed_output against the Pydantic model for all COMPLETE records
-    if status == "COMPLETE" and tot and tot != "" and body.get("typed_output") is not None:
+    if status == "COMPLETE" and tot and body.get("typed_output") is not None:
         _validate_typed_output(tot, body.get("typed_output"), errors)
 
+    return errors
+
+
+def _environment_consistency_errors(source_type: str, environment: str) -> list[str]:
+    """LIVE_ACTUAL must be written for environment=live, PAPER_ACTUAL for paper,
+    and an account-scoped environment may not carry the other actual type."""
+    errors: list[str] = []
+    required_env = ENVIRONMENT_BOUND_SOURCE_TYPES.get(source_type)
+    if required_env and environment != required_env:
+        errors.append(
+            f"context.source_type {source_type} requires context.environment={required_env!r}, "
+            f"got {environment!r}"
+        )
     return errors
 
 
@@ -315,9 +386,40 @@ async def create_intelligence(
                         )
             if scope_errors:
                 raise HTTPException(status_code=422, detail={"errors": scope_errors})
+        source_types = await snap_repo.get_source_types(snap_ids)
+        quarantined = [sid for sid in snap_ids if source_types.get(sid) == "QUARANTINED_FIXTURE"]
+        if quarantined:
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": [f"input_snapshot_ids cite quarantined snapshots: {quarantined}"]},
+            )
 
     context = body.get("context", {})
     intel_repo = _intel_repo()
+
+    # Supersession must stay within one scope: same strategy, environment and skill.
+    supersedes_id = body.get("supersedes_id")
+    if supersedes_id:
+        sup_errors: list[str] = []
+        if supersedes_id == body["intelligence_id"]:
+            sup_errors.append("supersedes_id cannot reference the record itself")
+        else:
+            target = await intel_repo.get_scope(supersedes_id)
+            if target is None:
+                sup_errors.append(f"supersedes_id {supersedes_id!r} does not exist")
+            else:
+                for field, mine in (
+                    ("strategy_id", context.get("strategy_id", "")),
+                    ("environment", context.get("environment", "")),
+                    ("skill_name", body["skill_name"]),
+                ):
+                    if target[field] != mine:
+                        sup_errors.append(
+                            f"supersedes_id {supersedes_id!r} has {field}={target[field]!r}; "
+                            f"a record may only supersede one with the same {field} ({mine!r})"
+                        )
+        if sup_errors:
+            raise HTTPException(status_code=422, detail={"errors": sup_errors})
 
     row = {
         "intelligence_id": body["intelligence_id"],
@@ -351,8 +453,8 @@ async def create_intelligence(
 
     try:
         result = await intel_repo.insert(row)
-    except ConflictError:
-        raise HTTPException(status_code=409, detail=f"Intelligence record {body['intelligence_id']!r} exists with different producer_run_id")
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
@@ -360,11 +462,10 @@ async def create_intelligence(
 
     # Publish SSE events — fire-and-forget, never blocks or rolls back the insert
     try:
-        import asyncio as _asyncio  # noqa: PLC0415
         from alt_agi import events as _events  # noqa: PLC0415
         _strategy_id = (body.get("context") or {}).get("strategy_id")
         _session_date = (body.get("context") or {}).get("session_date")
-        _asyncio.create_task(_events.publish(
+        _events.publish_nowait(
             "intelligence_published",
             {
                 "intelligence_id": body["intelligence_id"],
@@ -376,10 +477,10 @@ async def create_intelligence(
                 "session_date": _session_date,
             },
             strategy_id=_strategy_id,
-        ))
+        )
         # Emit a dedicated supersession event so dashboards can track Hermes lag
         if body.get("supersedes_id"):
-            _asyncio.create_task(_events.publish(
+            _events.publish_nowait(
                 "intelligence_superseded",
                 {
                     "intelligence_id": body["intelligence_id"],
@@ -390,7 +491,7 @@ async def create_intelligence(
                     "session_date": _session_date,
                 },
                 strategy_id=_strategy_id,
-            ))
+            )
     except Exception:
         pass  # event publish failure must never affect the response
 
@@ -401,7 +502,11 @@ async def create_intelligence(
 async def list_intelligence(
     skill_name: str | None = Query(None),
     strategy_id: str | None = Query(None),
-    environment: str | None = Query(None),
+    environment: str | None = Query(
+        None,
+        description="paper | live. LIVE_ACTUAL is returned only for live, PAPER_ACTUAL only for paper; "
+                    "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
+    ),
     account_ref: str | None = Query(None),
     session_date: str | None = Query(None),
     source_type: str | None = Query(None),
@@ -409,7 +514,7 @@ async def list_intelligence(
     as_of_before: str | None = Query(None),
     updated_since: str | None = Query(None, description="ISO-8601 timestamp — return only records recorded after this time (incremental sync)"),
     exclude_expired: bool = Query(True),
-    exclude_fixtures: bool = Query(True),
+    exclude_fixtures: bool = Query(True, description="false → also return research/fixture records (admin/audit)"),
     exclude_superseded: bool = Query(True, description="Exclude records superseded by a newer Hermes-enhanced record"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -438,6 +543,7 @@ async def list_intelligence(
         "offset": offset,
         "limit": limit,
         "has_more": len(rows) == limit,
+        "isolation": isolation_description(environment, exclude_fixtures),
     }
 
 
@@ -447,6 +553,7 @@ async def export_intelligence(
     skill_name: str | None = Query(None),
     days: int = Query(90, ge=1, le=365, description="Days of history to export"),
     format: str = Query("jsonl", description="Export format: jsonl or json"),
+    environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
     _auth=Depends(require_token),
 ) -> Any:
     """Bulk export of intelligence records as JSONL or JSON for offline analysis.
@@ -469,11 +576,10 @@ async def export_intelligence(
         strategy_id=strategy_id,
         skill_name=skill_name,
         recorded_after=cutoff,
+        environment=environment,
+        exclude_fixtures=True,
         limit=500,
     )
-    # Filter fixtures
-    rows = [r for r in rows if r.get("context", {}).get("source_type") not in
-            ("SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE")]
 
     if format == "jsonl":
         def _gen():
@@ -484,7 +590,10 @@ async def export_intelligence(
             media_type="application/x-ndjson",
             headers={"Content-Disposition": f'attachment; filename="intelligence-{strategy_id}-{days}d.jsonl"'},
         )
-    return {"items": rows, "count": len(rows), "strategy_id": strategy_id, "days": days}
+    return {
+        "items": rows, "count": len(rows), "strategy_id": strategy_id, "days": days,
+        "isolation": isolation_description(environment, True),
+    }
 
 
 @router.get("/{intelligence_id}")
@@ -506,6 +615,7 @@ premarket_router = APIRouter(prefix="/v1/premarket-scan", tags=["premarket-scan"
 @premarket_router.get("")
 async def get_premarket_scan(
     session_date: str | None = Query(None),
+    strategy_id: str | None = Query(None, description="Restrict to one strategy's scan"),
     _auth=Depends(require_token),
 ) -> dict:
     """Return today's pre-market scan candidates as a flat list.
@@ -521,9 +631,13 @@ async def get_premarket_scan(
     # Session dates are US/Eastern trading days, not UTC calendar days.
     today = session_date or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     repo = _intel_repo()
+    # PremktScanResult is PUBLIC_OBSERVATION, so the fail-closed default isolation
+    # (no environment → PUBLIC_OBSERVATION only) is exactly the right scope.
     rows = await repo.list(
         typed_output_type="PremktScanResult",
         session_date=today,
+        strategy_id=strategy_id,
+        environment=None,
         exclude_expired=True,
         exclude_fixtures=True,
         exclude_superseded=True,

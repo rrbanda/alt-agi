@@ -215,7 +215,7 @@ def seed_deterministic_regime(api, market_snap_id: str) -> str:
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic regime: BULLISH+TRENDING+NORMAL."],
+        "findings": [{"finding": "Deterministic regime: BULLISH+TRENDING+NORMAL.", "evidence_ids": []}],
         "metrics": {"spy_gap_pct": 0.69},
         "typed_output_type": "MarketRegimeAssessment",
         "typed_output": {
@@ -254,7 +254,7 @@ def seed_deterministic_catalyst(api, candidate_snap_id: str) -> str:
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Keyword classification — agent may supersede."],
+        "findings": [{"finding": "Keyword classification — agent may supersede.", "evidence_ids": []}],
         "metrics": {"confirmed_count": 1},
         "typed_output_type": "CatalystAssessment",
         "typed_output": {
@@ -304,7 +304,7 @@ def seed_deterministic_ranking(
         "valid_until": _ts(now + timedelta(hours=4)),
         "status": "COMPLETE",
         "evidence": [],
-        "findings": ["Deterministic ranking. Agent may supersede."],
+        "findings": [{"finding": "Deterministic ranking. Agent may supersede.", "evidence_ids": []}],
         "metrics": {"ranked_count": 2},
         "typed_output_type": "CandidateRanking",
         "typed_output": {

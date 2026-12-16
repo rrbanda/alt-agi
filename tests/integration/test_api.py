@@ -141,7 +141,7 @@ async def test_create_intelligence_requires_snapshot(api_client):
         "input_snapshot_ids": ["nonexistent-snap"],
         "as_of": _now(),
         "valid_until": _future(),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -361,7 +361,7 @@ async def test_fixture_isolation(api_client):
         "input_snapshot_ids": ["fixture-snap-isolation"],
         "as_of": _now(),
         "valid_until": _future(),
-        "status": "COMPLETE",
+        "status": "INSUFFICIENT_DATA",
         "evidence": [],
         "findings": [],
         "metrics": {},
@@ -614,47 +614,91 @@ async def test_db_purge_dry_run(api_client):
     assert isinstance(body["total_eligible"], int)
 
 
-@pytest.mark.asyncio
-async def test_db_purge_fixture_retention_zero(api_client):
-    """With fixture_retention_days=0, all fixture snapshots are eligible for purge."""
-    # Publish a SYNTHETIC_FIXTURE snapshot
-    snap = {
-        "snapshot_id": "purge-test-fixture-snap-001",
+def _purge_snap(snap_id: str, source_type: str = "SYNTHETIC_FIXTURE", environment: str = "test") -> dict:
+    return {
+        "snapshot_id": snap_id,
         "snapshot_type": "MARKET",
         "context": {
             "installation_id": "purge-test",
-            "environment": "test",
+            "environment": environment,
             "account_ref": "purge-acct",
             "strategy_id": "PURGE-TEST",
             "strategy_version": "1.0.0",
             "config_digest": "purge-digest",
             "data_feed": "iex",
-            "source_type": "SYNTHETIC_FIXTURE",
+            "source_type": source_type,
         },
         "source_ref": "purge-test",
-        "content_digest": "purge-snap-digest-001",
         "observed_at": "2026-01-01T10:00:00+00:00",
         "available_at": "2026-01-01T10:00:00+00:00",
         "quality": "COMPLETE",
         "payload": {"test": True},
     }
-    r = await api_client.post("/v1/snapshots", json=snap)
-    assert r.status_code == 201
 
-    # Dry run with fixture_retention_days=0 must find this record eligible
-    resp = await api_client.post("/v1/db/purge?dry_run=true&fixture_retention_days=0")
+
+async def _backdate_snapshot(snap_id: str, days: int) -> None:
+    from alt_agi.storage.duckdb_database import get_duck
+    db = get_duck()
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE snapshots SET recorded_at = recorded_at - to_days(CAST(? AS INTEGER)) WHERE snapshot_id=?",
+        [days, snap_id],
+    ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["0", "-1", "-36500"])
+async def test_db_purge_rejects_non_positive_retention_override(api_client, bad):
+    """Retention overrides < 1 would make every row eligible; they must be rejected."""
+    for param in ("fixture_retention_days", "intel_retention_days", "snapshot_retention_days"):
+        resp = await api_client.post(f"/v1/db/purge?dry_run=false&{param}={bad}")
+        assert resp.status_code == 422, (param, bad, resp.text)
+
+
+@pytest.mark.asyncio
+async def test_db_purge_fixture_window_deletes_only_old_synthetic(api_client):
+    """Old SYNTHETIC_FIXTURE snapshots are purged; fresh ones and quarantined ones survive."""
+    for sid in ("purge-old-fixture", "purge-new-fixture"):
+        r = await api_client.post("/v1/snapshots", json=_purge_snap(sid))
+        assert r.status_code == 201
+    r = await api_client.post("/v1/snapshots", json=_purge_snap("purge-old-quarantined", "PAPER_ACTUAL", "paper"))
+    assert r.status_code == 201, r.text
+    r = await api_client.post("/v1/quarantine/snapshots/purge-old-quarantined", json={"reason": "mislabeled"})
+    assert r.status_code == 200
+    await _backdate_snapshot("purge-old-fixture", 30)
+    await _backdate_snapshot("purge-old-quarantined", 30)
+
+    resp = await api_client.post("/v1/db/purge?dry_run=true&fixture_retention_days=7")
+    assert resp.status_code == 200
+    assert resp.json()["snapshots"]["fixture_snapshots_eligible"] == 1
+
+    resp2 = await api_client.post("/v1/db/purge?dry_run=false&fixture_retention_days=7")
+    assert resp2.status_code == 200
+    assert resp2.json()["snapshots"]["fixture_snapshots_deleted"] == 1
+
+    r = await api_client.get("/v1/snapshots?limit=100&exclude_fixtures=false")
+    remaining = {s["snapshot_id"] for s in r.json()["items"]}
+    assert "purge-old-fixture" not in remaining
+    assert "purge-new-fixture" in remaining
+    assert "purge-old-quarantined" in remaining  # audit record, never purged
+
+
+@pytest.mark.asyncio
+async def test_db_purge_config_zero_disables_category(api_client, monkeypatch):
+    """ALT_AGI_FIXTURE_RETENTION_DAYS=0 means 'disabled', not 'delete everything'."""
+    from alt_agi.config import settings as _settings
+    monkeypatch.setattr(_settings, "FIXTURE_RETENTION_DAYS", 0)
+    r = await api_client.post("/v1/snapshots", json=_purge_snap("purge-disabled-fixture"))
+    assert r.status_code == 201
+    await _backdate_snapshot("purge-disabled-fixture", 3650)
+
+    resp = await api_client.post("/v1/db/purge?dry_run=false")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["dry_run"] is True
-    assert body["snapshots"]["fixture_snapshots_eligible"] >= 1
-
-    # Commit the purge and confirm it reports deletions
-    resp2 = await api_client.post("/v1/db/purge?dry_run=false&fixture_retention_days=0")
-    assert resp2.status_code == 200
-    body2 = resp2.json()
-    assert body2["dry_run"] is False
-    assert "total_deleted" in body2
-    assert body2["snapshots"]["fixture_snapshots_deleted"] >= 1
+    assert body["retention_used"]["fixture_retention_days"] is None
+    assert body["snapshots"]["fixture_snapshots_deleted"] == 0
+    assert "fixture" in body["snapshots"]["disabled_categories"]
+    r = await api_client.get("/v1/snapshots?limit=100&exclude_fixtures=false")
+    assert "purge-disabled-fixture" in {s["snapshot_id"] for s in r.json()["items"]}
 
 
 @pytest.mark.asyncio
@@ -1060,57 +1104,20 @@ async def test_session_today_with_real_record(api_client):
 
 
 async def test_purge_actually_deletes(api_client):
-    """Purge dry_run=false with fixture_retention_days=0 actually deletes fixture records."""
-    snap = {
-        "snapshot_id": "purge-deletion-test-snap-002",
-        "snapshot_type": "MARKET",
-        "context": {
-            "installation_id": "test",
-            "environment": "test",
-            "account_ref": "test",
-            "strategy_id": "PURGE-TEST",
-            "strategy_version": "1.0.0",
-            "config_digest": "test",
-            "data_feed": "iex",
-            "source_type": "SYNTHETIC_FIXTURE",
-        },
-        "source_ref": "test",
-        "content_digest": "purge-deletion-digest-002",
-        "observed_at": "2026-01-01T10:00:00+00:00",
-        "available_at": "2026-01-01T10:00:00+00:00",
-        "quality": "COMPLETE",
-        "payload": {},
-    }
-    r = await api_client.post(
-        "/v1/snapshots",
-        json=snap,
-        headers={"Authorization": "Bearer test-token", "Content-Type": "application/json"},
-    )
+    """Purge dry_run=false actually deletes fixture records older than the window."""
+    r = await api_client.post("/v1/snapshots", json=_purge_snap("purge-deletion-test-snap-002"))
     assert r.status_code == 201
+    await _backdate_snapshot("purge-deletion-test-snap-002", 2)
 
-    # Confirm it exists
-    r = await api_client.get(
-        "/v1/snapshots?limit=100",
-        headers={"Authorization": "Bearer test-token"},
-    )
-    snap_ids = [s["snapshot_id"] for s in r.json()["items"]]
-    assert "purge-deletion-test-snap-002" in snap_ids
+    r = await api_client.get("/v1/snapshots?limit=100&exclude_fixtures=false")
+    assert "purge-deletion-test-snap-002" in [s["snapshot_id"] for s in r.json()["items"]]
 
-    # Commit purge with zero fixture retention
-    r = await api_client.post(
-        "/v1/db/purge?dry_run=false&fixture_retention_days=0",
-        headers={"Authorization": "Bearer test-token"},
-    )
+    r = await api_client.post("/v1/db/purge?dry_run=false&fixture_retention_days=1")
     assert r.status_code == 200
     assert r.json()["dry_run"] is False
 
-    # Confirm it's gone — use exclude_fixtures=false to see fixtures if any remain
-    r = await api_client.get(
-        "/v1/snapshots?limit=100",
-        headers={"Authorization": "Bearer test-token"},
-    )
-    snap_ids_after = [s["snapshot_id"] for s in r.json()["items"]]
-    assert "purge-deletion-test-snap-002" not in snap_ids_after
+    r = await api_client.get("/v1/snapshots?limit=100&exclude_fixtures=false")
+    assert "purge-deletion-test-snap-002" not in [s["snapshot_id"] for s in r.json()["items"]]
 
 
 async def test_exclude_superseded_filters_list(api_client):
