@@ -192,11 +192,19 @@ def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
 
 
+def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
+    """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
+    from alt_agi.extractors.store import migration_6_extractor_runs  # noqa: PLC0415
+    migration_6_extractor_runs(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
     (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
+    # 4 and 5 are reserved for concurrent work (contracts/bitemporal, eligibility/alerting).
+    (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
 ]
 
 BASE_SCHEMA_VERSION = 1

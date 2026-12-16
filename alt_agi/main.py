@@ -52,6 +52,7 @@ from alt_agi.api.session import router as session_router
 from alt_agi.api.risk import router as risk_router, load_halt_state
 from alt_agi.api.audit import router as audit_router, AdminAuditMiddleware
 from alt_agi.api.backup import router as backup_router
+from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
 )
@@ -242,4 +243,5 @@ app.include_router(pipeline_router)
 app.include_router(session_router)
 app.include_router(risk_router)
 app.include_router(audit_router)
+app.include_router(extractors_router)
 app.include_router(backup_router)

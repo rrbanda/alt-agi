@@ -91,6 +91,23 @@ class Settings(BaseSettings):
     # occupy the default executor used by API request handlers.
     PIPELINE_EXECUTOR_WORKERS: int = 4
 
+    # LLM extractors (alt_agi/extractors) — schema-constrained classification of
+    # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
+    # items. Never changes deterministic status/boost. See docs/concepts/extractors.md.
+    EXTRACTOR_ENABLED: bool = False            # must explicitly opt in
+    EXTRACTOR_PROVIDER: str = "openai"         # "openai" (any OpenAI-compatible endpoint) | "nemotron"
+    EXTRACTOR_URL: str = ""                    # base URL, e.g. https://api.example.com/v1
+    EXTRACTOR_API_KEY: str = ""                # bearer token for the endpoint (never logged/recorded)
+    EXTRACTOR_MODEL: str = ""                  # pinned model id/version, e.g. "gpt-4.1-2025-04-14"
+    EXTRACTOR_TIMEOUT: float = 8.0             # hard per-call wall-clock timeout (seconds)
+    EXTRACTOR_RESPONSE_FORMAT: str = "json_schema"  # json_schema | json_object | none
+    EXTRACTOR_SEED: int | None = 7             # fixed seed where the provider supports it
+    EXTRACTOR_MAX_TOKENS: int = 600
+    EXTRACTOR_BUDGET_SECONDS: float = 20.0     # total wall-clock per catalyst-research run
+    EXTRACTOR_MAX_CONCURRENCY: int = 4
+    EXTRACTOR_PIPELINE_TASKS: str = "catalyst_classification,dilution_detection"
+    EXTRACTOR_CACHE_TTL_SECONDS: int = 43200   # reuse a valid result for identical inputs (12h)
+
     # Agent harness — pluggable tier-2 intelligence via any OpenAI-compatible agent gateway.
     # Set AGENT_URL to enable the agent tier. The agent auto-loads SKILL.md files from its
     # external_dirs and executes them via its terminal tool (Python + httpx calls to alt-agi).
