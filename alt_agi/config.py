@@ -126,7 +126,9 @@ class Settings(BaseSettings):
     # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
     AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
     AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
-    AGENT_MODEL: str = "hermes-agent"         # model name the gateway advertises
+    # Provider model the gateway should use for runs. Empty (default) = the agent
+    # profile's own configured model; Hermes does NOT treat this as an alias.
+    AGENT_MODEL: str = ""
     AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
     AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
     # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).

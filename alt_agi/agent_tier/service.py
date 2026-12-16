@@ -137,7 +137,7 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         run_id = new_run_id()
         await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
                              session_date=session_date, requested_by=requested_by)
-        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL}", session_date)
+        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL or 'gateway-default'}", session_date)
     task = asyncio.create_task(_execute(run_id, skill, args))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -152,7 +152,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
         _publish("agent_run_started", {"run_id": run_id, "skill": skill})
         result = await agent_harness.run_skill(
             settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
-            session_ref=run_id, model=settings.AGENT_MODEL,
+            session_ref=run_id, model=settings.AGENT_MODEL or None,
             total_timeout=settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
         )
         fields = await _verify(run_id, result)

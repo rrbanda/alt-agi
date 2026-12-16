@@ -182,7 +182,7 @@ async def run_skill(
     args: dict[str, Any],
     *,
     session_ref: str,
-    model: str = "hermes-agent",
+    model: str | None = None,
     total_timeout: float = 900.0,
     runs_path: str = RUNS_PATH,
     instructions: str = SYSTEM_INSTRUCTIONS,
@@ -205,11 +205,16 @@ async def run_skill(
         try:
             headers = _headers(api_key, json_body=True)
             headers["Idempotency-Key"] = session_ref
+            body: dict[str, Any] = {"input": build_skill_input(skill_name, args),
+                                    "instructions": instructions, "session_id": session_ref}
+            # Only send a model when one is explicitly configured. Hermes treats the
+            # run's `model` as the provider model to call (not an alias), so a label
+            # like "hermes-agent" makes the provider return 404; omitting it uses the
+            # agent profile's configured model (verified against a live gateway).
+            if model:
+                body["model"] = model
             resp = await client.post(
-                f"{base}{runs_path}",
-                json={"input": build_skill_input(skill_name, args), "instructions": instructions,
-                      "session_id": session_ref, "model": model},
-                headers=headers, timeout=_SUBMIT_TIMEOUT,
+                f"{base}{runs_path}", json=body, headers=headers, timeout=_SUBMIT_TIMEOUT,
             )
             if resp.status_code not in (200, 201, 202):
                 result.error = f"submit returned HTTP {resp.status_code}: {resp.text[:300]}"
