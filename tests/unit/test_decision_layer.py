@@ -348,3 +348,15 @@ def test_edgar_acceptance_time_is_true_utc_real_filing():
          "accepted_at": "2026-11-17T21:20:51.000Z"}
     assert _is_fresh_for_session(f, "2026-11-18") is True
     assert _is_fresh_for_session(f, "2026-11-17") is False
+
+
+@pytest.mark.parametrize("rv,vix,label,expected", [
+    ("0.1629", "25.4", "HIGH", "VIX override (VIX 25.4 > 25; realized-vol band NORMAL)"),
+    ("0.30", "18", "HIGH", "realized-vol band HIGH"),
+    ("0.15", "18", "NORMAL", "realized-vol band NORMAL"),
+])
+def test_volatility_rule_is_named_in_regime_record(rv, vix, label, expected):
+    """A live agent review found volatility=HIGH unexplained by the record's text when the
+    VIX>25 override fired; the record now names the rule applied."""
+    from alt_agi.pipeline.deterministic import _volatility_rule
+    assert _volatility_rule(rv, vix, label) == expected

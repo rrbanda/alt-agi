@@ -753,8 +753,11 @@ class DeterministicSkillRunner:
                 },
                 {
                     "finding": (
-                        f"volatility={volatility} (observation: SPY 10-day realized vol, "
-                        f"inference: LOW<0.12, NORMAL 0.12-0.25, HIGH>0.25)"
+                        f"volatility={volatility} (observation: SPY 10-day realized vol "
+                        f"{rv_ann_val if rv_ann_val is not None else 'n/a'}, VIX "
+                        f"{vix_close_val if vix_close_val is not None else 'n/a'}; inference: "
+                        f"LOW<0.12, NORMAL 0.12-0.25, HIGH>0.25, and VIX>25 raises LOW/NORMAL "
+                        f"to HIGH — rule applied: {_volatility_rule(rv_ann_val, vix_close_val, volatility)})"
                     ),
                     "evidence_ids": [evidence_id],
                 },
@@ -2038,6 +2041,25 @@ def _degraded_input_limitations(
         out.append(f"CATALYST_UNAVAILABLE: catalyst-research {why} — no catalyst boosts or "
                    "conflicts applied; this ranking is NOT catalyst-aware")
     return out
+
+
+def _volatility_rule(rv: Any, vix: Any, volatility: str) -> str:
+    """Name the rule that produced the volatility label (record transparency).
+
+    A live agent review flagged volatility=HIGH as inconsistent with SPY realized vol in
+    the NORMAL band — the label was correct (VIX>25 override) but the record never said so.
+    """
+    try:
+        rv_d = Decimal(str(rv)) if rv is not None else None
+        vix_d = Decimal(str(vix)) if vix is not None else None
+    except Exception:
+        return "unknown"
+    if rv_d is None:
+        return "no realized vol"
+    band = "LOW" if rv_d < Decimal("0.12") else ("NORMAL" if rv_d <= Decimal("0.25") else "HIGH")
+    if volatility == "HIGH" and band != "HIGH" and vix_d is not None and vix_d > Decimal("25"):
+        return f"VIX override (VIX {vix_d} > 25; realized-vol band {band})"
+    return f"realized-vol band {band}"
 
 
 def _classify_regime(
