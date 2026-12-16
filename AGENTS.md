@@ -63,7 +63,7 @@ alt_agi/
 ├── pipeline/
 │   ├── __init__.py
 │   ├── deterministic.py  # DeterministicSkillRunner — market-regime, catalyst-research, opportunity-ranking (no LLM)
-│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, Hermes enhancement trigger
+│   └── runner.py         # PipelineRunner — background task, polling loop, circuit breaker, LLM enhancement (fetches data → structured prompt → parse JSON → publish)
 ├── events.py     # In-memory async event bus — SSE pub/sub, 100-subscriber limit, 50-event ring buffer
 ├── client.py     # IntelligenceClient — Python HTTP client used by cli.py for local API calls
 ├── config.py     # Settings (pydantic-settings, ALT_AGI_* prefix, all defaults shown below)
@@ -379,7 +379,7 @@ hermes --profile maas-test
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
 | `PIPELINE_ENABLED=true` | Deterministic pipeline only | Gate fires in ~30s, `model_id=deterministic` |
-| `PIPELINE_HERMES_URL=<url>` set | Pipeline + Hermes (async) | Gate fires in 30s; Hermes supersedes with LLM analysis |
+| `LLM_API_URL=<url>` set | Pipeline + LLM enhancement (async) | Gate fires in 30s; LLM fetches data, parses typed JSON, supersedes Tier 1 records |
 | Hermes prompted manually | Hermes only | Gate gets LLM intelligence; timing unpredictable |
 
 ### Nemotron Decision model — deterministic tier enhancement

@@ -128,11 +128,20 @@ ALT_AGI_LLM_MODEL=llama3
 # ALT_AGI_LLM_API_KEY not needed for Ollama
 ```
 
-**What LLM enhancement does:**
+**What LLM enhancement does — step by step:**
 
-After the deterministic pipeline completes, the enhancement step sends the deterministic outputs (regime, catalysts, candidates) to the LLM as context. The LLM produces a richer assessment with narrative findings. The enhanced record is published with `model_id=hermes` (or `openai`, etc.) and `supersedes_id` pointing to the deterministic record. Consumers always see the latest (LLM-enhanced) record.
+After the deterministic pipeline completes, the enhancement runs three skills asynchronously. Each skill stage is independently exception-guarded:
 
-**Note:** If the LLM URL is unreachable, the enhancement step is skipped silently — the deterministic record remains the current intelligence. The pipeline never blocks on LLM availability.
+1. **market-regime** — fetches `/v1/market-data/regime-inputs`, sends a structured system prompt with the full `MarketRegimeAssessment` JSON schema to the LLM. Parses the JSON response. Publishes a new intelligence record superseding the deterministic one.
+
+2. **catalyst-research** — fetches `/v1/market-data/news` and `/v1/market-data/sec-filings` for the top candidates. Sends data + `CatalystAssessment` schema to the LLM. Parses and publishes.
+
+3. **opportunity-ranking** — fetches the LLM-enhanced regime and catalyst records just published. Sends candidate list + intelligence context + `CandidateRanking` schema to the LLM. Parses and publishes.
+
+Each published record has `model_id=<provider>-<model>` and `supersedes_id` pointing to the deterministic record. After this, `GET /v1/intelligence` returns the LLM-enhanced records (the deterministic ones are still in DuckDB under `/v1/intelligence/history`).
+
+> [!NOTE]
+> If the LLM is unreachable, returns invalid JSON, or times out, the exception is caught and logged at DEBUG level. The deterministic record remains the current intelligence. The pipeline never blocks on LLM availability — each skill stage fails independently.
 
 ---
 
