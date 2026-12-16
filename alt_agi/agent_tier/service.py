@@ -1,4 +1,4 @@
-"""Agent-tier run orchestration — post-close debrief and on-demand skill runs.
+"""Agent-tier run orchestration — post-close schedule (AGENT_SCHEDULE) and on-demand skill runs.
 
 The agent tier is OFF the order path. Nothing here runs between the open and the
 close on behalf of the ORB decision chain; deterministic records stay the decision of
@@ -58,7 +58,6 @@ AGENT_SKILLS = frozenset({
     "catalyst-review",
 })
 
-DEBRIEF_SKILL = "session-debrief"
 
 
 class AgentTierDisabled(RuntimeError):
@@ -246,46 +245,151 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
 
 def _publish(event: str, payload: dict[str, Any]) -> None:
     try:
-        event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_DEBRIEF_STRATEGY_ID)
+        event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_SCHEDULE_STRATEGY_ID)
     except Exception:
         pass
 
 
 async def status_extras() -> dict[str, Any]:
-    """Extra fields for GET /v1/agent/status (schedule, budget) — extended by later features."""
-    return {}
+    """Schedule state for GET /v1/agent/status."""
+    out: dict[str, Any] = {}
+    try:
+        out["schedule"] = await schedule_state()
+    except Exception as exc:
+        out["schedule"] = {"error": str(exc)}
+    return out
 
 
-# ── Post-close debrief scheduler ─────────────────────────────────────────────
+# ── Post-close schedule ──────────────────────────────────────────────────────
 
-def _debrief_time() -> dtime:
-    hh, mm = settings.AGENT_DEBRIEF_TIME_ET.split(":")
-    t = dtime(int(hh), int(mm))
-    # Never before the close: a misconfigured time cannot put the agent in-session.
-    return max(t, dtime(16, 0))
+_CLOSE = dtime(16, 0)
 
 
-def debrief_due(now_et: datetime) -> bool:
-    return is_trading_day(now_et) and now_et.time() >= _debrief_time()
+@dataclass(frozen=True)
+class ScheduleEntry:
+    skill: str
+    at: dtime
+
+    @property
+    def at_et(self) -> str:
+        return self.at.strftime("%H:%M")
 
 
-async def maybe_start_debrief(now_et: datetime | None = None) -> str | None:
-    """Start today's post-close debrief if due and not yet started (persisted check)."""
+def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
+    """Parse ``skill@HH:MM[,skill@HH:MM...]`` (US/Eastern), sorted by time.
+
+    Raises ValueError for unknown skills, skills without a reviewed SKILL.md, malformed
+    or pre-close times (the agent never runs while the ORB strategy trades) and
+    duplicate skills.
+    """
+    raw = settings.AGENT_SCHEDULE if raw is None else raw
+    entries: list[ScheduleEntry] = []
+    for part in (p.strip() for p in raw.split(",")):
+        if not part:
+            continue
+        skill, sep, at = part.partition("@")
+        skill, at = skill.strip(), at.strip()
+        if not sep or not skill or not at:
+            raise ValueError(f"AGENT_SCHEDULE entry {part!r} is not skill@HH:MM")
+        if skill not in AGENT_SKILLS:
+            raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is not an agent skill {sorted(AGENT_SKILLS)}")
+        if load_skill_text(skill) is None:
+            raise ValueError(f"AGENT_SCHEDULE skill {skill!r} has no skills/{skill}/SKILL.md")
+        try:
+            hh, mm = (int(x) for x in at.split(":"))
+            t = dtime(hh, mm)
+        except ValueError:
+            raise ValueError(f"AGENT_SCHEDULE time {at!r} for {skill} is not HH:MM") from None
+        if t < _CLOSE:
+            raise ValueError(f"AGENT_SCHEDULE time {at} for {skill} is before the 16:00 ET close "
+                             "— the agent tier stays off the order path")
+        if any(e.skill == skill for e in entries):
+            raise ValueError(f"AGENT_SCHEDULE lists {skill!r} twice")
+        entries.append(ScheduleEntry(skill, t))
+    return sorted(entries, key=lambda e: e.at)
+
+
+def scheduled_args(skill: str, session_date: str) -> dict[str, Any]:
+    return {"session_date": session_date, "strategy_id": settings.AGENT_SCHEDULE_STRATEGY_ID,
+            "environment": settings.AGENT_SCHEDULE_ENVIRONMENT}
+
+
+async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
+    """Today's schedule with the run (if any) recorded for each entry."""
     now_et = now_et or datetime.now(_ET)
-    if not (settings.AGENT_URL and settings.AGENT_DEBRIEF_ENABLED and debrief_due(now_et)):
-        return None
     session_date = now_et.date().isoformat()
-    if await _repo().exists_for(skill=DEBRIEF_SKILL, trigger="schedule", session_date=session_date):
+    trading = is_trading_day(now_et)
+    entries = parse_schedule()
+    runs = {r["skill"]: r for r in await _repo().list(session_date=session_date, limit=200)
+            if r["trigger"] == "schedule"} if entries else {}
+    items = []
+    for e in entries:
+        run = runs.get(e.skill)
+        items.append({"skill": e.skill, "at_et": e.at_et,
+                      "due": trading and now_et.time() >= e.at,
+                      "run_id": run["run_id"] if run else None,
+                      "status": run["status"] if run else None,
+                      "verified": run["verified"] if run else None,
+                      "error": run["error"] if run else None})
+    return {"session_date": session_date, "trading_day": trading, "entries": items}
+
+
+_schedule_error_logged: str | None = None
+
+
+async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
+    """Start the next due, not-yet-started scheduled run for today (one at a time).
+
+    Entries run in time order; while any run is active nothing new starts, so the
+    schedule is sequential. A started (or skipped) entry is persisted in agent_runs
+    (trigger=schedule, session_date) and never repeated that day.
+    """
+    global _schedule_error_logged
+    now_et = now_et or datetime.now(_ET)
+    if not settings.AGENT_URL or not is_trading_day(now_et):
         return None
     try:
-        return await start_run(
-            DEBRIEF_SKILL,
-            {"session_date": session_date, "strategy_id": settings.AGENT_DEBRIEF_STRATEGY_ID,
-             "environment": settings.AGENT_DEBRIEF_ENVIRONMENT},
-            trigger="schedule", requested_by="scheduler", session_date=session_date,
-        )
-    except AgentBusy:
-        return None  # retry next poll
+        entries = parse_schedule()
+    except ValueError as exc:
+        if _schedule_error_logged != str(exc):
+            logger.error("agent_tier: schedule disabled — %s", exc)
+            _schedule_error_logged = str(exc)
+        return None
+    session_date = now_et.date().isoformat()
+    repo = _repo()
+    for entry in entries:
+        if now_et.time() < entry.at:
+            break
+        if await repo.exists_for(skill=entry.skill, trigger="schedule", session_date=session_date):
+            continue
+        if _active is not None:
+            return None  # sequential: wait for the active run to finish
+        skip = await _schedule_skip_reason(entry, session_date)
+        if skip:
+            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
+                                  session_date=session_date, reason=skip)
+            continue
+        try:
+            return await start_run(entry.skill, scheduled_args(entry.skill, session_date),
+                                   trigger="schedule", requested_by="scheduler",
+                                   session_date=session_date)
+        except AgentBusy:
+            return None  # retry next poll
+    return None
+
+
+async def _schedule_skip_reason(entry: ScheduleEntry, session_date: str) -> str | None:
+    """Why a due scheduled entry must be skipped (recorded, not retried), or None."""
+    return None
+
+
+async def _record_skipped(skill: str, args: dict[str, Any], *, session_date: str, reason: str) -> str:
+    run_id = new_run_id()
+    await _repo().create_skipped(run_id=run_id, skill=skill, trigger="schedule", args=args,
+                                 session_date=session_date, requested_by="scheduler", reason=reason)
+    _publish("agent_run_skipped", {"run_id": run_id, "skill": skill, "reason": reason})
+    logger.warning("agent_tier: scheduled %s skipped for %s — %s", skill, session_date, reason)
+    return run_id
 
 
 async def run_scheduler() -> None:
@@ -305,9 +409,9 @@ async def run_scheduler() -> None:
         except Exception:
             logger.warning("agent_tier: gateway probe error", exc_info=True)
         try:
-            run_id = await maybe_start_debrief()
+            run_id = await maybe_start_scheduled()
             if run_id:
-                logger.info("agent_tier: post-close debrief started run=%s", run_id)
+                logger.info("agent_tier: scheduled run started run=%s", run_id)
         except asyncio.CancelledError:
             raise
         except Exception:

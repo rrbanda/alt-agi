@@ -136,11 +136,20 @@ class Settings(BaseSettings):
     AGENT_MODEL: str = ""
     AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
     AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
-    # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).
-    AGENT_DEBRIEF_ENABLED: bool = True
-    AGENT_DEBRIEF_TIME_ET: str = "16:15"
-    AGENT_DEBRIEF_STRATEGY_ID: str = "ALT-ORB-01"
-    AGENT_DEBRIEF_ENVIRONMENT: str = "paper"
+    # Post-close schedule: comma list of ``skill@HH:MM`` (US/Eastern). Each entry runs once
+    # per NYSE trading day at/after its time, sequentially (one active run), deduped via
+    # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
+    # Empty = no scheduled runs (refused in production while the tier is required).
+    AGENT_SCHEDULE: str = "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25"
+    # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
+    AGENT_SCHEDULE_STRATEGY_ID: str = Field(
+        default="ALT-ORB-01",
+        validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID", "ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID"),
+    )
+    AGENT_SCHEDULE_ENVIRONMENT: str = Field(
+        default="paper",
+        validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT", "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT"),
+    )
     AGENT_POLL_INTERVAL_SECONDS: int = 60
     # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
     # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own

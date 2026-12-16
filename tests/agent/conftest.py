@@ -87,7 +87,7 @@ def live_server():
         "ALT_AGI_DETERMINISTIC_PRODUCERS": "operator",   # seeding plays the pipeline
         "ALT_AGI_AGENT_URL": HERMES_GATEWAY_URL,
         "ALT_AGI_AGENT_API_KEY": HERMES_API_SERVER_KEY,
-        "ALT_AGI_AGENT_DEBRIEF_ENABLED": "false",       # tests trigger runs explicitly
+        "ALT_AGI_AGENT_SCHEDULE": "",                   # tests trigger runs explicitly
         "ALT_AGI_MCP_ENABLED": "true",                  # /mcp even when no gateway URL is set
         "ALT_AGI_PIPELINE_ENABLED": "false",
         "ALT_AGI_BACKUP_SCHEDULE_ENABLED": "false",

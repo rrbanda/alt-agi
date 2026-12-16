@@ -16,6 +16,7 @@ ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = (
     "completed", "failed", "cancelled", "interrupted", "timeout",
     "approval_denied", "error",
+    "skipped",   # never submitted (e.g. daily token budget exhausted); reason in ``error``
 )
 
 _JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids")
@@ -58,6 +59,20 @@ class AgentRunRepo:
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [run_id, skill, trigger, json.dumps(args, default=str), session_date, "queued",
                  _now(), "[]", "[]", requested_by],
+            )
+        await self._db.run_async(_do)
+
+    async def create_skipped(self, *, run_id: str, skill: str, trigger: str, args: dict[str, Any],
+                             session_date: str | None, requested_by: str, reason: str) -> None:
+        """Record a run that was never submitted (status ``skipped``, reason in ``error``)."""
+        def _do() -> None:
+            now = _now()
+            self._db._db.execute(
+                "INSERT INTO agent_runs (run_id, skill, trigger, args, session_date, status, "
+                "started_at, finished_at, tools_called, produced_record_ids, requested_by, error) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [run_id, skill, trigger, json.dumps(args, default=str), session_date, "skipped",
+                 now, now, "[]", "[]", requested_by, reason],
             )
         await self._db.run_async(_do)
 

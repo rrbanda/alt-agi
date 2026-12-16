@@ -548,27 +548,90 @@ async def test_agent_runs_api_disabled_without_agent_url(client, monkeypatch):
     assert r.status_code == 503
 
 
-# ── post-close debrief scheduling ────────────────────────────────────────────
+# ── post-close schedule ──────────────────────────────────────────────────────
 
-def test_debrief_due_only_after_close_on_trading_days(monkeypatch):
-    monkeypatch.setattr(settings, "AGENT_DEBRIEF_TIME_ET", "16:15")
-    assert not service.debrief_due(datetime(2026, 12, 15, 16, 10, tzinfo=ET))
-    assert service.debrief_due(datetime(2026, 12, 15, 16, 20, tzinfo=ET))
-    assert not service.debrief_due(datetime(2026, 12, 19, 17, 0, tzinfo=ET))   # Saturday
-    assert not service.debrief_due(datetime(2026, 12, 25, 17, 0, tzinfo=ET))   # Christmas
-    monkeypatch.setattr(settings, "AGENT_DEBRIEF_TIME_ET", "09:35")             # misconfigured
-    assert not service.debrief_due(datetime(2026, 12, 15, 9, 40, tzinfo=ET))
+def test_default_schedule_parses_to_existing_skills():
+    entries = service.parse_schedule()
+    assert [(e.skill, e.at_et) for e in entries] == [
+        ("session-debrief", "16:15"), ("regime-review", "16:20"), ("catalyst-review", "16:25")]
+    for e in entries:   # every scheduled skill has a reviewed SKILL.md delivered inline
+        assert service.load_skill_text(e.skill)
 
 
-async def test_debrief_starts_once_per_day(db, monkeypatch):
+@pytest.mark.parametrize("raw,match", [
+    ("session-debrief@09:35", "before the 16:00 ET close"),
+    ("market-regime@16:30", "not an agent skill"),
+    ("session-debrief", "skill@HH:MM"),
+    ("session-debrief@4pm", "not HH:MM"),
+    ("session-debrief@16:15,session-debrief@16:30", "twice"),
+])
+def test_schedule_rejects_unsafe_or_malformed_entries(raw, match):
+    with pytest.raises(ValueError, match=match):
+        service.parse_schedule(raw)
+
+
+async def _run_schedule_until_idle(now) -> list[str]:
+    """Drive the scheduler like its poll loop: start, wait for the run, repeat."""
+    started = []
+    for _ in range(10):
+        run_id = await service.maybe_start_scheduled(now)
+        if run_id is None:
+            break
+        started.append(run_id)
+        await _wait_finished(run_id)
+    return started
+
+
+async def test_schedule_runs_each_skill_once_sequentially_after_close(db, monkeypatch):
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
-    now = datetime(2026, 12, 15, 16, 30, tzinfo=ET)
-    run_id = await service.maybe_start_debrief(now)
-    assert run_id
-    row = await _wait_finished(run_id)
-    assert row["skill"] == "session-debrief" and row["trigger"] == "schedule"
-    assert row["args"]["session_date"] == "2026-12-15"
-    assert await service.maybe_start_debrief(now) is None   # persisted: not twice
+    # before the close / first slot: nothing
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 10, tzinfo=ET)) is None
+    # 16:21 → debrief then regime-review are due; catalyst-review (16:25) is not
+    started = await _run_schedule_until_idle(datetime(2026, 12, 15, 16, 21, tzinfo=ET))
+    rows = [await AgentRunRepo(db).get(r) for r in started]
+    assert [r["skill"] for r in rows] == ["session-debrief", "regime-review"]
+    assert all(r["trigger"] == "schedule" and r["args"]["session_date"] == "2026-12-15" for r in rows)
+    # 16:30 → only the remaining entry runs; nothing is repeated (persisted dedupe)
+    started = await _run_schedule_until_idle(datetime(2026, 12, 15, 16, 30, tzinfo=ET))
+    assert [(await AgentRunRepo(db).get(r))["skill"] for r in started] == ["catalyst-review"]
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 23, 0, tzinfo=ET)) is None
+
+
+async def test_schedule_waits_while_a_run_is_active(db, monkeypatch):
+    gate = asyncio.Event()
+
+    async def _slow(*a, **k):
+        await gate.wait()
+        return RunResult(run_id="r", status="failed", error="x")
+    monkeypatch.setattr(service.agent_harness, "run_skill", _slow)
+    now = datetime(2026, 12, 15, 17, 0, tzinfo=ET)
+    first = await service.maybe_start_scheduled(now)
+    assert first and await service.maybe_start_scheduled(now) is None   # single active run
+    gate.set()
+    await _wait_finished(first)
+    second = await service.maybe_start_scheduled(now)
+    assert (await AgentRunRepo(db).get(second))["skill"] == "regime-review"
+    await _wait_finished(second)
+
+
+async def test_schedule_skips_weekends_holidays_and_bad_config(db, monkeypatch):
+    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 19, 17, 0, tzinfo=ET)) is None  # Saturday
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 25, 17, 0, tzinfo=ET)) is None  # Christmas
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE", "session-debrief@09:35")
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 17, 0, tzinfo=ET)) is None
+    assert await AgentRunRepo(db).list() == []
+
+
+async def test_status_reports_todays_schedule(db, client, monkeypatch):
+    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
+    state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    assert [(e["skill"], e["due"], e["run_id"]) for e in state["entries"]] == [
+        ("session-debrief", True, None), ("regime-review", False, None), ("catalyst-review", False, None)]
+    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    await _wait_finished(run_id)
+    state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    assert state["entries"][0]["run_id"] == run_id and state["entries"][0]["status"] == "failed"
 
 
 # ── evidence ledger & grounding (migration 9) ────────────────────────────────

@@ -81,6 +81,8 @@ def test_production_accepts_fully_configured_agent_tier(monkeypatch):
     ({"API_TOKENS": _tokens(hermes_scopes=("read",))}, "with write scope"),
     ({"API_TOKENS": _tokens(hermes_scopes=("admin",))}, "hold admin scope"),
     ({"AGENT_PRINCIPALS": "someone-else"}, "no ALT_AGI_AGENT_PRINCIPALS principal"),
+    ({"AGENT_SCHEDULE": ""}, "AGENT_SCHEDULE is empty"),
+    ({"AGENT_SCHEDULE": "session-debrief@10:00"}, "before the 16:00 ET close"),
 ])
 def test_production_refuses_incomplete_agent_tier(monkeypatch, over, match):
     _prod(monkeypatch, **over)

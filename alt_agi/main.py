@@ -120,6 +120,12 @@ def _agent_tier_problems(tokens) -> list[str]:
         problems.append("ALT_AGI_AGENT_API_KEY is a known default/placeholder value")
     if not settings.mcp_enabled:
         problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
+    from alt_agi.agent_tier.service import parse_schedule  # noqa: PLC0415
+    try:
+        if not parse_schedule():
+            problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
+    except ValueError as exc:
+        problems.append(str(exc))
     names = agent_principals()
     agents = [e for e in tokens if e.name in names]
     writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
@@ -231,8 +237,8 @@ async def lifespan(app: FastAPI):
     if settings.AGENT_URL:
         from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
         agent_task = asyncio.create_task(agent_service.run_scheduler())
-        logger.info("Agent tier enabled (post-close debrief at %s ET, on-demand via POST /v1/agent/runs)",
-                    settings.AGENT_DEBRIEF_TIME_ET)
+        logger.info("Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)",
+                    settings.AGENT_SCHEDULE)
 
     async with contextlib.AsyncExitStack() as stack:
         if settings.mcp_enabled:
