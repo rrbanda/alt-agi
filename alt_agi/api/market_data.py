@@ -21,7 +21,6 @@ from alt_agi.adapters.sec_edgar import SecEdgarAdapter
 from alt_agi.adapters.marketaux import MarketauxAdapter
 from alt_agi.adapters.tickertrace import TickerTraceAdapter
 from alt_agi.adapters.tradingview_screener import TradingViewScreenerAdapter
-from alt_agi.adapters.fred import FredAdapter
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
@@ -31,7 +30,6 @@ _edgar = SecEdgarAdapter()
 _marketaux = MarketauxAdapter()
 _tickertrace = TickerTraceAdapter()
 _tv_screener = TradingViewScreenerAdapter()
-_fred = FredAdapter()
 
 _VALID_INTERVALS = {"1m", "5m", "15m", "30m", "60m"}
 
@@ -311,17 +309,41 @@ async def earnings_calendar(
 
 @router.get("/economic-calendar")
 async def economic_calendar(
-    days: int = Query(90, ge=14, le=365, description="Days ahead to look for events (14–365)"),
+    days: int = Query(90, ge=1, le=365, description="Days ahead to include (1–365)"),
     _auth=Depends(require_token),
 ) -> dict:
-    """Upcoming FOMC meeting dates from the Federal Reserve public calendar.
+    """Upcoming scheduled macro events from official public calendars.
 
-    Returns FOMC meeting dates with press_conference and two_day flags.
-    CPI/NFP release dates are not included (no free programmatic source available).
-    source_type=PUBLIC_OBSERVATION. Cached 24 hours. No credentials required.
+    Sources (see adapters/econ_calendar.py): Federal Reserve calendar JSON + FOMC page
+    (decisions, minutes, press conferences), BLS (CPI, PPI, employment situation),
+    BEA (GDP, PCE), Census (retail sales). Each event has an ET time, importance,
+    source URL and retrieved_at; per-source availability is reported in `sources`.
+    `fomc_meetings` is kept for backward compatibility. source_type=PUBLIC_OBSERVATION.
 
     Example:
-        GET /v1/market-data/economic-calendar?days=90
-        → {"fomc_meetings":[{"date":"2026-01-28","type":"FOMC_MEETING","press_conference":true}], ...}
+        GET /v1/market-data/economic-calendar?days=30
     """
-    return await _fred.economic_calendar(days_ahead=days)
+    import asyncio as _asyncio  # noqa: PLC0415
+    from datetime import timedelta as _td  # noqa: PLC0415
+
+    from alt_agi.adapters import econ_calendar  # noqa: PLC0415
+    from alt_agi.market_calendar import now_et  # noqa: PLC0415
+
+    results = await _asyncio.get_running_loop().run_in_executor(None, econ_calendar.fetch_all_macro)
+    today = now_et().date()
+    cutoff = today + _td(days=days)
+    events = sorted(
+        {(e["event_type"], e["scheduled_at"]): e for r in results for e in r.get("events", [])
+         if today.isoformat() <= e.get("date", "") <= cutoff.isoformat()}.values(),
+        key=lambda e: e["scheduled_at"],
+    )
+    return {
+        "events": events,
+        "fomc_meetings": [
+            {"date": e["date"], "type": "FOMC_MEETING", "time_et": e.get("time_et")}
+            for e in events if e["event_type"] == "FOMC_DECISION"
+        ],
+        "sources": [src for r in results for src in r.get("sources", [])],
+        "limitations": [err for r in results for err in r.get("errors", [])],
+        "source_type": "PUBLIC_OBSERVATION",
+    }

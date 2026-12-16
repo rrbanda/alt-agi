@@ -298,9 +298,10 @@ async def test_metrics_requires_read_scope(client, scoped):
 def _no_network(monkeypatch):
     from alt_agi.api import market_data
 
-    async def fake_calendar(days_ahead=90):
-        return {"fomc_meetings": []}
-    monkeypatch.setattr(market_data._fred, "economic_calendar", fake_calendar)
+    from alt_agi.adapters import econ_calendar
+
+    monkeypatch.setattr(econ_calendar, "fetch_all_macro", lambda: [])
+    assert market_data  # endpoint resolves the adapter at call time
 
 
 async def test_market_data_rate_limited_per_principal(client, scoped, monkeypatch):

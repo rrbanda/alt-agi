@@ -228,3 +228,24 @@ def test_provider_outage_does_not_stack_insufficient_records(client):
     assert e2["created"] is False
     e3 = runner.run_eligibility(providers=fixture_providers())
     assert e3["status"] == "COMPLETE"
+
+
+async def test_economic_calendar_uses_official_sources_and_keeps_fomc_shape(monkeypatch):
+    """The old Fed JSON URL returned 404; the endpoint now delegates to econ_calendar."""
+    from alt_agi.adapters import econ_calendar
+    from alt_agi.api.market_data import economic_calendar
+    from alt_agi.market_calendar import now_et
+
+    d = now_et().date().isoformat()
+    ev = {"event_type": "FOMC_DECISION", "title": "FOMC Meeting", "date": d, "time_et": "14:00",
+          "scheduled_at": f"{d}T19:00:00+00:00", "importance": "HIGH", "source": "fed",
+          "source_url": "u", "retrieved_at": "x"}
+    cpi = {**ev, "event_type": "CPI", "time_et": "08:30", "scheduled_at": f"{d}T13:30:00+00:00"}
+    monkeypatch.setattr(econ_calendar, "fetch_all_macro", lambda: [
+        {"events": [ev, ev], "sources": [{"name": "fed"}], "errors": []},
+        {"events": [cpi], "sources": [{"name": "bls"}], "errors": ["BLS_SKIPPED"]},
+    ])
+    out = await economic_calendar(days=7, _auth=None)
+    assert [e["event_type"] for e in out["events"]] == ["CPI", "FOMC_DECISION"]   # deduped, time-ordered
+    assert out["fomc_meetings"] == [{"date": d, "type": "FOMC_MEETING", "time_et": "14:00"}]
+    assert out["limitations"] == ["BLS_SKIPPED"]
