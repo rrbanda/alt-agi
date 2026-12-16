@@ -116,6 +116,9 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_URL` | `""` | No (agent gateway endpoint; enables agent tier when set) |
 | `ALT_AGI_AGENT_API_KEY` | `""` | No (bearer token for agent gateway) |
 | `ALT_AGI_AGENT_MODEL` | `"hermes-agent"` | No (model name the gateway exposes) |
+| `ALT_AGI_AGENT_INVOCATION_MODE` | `"async"` | No (`"async"` = POST /v1/runs + SSE; `"sync"` = POST /v1/chat/completions) |
+| `ALT_AGI_AGENT_COMPLETIONS_PATH` | `"/v1/chat/completions"` | No (sync invocation path) |
+| `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No (async invocation path) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `""` | **Yes in production** (empty blocks all CORS; set to comma-separated origins or `"*"` for local dev only) |

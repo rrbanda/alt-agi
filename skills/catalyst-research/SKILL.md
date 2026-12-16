@@ -207,13 +207,15 @@ r = httpx.post(f"{BASE}/v1/intelligence",
                            # {
                            #   "symbol": "NVDA",
                            #   "status": "CONFLICTING",
-                           #   "category": "EARNINGS",
+                           #   "category": "EARNINGS",           # one of: EARNINGS, GUIDANCE, SEC_FILING, REGULATORY, MACRO, INDUSTRY, OTHER
+                           #   "publication_time": "2026-12-10T16:05:00+00:00",  # datetime or null
+                           #   "availability_time": "2026-12-10T16:05:00+00:00", # datetime or null (REQUIRED — set to null if unknown)
                            #   "factual_summary": "8-K filed 2026-12-10 referencing Q3 earnings",
                            #   "reasoning": "Filing Item 4.02 confirms earnings disclosure, not Item 9.01 exhibit.
                            #                 Consensus EPS was $0.81; filing states $0.89 — beat. However,
                            #                 guidance was lowered for Q4. Net effect: mixed. CONFLICTING maintained
                            #                 due to earnings proximity (1 trading day).",
-                           #   "source_reference": "...",
+                           #   "source_reference": "0001234567-26-000001",  # accession_no or article uuid
                            #   "evidence_ids": ["ev-nvda-8k"]
                            # }
                        ]
@@ -235,13 +237,13 @@ The deterministic tier uses keyword matching. The agent tier must go further:
 1. For each CONFIRMED or CONFLICTING catalyst symbol, fetch filing details via
    `GET /v1/market-data/sec-filings?symbol=SYM&forms=8-K&max_results=3`
 2. Read the actual `description` field text and determine:
-   - Is this an earnings disclosure or administrative exhibit (Item 9.01)? Item 9.01 is an exhibit attachment, not a material disclosure — reclassify as FILING_ONLY if so.
+   - Is this an earnings disclosure or administrative exhibit (Item 9.01)? Item 9.01 is an exhibit attachment, not a material disclosure — reclassify as `SEC_FILING` (not `FILING_ONLY` — that value does not exist) if so.
    - If earnings: is the result above/below/in-line with market consensus? State what you found in the text.
    - For analyst actions: is the firm tier-1 (Goldman Sachs, Morgan Stanley, JPMorgan, BofA, Citi, Wells Fargo)? Tier-1 upgrades carry more weight than boutique initiations.
    - For regulatory news: is this ORB-day relevant (imminent ruling, enforcement action today) or a long-running process (multi-month investigation)?
 3. Update `catalyst_status` and `factual_summary` fields based on text reasoning.
 4. Add a `"reasoning"` field to each CatalystItem documenting your analysis.
-5. Where the tier1 keyword classification was wrong (e.g. Item 9.01 classified as EARNINGS_SURPRISE), correct it and note the override in reasoning.
+5. Where the tier1 keyword classification was wrong (e.g. Item 9.01 administrative exhibit incorrectly classified as EARNINGS), correct it to the right CatalystCategory (SEC_FILING for exhibits, EARNINGS only for actual earnings disclosures) and note the override in reasoning.
 
 ## Evidence Requirements
 
