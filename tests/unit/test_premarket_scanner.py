@@ -41,12 +41,59 @@ def _make_runner(session_date: str = "2024-01-02"):
 
 
 def test_premarket_scan_idempotent():
-    """Returns existing record without re-running if already published for today."""
+    """Returns existing record without re-running if today's record is COMPLETE and sane."""
     runner = _make_runner()
-    existing = {"intelligence_id": "existing-id", "typed_output": {"candidates": []}}
+    existing = {
+        "intelligence_id": "existing-id", "status": "COMPLETE",
+        "typed_output": {"candidates": [{"symbol": "AAPL", "close": 185.0, "gap_pct": 3.0}]},
+    }
     with patch.object(runner, "_get", return_value={"items": [existing]}):
         result = runner.run_premarket_scan()
     assert result == {"created": False, "existing": existing}
+
+
+def test_premarket_scan_supersedes_broken_record():
+    """A stored scan dominated by sub-$5 rows (filters dropped) is superseded, not reused."""
+    runner = _make_runner()
+    junk = [{"symbol": f"OTC{i}", "close": 0.0001, "gap_pct": 9900.0} for i in range(10)]
+    existing = {"intelligence_id": "premarket-scan-2026-12-16", "status": "COMPLETE",
+                "typed_output": {"candidates": junk}}
+    good = [{"symbol": "PLAY", "close": 6.05, "gap_pct": 7.2, "gap_basis": "premarket_change"}]
+    with patch.object(runner, "_get", return_value={"items": [existing]}), \
+         patch.object(runner, "_post", return_value={"intelligence_id": "new"}) as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": good, "total_matching": 1}):
+        runner.run_premarket_scan()
+    body = post.call_args[0][1]
+    assert body["supersedes_id"] == "premarket-scan-2026-12-16"
+    assert body["intelligence_id"] != "premarket-scan-2026-12-16"
+    assert [c["symbol"] for c in body["typed_output"]["candidates"]] == ["PLAY"]
+
+
+def test_premarket_scan_refuses_to_publish_when_filters_broken():
+    runner = _make_runner()
+    junk = [{"symbol": f"OTC{i}", "close": 0.01, "gap_pct": 500.0} for i in range(10)]
+    with patch.object(runner, "_get", return_value={"items": []}), \
+         patch.object(runner, "_post") as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": junk, "total_matching": 10}):
+        with pytest.raises(RuntimeError):
+            runner.run_premarket_scan()
+    post.assert_not_called()
+
+
+def test_premarket_scan_keeps_single_candidate_and_large_gaps():
+    """No caps: a quiet morning with one mover and a +400% gapper both publish."""
+    runner = _make_runner()
+    rows = [{"symbol": "BIO", "close": 12.0, "gap_pct": 400.0}]
+    with patch.object(runner, "_get", return_value={"items": []}), \
+         patch.object(runner, "_post", return_value={"intelligence_id": "x"}) as post, \
+         patch("alt_agi.adapters.tradingview_screener._run_scan_sync",
+               return_value={"available": True, "results": rows, "total_matching": 1}):
+        runner.run_premarket_scan()
+    body = post.call_args[0][1]
+    assert body["status"] == "COMPLETE"
+    assert body["typed_output"]["candidates"][0]["gap_pct"] == 400.0
 
 
 def test_premarket_scan_result_shape_success():

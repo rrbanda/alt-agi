@@ -123,74 +123,95 @@ def follow_through_day(
     min_price_change: Decimal = Decimal("0.015"),
     ftd_day_min: int = 4,
     ftd_day_max: int = 10,
+    correction_pct: Decimal = Decimal("0.05"),
 ) -> dict[str, Any]:
-    """Detect O'Neil Follow-Through Day on a price/volume series.
+    """Detect an O'Neil Follow-Through Day with a stateful rally-attempt count.
 
-    FTD confirms a market bottom: on Day 4-10 of a rally attempt, the index closes
-    up ≥1.5% on higher volume than the prior session. All inputs must be the same length.
+    Walks the last `lookback` bars:
+      - Correction starts when a close is >= correction_pct below the running peak close.
+      - In a correction, the correction low is the lowest low; any undercut resets the
+        rally attempt.
+      - Day 1 of a rally attempt is the first up close after the correction low;
+        each later session that holds the low adds a day.
+      - FTD: on rally Day ftd_day_min..ftd_day_max, a close up >= min_price_change on
+        volume above the prior session. The correction ends at the FTD.
+      - A close below the correction low after an FTD fails it (back in correction).
 
     Returns:
-        status: "FTD_CONFIRMED" | "RALLY_ATTEMPT" | "UNDER_CORRECTION" | "INSUFFICIENT_DATA"
-        rally_day: current rally day count from the recent low
-        ftd_date_index: index where FTD occurred (None if not confirmed)
-        price_change_pct: price change % on FTD day (None if not confirmed)
-        volume_expansion_pct: volume expansion % vs prior day on FTD (None if not confirmed)
-        recent_low_index: index of the low used as the rally starting point
+        status: "FTD_CONFIRMED" | "RALLY_ATTEMPT" | "UNDER_CORRECTION" |
+                "NO_CORRECTION" | "INSUFFICIENT_DATA"
+        rally_day: current rally-attempt day (0 when none in progress)
+        ftd_date_index: index of the most recent valid FTD (None if none)
+        price_change_pct / volume_expansion_pct: FTD-day stats (None if none)
+        recent_low_index: index of the correction low (None if no correction)
     """
     n = len(closes)
-    if n < 10 or not (len(highs) == len(lows) == len(volumes) == n):
-        return {
-            "status": "INSUFFICIENT_DATA", "rally_day": 0,
-            "ftd_date_index": None, "price_change_pct": None,
-            "volume_expansion_pct": None, "recent_low_index": None,
-        }
-
-    # Find the recent low in the last `lookback` bars
-    start = max(0, n - lookback)
-    low_idx = start
-    low_price = lows[start]
-    for i in range(start, n):
-        if lows[i] < low_price:
-            low_price = lows[i]
-            low_idx = i
-
-    # Walk forward from the low, counting rally days
-    rally_day = 0
-    for i in range(low_idx, n):
-        # Undercut: new low below the rally starting low → back under correction
-        if lows[i] < low_price and i > low_idx:
-            return {
-                "status": "UNDER_CORRECTION", "rally_day": rally_day,
-                "ftd_date_index": None, "price_change_pct": None,
-                "volume_expansion_pct": None, "recent_low_index": low_idx,
-            }
-
-        rally_day += 1
-
-        # Check FTD criteria on Days 4-10 of the rally
-        if ftd_day_min <= rally_day <= ftd_day_max and i > 0:
-            prev_close = _d(closes[i - 1])
-            curr_close = _d(closes[i])
-            if prev_close > 0:
-                price_change = (curr_close - prev_close) / prev_close
-                vol_expansion = None
-                if volumes[i - 1] > 0:
-                    vol_expansion = (Decimal(volumes[i]) / Decimal(volumes[i - 1]) - 1) * 100
-                if price_change >= min_price_change and volumes[i] > volumes[i - 1]:
-                    return {
-                        "status": "FTD_CONFIRMED",
-                        "rally_day": rally_day,
-                        "ftd_date_index": i,
-                        "price_change_pct": str(round(price_change * 100, 2)),
-                        "volume_expansion_pct": str(round(vol_expansion, 1)) if vol_expansion is not None else None,
-                        "recent_low_index": low_idx,
-                    }
-
-    return {
-        "status": "RALLY_ATTEMPT", "rally_day": rally_day,
+    empty = {
+        "status": "INSUFFICIENT_DATA", "rally_day": 0,
         "ftd_date_index": None, "price_change_pct": None,
-        "volume_expansion_pct": None, "recent_low_index": low_idx,
+        "volume_expansion_pct": None, "recent_low_index": None,
     }
+    if n < 10 or not (len(highs) == len(lows) == len(volumes) == n):
+        return empty
+
+    c = [_d(x) for x in closes]
+    lo = [_d(x) for x in lows]
+    start = max(0, n - lookback)
+
+    peak = c[start]
+    in_correction = False
+    low_idx: int | None = None
+    low_price: Decimal | None = None
+    rally_day = 0
+    ftd: dict[str, Any] | None = None
+
+    for i in range(start, n):
+        if not in_correction:
+            if ftd is not None and low_price is not None and c[i] < low_price:
+                # FTD failed — close below the correction low
+                in_correction, ftd = True, None
+                low_idx, low_price, rally_day = i, lo[i], 0
+                continue
+            if c[i] > peak:
+                peak = c[i]
+            if peak > 0 and (peak - c[i]) / peak >= correction_pct:
+                in_correction, ftd = True, None
+                low_idx, low_price, rally_day = i, lo[i], 0
+            continue
+
+        # In correction
+        if lo[i] < low_price:  # type: ignore[operator]
+            low_idx, low_price, rally_day = i, lo[i], 0
+            continue
+        if rally_day == 0:
+            if i > 0 and c[i] > c[i - 1]:
+                rally_day = 1
+            continue
+        rally_day += 1
+        if ftd_day_min <= rally_day <= ftd_day_max and c[i - 1] > 0:
+            change = (c[i] - c[i - 1]) / c[i - 1]
+            if change >= min_price_change and volumes[i] > volumes[i - 1]:
+                vol_exp = (
+                    (Decimal(volumes[i]) / Decimal(volumes[i - 1]) - 1) * 100
+                    if volumes[i - 1] > 0 else None
+                )
+                ftd = {
+                    "rally_day": rally_day,
+                    "ftd_date_index": i,
+                    "price_change_pct": str(round(change * 100, 2)),
+                    "volume_expansion_pct": str(round(vol_exp, 1)) if vol_exp is not None else None,
+                }
+                in_correction, rally_day, peak = False, 0, c[i]
+
+    if ftd is not None:
+        return {"status": "FTD_CONFIRMED", **ftd, "recent_low_index": low_idx}
+    if in_correction:
+        return {
+            "status": "RALLY_ATTEMPT" if rally_day > 0 else "UNDER_CORRECTION",
+            "rally_day": rally_day, "ftd_date_index": None, "price_change_pct": None,
+            "volume_expansion_pct": None, "recent_low_index": low_idx,
+        }
+    return {**empty, "status": "NO_CORRECTION"}
 
 
 def distribution_day_count(
@@ -201,6 +222,7 @@ def distribution_day_count(
     *,
     window: int = 25,
     min_price_down: Decimal = Decimal("0.002"),
+    expiry_rally_pct: Decimal = Decimal("0.05"),
 ) -> dict[str, Any]:
     """Count O'Neil Distribution Days in the last `window` sessions.
 
@@ -235,9 +257,12 @@ def distribution_day_count(
         price_change = (curr_close - prev_close) / prev_close
         higher_vol = volumes[i] > volumes[i - 1]
 
-        # Distribution: closed down ≥0.2% on higher volume
+        # Distribution: closed down ≥0.2% on higher volume. Per IBD it expires once
+        # the index later closes ≥5% above that day's close.
         if price_change <= -min_price_down and higher_vol:
-            dist_count += 1
+            later_max = max((_d(x) for x in closes[i + 1:]), default=curr_close)
+            if later_max < curr_close * (1 + expiry_rally_pct):
+                dist_count += 1
         # Stalling: closed up but in lower half of range on higher volume
         elif price_change > 0 and higher_vol:
             price_range = _d(highs[i]) - _d(lows[i])
@@ -249,7 +274,7 @@ def distribution_day_count(
     if dist_count >= 6:
         dist_score = 40
     elif dist_count == 5:
-        dist_score = 30
+        dist_score = 35   # ≥5 distribution days = under distribution (per docstring/IBD)
     elif dist_count == 4:
         dist_score = 20
     elif dist_count >= 2:

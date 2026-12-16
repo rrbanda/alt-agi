@@ -174,12 +174,21 @@ def test_sortino_ratio_fewer_than_2():
 
 
 def test_sortino_ratio_uses_risk_free_rate():
-    """With risk-free rate above all returns, all returns count as downside → negative Sortino."""
+    """risk_free_rate is annualized: rf/252 per period. An annual rate whose daily
+    equivalent exceeds every return makes all returns downside → negative Sortino."""
     returns = [_d("0.005"), _d("0.003"), _d("0.004"), _d("0.006")]
-    # risk_free_rate=0.01 means every return is below threshold → negative mean excess
-    result = sortino_ratio(returns, risk_free_rate=_d("0.01"))
+    # 2.52 annual → 0.01 per day, above every daily return
+    result = sortino_ratio(returns, risk_free_rate=_d("2.52"))
     assert result is not None
-    assert result < 0  # mean excess is negative when all returns below rfr
+    assert result < 0
+
+
+def test_sortino_annual_rf_not_subtracted_per_period():
+    """Regression: a 5% annual rf must not be subtracted from each DAILY return.
+    Daily +0.1% average with small losses is a strongly positive Sortino."""
+    returns = [_d("0.002"), _d("-0.001"), _d("0.0015"), _d("0.001"), _d("0.0005"), _d("0.002")]
+    result = sortino_ratio(returns, risk_free_rate=_d("0.05"))
+    assert result is not None and result > 5
 
 
 def test_sortino_ratio_penalizes_only_downside():

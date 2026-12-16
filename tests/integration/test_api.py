@@ -892,7 +892,7 @@ async def test_market_analytics_ftd_distribution(api_client):
     assert "follow_through_day" in body
     assert "distribution_day_count" in body
     assert body["follow_through_day"]["status"] in (
-        "FTD_CONFIRMED", "RALLY_ATTEMPT", "UNDER_CORRECTION", "INSUFFICIENT_DATA"
+        "FTD_CONFIRMED", "RALLY_ATTEMPT", "UNDER_CORRECTION", "NO_CORRECTION", "INSUFFICIENT_DATA"
     )
     assert body["distribution_day_count"]["verdict"] in (
         "HEALTHY", "CAUTION", "DISTRIBUTION", "DANGER", "INSUFFICIENT_DATA"

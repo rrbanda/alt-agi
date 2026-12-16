@@ -19,10 +19,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
 _CACHE: dict[str, tuple[float, Any]] = {}
+_ET = ZoneInfo("America/New_York")
+_SMA_LOOKBACK_SESSIONS = 210   # enough sessions for SMA200 with a small buffer
 _CACHE_TTL = 300.0        # 5 minutes — matches Marketaux adapter
 _CACHE_TTL_EARNINGS = 3600.0   # 1 hour for per-symbol earnings data
 
@@ -75,8 +78,13 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
     yf_symbol = _TICKER_MAP.get(symbol, symbol)
     try:
         ticker = yf.Ticker(yf_symbol)
-        # Request extra calendar days: weekends and holidays reduce trading days
-        df = ticker.history(period=f"{days + 15}d", auto_adjust=True, actions=False)
+        # SMAs need >= 200 sessions regardless of how many bars the caller wants
+        # returned, so always fetch at least ~210 sessions (calendar days ≈
+        # sessions * 7/5 plus a holiday buffer).
+        fetch_sessions = max(days, _SMA_LOOKBACK_SESSIONS)
+        df = ticker.history(
+            period=f"{fetch_sessions * 7 // 5 + 20}d", auto_adjust=True, actions=False,
+        )
         if df is None or df.empty:
             return {
                 "available": False,
@@ -85,8 +93,25 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
                 "retrieved_at": _now_utc(),
             }
 
-        # Sort ascending, take the last `days` trading sessions
-        df = df.sort_index().tail(days)
+        df = df.sort_index()
+        # Drop today's in-progress daily bar: during the session yfinance returns
+        # a partial row for today, which is not a confirmed close.
+        now_et = datetime.now(_ET)
+        if len(df) and df.index[-1].date() == now_et.date() and now_et.hour < 16:
+            df = df.iloc[:-1]
+        if df.empty:
+            return {
+                "available": False,
+                "symbol": symbol,
+                "limitations": [f"NO_DATA: no confirmed daily closes for {symbol}"],
+                "retrieved_at": _now_utc(),
+            }
+
+        # SMAs from the full history; everything else from the last `days` sessions
+        all_closes = [_d(str(round(float(c), 6))) for c in df["Close"].tolist()]
+        sma50 = _sma(all_closes, 50)
+        sma200 = _sma(all_closes, 200)
+        df = df.tail(days)
 
         closes = [_d(str(round(float(c), 6))) for c in df["Close"].tolist()]
         opens = [_d(str(round(float(o), 6))) for o in df["Open"].tolist()]
@@ -124,8 +149,6 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
         if closes:
             result["latest_close"] = str(closes[-1])
             result["latest_date"] = dates[-1] if dates else None
-            sma50 = _sma(closes, 50)
-            sma200 = _sma(closes, 200)
             result["sma_50"] = str(sma50) if sma50 is not None else None
             result["sma_200"] = str(sma200) if sma200 is not None else None
             result["above_sma_50"] = bool(closes[-1] > sma50) if sma50 is not None else None

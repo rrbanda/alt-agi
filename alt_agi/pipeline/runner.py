@@ -157,6 +157,8 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
         return  # already scanned today
 
     now_et = datetime.now(_ET)
+    if now_et.weekday() >= 5:
+        return  # weekend — no session
     window_start = now_et.replace(hour=8,  minute=0,  second=0, microsecond=0)
     window_end   = now_et.replace(hour=9,  minute=28, second=0, microsecond=0)
     if not (window_start <= now_et <= window_end):
@@ -175,10 +177,20 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
                 },
                 headers={"Authorization": f"Bearer {token}"},
             )
-            if r.status_code == 200 and r.json().get("items"):
-                _last_premarket_scan_date = today
-                logger.debug("pipeline: premarket-scan already published session=%s", today)
-                return
+            items = r.json().get("items") if r.status_code == 200 else None
+            if items:
+                from alt_agi.adapters.tradingview_screener import scan_filters_look_broken  # noqa: PLC0415
+                prev = items[0]
+                prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
+                prev_min_price = float((prev.get("metrics") or {}).get("min_price") or 5.0)
+                if prev.get("status") == "COMPLETE" and not scan_filters_look_broken(
+                    prev_candidates, min_price=prev_min_price,
+                ):
+                    _last_premarket_scan_date = today
+                    logger.debug("pipeline: premarket-scan already published session=%s", today)
+                    return
+                # Existing record fails the quality gate — fall through; the
+                # runner supersedes it with a fresh scan.
     except Exception:
         pass  # network error — proceed and let the runner's idempotency check handle it
 
@@ -207,10 +219,10 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
         if isinstance(result, Exception):
             raise result
         _last_premarket_scan_date = today
-        candidates = (result.get("typed_output") or {}).get("candidates", [])
         logger.info(
-            "pipeline: premarket-scan complete session=%s candidates=%d",
-            today, len(candidates),
+            "pipeline: premarket-scan complete session=%s created=%s intelligence_id=%s",
+            today, result.get("created", True),
+            result.get("intelligence_id") or (result.get("existing") or {}).get("intelligence_id"),
         )
     except Exception as exc:
         logger.warning("pipeline: premarket-scan failed (non-critical): %s", exc)

@@ -514,14 +514,19 @@ async def get_premarket_scan(
     Returns the candidates from the latest PremktScanResult intelligence record.
     When unavailable, alt-backend falls back to its ADV-based universe.
     """
-    today = session_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    from alt_agi.adapters.tradingview_screener import clean_scan_rows  # noqa: PLC0415
+
+    # Session dates are US/Eastern trading days, not UTC calendar days.
+    today = session_date or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     repo = _intel_repo()
     rows = await repo.list(
         typed_output_type="PremktScanResult",
         session_date=today,
         exclude_expired=True,
         exclude_fixtures=True,
-        exclude_superseded=False,
+        exclude_superseded=True,
         limit=1,
     )
     if not rows:
@@ -537,11 +542,28 @@ async def get_premarket_scan(
     record = rows[0]
     typed = record.get("typed_output") or {}
     candidates = typed.get("candidates", [])
+    # Read-time row cleaning: drop only rows that cannot be valid candidates
+    # (price under the scan's own floor, missing gap) so a record written while
+    # upstream filters were broken never reaches the worker as junk.
+    min_price = float((record.get("metrics") or {}).get("min_price") or 5.0)
+    candidates, dropped = clean_scan_rows(candidates, min_price=min_price)
+    limitations = list(record.get("limitations", []))
+    if any(dropped.values()):
+        limitations.append(f"SCAN_ROWS_DROPPED_AT_READ: {dropped}")
+    if not candidates:
+        return {
+            "available": False,
+            "session_date": today,
+            "candidates": [],
+            "limitations": limitations + [
+                "No valid candidates in stored scan — alt-backend will use ADV-based universe fallback"
+            ],
+        }
     return {
         "available": True,
         "session_date": today,
         "scan_time": typed.get("scan_time"),
         "total_scanned": typed.get("total_scanned", len(candidates)),
         "candidates": candidates,
-        "limitations": record.get("limitations", []),
+        "limitations": limitations,
     }

@@ -94,13 +94,46 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
     })
     weights = {k: _d(v) for k, v in weight_input.items()}
 
+    def _num(c: dict, key: str) -> float | None:
+        """Field as float, or None when absent — a missing value must earn no
+        credit (rank_candidates scores NaN as 0), never be treated as a real 0."""
+        v = c.get(key)
+        if v is None or v == "":
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def _price(c: dict) -> float | None:
+        for key in ("or_open", "or_close", "prior_close", "close"):
+            p = _num(c, key)
+            if p is not None and p > 0:
+                return p
+        return None
+
+    def _atr_pct(c: dict) -> float | None:
+        atr, price = _num(c, "atr"), _price(c)
+        return atr / price * 100.0 if atr is not None and price else None
+
+    def _dollar_or_volume(c: dict) -> float | None:
+        vol, price = _num(c, "or_volume"), _price(c)
+        return vol * price if vol is not None and price else None
+
+    def _neg(v: float | None) -> float | None:
+        return -v if v is not None else None
+
     extractors = {
-        # Existing extractors — unchanged, backward compat preserved
-        "relative_volume": lambda c: float(c.get("relative_volume") or 0),
-        "or_volume": lambda c: float(c.get("or_volume") or 0),
-        "atr_inverted": lambda c: -float(c.get("atr") or 0),  # lower ATR = less risk
+        "relative_volume": lambda c: _num(c, "relative_volume"),
+        "or_volume": lambda c: _num(c, "or_volume"),
+        # Dollar ATR (legacy): biased toward low-priced stocks — prefer atr_pct_inverted
+        "atr_inverted": lambda c: _neg(_num(c, "atr")),
+        # Scale-free: ATR as % of price, inverted (lower relative volatility scores higher)
+        "atr_pct_inverted": lambda c: _neg(_atr_pct(c)),
+        # Opening-range dollar volume — liquidity comparable across price levels
+        "dollar_or_volume": _dollar_or_volume,
         "catalyst_boost": lambda c: float(c.get("catalyst_boost") or 0),
-        # Off-market signal extractors — pre-computed values in candidate dicts
+        # Off-market signal extractors — pre-computed scores where 0 means "no signal"
         "gap_quality": lambda c: float(c.get("gap_quality") or 0),
         "premarket_vol": lambda c: float(c.get("premarket_vol") or 0),
         "catalyst_gap_term": lambda c: float(c.get("catalyst_gap_term") or 0),

@@ -142,7 +142,8 @@ def sortino_ratio(
     """Sortino ratio: annualized mean excess return / annualized downside deviation.
 
     More appropriate than Sharpe for ORB's asymmetric profile — only penalizes
-    downside volatility (returns below risk_free_rate), not upside.
+    downside volatility (returns below the per-period risk-free rate), not upside.
+    risk_free_rate is annualized and converted to per-period as rf / periods_per_year.
 
     Returns None when fewer than 2 returns or when downside deviation is zero
     (all returns are non-negative — ratio would be infinite, which is uninformative).
@@ -150,10 +151,12 @@ def sortino_ratio(
     if len(returns) < 2:
         return None
     n = _d(len(returns))
-    excess = [_d(r) - risk_free_rate for r in returns]
+    # risk_free_rate is ANNUALIZED (as documented at the API); returns are per period.
+    rf_period = _d(risk_free_rate) / _d(periods_per_year)
+    excess = [_d(r) - rf_period for r in returns]
     mean_excess = sum(excess) / n
-    # Only returns below the threshold count as downside
-    downside_sq = [min(_d(r) - risk_free_rate, Decimal("0")) ** 2 for r in returns]
+    # Only returns below the per-period threshold count as downside
+    downside_sq = [min(e, Decimal("0")) ** 2 for e in excess]
     downside_variance_period = sum(downside_sq) / n
     if downside_variance_period == 0:
         return None

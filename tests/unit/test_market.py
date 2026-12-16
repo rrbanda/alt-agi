@@ -117,23 +117,97 @@ def test_ftd_mismatched_lengths():
     assert result["status"] == "INSUFFICIENT_DATA"
 
 
-def test_ftd_uptrend_produces_valid_status():
+def test_ftd_uptrend_without_correction():
+    """A steady uptrend has no correction → NO_CORRECTION, not a rally attempt."""
     c, h, l, v = _make_bars(30)
     result = follow_through_day(c, h, l, v)
-    assert result["status"] in ("FTD_CONFIRMED", "RALLY_ATTEMPT", "UNDER_CORRECTION")
-    assert result["recent_low_index"] is not None
+    assert result["status"] == "NO_CORRECTION"
+    assert result["recent_low_index"] is None
 
 
-def test_ftd_under_correction():
-    """Declining prices that undercut the starting low → UNDER_CORRECTION."""
-    n = 20
-    closes = [D(str(100 - i * 2.0)) for i in range(n)]  # steadily declining
-    highs = [c + D("0.5") for c in closes]
-    lows = [c - D("2.5") for c in closes]  # each low below prior
-    volumes = [1_000_000] * n
-    result = follow_through_day(closes, highs, lows, volumes)
-    # Prices continuously declining — should detect undercut
-    assert result["status"] in ("UNDER_CORRECTION", "RALLY_ATTEMPT", "INSUFFICIENT_DATA")
+def _series(closes, vols=None):
+    c = [D(str(x)) for x in closes]
+    h = [x + D("0.5") for x in c]
+    lo = [x - D("0.5") for x in c]
+    v = vols or [1_000_000] * len(c)
+    return c, h, lo, v
+
+
+def test_ftd_under_correction_when_still_making_lows():
+    """Decline > 5% with the low on the last bar → UNDER_CORRECTION."""
+    closes = [100, 101, 102, 101, 99, 97, 95, 94, 93, 92, 91, 90]
+    result = follow_through_day(*_series(closes))
+    assert result["status"] == "UNDER_CORRECTION"
+    assert result["rally_day"] == 0
+    assert result["recent_low_index"] == len(closes) - 1
+
+
+def test_ftd_confirmed_on_day_4_with_volume():
+    """Correction low, Day 1 = first up close, FTD on Day 4: +2% on higher volume."""
+    closes = [100, 101, 102, 100, 97, 95, 93, 92,   # correction, low at idx 7
+              92.5,                                  # Day 1 (first up close)
+              92.8, 92.6,                            # Day 2, 3 (hold the low)
+              94.5]                                  # Day 4: +2.05%
+    vols = [1_000_000] * 11 + [1_400_000]
+    result = follow_through_day(*_series(closes, vols))
+    assert result["status"] == "FTD_CONFIRMED"
+    assert result["ftd_date_index"] == 11
+    assert result["rally_day"] == 4
+    assert result["recent_low_index"] == 7
+    assert result["price_change_pct"] == "2.05"
+
+
+def test_ftd_rally_attempt_resets_on_undercut():
+    """Undercutting the correction low resets the rally count."""
+    closes = [100, 101, 102, 100, 97, 95, 93, 92,
+              92.5, 92.8,          # Day 1, 2
+              91.0,                # undercut → reset
+              91.4, 91.6]          # new Day 1, 2
+    result = follow_through_day(*_series(closes))
+    assert result["status"] == "RALLY_ATTEMPT"
+    assert result["rally_day"] == 2
+    assert result["recent_low_index"] == 10
+
+
+def test_ftd_too_early_day_does_not_count():
+    """A big up day on Day 2 is not an FTD (needs Day >= 4)."""
+    closes = [100, 101, 102, 100, 97, 95, 93, 92, 92.5, 95.0]
+    vols = [1_000_000] * 9 + [2_000_000]
+    result = follow_through_day(*_series(closes, vols))
+    assert result["status"] == "RALLY_ATTEMPT"
+    assert result["rally_day"] == 2
+
+
+def test_ftd_fails_when_close_below_correction_low():
+    closes = [100, 101, 102, 100, 97, 95, 93, 92, 92.5, 92.8, 92.6, 94.5, 91.0]
+    vols = [1_000_000] * 11 + [1_400_000, 1_000_000]
+    result = follow_through_day(*_series(closes, vols))
+    assert result["status"] in ("UNDER_CORRECTION", "RALLY_ATTEMPT")
+    assert result["ftd_date_index"] is None
+
+
+def test_distribution_day_expires_after_5pct_rally():
+    """IBD: a distribution day drops off once the index closes >=5% above it."""
+    # idx1: down 1% on higher volume (distribution), then rally > 5%
+    closes = [D("100"), D("99"), D("101"), D("103"), D("104.5")]
+    highs = [x + D("1") for x in closes]
+    lows = [x - D("1") for x in closes]
+    vols = [1_000_000, 1_500_000, 1_000_000, 1_000_000, 1_000_000]
+    assert distribution_day_count(closes, highs, lows, vols)["distribution_days"] == 0
+    closes2 = closes[:4]  # only +4% since → still counts
+    assert distribution_day_count(closes2, highs[:4], lows[:4], vols[:4])["distribution_days"] == 1
+
+
+def test_five_distribution_days_is_distribution_verdict():
+    closes, vols = [D("100")], [1_000_000]
+    for i in range(5):   # five -0.5% days on rising volume, separated by flat days
+        closes.append(closes[-1] * D("0.995")); vols.append(vols[-1] + 100_000)
+        closes.append(closes[-1]); vols.append(vols[-1] - 50_000)
+    highs = [x + D("1") for x in closes]
+    lows = [x - D("1") for x in closes]
+    res = distribution_day_count(closes, highs, lows, vols)
+    assert res["distribution_days"] == 5
+    assert res["verdict"] == "DISTRIBUTION"
 
 
 def test_distribution_day_no_data():

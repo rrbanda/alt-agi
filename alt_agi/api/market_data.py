@@ -188,8 +188,13 @@ async def gap_scanner(
     min_gap_pct: float = Query(2.0, ge=0.0, description="Minimum gap percentage (default 2%)"),
     min_rvol: float = Query(1.5, ge=0.0, description="Minimum 10-day relative volume multiplier"),
     min_price: float = Query(5.0, ge=0.0, description="Minimum share price filter"),
-    min_volume: int = Query(500000, ge=0, description="Minimum daily volume"),
+    min_volume: int = Query(500000, ge=0, description="Minimum 10-day average daily volume"),
     limit: int = Query(50, ge=1, le=200, description="Max results to return"),
+    phase: str = Query(
+        "auto", pattern="^(auto|premarket|regular)$",
+        description="auto = premarket before 09:30 ET (gap = premarket_change), regular after (gap = open gap)",
+    ),
+    min_premarket_volume: int = Query(10000, ge=0, description="Premarket phase only: minimum premarket share volume"),
     _auth=Depends(require_token),
 ) -> dict:
     """Gap scanner using TradingView screener — stocks gapping up with elevated relative volume.
@@ -210,6 +215,8 @@ async def gap_scanner(
         min_price=min_price,
         min_volume=min_volume,
         limit=limit,
+        phase=None if phase == "auto" else phase,  # type: ignore[arg-type]
+        min_premarket_volume=min_premarket_volume,
     )
 
 
