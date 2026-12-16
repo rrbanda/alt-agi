@@ -85,11 +85,33 @@ async def _activate(run_id: str = "agr_testrun0001", skill: str = "session-debri
     return run_id
 
 
-def _advisory(intel_id: str, run_id: str | None, **over) -> dict:
+async def _ledger_entry(run_id: str, payload: dict | None = None, *, tool: str = "get_snapshot",
+                        ref: str = "snap-exec-1") -> dict:
+    """Record a read in the run's evidence ledger the way the MCP read tools do."""
+    from alt_agi.agent_tier.evidence import ledger
+    return await ledger().record(
+        run_id=run_id, tool=tool, args={"snapshot_id": ref}, payload=payload or {"snapshot_id": ref},
+        source="alt-agi:snapshot", source_reference=ref,
+        as_of=datetime(2026, 12, 15, 20, 30, tzinfo=ZoneInfo("UTC")),
+        known_at=datetime(2026, 12, 15, 20, 31, tzinfo=ZoneInfo("UTC")))
+
+
+def _rendered(entry: dict) -> dict:
+    from datetime import timezone
+
+    from alt_agi.agent_tier.evidence import render_evidence
+    return render_evidence(entry, datetime.now(timezone.utc))
+
+
+def _advisory(intel_id: str, run_id: str | None, entry: dict | None = None, **over) -> dict:
     body = _intel(intel_id, model_id="agent:hermes-agent", skill_name="session-debrief",
                   typed_output_type="AdvisoryAnalysis",
                   typed_output={"advisory_only": True, "analysis_kind": "SESSION_DEBRIEF"})
     body["producer_run_id"] = run_id or ""
+    if entry is not None:
+        body["evidence"] = [_rendered(entry)]
+        body["typed_output"] = {**body["typed_output"], "observations": [
+            {"statement": "s", "grounded_in": [entry["evidence_id"]], "kind": "observation"}]}
     body.update(over)
     return body
 
@@ -125,12 +147,13 @@ async def test_agent_write_requires_active_run(client):
     r = await client.post("/v1/intelligence", json=_advisory("a-2", "agr_forged"), headers=H(HERMES_TOK))
     assert r.status_code == 422 and "not an active alt-agi agent run" in r.text
     run_id = await _activate()
-    r = await client.post("/v1/intelligence", json=_advisory("a-3", run_id), headers=H(HERMES_TOK))
+    entry = await _ledger_entry(run_id)
+    r = await client.post("/v1/intelligence", json=_advisory("a-3", run_id, entry), headers=H(HERMES_TOK))
     assert r.status_code == 201, r.text
     # once the run finished, late writes with its id are refused
     from alt_agi.storage.duckdb_database import get_duck
     await AgentRunRepo(get_duck()).finish(run_id, status="completed")
-    r = await client.post("/v1/intelligence", json=_advisory("a-4", run_id), headers=H(HERMES_TOK))
+    r = await client.post("/v1/intelligence", json=_advisory("a-4", run_id, entry), headers=H(HERMES_TOK))
     assert r.status_code == 422
 
 
@@ -191,6 +214,11 @@ async def test_agent_experiment_requires_active_run(client):
     assert r.status_code == 422
     run_id = await _activate()
     r = await client.post("/v1/experiments", json={**exp, "producer_run_id": run_id}, headers=H(HERMES_TOK))
+    assert r.status_code == 422 and "supporting_evidence" in r.text      # ungrounded
+    entry = await _ledger_entry(run_id)
+    r = await client.post("/v1/experiments", json={**exp, "producer_run_id": run_id,
+                                                   "supporting_evidence": [entry["evidence_id"]]},
+                          headers=H(HERMES_TOK))
     assert r.status_code == 201, r.text
 
 
@@ -283,18 +311,29 @@ async def test_mcp_write_tool_outside_run_fails(db):
         assert "No active alt-agi agent run" in res.content[0].text
 
 
+async def _seed_exec_snapshot(client, snap_id: str = "snap-exec-1") -> None:
+    from tests.integration.test_data_integrity import _snap
+    r = await client.post("/v1/snapshots", json=_snap(snap_id, snapshot_type="EXECUTIONS",
+                                                       payload={"orders": []}), headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+
+
 async def test_mcp_publish_debrief_stamps_provenance(db, client):
     run_id = await _activate()
+    await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
+        read = await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+        ev_id = read.structuredContent["evidence_id"]
         res = await sess.call_tool("publish_session_debrief", {
             "session_date": "2026-12-15",
             "summary": "Two trades; both stopped out in the first 15 minutes.",
             "observations": [{"statement": "Both entries came within 2 minutes of the OR break",
-                              "grounded_in": ["snap-exec-1"], "kind": "observation"}],
+                              "grounded_in": [ev_id], "kind": "observation"}],
             "hypotheses": [{"statement": "A 5-minute confirmation filter reduces false breaks",
-                            "test_plan": "replay last 60 sessions"}],
-            "evidence": [{"source": "alt-agi:snapshot", "source_reference": "snap-exec-1",
-                          "observed_at": "2026-12-15T20:30:00Z", "description": "EXECUTIONS snapshot"}],
+                            "test_plan": "replay last 60 sessions", "grounded_in": [ev_id]}],
+            # free-text evidence is not part of the tool schema and is ignored
+            "evidence": [{"source": "made-up", "source_reference": "x",
+                          "observed_at": "2026-12-15T20:30:00Z", "description": "invented"}],
             # an attempt to forge provenance is not part of the tool schema and is ignored
             "producer_run_id": "agr_forged", "supersedes_id": "some-deterministic-record",
         })
@@ -308,14 +347,24 @@ async def test_mcp_publish_debrief_stamps_provenance(db, client):
         assert rec["typed_output"]["advisory_only"] is True
         assert rec["supersedes_id"] in (None, "")
         assert rec["context"]["source_type"] == "PAPER_ACTUAL"
+        # evidence[] is rendered by the server from the ledger, not from agent text
+        assert [e["evidence_id"] for e in rec["evidence"]] == [ev_id]
+        assert rec["evidence"][0]["source"] == "alt-agi:snapshot"
+        assert rec["evidence"][0]["source_reference"] == "snap-exec-1"
+        assert rec["evidence"][0]["content_digest"] == "sha256:" + read.structuredContent["evidence_payload_sha256"]
+        assert "made-up" not in json.dumps(rec["evidence"])
 
 
 async def test_mcp_public_scope_maps_to_public_observation(db, client):
     await _activate(skill="regime-review")
+    await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
+        ev_id = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+                 ).structuredContent["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "skill_name": "regime-review", "analysis_kind": "REGIME_REVIEW", "data_scope": "public",
-            "summary": "Deterministic regime agrees with breadth.", "session_date": "2026-12-15"})
+            "summary": "Deterministic regime agrees with breadth.", "session_date": "2026-12-15",
+            "evidence_ids": [ev_id]})
         assert not res.isError, res.content
         rec = (await client.get(f"/v1/intelligence/{res.structuredContent['id']}", headers=H(READ_TOK))).json()
         assert rec["context"]["source_type"] == "PUBLIC_OBSERVATION"
@@ -323,16 +372,21 @@ async def test_mcp_public_scope_maps_to_public_observation(db, client):
 
 async def test_mcp_experiment_lifecycle(db, client):
     run_id = await _activate(skill="quantitative-research")
+    await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
+        ev_id = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+                 ).structuredContent["evidence_id"]
         res = await sess.call_tool("create_experiment", {
             "hypothesis": "Confirmation filter improves expectancy",
             "observed_problem": "False OR breaks", "proposed_change": "wait 5 minutes",
-            "evaluation_metrics": ["expectancy_gross"], "acceptance_criteria": ["expectancy +10%"]})
+            "evaluation_metrics": ["expectancy_gross"], "acceptance_criteria": ["expectancy +10%"],
+            "supporting_evidence": [ev_id]})
         assert not res.isError, res.content
         exp_id = res.structuredContent["experiment_id"]
         res = await sess.call_tool("publish_experiment_result", {
             "experiment_id": exp_id, "baseline_metrics": {"expectancy_gross": 1.0},
-            "variant_metrics": {"expectancy_gross": 1.2}, "sample_size": 60})
+            "variant_metrics": {"expectancy_gross": 1.2}, "sample_size": 60,
+            "evidence_ids": [ev_id]})
         assert not res.isError, res.content
         exp = (await client.get(f"/v1/experiments/{exp_id}", headers=H(READ_TOK))).json()
         assert exp["spec"]["spec"]["producer_run_id"] == run_id
@@ -362,10 +416,19 @@ async def test_mcp_tool_input_schema_rejects_bad_input(db):
 def _fake_run_skill(publish: bool, status: str = "completed", skill_loaded: bool = True):
     async def _fake(agent_url, api_key, skill, args, *, session_ref, **kw):
         if publish:
+            entry = await _ledger_entry(session_ref)
+            body = _advisory(f"{session_ref}-x", session_ref, entry)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-                r = await c.post("/v1/intelligence", json=_advisory(f"{session_ref}-x", session_ref),
-                                 headers=H(HERMES_TOK))
+                r = await c.post("/v1/intelligence", json=body, headers=H(HERMES_TOK))
                 assert r.status_code == 201, r.text
+            if publish == "ungrounded":
+                # a stored record whose claim lost its grounding (e.g. written around the
+                # REST check) must still fail verification
+                from alt_agi.storage.duckdb_database import get_duck
+                typed = {**body["typed_output"], "observations": [{"statement": "s", "grounded_in": [],
+                                                                     "kind": "observation"}]}
+                get_duck()._db.execute("UPDATE intelligence SET typed_output=? WHERE intelligence_id=?",
+                                       [json.dumps(typed), body["intelligence_id"]])
         return RunResult(run_id="run_fake1", status=status, usage={"total_tokens": 10},
                          tools_called=["skill_view", "mcp_altagi_publish_session_debrief"],
                          skill_loaded=skill_loaded, error=None if status == "completed" else "boom")
@@ -484,3 +547,113 @@ async def test_debrief_starts_once_per_day(db, monkeypatch):
     assert row["skill"] == "session-debrief" and row["trigger"] == "schedule"
     assert row["args"]["session_date"] == "2026-12-15"
     assert await service.maybe_start_debrief(now) is None   # persisted: not twice
+
+
+# ── evidence ledger & grounding (migration 9) ────────────────────────────────
+
+async def test_migration_9_creates_agent_evidence(db):
+    assert LATEST_SCHEMA_VERSION >= 9
+    cols = {r[0] for r in db._db.execute("DESCRIBE agent_evidence").fetchall()}
+    assert {"evidence_id", "run_id", "seq", "tool", "args", "payload", "payload_sha256", "source",
+            "source_reference", "as_of", "known_at", "derived_from", "inputs"} <= cols
+
+
+async def test_read_tools_record_server_minted_evidence(db, client):
+    run_id = await _activate()
+    await _seed_exec_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        a = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent
+        b = (await sess.call_tool("get_execution_analytics", {"executions_snapshot_id": "snap-exec-1"})
+             ).structuredContent
+    assert a["evidence_id"].startswith(f"ev_{run_id[4:16]}_1_")
+    assert b["evidence_id"].startswith(f"ev_{run_id[4:16]}_2_")
+    from alt_agi.agent_tier.evidence import ledger
+    from alt_agi.storage.evidence_ledger import payload_digest
+    rows = await ledger().list_for_run(run_id, include_payload=True)
+    assert [r["tool"] for r in rows] == ["get_snapshot", "get_execution_analytics"]
+    snap_row, analytics_row = rows
+    assert snap_row["source"] == "alt-agi:snapshot" and snap_row["source_reference"] == "snap-exec-1"
+    assert snap_row["args"] == {"snapshot_id": "snap-exec-1"}
+    # the digest is of exactly the payload the agent was shown (minus the evidence fields)
+    shown = {k: v for k, v in a.items() if k not in ("evidence_id", "evidence_payload_sha256")}
+    assert snap_row["payload"] == shown and snap_row["payload_sha256"] == payload_digest(shown)
+    assert snap_row["as_of"].isoformat().startswith("2026-12-16T14:35")     # snapshot observed_at
+    assert analytics_row["derived_from"] == ["snap-exec-1"]
+
+
+async def test_read_tools_outside_run_record_nothing(db, client):
+    await _seed_exec_snapshot(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        out = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent
+    assert "evidence_id" not in out
+    assert db._db.execute("SELECT COUNT(*) FROM agent_evidence").fetchone()[0] == 0
+
+
+async def test_publish_rejects_unknown_foreign_and_ungrounded_citations(db, client):
+    run_id = await _activate()
+    await _seed_exec_snapshot(client)
+    foreign = await _ledger_entry("agr_otherrun00000000000000000000")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev_id = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+                 ).structuredContent["evidence_id"]
+        base = {"session_date": "2026-12-15", "summary": "s"}
+
+        async def publish(**kw):
+            return await sess.call_tool("publish_session_debrief", {**base, **kw})
+
+        res = await publish(observations=[{"statement": "x", "grounded_in": ["ev_made_up_1_beef"]}])
+        assert res.isError and "422" in res.content[0].text and "unknown evidence id" in res.content[0].text
+        res = await publish(observations=[{"statement": "x", "grounded_in": [foreign["evidence_id"]]}])
+        assert res.isError and "another agent run" in res.content[0].text
+        res = await publish(observations=[{"statement": "x", "grounded_in": []}], evidence_ids=[ev_id])
+        assert res.isError and "empty grounded_in" in res.content[0].text
+        res = await publish(hypotheses=[{"statement": "h"}], evidence_ids=[ev_id])
+        assert res.isError and "hypotheses[0] has empty grounded_in" in res.content[0].text
+        res = await publish(evidence_ids=[ev_id], reviewed_record_ids=["no-such-record"])
+        assert res.isError and "no-such-record" in res.content[0].text
+        res = await publish()                                       # cites nothing at all
+        assert res.isError and "at least one evidence id" in res.content[0].text
+        res = await publish(evidence_ids=[ev_id], reviewed_record_ids=["snap-exec-1"],
+                            observations=[{"statement": "x", "grounded_in": [ev_id]}])
+        assert not res.isError, res.content
+    assert db._db.execute("SELECT COUNT(*) FROM intelligence WHERE producer_run_id=?",
+                          [run_id]).fetchone()[0] == 1
+
+
+async def test_rest_rejects_agent_evidence_not_matching_ledger(client):
+    run_id = await _activate()
+    entry = await _ledger_entry(run_id)
+    body = _advisory("forged-ev", run_id, entry)
+    body["evidence"][0] = {**body["evidence"][0], "source": "sec-edgar", "source_reference": "fake-8k"}
+    r = await client.post("/v1/intelligence", json=body, headers=H(HERMES_TOK))
+    assert r.status_code == 422 and "does not match the ledger entry" in r.text
+    # a non-agent principal is not subject to the agent ledger
+    body = _advisory("research-own", "research-run-1")
+    r = await client.post("/v1/intelligence", json=body, headers=H(RESEARCH_TOK))
+    assert r.status_code == 201, r.text
+
+
+async def test_experiment_result_requires_ledger_evidence(client):
+    run_id = await _activate()
+    entry = await _ledger_entry(run_id)
+    exp = {"experiment_id": "exp-g", "hypothesis": "h", "baseline_strategy_id": "ALT-ORB-01",
+           "created_at": "2026-12-15T21:00:00Z", "model_id": "agent:hermes-agent",
+           "producer_run_id": run_id, "supporting_evidence": [entry["evidence_id"]]}
+    assert (await client.post("/v1/experiments", json=exp, headers=H(HERMES_TOK))).status_code == 201
+    res = {"result_id": "res-g", "source_type": "HISTORICAL_REPLAY", "baseline_metrics": {"e": 1},
+           "variant_metrics": {"e": 2}, "model_id": "agent:hermes-agent", "producer_run_id": run_id}
+    r = await client.post("/v1/experiments/exp-g/results", json=res, headers=H(HERMES_TOK))
+    assert r.status_code == 422 and "evidence_ids" in r.text
+    r = await client.post("/v1/experiments/exp-g/results",
+                          json={**res, "evidence_ids": [entry["evidence_id"]]}, headers=H(HERMES_TOK))
+    assert r.status_code == 201, r.text
+
+
+async def test_run_with_ungrounded_record_is_unverified(db, monkeypatch):
+    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish="ungrounded"))
+    monkeypatch.setattr(service.agent_harness, "get_run_status", _gw_completed)
+    run_id = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
+    row = await _wait_finished(run_id)
+    assert row["verified"] is False
+    assert "ungrounded" in row["error"] and "empty grounded_in" in row["error"]
+    assert row["runtime"]["evidence_entries"] == 1

@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import require_token
-from alt_agi.api.provenance import provenance_errors
+from alt_agi.api.provenance import grounding_errors, provenance_errors
 from alt_agi.contracts.core import SourceType
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
@@ -67,6 +67,10 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)) 
         producer=getattr(_auth, "name", None), model_id=body.get("model_id"),
         producer_run_id=body.get("producer_run_id"),
     )
+    if not prov:
+        prov = await grounding_errors(
+            producer=getattr(_auth, "name", None), producer_run_id=body.get("producer_run_id"),
+            kind="experiment", body=body)
     if prov:
         raise HTTPException(status_code=422, detail={"errors": prov})
 
@@ -116,10 +120,13 @@ async def add_experiment_result(
         not isinstance(body.get("sample_size"), int) or body["sample_size"] < 0
     ):
         errors.append("sample_size must be a non-negative integer")
-    errors += await provenance_errors(
+    prov = await provenance_errors(
         producer=getattr(_auth, "name", None), model_id=body.get("model_id"),
         producer_run_id=body.get("producer_run_id"),
     )
+    errors += prov or await grounding_errors(
+        producer=getattr(_auth, "name", None), producer_run_id=body.get("producer_run_id"),
+        kind="experiment_result", body=body)
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
     metrics_to_compare = body.get("metrics_to_compare", list(baseline_metrics.keys()))
@@ -146,7 +153,7 @@ async def add_experiment_result(
         "acceptance_met": body.get("acceptance_met"),
     }
     # Provenance travels with the result only when supplied (keeps existing digests stable).
-    for key in ("model_id", "producer_run_id"):
+    for key in ("model_id", "producer_run_id", "evidence_ids", "evidence", "inputs"):
         if body.get(key):
             result[key] = body[key]
     row = {

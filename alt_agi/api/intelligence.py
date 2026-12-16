@@ -28,6 +28,7 @@ from alt_agi.api.auth import LEGACY_PRINCIPAL  # noqa: E402
 from alt_agi.api.provenance import (  # noqa: E402
     OPERATIONAL_TYPED_OUTPUTS,
     deterministic_producers as _deterministic_producers,
+    grounding_errors,
     provenance_errors,
 )
 from alt_agi.storage.digests import intelligence_digest  # noqa: E402
@@ -507,6 +508,10 @@ async def create_intelligence(
         producer_run_id=body.get("producer_run_id"),
         typed_output_type=body.get("typed_output_type", ""),
     )
+    if not prov_errors:
+        prov_errors = await grounding_errors(
+            producer=producer, producer_run_id=body.get("producer_run_id"),
+            kind="intelligence", body=body)
     if prov_errors:
         raise HTTPException(status_code=422, detail={"errors": prov_errors})
     # Operational records (shared market-wide / consumed by the ORB worker) come only

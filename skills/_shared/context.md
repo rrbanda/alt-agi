@@ -41,8 +41,21 @@ for you. If a tool returns an error, report it; do not try to work around it.
 ## Numbers come from tools, never from you
 
 - Every metric you report must be copied from a tool result in this run (analytics
-  output, a record's `typed_output`/`metrics`, a snapshot payload). Cite the record or
-  snapshot id in `grounded_in` / `evidence`.
+  output, a record's `typed_output`/`metrics`, a snapshot payload).
+
+## Evidence ids: cite what you read, nothing else
+
+- Every read tool result in a run carries an `evidence_id` (`ev_…`) minted by alt-agi
+  and recorded in the run's evidence ledger with the exact payload you were shown.
+- Cite those ids — and only those — in `grounded_in` (observations, disagreements,
+  hypotheses), `evidence_ids` and `supporting_evidence`. You cannot write evidence
+  text yourself: alt-agi renders each record's evidence (source, reference, time,
+  payload digest) from the ledger.
+- Every observation, disagreement and hypothesis needs at least one id. Unknown ids,
+  ids from an earlier run, ungrounded claims and `reviewed_record_ids` that do not
+  exist are rejected, and a run with ungrounded claims is not verified.
+- To cite a record or snapshot, read it in this run (`get_intelligence`,
+  `get_snapshot`, …) and cite the evidence id that read returned.
 - Do not estimate, recompute in your head, or reuse numbers from examples or memory.
   If a number is not available from a tool, say so in `limitations`.
 - The deterministic classification rules (regime thresholds, catalyst categories,

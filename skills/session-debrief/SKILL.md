@@ -44,7 +44,7 @@ shows no deterministic records for the date.
    - `get_performance(performance_snapshot_id)`
    No trades is a valid outcome — record it as an observation.
 4. **Compare.** Write observations linking decisions to outcomes, each grounded in
-   record/snapshot ids (`grounded_in`). Separate `observation` from `inference`.
+   the `evidence_id`s returned by the reads above (`grounded_in`). Separate `observation` from `inference`.
    Where you think a deterministic output was wrong, add a `disagreements` entry
    with the evidence — this does not change the record.
 5. **Hypotheses.** At most three, each with a `test_plan`. For a hypothesis worth

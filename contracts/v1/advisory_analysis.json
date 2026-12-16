@@ -29,6 +29,14 @@
           "default": null,
           "title": "Experiment Id"
         },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
         "statement": {
           "maxLength": 2000,
           "minLength": 1,

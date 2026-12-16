@@ -17,7 +17,9 @@ Provenance flow
    and follows the SSE stream to a terminal event under a wall-clock budget.
 4. Verification: the run is ``verified`` only if the stream ended ``run.completed``,
    ``GET /v1/runs/{id}`` on the gateway confirms ``completed``, the skill was loaded
-   via ``skill_view``, and at least one record stamped with the run id exists.
+   via ``skill_view``, at least one record stamped with the run id exists, and every
+   record the run produced is grounded in the run's evidence ledger (every claim cites
+   server-minted evidence ids of this run — agent_tier/evidence.py).
    Anything else is stored with ``verified=false`` and an explanatory ``error``.
 """
 from __future__ import annotations
@@ -179,6 +181,15 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         problems.append("skill_view for the skill was not observed")
     if not produced:
         problems.append("no records carry this producer_run_id")
+    try:
+        from alt_agi.agent_tier.evidence import ledger, run_grounding_problems  # noqa: PLC0415
+        grounding = await run_grounding_problems(run_id)
+        fields["runtime"]["evidence_entries"] = len(await ledger().list_for_run(run_id))
+    except Exception as exc:
+        grounding = [f"grounding check failed: {exc}"]
+    if grounding:
+        fields["runtime"]["grounding_problems"] = grounding[:50]
+        problems.append(f"{len(grounding)} ungrounded claim/evidence problem(s): {grounding[0]}")
     if problems:
         fields["error"] = "unverified: " + "; ".join(problems)
     else:
