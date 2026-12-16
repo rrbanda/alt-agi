@@ -82,7 +82,9 @@ services:
     volumes:
       - alt-agi-data:/data
     environment:
-      ALT_AGI_ENVIRONMENT: production
+      # Dev stack runs as "development": the convenience default token and CORS "*"
+      # below are refused when ALT_AGI_ENVIRONMENT=production.
+      ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
       ALT_AGI_DB_PATH: /data/intelligence.duckdb
       ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000

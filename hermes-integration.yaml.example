@@ -35,8 +35,8 @@ mcp_servers:
     env:
       ALT_AGI_API_URL: "http://localhost:8090"
       ALT_AGI_API_TOKEN: ""         # leave empty for test; set for production
-      SEC_EDGAR_USER_AGENT: "your-app/1.0 your@email.com"
-      MARKETAUX_API_TOKEN: ""       # optional — financial news
+      ALT_AGI_SEC_EDGAR_USER_AGENT: "your-app/1.0 your@email.com"
+      ALT_AGI_MARKETAUX_API_TOKEN: ""  # optional — financial news
     timeout: 60
     # Tools exposed:
     #   get_snapshot, list_snapshots
