@@ -120,6 +120,71 @@ groups:
 
 ---
 
+## Domain metrics, freshness and premarket alerts
+
+Besides HTTP/process metrics, alt-agi exports trading-intelligence health on `/metrics`:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `altagi_expected_record_missing` | `type` | 1 = expected record absent past its ET deadline on a trading day |
+| `altagi_expected_record_late` | `type` | 1 = first COMPLETE record arrived after the deadline, or only INSUFFICIENT_DATA exists |
+| `altagi_record_age_seconds` | `type` | age of the newest record for today's session (-1 = none) |
+| `altagi_trading_session_today` | | 1 on NYSE trading days (ET date) |
+| `altagi_freshness_last_evaluation_timestamp_seconds` | | last run of the freshness monitor (every 60s, in-process) |
+| `altagi_pipeline_enabled` | | 1 while the pipeline loop runs |
+| `altagi_pipeline_consecutive_errors` | | snapshot skill-chain runs failed since the last complete run |
+| `altagi_pipeline_last_success_timestamp_seconds` | | last complete snapshot skill chain |
+| `altagi_pipeline_job_last_success_timestamp_seconds` / `altagi_pipeline_job_consecutive_failures` | `task` | premarket tasks: `premarket_scan`, `premarket_regime`, `event_calendar`, `eligibility`, `snapshot_chain` |
+| `altagi_provider_requests_total` | `provider`, `outcome` | upstream calls (`fed_calendar`, `fed_fomc_page`, `bls_schedule`, `bea_schedule`, `census_calendar`, `nasdaq_earnings`, `nasdaq_splits`, `nasdaq_halts`, `yfinance_events`) |
+| `altagi_db_table_rows` / `altagi_db_row_threshold` | `table` | DuckDB row counts vs `ALT_AGI_DB_ALERT_ROW_THRESHOLD` |
+| `altagi_kill_switch_halted` | | 1 when the persisted kill switch halts trading |
+| `altagi_backup_last_success_timestamp_seconds` / `altagi_backup_last_scheduled_timestamp_seconds` / `altagi_backup_configured` | | newest completed backup (manifest `created_at`) vs most recent scheduled slot (trading days at `ALT_AGI_BACKUP_SCHEDULE_TIME_ET`) |
+
+`type` values and deadlines (ET): `premarket_regime` 08:55, `event_calendar` 09:00,
+`premarket_scan` 09:28, `premarket_rescan_late` 09:28, `eligibility` 09:28, `ranking`
+5 minutes after each CANDIDATES snapshot. The same evaluation is available as JSON:
+
+```bash
+curl -s -H "Authorization: Bearer $READ_TOKEN" "http://localhost:8090/v1/ops/freshness" | jq '.overall, .checks[] | {check, status, age_seconds}'
+# status: OK | LATE | DEGRADED | MISSING | PENDING | NOT_EXPECTED | NOT_A_SESSION
+```
+
+### Alert rules file
+
+Ready-to-load rules live in [`deploy/alerts/alt-agi.rules.yml`](../../deploy/alerts/alt-agi.rules.yml):
+
+```yaml
+# prometheus.yml
+rule_files:
+  - /etc/prometheus/rules/alt-agi.rules.yml
+```
+
+```bash
+promtool check rules deploy/alerts/alt-agi.rules.yml
+```
+
+| Alert | Fires when |
+|---|---|
+| `AltAgiPipelineErrorStreak` | ≥3 consecutive snapshot-chain errors/timeouts |
+| `AltAgiPipelineJobFailing` | a premarket task failed ≥6 polls in a row (~3 min) |
+| `AltAgiPremarketScanMissing` / `AltAgiLateRescanMissing` | no scan / no late re-scan by 09:28 ET on a trading day (pipeline enabled) |
+| `AltAgiPremarketRegimeMissing` | no premarket regime by 08:55 ET |
+| `AltAgiEventCalendarMissing` | no EventCalendar by 09:00 ET |
+| `AltAgiRankingMissingAfterSnapshot` | no CandidateRanking 5 min after a CANDIDATES snapshot |
+| `AltAgiPremarketRecordDegraded` | a premarket record arrived late or only as INSUFFICIENT_DATA (info) |
+| `AltAgiFreshnessMonitorStale` | freshness monitor not evaluated for 5 min (missing alerts would be blind) |
+| `AltAgiProviderDown` | a public-data provider had errors and no successes for 1h |
+| `AltAgiDbRowThreshold` | any table above `ALT_AGI_DB_ALERT_ROW_THRESHOLD` for 10 min |
+| `AltAgiKillSwitchHalted` | kill switch halted (immediately) |
+| `AltAgiBackupStale` | newest backup >26h old **and** the most recent scheduled slot has no backup after it (weekends/holidays never fire) |
+| `AltAgiBackupNeverCompleted` | backups enabled but none completed for 26h |
+
+Freshness gauges are only 1 on trading days, and record-missing alerts also require
+`altagi_pipeline_enabled == 1`, so shadow/disabled deployments and holidays stay quiet.
+Prometheus reserves the `job` label for the scrape target, so per-task metrics use `task`.
+
+---
+
 ## Structured log aggregation with Loki
 
 When `ALT_AGI_ENVIRONMENT=production`, alt-agi emits JSON logs via structlog. Each log line is a valid JSON object:

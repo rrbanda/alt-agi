@@ -1,0 +1,174 @@
+# Prometheus alerting rules for alt-agi.
+# Load via `rule_files: [deploy/alerts/alt-agi.rules.yml]`; see docs/deployment/monitoring.md.
+# Validate with: promtool check rules deploy/alerts/alt-agi.rules.yml
+#
+# Metric sources (all on GET /metrics):
+#   altagi_expected_record_missing / _late / altagi_record_age_seconds   (freshness monitor, every 60s)
+#   altagi_trading_session_today, altagi_freshness_last_evaluation_timestamp_seconds
+#   altagi_pipeline_enabled, altagi_pipeline_consecutive_errors, altagi_pipeline_job_consecutive_failures
+#   altagi_db_table_rows, altagi_db_row_threshold
+#   altagi_kill_switch_halted
+#   altagi_backup_configured, altagi_backup_last_success_timestamp_seconds,
+#   altagi_backup_last_scheduled_timestamp_seconds
+#   altagi_provider_requests_total{provider,outcome}
+#
+# Freshness gauges are only ever 1 on NYSE trading days past the ET deadline, so
+# weekends and holidays never page. Record-missing alerts additionally require the
+# pipeline to be enabled (in shadow/disabled mode nothing is expected).
+
+groups:
+  - name: alt-agi-pipeline
+    rules:
+      - alert: AltAgiPipelineErrorStreak
+        expr: altagi_pipeline_consecutive_errors >= 3
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "alt-agi snapshot skill chain failed {{ $value }} times in a row"
+          description: "Regime/catalyst/ranking runs are erroring or tripping the circuit breaker. See GET /v1/pipeline/runs."
+
+      - alert: AltAgiPipelineJobFailing
+        # Premarket hooks retry every poll (30s): 6 consecutive failures ≈ 3 minutes.
+        expr: altagi_pipeline_job_consecutive_failures >= 6
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "alt-agi pipeline job {{ $labels.task }} keeps failing"
+          description: "{{ $value }} consecutive failures since the last success. Check provider errors and logs."
+
+      - alert: AltAgiFreshnessMonitorStale
+        expr: time() - altagi_freshness_last_evaluation_timestamp_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "alt-agi freshness monitor has not run for 5 minutes"
+          description: "Missing-record alerts cannot fire while the monitor is stale."
+
+  - name: alt-agi-premarket-freshness
+    rules:
+      - alert: AltAgiPremarketScanMissing
+        expr: >
+          altagi_expected_record_missing{type="premarket_scan"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No premarket scan by 09:28 ET"
+          description: "The ORB worker falls back to the ADV universe. Check TradingView provider errors and GET /v1/ops/freshness."
+
+      - alert: AltAgiLateRescanMissing
+        expr: >
+          altagi_expected_record_missing{type="premarket_rescan_late"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No late (09:15+) premarket re-scan by 09:28 ET"
+
+      - alert: AltAgiPremarketRegimeMissing
+        expr: >
+          altagi_expected_record_missing{type="premarket_regime"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No premarket market regime by 08:55 ET"
+          description: "The worker reads the regime at session start (~08:55 ET). Check Yahoo provider errors."
+
+      - alert: AltAgiEventCalendarMissing
+        expr: >
+          altagi_expected_record_missing{type="event_calendar"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No EventCalendar by 09:00 ET"
+
+      - alert: AltAgiRankingMissingAfterSnapshot
+        expr: >
+          altagi_expected_record_missing{type="ranking"} == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CandidateRanking missing >5 min after a CANDIDATES snapshot"
+          description: "See GET /v1/ops/freshness (rankings[]) and GET /v1/pipeline/runs."
+
+      - alert: AltAgiPremarketRecordDegraded
+        expr: >
+          altagi_expected_record_late{type=~"premarket_scan|premarket_regime|event_calendar|eligibility"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.type }} arrived late or only as INSUFFICIENT_DATA"
+
+  - name: alt-agi-providers
+    rules:
+      - alert: AltAgiProviderDown
+        # Errors and no successes for an hour (adapters cache failures for 1–15 min, so
+        # a down provider produces a few errors per hour, not one per poll).
+        expr: >
+          sum by (provider, instance) (increase(altagi_provider_requests_total{outcome="error"}[1h])) > 0
+          unless sum by (provider, instance) (increase(altagi_provider_requests_total{outcome="ok"}[1h])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Public data provider {{ $labels.provider }} failing for 1h"
+
+  - name: alt-agi-storage-risk
+    rules:
+      - alert: AltAgiDbRowThreshold
+        expr: altagi_db_table_rows > on(instance) group_left() altagi_db_row_threshold
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DuckDB table {{ $labels.table }} above ALT_AGI_DB_ALERT_ROW_THRESHOLD"
+          description: "Preview a purge with POST /v1/db/purge?dry_run=true."
+
+      - alert: AltAgiKillSwitchHalted
+        expr: altagi_kill_switch_halted == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "alt-agi kill switch is HALTED — strategy engines must not enter positions"
+          description: "Reinstate with POST /v1/risk/reinstate (admin) once the cause is resolved. History: GET /v1/risk/halt-events."
+
+      - alert: AltAgiBackupStale
+        # Older than 26h AND the most recent scheduled slot (trading days only) has no
+        # backup after it — weekends and holidays do not fire.
+        expr: >
+          (time() - altagi_backup_last_success_timestamp_seconds) > 26 * 3600
+          and on(instance)
+          altagi_backup_last_success_timestamp_seconds < altagi_backup_last_scheduled_timestamp_seconds
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "alt-agi DuckDB backup older than 26h and the last scheduled backup did not complete"
+          description: "Run POST /v1/db/backup (admin) and check logs for 'backup: scheduled backup failed'."
+
+      - alert: AltAgiBackupNeverCompleted
+        expr: altagi_backup_configured == 1 unless on(instance) altagi_backup_last_success_timestamp_seconds
+        for: 26h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled backups are enabled but no completed backup exists"
