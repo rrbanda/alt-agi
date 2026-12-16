@@ -382,6 +382,50 @@ hermes --profile maas-test
 | `PIPELINE_HERMES_URL=<url>` set | Pipeline + Hermes (async) | Gate fires in 30s; Hermes supersedes with LLM analysis |
 | Hermes prompted manually | Hermes only | Gate gets LLM intelligence; timing unpredictable |
 
+### Nemotron Decision model — deterministic tier enhancement
+
+Nemotron 3.5 Decision 8B is an **optional probabilistic classifier** used inside the deterministic pipeline only. It is not an agentic LLM — it makes structured multi-label decisions via `POST /v1/systemone` and returns a confidence score per answer.
+
+**What it decides:**
+
+1. **Catalyst type classification** (`_classify_catalyst_type` in `deterministic.py`)
+   - Input: SEC filing text + news headlines for a symbol
+   - Question: "What type of catalyst is this?" with options: `EARNINGS_SURPRISE`, `ANALYST_ACTION`, `REGULATORY_EVENT`, `SECTOR_CATALYST`, `FILING_ONLY`, `NEWS_ONLY`, `NONE`
+   - Nemotron fires first; if confidence ≥ `NEMOTRON_CONFIDENCE_THRESHOLD` (default 0.75) the result is used
+   - Falls back to keyword matching on low confidence, timeout, or any error
+
+2. **8-K earnings disclosure gate** (inside `catalyst-research` skill)
+   - Verifies whether an 8-K actually discloses earnings data vs. an administrative exhibit (Item 9.01)
+   - A high-confidence NO from Nemotron overrides the date-proximity gate and reclassifies the filing as a regular catalyst
+
+**Fallback guarantee:** If `PIPELINE_NEMOTRON_URL` is unset, or if Nemotron returns below-threshold confidence, or times out, the pipeline falls back to keyword matching with `confidence=1.0`. The pipeline never blocks waiting for Nemotron.
+
+**Request/response format** (not OpenAI chat/completions — different endpoint):
+```
+POST {PIPELINE_NEMOTRON_URL}/v1/systemone
+{
+  "state": "<context text — filing + news>",
+  "questions": {
+    "catalyst_type": {
+      "type": "choice",
+      "instructions": "What type of catalyst is this?",
+      "criteria": {"EARNINGS_SURPRISE": null, "ANALYST_ACTION": null, ...}
+    }
+  }
+}
+
+Response:
+{
+  "answers": {
+    "catalyst_type": {
+      "choice": "EARNINGS_SURPRISE",
+      "confidence": 0.88,
+      "probabilities": {"EARNINGS_SURPRISE": 0.88, "ANALYST_ACTION": 0.07, "NONE": 0.05}
+    }
+  }
+}
+```
+
 ---
 
 ## Backend relationship
