@@ -123,3 +123,18 @@ def test_next_backup_time_skips_non_trading_days():
     # Thu 2026-12-24 17:00 ET (after time) -> skip Christmas + weekend -> Mon 12-28
     assert next_backup_at(datetime(2026, 12, 24, 22, 0, tzinfo=timezone.utc), "16:30") == \
         datetime(2026, 12, 28, 21, 30, tzinfo=timezone.utc)
+
+
+async def test_cli_db_restore(db, tmp_path):
+    from click.testing import CliRunner
+    from alt_agi.cli import cli
+
+    await _seed(db)
+    result = await create_backup(db, str(tmp_path / "b"), retention=7)
+    target = str(tmp_path / "cli.duckdb")
+    out = CliRunner().invoke(cli, ["db-restore", "--from", result["path"], "--to", target])
+    assert out.exit_code == 0, out.output
+    assert '"verified": true' in out.output
+    again = CliRunner().invoke(cli, ["db-restore", "--from", result["path"], "--to", target])
+    assert again.exit_code == 1
+    assert "refusing to overwrite" in again.output

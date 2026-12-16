@@ -90,5 +90,23 @@ def fixture_import(session_date: str):
     asyncio.run(_run())
 
 
+@cli.command("db-restore")
+@click.option("--from", "backup_path", required=True, type=click.Path(exists=True, file_okay=False),
+              help="Backup directory created by POST /v1/db/backup (contains manifest.json)")
+@click.option("--to", "target", required=True,
+              help="NEW DuckDB file to create, e.g. /data/intelligence.restored.duckdb")
+def db_restore(backup_path: str, target: str):
+    """Restore a backup into a new DuckDB file and verify row counts (run with alt-agi STOPPED)."""
+    from alt_agi.storage.backup import BackupError, restore_backup
+
+    try:
+        result = restore_backup(backup_path, target)
+    except (BackupError, OSError, ValueError) as exc:
+        click.echo(f"RESTORE FAILED: {exc}", err=True)
+        sys.exit(1)
+    click.echo(json.dumps({"target": target, "verified": result["verified"],
+                           "tables": result["tables"]}, indent=2))
+
+
 if __name__ == "__main__":
     cli()

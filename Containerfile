@@ -1,42 +1,74 @@
-# multi-arch (linux/amd64 + linux/arm64) — DuckDB wheel ships both
-FROM python:3.11-slim
+# alt-agi — reproducible, non-root, read-only-rootfs friendly image.
+# multi-arch (linux/amd64 + linux/arm64) — DuckDB wheel ships both.
+#
+# Dependencies come from uv.lock (uv sync --frozen --no-dev): exact versions,
+# no dev tools. The project itself is NOT installed (editable or otherwise);
+# the application runs from /app so skills/ and contracts/ resolve next to it.
 
-# Non-root user for security
-RUN groupadd -r altagi && useradd -r -g altagi -d /app -s /sbin/nologin altagi
+ARG PYTHON_IMAGE=docker.io/library/python:3.11-slim-bookworm
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9
+
+FROM ${UV_IMAGE} AS uv
+
+# ── Build stage: resolve the locked dependency set into /opt/venv ─────────────
+FROM ${PYTHON_IMAGE} AS build
+COPY --from=uv /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON=/usr/local/bin/python3 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+# --frozen: fail if uv.lock is out of date with pyproject.toml (never re-resolve)
+RUN uv sync --frozen --no-dev --no-install-project
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+FROM ${PYTHON_IMAGE}
+
+# Numeric non-root user (works with runAsNonRoot / runAsUser policies)
+RUN groupadd -r -g 10001 altagi && \
+    useradd -r -u 10001 -g altagi -d /app -s /usr/sbin/nologin altagi && \
+    apt-get update && apt-get install -y --no-install-recommends libstdc++6 && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /opt/venv /opt/venv
 
 WORKDIR /app
+COPY --chown=root:root alt_agi/ ./alt_agi/
+COPY --chown=root:root skills/ ./skills/
+COPY --chown=root:root contracts/ ./contracts/
+# tradingview-screener vendored at v3.2.2 (removed from PyPI) — see vendor/*/PROVENANCE.md
+COPY --chown=root:root vendor/ ./vendor/
+RUN python -m compileall -q /app/alt_agi /app/vendor && \
+    mkdir -p /data && chown altagi:altagi /data
 
-# Install system dependencies (DuckDB needs libstdc++)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 \
-    && rm -rf /var/lib/apt/lists/*
+# Build-time smoke test: app imports with the locked deps; dev tools are absent;
+# duckdb matches the exact pin.
+RUN PATH=/opt/venv/bin:$PATH PYTHONPATH=/app:/app/vendor PYTHONDONTWRITEBYTECODE=1 python -c "\
+import importlib.util, duckdb, alt_agi.main, tradingview_screener; \
+assert duckdb.__version__ == '2.0.1', duckdb.__version__; \
+assert importlib.util.find_spec('pytest') is None, 'dev dependency leaked into image'; \
+print('image smoke ok duckdb', duckdb.__version__)"
 
-# Install Python dependencies first for cache efficiency
-COPY pyproject.toml .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -e ".[dev]"
+# Read-only root filesystem support: the only writable paths needed are
+#   /data  — DuckDB file, WAL and backups (persistent volume)
+#   /tmp   — scratch + library caches (tmpfs/emptyDir)
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONPATH=/app:/app/vendor \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    ALT_AGI_DB_PATH=/data/intelligence.duckdb \
+    ALT_AGI_BACKUP_DIR=/data/backups
 
-# Copy application code
-COPY alt_agi/ ./alt_agi/
-COPY skills/ ./skills/
-COPY contracts/ ./contracts/
-# tradingview-screener vendored at v3.2.2 (removed from PyPI Dec 2026)
-COPY vendor/ ./vendor/
-
-# Durable data directory (mounted as named volume)
-RUN mkdir -p /data && chown altagi:altagi /data
-
-USER altagi
-
-ENV ALT_AGI_DB_PATH=/data/intelligence.duckdb
-# Make vendored packages importable
-ENV PYTHONPATH=/app/vendor
-
+USER 10001:10001
 EXPOSE 8090
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4).status == 200 else 1)"]
 
-# Single process — DuckDB single-writer model; no workers
+# Single process — DuckDB single-writer model; never more than one worker
 CMD ["python", "-m", "uvicorn", "alt_agi.main:app", \
      "--host", "0.0.0.0", "--port", "8090", "--log-level", "info", "--workers", "1"]
