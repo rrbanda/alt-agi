@@ -226,7 +226,10 @@ conservative: the report never claims value it has not been shown.
 only on automatic signals — no human reviews needed:
 
 - **Window**: from `ALT_AGI_AGENT_VALUE_START_DATE` or, when empty, the ET date of the first
-  verified scheduled run, to now; `trading_days` = NYSE trading days in the window.
+  verified scheduled run, to now; `trading_days` = NYSE trading days in the window. The derived
+  start is persisted in the `metadata` row `agent_value_start_date` (one row per environment
+  filter) the first time it is found, so purging old agent runs cannot move it. It can only be
+  reset by deleting that row (offline) or by setting `ALT_AGI_AGENT_VALUE_START_DATE` (always wins).
 - **Per skill and overall**: runs, attempted, verified, verified no-op, failed, tokens,
   verified rate; findings of verified runs by kind, defects by severity, defects open /
   escalated / confirmed / rejected — **confirmed / rejected come only from the auto-filed

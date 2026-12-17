@@ -273,6 +273,82 @@ async def test_mixed_audit_only_public_defect_escalates_and_body_leaks_no_paper_
     assert REC in issue and ev_pub in issue
     assert paper_rec not in issue and ev_pap not in issue and "77.31" not in issue
     assert out["id"] not in issue and "(non-public record withheld)" in issue
+    # the run read paper data: no agent free text at all, only server-rendered public parts
+    assert item["redacted"] is True
+    for text in ("Opening gap", "-0.42", "601.25", "opening-gap sign", "positive gap", "deterministic.py"):
+        assert text not in issue, text
+    assert item["title"] == f"[agent-finding][high] pipeline-audit defect in market-regime: {REC}"
+    assert f"GET /v1/agent/findings/{item['finding_id']}" in issue
+
+
+async def _mixed_audit_defect(db, client, run_id: str, **regime_defect) -> list[dict]:
+    """Mixed audit (public regime + paper ranking naming NVDA); one regime-cited defect."""
+    await _seed_regime(client)
+    paper_rec = f"opportunity-ranking-{SESSION}-ALT-ORB-01-paperdigest0002"
+    body = _intel(paper_rec, skill_name="opportunity-ranking", summary="Top paper candidate NVDA")
+    body["context"] = {**body["context"], "session_date": SESSION}
+    r = await client.post("/v1/intelligence", json=body, headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+    await _activate(run_id, skill="pipeline-audit")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structuredContent[
+            "evidence_id"]
+        defect = _defect(statement="Opening gap sign is wrong", expected="a positive gap",
+                         observed="a negative gap", grounded_in=[ev_pub])
+        defect.update({k: (v.replace("{paper_rec}", paper_rec) if isinstance(v, str) else v)
+                       for k, v in regime_defect.items()})
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Audit of regime and ranking.",
+            "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev_pub]},
+                       {"check": "ranking read", "record_ids": [paper_rec], "outcome": "pass",
+                        "grounded_in": [ev_pap]}],
+            "defects": [defect]})
+        assert not res.isError, res.content
+    service._active = None
+    await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
+    return await AgentFindingsRepo(db).list(kind="defect")
+
+
+async def test_public_defect_naming_a_paper_record_id_is_not_escalated(db, client):
+    [f] = await _mixed_audit_defect(db, client, "agr_leak00000001",
+                                    statement="Opening gap sign is wrong; compare {paper_rec}")
+    assert f["environment"] == "paper"
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"] == []
+
+
+@pytest.mark.parametrize("field", ["check", "fix_area"])
+async def test_public_defect_naming_a_paper_symbol_is_not_escalated(db, client, field):
+    [f] = await _mixed_audit_defect(db, client, f"agr_leaksym{field[:4]}01", **{field: "NVDA position sizing"})
+    assert f["environment"] == "paper"
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"] == []
+
+
+async def test_clean_public_defect_of_mixed_run_escalates_redacted(db, client):
+    [f] = await _mixed_audit_defect(db, client, "agr_leakclean001")
+    assert f["environment"] == "public"
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["redacted"] and "Opening gap sign" not in item["body"] + item["title"]
+    assert "NVDA" not in item["body"] + item["title"]
+
+
+async def test_pure_public_audit_run_renders_agent_text(db, client):
+    await _seed_regime(client)
+    run_id = await _activate("agr_purepublic01", skill="pipeline-audit")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Audit of the regime record.",
+            "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev]}],
+            "defects": [_defect(statement="Opening gap sign is wrong", expected="a positive gap",
+                                observed="a negative gap", grounded_in=[ev])]})
+        assert not res.isError, res.content
+    service._active = None
+    await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["redacted"] is False
+    assert "> Opening gap sign is wrong" in item["body"] and "opening-gap sign" in item["title"]
+    assert "pipeline/deterministic.py previous close" in item["body"]
 
 
 async def test_public_defect_render_withholds_non_public_evidence(db, client):

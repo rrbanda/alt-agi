@@ -16,8 +16,10 @@
 
 ``value_verdict()`` adds the autonomous verdict (no human reviews needed): over an
 explicit assessment window (``AGENT_VALUE_START_DATE`` or the first verified scheduled
-run's ET date, persisted in ``metadata`` the first time so the agent-run purge cannot move
-it) it counts only AUTOMATIC signals — defects whose auto-filed GitHub issue was closed
+run's ET date, persisted in ``metadata`` key ``agent_value_start_date`` — one key per
+environment filter, ``agent_value_start_date:<envs>|<env>`` — the first time, so the
+agent-run purge cannot move it; to reset the derived start, delete that metadata row
+(offline) or set ``AGENT_VALUE_START_DATE``, which always wins) it counts only AUTOMATIC signals — defects whose auto-filed GitHub issue was closed
 as completed (confirmed) or as not planned / duplicate (rejected), and experiments
 improved per their evaluation verdicts — only experiments proposed by agent runs
 (``agr_…``) recorded within the window. Opinions and hypotheses are reported as informational, never as value.
@@ -543,8 +545,10 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
         hh, mm = (int(x) for x in entry["at_et"].split(":"))
         deadline = now_et.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(
             minutes=SCHEDULE_GRACE_MINUTES)
-        missing = state["trading_day"] and now_et >= deadline and entry["run_id"] is None
         status = entry["status"]
+        # A slot recorded skipped("missed: after cutoff") never ran: still missing for alerts.
+        missed = status == "skipped" and entry.get("error") == service.MISSED_REASON
+        missing = state["trading_day"] and now_et >= deadline and (entry["run_id"] is None or missed)
         # A verified no-op is a success; an attempt awaiting its bounded retry is not failed yet.
         failed = (entry["run_id"] is not None and status not in ("queued", "running", "skipped")
                   and not (status == "completed" and entry["verified"])
