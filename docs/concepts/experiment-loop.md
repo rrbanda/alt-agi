@@ -152,12 +152,19 @@ mandatory non-overlapping replication (an independent second test), the agent ca
 runnable proposal per run, 3 in flight) and dedupe bound the number of tests, and a human
 merges every promotion PR.
 
-**Engine provenance.** `engine_ref` must be a clean 40-hex git sha; anything else
-(`-dirty`, `unknown`, short sha) stores the verdict as provisional ("engine_ref not clean").
-The runner posts `baseline_digest` (sha256 of the baseline's effective params); alt-agi pins
-`primary_engine_ref` and `baseline_digest` in the evaluation plan when the primary result is
-recorded (the replication claim echoes them under `pinned`). A replication with another
-engine_ref or baseline_digest → NOT_REPLICATED (result provisional, reasons listed). A
+**Engine provenance and pinning (v1.4).** `engine_ref` (git sha) is provenance only: it must
+be a clean 40-hex sha, else the verdict is provisional ("engine_ref not clean"), but it is no
+longer compared across phases — origin/main moves almost daily. The runner also posts
+`engine_digest`: a sha256 (64 hex) over every source file that can affect backtest results
+(the engine's backtest/ modules and the app/ modules they import, sorted by repo path, plus
+`uv.lock` and the data cache manifest digest). A missing or non-64-hex `engine_digest` is
+stored but provisional ("engine_digest missing"). The runner posts `baseline_digest` (sha256
+of the baseline's effective params); alt-agi pins `primary_engine_digest` and
+`baseline_digest` (and `primary_engine_ref`, for provenance) in the evaluation plan when the
+primary result is recorded (the replication claim echoes them under `pinned`). A replication
+must report the same `engine_digest` and `baseline_digest`, else NOT_REPLICATED (result
+provisional, reasons "engine changed" / "baseline changed"); a different `engine_ref` with the
+same digest replicates normally. A
 catalog re-stamp that changes any non-overridden `current` while a replication is queued →
 NOT_RUNNABLE ("baseline changed"). Results for an expired claim are refused (409); expired
 claims are swept on every claim, runner-failure and agent poll tick.

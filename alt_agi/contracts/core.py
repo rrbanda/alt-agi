@@ -623,14 +623,15 @@ class ExperimentResult(BaseModel):
     evaluation: ExperimentEvaluation | None = None
     engine_ref: str | None = None
     engine_ref_clean: bool | None = None
+    engine_digest: str | None = None
     baseline_digest: str | None = None
     catalog_version: str | None = None
     baseline_config_hash: str | None = None
     variant_config_hash: str | None = None
     runtime_seconds: float | None = None
     label: str | None = None
-    # Engine fidelity at claim time partial, engine_ref not a clean sha, or a replication
-    # that ran another engine / baseline → provisional (never PROMOTABLE); reasons listed.
+    # Engine fidelity at claim time partial, engine_ref not a clean sha, engine_digest
+    # missing, or a replication that ran another engine_digest / baseline → provisional (never PROMOTABLE); reasons listed.
     provisional: bool | None = None
     provisional_reasons: list[str] | None = None
     fidelity: dict[str, Any] | None = None

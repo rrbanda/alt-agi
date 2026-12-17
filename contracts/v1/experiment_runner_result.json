@@ -176,6 +176,19 @@
       "title": "Claim Id",
       "type": "string"
     },
+    "engine_digest": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Engine Digest"
+    },
     "engine_ref": {
       "maxLength": 200,
       "minLength": 1,

@@ -91,6 +91,14 @@ def is_clean_engine_ref(value: Any) -> bool:
     return isinstance(value, str) and bool(_ENGINE_REF.match(value))
 
 
+_ENGINE_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+def is_valid_engine_digest(value: Any) -> bool:
+    """A sha256 (64 lowercase hex) over the engine's result-affecting source files (v1.4)."""
+    return isinstance(value, str) and bool(_ENGINE_DIGEST.match(value))
+
+
 # ── Parameter catalog (published by the runner) ──────────────────────────────
 
 class CatalogParam(BaseModel):
@@ -272,9 +280,11 @@ class EvaluationPlan(BaseModel):
     # Engine fidelity of the catalog current at the latest claim (stamped by the claim,
     # not at creation): partial → the verdict is provisional.
     fidelity: CatalogFidelity | None = None
-    # Pinned when the primary result is recorded (v1.3 §2): the replication must report
-    # the same engine_ref and baseline_digest, else NOT_REPLICATED.
+    # Pinned when the primary result is recorded (v1.4): the replication must report the
+    # same engine_digest and baseline_digest, else NOT_REPLICATED. primary_engine_ref is
+    # kept for provenance only (no equality required).
     primary_engine_ref: str | None = None
+    primary_engine_digest: str | None = None
     baseline_digest: str | None = None
 
 
@@ -431,7 +441,12 @@ class RunnerResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     claim_id: str = Field(min_length=1, max_length=100)
+    # Provenance only: a clean 40-hex git sha, else the verdict is provisional.
     engine_ref: str = Field(min_length=1, max_length=200)
+    # sha256 (64 hex) over the engine's result-affecting source files + uv.lock + data
+    # cache manifest (v1.4). Required for a non-provisional verdict: missing / not 64 hex
+    # → stored but provisional ("engine_digest missing"). Replication must match the primary's.
+    engine_digest: str | None = Field(default=None, max_length=200)
     catalog_version: str = Field(min_length=1, max_length=128)
     baseline_config_hash: str = Field(min_length=1, max_length=200)
     variant_config_hash: str = Field(min_length=1, max_length=200)

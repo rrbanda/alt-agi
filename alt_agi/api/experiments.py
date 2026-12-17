@@ -54,6 +54,7 @@ from alt_agi.contracts.experiments import (
     ExperimentVariant,
     effective_fidelity,
     is_clean_engine_ref,
+    is_valid_engine_digest,
     PromotionPR,
     PromotionStatusUpdate,
     RunnerFailure,
@@ -320,7 +321,8 @@ def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
         "phase": phase, "window": window, "catalog_version": exp.get("catalog_version"),
         # every ``daily`` series of the result must list exactly these dates
         "trading_dates": segment_dates(window) if window else None,
-        "pinned": {"engine_ref": plan.get("primary_engine_ref"), "baseline_digest": plan.get("baseline_digest")}
+        "pinned": {"engine_digest": plan.get("primary_engine_digest"), "baseline_digest": plan.get("baseline_digest"),
+                   "engine_ref": plan.get("primary_engine_ref")}
         if phase == "replication" else None,
         "variant": exp.get("variant"), "attempt": int(exp.get("attempts") or 0) + 1,
         "experiment": {k: v for k, v in exp.items() if k != "claim_id"},
@@ -369,14 +371,17 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         provisional_reasons += list(fidelity.get("gaps") or ["fidelity partial"])
     if not is_clean_engine_ref(posted.engine_ref):
         provisional_reasons.append("engine_ref not clean")
-    # Replication must run the same engine on the same baseline as the primary.
+    engine_digest_ok = is_valid_engine_digest(posted.engine_digest)
+    if not engine_digest_ok:
+        provisional_reasons.append("engine_digest missing")
+    # Replication must run the same engine code (engine_digest, not engine_ref — v1.4) on the
+    # same baseline as the primary.
     replication_blockers: list[str] = []
     if phase == "replication":
-        if posted.engine_ref != plan.get("primary_engine_ref"):
-            replication_blockers.append(f"engine_ref {posted.engine_ref!r} differs from the primary's "
-                                        f"{plan.get('primary_engine_ref')!r}")
+        if posted.engine_digest != plan.get("primary_engine_digest"):
+            replication_blockers.append("engine changed (engine_digest differs from the primary's)")
         if posted.baseline_digest != plan.get("baseline_digest"):
-            replication_blockers.append("baseline_digest differs from the primary's (baseline changed)")
+            replication_blockers.append("baseline changed (baseline_digest differs from the primary's)")
     provisional = bool(provisional_reasons or replication_blockers)
     base_full = {k: v for k, v in arms["baseline"]["full"].items() if k != "daily"}
     var_full = {k: v for k, v in arms["variant"]["full"].items() if k != "daily"}
@@ -403,6 +408,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         "evaluation": evaluation,
         "engine_ref": posted.engine_ref,
         "engine_ref_clean": is_clean_engine_ref(posted.engine_ref),
+        "engine_digest": posted.engine_digest,
         "catalog_version": posted.catalog_version,
         "baseline_config_hash": posted.baseline_config_hash,
         "variant_config_hash": posted.variant_config_hash,
@@ -422,7 +428,8 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
             experiment_id, claim_id=posted.claim_id, phase=phase, result=result, verdict=evaluation["verdict"],
             provisional_gaps=provisional_reasons or None,
             replication_blockers=replication_blockers or None,
-            plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest}
+            plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest,
+                       "primary_engine_digest": posted.engine_digest if engine_digest_ok else None}
             if phase == "primary" else None)
     except (ConflictError, LifecycleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

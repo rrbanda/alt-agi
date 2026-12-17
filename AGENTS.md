@@ -749,8 +749,10 @@ evaluation plan (primary = last 3 years of the data window, replication = earlie
 (IMPROVED / WORSE / NO_EFFECT / INCONCLUSIVE: ≥1000 trades/arm, ≥300 OOS, Δexpectancy ≥ +0.02R and > 0 IS
 and OOS by mean daily difference, paired-by-day t-test p < 0.05 on per-day R differences — per-trade Welch
 informational only; no multiple-testing correction, mitigated by replication + caps — drawdown ≤ 2pp worse,
-Sharpe ≥ −0.05; engine_ref must be a clean 40-hex sha else provisional; replication must match the primary's
-pinned engine_ref + baseline_digest else NOT_REPLICATED). IMPROVED → automatic replication →
+Sharpe ≥ −0.05; engine_ref must be a clean 40-hex sha (provenance only) and engine_digest — sha256 of the
+engine's result-affecting source files + uv.lock + data manifest — must be 64 hex, else provisional; replication
+must match the primary's pinned engine_digest + baseline_digest else NOT_REPLICATED ("engine changed" /
+"baseline changed"); engine_ref equality is not required). IMPROVED → automatic replication →
 PROMOTABLE | NOT_REPLICATED. PROMOTABLE → the promoter opens an alt-backend PR (never merged by automation)
 → PR_OPENED → PROMOTED (merged) | REJECTED (closed). **Not Hermes, deterministic only:** verdicts,
 replication scheduling, the PR content and the parameter-to-file mapping. Caveats: BAR_MODELED, SIP history

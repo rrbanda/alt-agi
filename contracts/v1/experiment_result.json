@@ -487,6 +487,18 @@
       "default": null,
       "title": "Daily Digest"
     },
+    "engine_digest": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Engine Digest"
+    },
     "engine_ref": {
       "anyOf": [
         {

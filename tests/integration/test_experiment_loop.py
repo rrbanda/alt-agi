@@ -96,12 +96,14 @@ def _exp(exp_id: str, variant: dict | None = None, **over) -> dict:
 
 ENGINE = "0123456789abcdef0123456789abcdef01234567"
 BASELINE_DIGEST = "b" * 64
+ENGINE_DIGEST = "e" * 64
 
 
 def _result(claim: dict, *, base=0.05, var=0.10, n=5000, n_oos=1500, **over) -> dict:
     dates = claim["trading_dates"]
     ins, oos = dates["in_sample"], dates["out_of_sample"]
-    body = {"claim_id": claim["claim_id"], "engine_ref": ENGINE, "catalog_version": claim["catalog_version"],
+    body = {"claim_id": claim["claim_id"], "engine_ref": ENGINE, "engine_digest": ENGINE_DIGEST,
+            "catalog_version": claim["catalog_version"],
             "baseline_config_hash": "cfg-base", "variant_config_hash": "cfg-var",
             "baseline_digest": BASELINE_DIGEST,
             "arms": {"baseline": arm(ins, oos, n, n_oos, is_exp=base, oos_exp=base, pattern=0),
@@ -771,6 +773,7 @@ async def test_runner_result_daily_series_validated(client):  # noqa: F811
     assert "daily" not in res["arms"]["baseline"]["full"] and len(res["daily_digest"]) == 64
     plan = (await client.get("/v1/experiments/e-day", headers=H(READ_TOK))).json()["spec"]["evaluation_plan"]
     assert plan["primary_engine_ref"] == ENGINE and plan["baseline_digest"] == BASELINE_DIGEST
+    assert plan["primary_engine_digest"] == ENGINE_DIGEST
     assert plan["plan_version"] == 2 and "paired" in plan["test"]
 
 
@@ -788,9 +791,41 @@ async def test_unclean_engine_ref_is_provisional(client, ref):  # noqa: F811
     assert await _claim(client) is None                                    # no replication queued
 
 
+@pytest.mark.parametrize("digest", [None, "", "E" * 64, "e" * 63, ENGINE])
+async def test_missing_or_invalid_engine_digest_is_provisional(client, digest):  # noqa: F811
+    await _publish_catalog(client)
+    await client.post("/v1/experiments", json=_exp("e-nodig", {"overrides": {"rvol_min": 1.5}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    body = _result(claim, engine_digest=digest)
+    if digest is None:
+        body.pop("engine_digest")
+    r = await client.post("/v1/experiments/e-nodig/runner-result", json=body, headers=H(RUNNER_TOK))
+    out = r.json()
+    assert r.status_code == 201 and out["verdict"] == "IMPROVED" and out["provisional"] is True
+    assert out["status"] == "EVALUATED" and "engine_digest missing" in out["provisional_reasons"]
+    assert await _claim(client) is None                                    # no replication queued
+    spec = (await client.get("/v1/experiments/e-nodig", headers=H(READ_TOK))).json()["spec"]
+    assert spec["evaluation_plan"]["primary_engine_digest"] is None
+
+
+async def test_replication_with_new_engine_ref_same_digest_is_promotable(client):  # noqa: F811
+    await _publish_catalog(client)
+    await client.post("/v1/experiments", json=_exp("e-ref", {"overrides": {"rvol_min": 1.5}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    await client.post("/v1/experiments/e-ref/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    rep = await _claim(client)
+    r = await client.post("/v1/experiments/e-ref/runner-result",
+                          json=_result(rep, engine_ref="fedcba9876543210fedcba9876543210fedcba98"),
+                          headers=H(RUNNER_TOK))
+    out = r.json()
+    assert out["verdict"] == "IMPROVED" and out["status"] == "PROMOTABLE" and out["provisional"] is False
+
+
 @pytest.mark.parametrize("field, value, reason", [
-    ("engine_ref", "fedcba9876543210fedcba9876543210fedcba98", "engine_ref"),
-    ("baseline_digest", "c" * 64, "baseline_digest differs"),
+    ("engine_digest", "f" * 64, "engine changed"),
+    ("baseline_digest", "c" * 64, "baseline changed"),
 ])
 async def test_replication_must_match_primary_engine_and_baseline(client, field, value, reason):  # noqa: F811
     await _publish_catalog(client)
@@ -799,7 +834,8 @@ async def test_replication_must_match_primary_engine_and_baseline(client, field,
     claim = await _claim(client)
     await client.post("/v1/experiments/e-pin/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
     rep = await _claim(client)
-    assert rep["pinned"] == {"engine_ref": ENGINE, "baseline_digest": BASELINE_DIGEST}
+    assert rep["pinned"] == {"engine_digest": ENGINE_DIGEST, "baseline_digest": BASELINE_DIGEST,
+                             "engine_ref": ENGINE}
     r = await client.post("/v1/experiments/e-pin/runner-result", json=_result(rep, **{field: value}),
                           headers=H(RUNNER_TOK))
     out = r.json()

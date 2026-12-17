@@ -475,12 +475,14 @@ class ExperimentLoopRepo:
         primary:     IMPROVED → QUEUED(replication) (or NOT_REPLICATED without a
                      replication window); otherwise EVALUATED.
         replication: IMPROVED → PROMOTABLE; otherwise NOT_REPLICATED.
-        provisional (engine fidelity partial at claim or engine_ref not a clean sha,
+        provisional (engine fidelity partial at claim, engine_ref not a clean sha or
+                     engine_digest missing,
                      ``provisional_gaps`` not None): verdict stored, status EVALUATED,
                      provisional=true — never replicated, never PROMOTABLE.
-        replication_blockers (replication ran another engine_ref / baseline than the
+        replication_blockers (replication ran another engine_digest / baseline than the
                      primary): NOT_REPLICATED with the reasons, whatever the verdict.
-        plan_pins (primary only): primary_engine_ref + baseline_digest written into the
+        plan_pins (primary only): primary_engine_digest + baseline_digest (+ primary_engine_ref
+                     for provenance) written into the
                      evaluation plan for the replication check.
         A retried post of the identical result for a claim already recorded → "exists".
         """

@@ -93,6 +93,18 @@
         "primary": {
           "$ref": "#/$defs/EvaluationWindow"
         },
+        "primary_engine_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Digest"
+        },
         "primary_engine_ref": {
           "anyOf": [
             {
