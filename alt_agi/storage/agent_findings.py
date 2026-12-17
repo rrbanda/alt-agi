@@ -210,6 +210,22 @@ def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _atomic(db: duckdb.DuckDBPyConnection, fn):
+    """Run ``fn(db)`` in one explicit transaction (called inside the single-writer
+    executor, so no other statement interleaves); ROLLBACK on any error."""
+    db.execute("BEGIN")
+    try:
+        out = fn(db)
+        db.execute("COMMIT")
+        return out
+    except Exception:
+        try:
+            db.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -417,9 +433,8 @@ class AgentFindingsRepo:
     async def record_issue(self, finding_id: str, *, issue_url: str, issue_number: int,
                            filed_by: str) -> tuple[dict[str, Any], bool]:
         """Store the filed issue (idempotent: an existing row is returned unchanged,
-        created=False) and move an open finding to ``escalated``."""
-        def _do() -> bool:
-            db = self._db._db
+        created=False) and move an open finding to ``escalated`` — both in one transaction."""
+        def _tx(db) -> bool:
             if db.execute("SELECT 1 FROM agent_finding_issues WHERE finding_id=?", [finding_id]).fetchone():
                 return False
             now = _now()
@@ -431,6 +446,9 @@ class AgentFindingsRepo:
                 "review_note=? WHERE finding_id=? AND status='open'",
                 [filed_by, now, issue_url, "automatically escalated: GitHub issue filed", finding_id])
             return True
+
+        def _do() -> bool:
+            return _atomic(self._db._db, _tx)
         created = await self._db.run_async(_do)
         return await self.get_issue(finding_id), created
 
@@ -441,8 +459,7 @@ class AgentFindingsRepo:
         Findings with a human (non-filer) verdict other than escalated keep it."""
         reason = (state_reason or "").lower() or None
 
-        def _do() -> bool:
-            db = self._db._db
+        def _tx(db) -> bool:
             if db.execute("SELECT 1 FROM agent_finding_issues WHERE finding_id=?", [finding_id]).fetchone() is None:
                 return False
             now = _now()
@@ -462,6 +479,9 @@ class AgentFindingsRepo:
                     "WHERE finding_id=? AND status IN ('confirmed', 'rejected') AND reviewer=?",
                     [now, "GitHub issue reopened", finding_id, updated_by])
             return True
+
+        def _do() -> bool:
+            return _atomic(self._db._db, _tx)
         if not await self._db.run_async(_do):
             return None
         return await self.get_issue(finding_id)

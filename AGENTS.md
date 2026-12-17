@@ -792,7 +792,10 @@ severity (blocker first) then age; at most one per (record_id, normalized check)
 the agent's choice and a reworded defect is a new finding, so this bounds a grounded-but-wrong audit.
 The filer files only the returned list (never more than `remaining_today`). State sync reads the issue at
 the STORED `issue_url` (owner/repo/number parsed from it; mismatched number / repo → skipped) and sends
-`issue_url` back; a different url than the recorded one → 409.
+`issue_url` back; a different url than the recorded one → 409. All agent text in the issue (incl.
+`check`, record/evidence ids) is neutralised (`@` → `@`+ZWSP, `<!--` escaped). The filer catches errors per
+item, keeps going and exits non-zero if any item failed. `record_issue` / `apply_issue_state` are single
+transactions.
 alt-agi holds NO GitHub token: the host-side `scripts/file_agent_issues.py` (gh CLI) reads
 `GET /v1/agent/findings/escalations`, finds an existing issue by the body marker
 `<!-- alt-agi-finding: fnd_… -->` or creates one (labels `agent-finding`, `severity:<s>`), posts
@@ -829,9 +832,11 @@ AltAgiAgentNoValueYet (verdict NO_VALUE_YET for 1 d, info). Gauges: `altagi_agen
 
 **Autonomous verdict** (`verdict` in `GET /v1/agent/value`, `value.py::value_verdict`): window from
 `AGENT_VALUE_START_DATE` or the first verified scheduled run; per skill + overall runs / verified / no-op /
-failed / tokens, findings by kind and defect severity, defects open/escalated/confirmed/rejected,
-informational count, experiments by status with `experiments_evaluated` / `experiments_improved` = null
-until an evaluation lifecycle writes verdicts (hook `experiment_outcomes`), tokens per confirmed defect,
+failed / tokens, findings by kind and defect severity, defects open/escalated/confirmed/rejected
+(confirmed/rejected ONLY from the auto-filed issue's closure; admin review verdicts never count and are
+reported as `admin_reviewed`), informational count, experiments by status with `experiments_evaluated` /
+`experiments_improved` = null until `storage/experiments_eval.experiment_outcome_counts(db)` exists (hook
+`experiment_outcomes` imports it tolerantly — lit up by PR #8's experiment loop), tokens per confirmed defect,
 median hours to settle. `COLLECTING` (< `AGENT_VALUE_MIN_DAYS` trading days or no verified scheduled run) →
 `VALUE_SHOWN` (confirmed defects + improved experiments ≥ `AGENT_VALUE_MIN_CONFIRMED` and verified rate
 ≥ 0.8) | `NO_VALUE_YET` (recommendation "consider ALT_AGI_AGENT_REQUIRED=false"; config never changed).

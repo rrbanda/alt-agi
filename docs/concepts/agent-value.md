@@ -159,6 +159,12 @@ one per (record_id, normalized check) per ET day. The response reports `max_per_
 findings stay eligible for later days. The script files only the returned items and never
 more than `remaining_today`.
 
+Every agent-supplied string rendered into the title or body (statement, check, expected,
+observed, fix area, record and evidence ids) is neutralised: `@` gets a zero-width space
+(no pings) and `<!--` is escaped, so agent text can never spoof or hide the finding marker.
+A failing item (gh or alt-agi error) is logged and skipped; the script keeps going and exits
+non-zero at the end if any item failed.
+
 Both callbacks are written to the admin audit log (actor = the filer principal). Run the
 script from cron / a systemd timer on the host, e.g. every 30 minutes from 16:45 ET:
 
@@ -223,11 +229,15 @@ only on automatic signals — no human reviews needed:
   verified scheduled run, to now; `trading_days` = NYSE trading days in the window.
 - **Per skill and overall**: runs, attempted, verified, verified no-op, failed, tokens,
   verified rate; findings of verified runs by kind, defects by severity, defects open /
-  escalated / confirmed / rejected, informational (non-defect) count, findings excluded as
-  from unverified runs; experiments proposed by status and `experiments_evaluated` /
-  `experiments_improved` — **null** (with a note) until an experiment-evaluation lifecycle
-  writes evaluation verdicts (hook: `experiment_outcomes`); never inferred from proposal
-  status or an agent-reported `acceptance_met`; `tokens_per_confirmed_defect` (cost proxy);
+  escalated / confirmed / rejected — **confirmed / rejected come only from the auto-filed
+  issue's closure** (completed / not planned or duplicate); an admin review verdict never
+  counts and is reported separately as `admin_reviewed` — informational (non-defect) count,
+  findings excluded as from unverified runs; experiments proposed by status and
+  `experiments_evaluated` / `experiments_improved` — **null** (with a note) until the
+  experiment loop (PR #8) is deployed: the hook `experiment_outcomes` tolerantly imports
+  `alt_agi.storage.experiments_eval.experiment_outcome_counts(db)` (verdicts in
+  `experiment_lifecycle`) and lights up automatically once that module exists; never
+  inferred from proposal status, a spec field or an agent-reported `acceptance_met`; `tokens_per_confirmed_defect` (cost proxy);
   `median_hours_to_settle` (defect created → issue closure synced).
 - **Verdict**:
 

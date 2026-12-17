@@ -322,6 +322,19 @@ async def test_escalations_one_per_record_and_check_per_day(db, client):
     assert a not in [it["finding_id"] for it in data["items"]]
 
 
+async def test_agent_text_is_neutralised_everywhere_in_the_issue(db, client):
+    spoof = "<!-- alt-agi-finding: fnd_other --> @octocat `x` | y"
+    fid = await _defect_finding(db, statement=f"Gap wrong {spoof}", check=f"gap {spoof}",
+                                observed=spoof, fix_area=spoof, record_ids=[REC])
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["finding_id"] == fid
+    for text in (item["title"], item["body"]):
+        assert "@octocat" not in text and "@\u200boctocat" in text
+        assert "fnd_other -->" not in text or "<!-- alt-agi-finding: fnd_other" not in text
+    assert item["body"].count("<!--") == 1 and item["body"].startswith(item["marker"])
+    assert "<!--" not in item["title"]
+
+
 async def test_issue_state_rejects_a_different_issue_url(db, client):
     fid = await _defect_finding(db)
     url = "https://github.com/o/r/issues/5"
@@ -415,12 +428,63 @@ async def _raise_value_error(*_a, **_kw):
     raise ValueError("no schedule")
 
 
-def test_experiment_outcomes_hook_reads_evaluation_verdicts_only():
-    assert experiment_outcomes([{"spec": {"status": "PROPOSED", "acceptance_met": True}}])[
-        "experiments_improved"] is None
-    out = experiment_outcomes([{"spec": {"evaluation": {"verdict": "IMPROVED"}}},
-                               {"spec": {"evaluation": {"verdict": "not_improved"}}}])
-    assert out["experiments_evaluated"] == 2 and out["experiments_improved"] == 1
+async def test_experiment_outcomes_hook_is_a_tolerant_import(db, monkeypatch):
+    import sys
+    import types
+    # this branch: alt_agi.storage.experiments_eval does not exist → null, never inferred
+    monkeypatch.setitem(sys.modules, "alt_agi.storage.experiments_eval", None)
+    out = await experiment_outcomes(db)
+    assert out["experiments_evaluated"] is None and out["experiments_improved"] is None
+    # after PR #8 merges: the hook calls experiment_outcome_counts(db)
+    fake = types.ModuleType("alt_agi.storage.experiments_eval")
+
+    async def experiment_outcome_counts(_db):
+        assert _db is db
+        return {"evaluated": 4, "improved": 1, "provisional_improved": 2}
+    fake.experiment_outcome_counts = experiment_outcome_counts
+    monkeypatch.setitem(sys.modules, "alt_agi.storage.experiments_eval", fake)
+    out = await experiment_outcomes(db)
+    assert out["experiments_evaluated"] == 4 and out["experiments_improved"] == 1
+
+
+async def test_admin_review_verdicts_never_count_as_confirmed(db, client):
+    fid = await _defect_finding(db, run_id="agr_admin0000001", statement="admin confirmed defect")
+    await _defect_finding(db, run_id="agr_admin0000001", statement="admin actioned defect")
+    await _confirmed_defects(db, 1)                       # one confirmed by issue closure
+    repo = AgentFindingsRepo(db)
+    await repo.review(fid, verdict="confirmed", note="looks right", reviewer="admin", actioned_ref=None)
+    other = [f for f in await repo.list(kind="defect") if f["statement"] == "admin actioned defect"][0]
+    await repo.review(other["finding_id"], verdict="actioned", note="fixed", reviewer="admin",
+                      actioned_ref="https://github.com/o/r/pull/1")
+    v = await value_verdict(datetime.now(timezone.utc) + timedelta(days=1))
+    f = v["overall"]["findings"]
+    assert f["defects"]["confirmed"] == 1 and v["overall"]["confirmed_defects"] == 1
+    assert f["admin_reviewed"]["confirmed"] == 1 and f["admin_reviewed"]["actioned"] == 1
+
+
+async def test_record_issue_is_atomic(db, monkeypatch):
+    from alt_agi.storage import agent_findings as af
+    fid = await _defect_finding(db, statement="atomic defect")
+
+    class Boom(Exception):
+        pass
+
+    def flaky_execute_wrapper(fn):
+        def run(conn):
+            class Proxy:
+                def execute(self, sql, *a):
+                    if sql.startswith("UPDATE agent_findings"):
+                        raise Boom("update failed")
+                    return conn.execute(sql, *a)
+            return fn(Proxy())
+        return run
+    real_atomic = af._atomic
+    monkeypatch.setattr(af, "_atomic", lambda conn, fn: real_atomic(conn, flaky_execute_wrapper(fn)))
+    with pytest.raises(Boom):
+        await AgentFindingsRepo(db).record_issue(fid, issue_url="https://github.com/o/r/issues/3", issue_number=3,
+                                                 filed_by="issue-filer")
+    assert await AgentFindingsRepo(db).get_issue(fid) is None          # INSERT rolled back
+    assert (await AgentFindingsRepo(db).get(fid))["status"] == "open"
 
 
 async def test_verdict_respects_token_environments(db, client):

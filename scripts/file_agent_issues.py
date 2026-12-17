@@ -102,11 +102,12 @@ def create_issue(repo: str, item: dict) -> tuple[str, int]:
     return m.group(0), int(m.group(1))
 
 
-def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> int:
+def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, int]:
+    """Returns (filed, failed). Fetching the list is fatal; a failing item is not."""
     data = _api(base, token, "GET", "/v1/agent/findings/escalations", params={"limit": "50"})
     if not data.get("enabled"):
         print("auto-escalation disabled (ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES empty)")
-        return 0
+        return 0, 0
     items = list(data.get("items") or [])
     budget = data.get("remaining_today")
     if isinstance(budget, int) and budget < len(items):     # defence in depth: never exceed the server cap
@@ -115,19 +116,24 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> int:
     if held:
         print(f"{held} eligible finding(s) held by the escalation caps "
               f"(max {data.get('max_per_day')}/day, {data.get('filed_today')} filed today)")
-    filed = 0
+    filed = failed = 0
     for item in items:
-        fid = item["finding_id"]
-        existing = find_existing(repo, fid, item["marker"])
-        if dry_run:
-            print(f"[dry-run] {fid}: {'existing ' + existing[0] if existing else 'would create'} — {item['title']}")
+        fid = item.get("finding_id", "?")
+        try:
+            existing = find_existing(repo, fid, item["marker"])
+            if dry_run:
+                print(f"[dry-run] {fid}: {'existing ' + existing[0] if existing else 'would create'} — {item['title']}")
+                continue
+            url, number = existing if existing else create_issue(repo, item)
+            res = _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-filed",
+                       body={"issue_url": url, "issue_number": number})
+        except (ApiError, RuntimeError, KeyError, ValueError) as exc:   # one bad item never stops the run
+            print(f"error: {fid}: {exc}", file=sys.stderr)
+            failed += 1
             continue
-        url, number = existing if existing else create_issue(repo, item)
-        res = _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-filed",
-                   body={"issue_url": url, "issue_number": number})
         print(f"{fid}: {'filed' if not existing else 'linked existing'} {url} (recorded: {res.get('created')})")
         filed += 1
-    return filed
+    return filed, failed
 
 
 def parse_issue_url(url: str) -> tuple[str, int] | None:
@@ -136,44 +142,55 @@ def parse_issue_url(url: str) -> tuple[str, int] | None:
     return (f"{m.group(1)}/{m.group(2)}", int(m.group(3))) if m else None
 
 
-def sync_states(base: str, token: str, repo: str, dry_run: bool) -> int:
+def sync_states(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, int]:
+    """Returns (synced, failed). Listing is fatal; a failing finding is not."""
     rows = _api(base, token, "GET", "/v1/agent/findings",
                 params={"status": "escalated", "kind": "defect", "limit": "500"}).get("items") or []
-    synced = 0
+    synced = failed = 0
     for row in rows:
-        fid = row["finding_id"]
-        issue = (_api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {})
-        url = str(issue.get("issue_url") or "")
-        parsed = parse_issue_url(url)
-        if parsed is None:
-            print(f"skip {fid}: stored issue_url does not parse: {url[:120]!r}", file=sys.stderr)
+        fid = row.get("finding_id", "?")
+        try:
+            done = _sync_one(base, token, repo, dry_run, fid)
+        except (ApiError, RuntimeError, ValueError) as exc:   # json errors are ValueError
+            print(f"error: {fid}: {exc}", file=sys.stderr)
+            failed += 1
             continue
-        url_repo, number = parsed
-        if issue.get("issue_number") != number:
-            print(f"skip {fid}: issue_number {issue.get('issue_number')} != {url}", file=sys.stderr)
-            continue
-        if url_repo.lower() != repo.lower():
-            print(f"skip {fid}: issue {url} is not in --repo {repo}", file=sys.stderr)
-            continue
-        view = json.loads(_gh(["issue", "view", str(number), "--repo", url_repo,
-                               "--json", "number,url,state,stateReason"]) or "{}")
-        if view.get("number") not in (None, number) or (view.get("url") and view["url"] != url):
-            print(f"skip {fid}: gh returned a different issue for {url}", file=sys.stderr)
-            continue
-        state = str(view.get("state") or "").lower()
-        reason = str(view.get("stateReason") or "").lower() or None
-        if state not in ("open", "closed") or (state == "open" and issue.get("state") == "open"):
-            continue
-        if reason not in (None, "completed", "not_planned", "duplicate", "reopened"):
-            reason = None
-        if dry_run:
-            print(f"[dry-run] {fid}: issue {url} is {state} ({reason})")
-            continue
-        _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-state",
-             body={"state": state, "state_reason": reason, "issue_url": url})
-        print(f"{fid}: issue {url} {state} ({reason}) synced")
-        synced += 1
-    return synced
+        synced += 1 if done else 0
+    return synced, failed
+
+
+def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str) -> bool:
+    issue = (_api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {})
+    url = str(issue.get("issue_url") or "")
+    parsed = parse_issue_url(url)
+    if parsed is None:
+        print(f"skip {fid}: stored issue_url does not parse: {url[:120]!r}", file=sys.stderr)
+        return False
+    url_repo, number = parsed
+    if issue.get("issue_number") != number:
+        print(f"skip {fid}: issue_number {issue.get('issue_number')} != {url}", file=sys.stderr)
+        return False
+    if url_repo.lower() != repo.lower():
+        print(f"skip {fid}: issue {url} is not in --repo {repo}", file=sys.stderr)
+        return False
+    view = json.loads(_gh(["issue", "view", str(number), "--repo", url_repo,
+                           "--json", "number,url,state,stateReason"]) or "{}")
+    if view.get("number") not in (None, number) or (view.get("url") and view["url"] != url):
+        print(f"skip {fid}: gh returned a different issue for {url}", file=sys.stderr)
+        return False
+    state = str(view.get("state") or "").lower()
+    reason = str(view.get("stateReason") or "").lower() or None
+    if state not in ("open", "closed") or (state == "open" and issue.get("state") == "open"):
+        return False
+    if reason not in (None, "completed", "not_planned", "duplicate", "reopened"):
+        reason = None
+    if dry_run:
+        print(f"[dry-run] {fid}: issue {url} is {state} ({reason})")
+        return False
+    _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-state",
+         body={"state": state, "state_reason": reason, "issue_url": url})
+    print(f"{fid}: issue {url} {state} ({reason}) synced")
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -191,13 +208,14 @@ def main(argv: list[str] | None = None) -> int:
         print("--repo owner/name (or ALT_AGI_GITHUB_ISSUES_REPO) is required", file=sys.stderr)
         return 2
     try:
-        filed = file_escalations(args.url, token, args.repo, args.dry_run)
-        synced = sync_states(args.url, token, args.repo, args.dry_run)
-    except (ApiError, RuntimeError) as exc:
+        filed, file_failed = file_escalations(args.url, token, args.repo, args.dry_run)
+        synced, sync_failed = sync_states(args.url, token, args.repo, args.dry_run)
+    except (ApiError, RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"done: {filed} filed/linked, {synced} state change(s) synced")
-    return 0
+    failed = file_failed + sync_failed
+    print(f"done: {filed} filed/linked, {synced} state change(s) synced, {failed} failed")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

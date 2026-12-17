@@ -157,3 +157,24 @@ def test_parse_issue_url(mod):
     assert mod.parse_issue_url("https://github.com/o/r/issues/12") == ("o/r", 12)
     assert mod.parse_issue_url("https://github.com/o/r/issues/12/extra") is None
     assert mod.parse_issue_url("https://github.com/o/r/pull/12") is None
+
+
+def test_one_failing_item_does_not_stop_the_run_and_exits_non_zero(mod, monkeypatch, capsys):
+    items = [_item("fnd_bad"), _item("fnd_abc")]
+    items[0]["marker"] = "<!-- alt-agi-finding: fnd_bad -->"
+    world = FakeWorld(escalations={"enabled": True, "items": items})
+    real_gh = world.gh
+
+    def gh(args, stdin=None):
+        if args[:2] == ["issue", "list"] and "fnd_bad in:body" in args:
+            raise RuntimeError("gh issue list failed: HTTP 502")
+        if args[:2] == ["issue", "view"]:
+            raise RuntimeError("gh issue view failed: not found")
+        return real_gh(args, stdin)
+    world.gh = gh
+    assert _run(mod, monkeypatch, world) == 1
+    assert [p for p, _ in world.posts] == ["/v1/agent/findings/fnd_abc/issue-filed"]   # kept going
+    err = capsys.readouterr()
+    assert "error: fnd_bad: gh issue list failed" in err.err and "error: fnd_old: gh issue view failed" in err.err
+    assert "1 filed/linked, 0 state change(s) synced, 2 failed" in err.out
+    assert TOKEN not in err.out + err.err

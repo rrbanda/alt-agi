@@ -31,7 +31,7 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from alt_agi.storage.agent_findings import KINDS, SEVERITIES, STATUSES
+from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
 from alt_agi.storage.agent_runs import run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -261,20 +261,29 @@ def _trading_days_between(start, end) -> int:
     return n
 
 
-def experiment_outcomes(exps: list[dict[str, Any]]) -> dict[str, Any]:
-    """HOOK for the experiment-evaluation lifecycle (another branch). Until experiments
-    carry an evaluation verdict, evaluated / improved are null — never inferred from a
-    proposal status or an agent-reported ``acceptance_met``. Reads defensively: counts
-    a spec ``evaluation.verdict`` (``improved`` / ``not_improved`` / …) when present."""
-    verdicts = [((e.get("spec") or {}).get("evaluation") or {}).get("verdict") for e in exps]
-    verdicts = [str(v).lower() for v in verdicts if v]
-    if not verdicts:
+async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
+    """HOOK for the experiment-evaluation lifecycle (PR #8, feat/experiment-loop).
+
+    That branch stores evaluation verdicts in its ``experiment_lifecycle`` table and exposes
+    ``await alt_agi.storage.experiments_eval.experiment_outcome_counts(db)`` (async, runs on
+    the single-writer executor; ``improved`` = non-provisional IMPROVED primary verdicts). This hook imports it
+    tolerantly: until that module exists (this branch) evaluated / improved are null, so the
+    count lights up automatically after the merge. Verdicts are never inferred from a proposal
+    status, an agent-reported ``acceptance_met`` or a spec field.
+    """
+    try:
+        from alt_agi.storage.experiments_eval import experiment_outcome_counts  # noqa: PLC0415
+    except ImportError:
+        experiment_outcome_counts = None
+    if experiment_outcome_counts is None or db is None:
         return {"experiments_evaluated": None, "experiments_improved": None,
-                "note": "no experiment evaluation verdicts exist yet (evaluation lifecycle not deployed); "
-                        "experiments do not count toward the verdict until they do"}
-    return {"experiments_evaluated": len(verdicts),
-            "experiments_improved": sum(1 for v in verdicts if v == "improved"),
-            "note": "counted from experiment evaluation verdicts"}
+                "note": "experiment evaluation lifecycle not deployed; experiments do not count "
+                        "toward the verdict until it is"}
+    counts = await experiment_outcome_counts(db) or {}
+    evaluated = counts.get("evaluated")
+    improved = counts.get("improved")
+    return {"experiments_evaluated": evaluated, "experiments_improved": improved,
+            "counts": counts, "note": "counted from experiment evaluation verdicts (experiment_lifecycle)"}
 
 
 def _blank_skill() -> dict[str, Any]:
@@ -328,8 +337,10 @@ async def value_verdict(now: datetime | None = None, *,
             f"WHERE started_at >= ?{run_where}", [start_dt, *run_params]).fetchall()
         findings = c.execute(
             "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "
-            "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in "
+            "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in, "
+            "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at "
             "FROM agent_findings f LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
+            "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
             "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
             f"WHERE f.created_at >= ?{f_where}", [start_dt, *f_params]).fetchall()
         exps = c.execute(
@@ -360,29 +371,35 @@ async def value_verdict(now: datetime | None = None, *,
     def _fblank() -> dict[str, Any]:
         return {"by_kind": {}, "defects_by_severity": {s: 0 for s in SEVERITIES},
                 "defects": {"open": 0, "escalated": 0, "confirmed": 0, "rejected": 0},
-                "informational": 0, "from_unverified_runs": 0}
+                "informational": 0, "from_unverified_runs": 0,
+                # human review verdicts: reported for information, never counted as value
+                "admin_reviewed": {v: 0 for v in ("confirmed", "actioned", "rejected", "duplicate")}}
     f_overall = _fblank()
     f_skill: dict[str, dict[str, Any]] = {}
     settle_hours: list[float] = []
-    for skill, kind, status, severity, created_at, reviewed_at, run_verified, grounded in findings:
+    for (skill, kind, status, severity, created_at, _reviewed_at, run_verified, _grounded,
+         has_issue, issue_state, issue_reason, issue_updated_at) in findings:
         fs = f_skill.setdefault(skill or "", _fblank())
+        # Only AUTOMATIC signals count: the auto-filed issue closed as completed confirms,
+        # not planned / duplicate rejects. An admin review verdict is reported separately.
+        closed = has_issue and issue_state == "closed"
+        auto = ISSUE_CLOSED_STATUS.get(issue_reason or "") if closed else None
         for agg in (fs, f_overall):
             if not run_verified:
                 agg["from_unverified_runs"] += 1
                 continue
             agg["by_kind"][kind] = agg["by_kind"].get(kind, 0) + 1
+            if status in agg["admin_reviewed"] and auto is None:
+                agg["admin_reviewed"][status] += 1
             if kind != "defect":
                 agg["informational"] += 1      # opinions / hypotheses / questions: never "value"
                 continue
             if severity in agg["defects_by_severity"]:
                 agg["defects_by_severity"][severity] += 1
-            bucket = ("confirmed" if status in ("confirmed", "actioned") else
-                      "rejected" if status in ("rejected", "duplicate") else
-                      "escalated" if status == "escalated" else "open")
+            bucket = auto or ("escalated" if has_issue else "open")
             agg["defects"][bucket] += 1
-        if (run_verified and kind == "defect" and status in ("confirmed", "actioned", "rejected", "duplicate")
-                and created_at is not None and reviewed_at is not None):
-            settle_hours.append((reviewed_at - created_at).total_seconds() / 3600)
+        if run_verified and kind == "defect" and auto and created_at is not None and issue_updated_at is not None:
+            settle_hours.append((issue_updated_at - created_at).total_seconds() / 3600)
     for skill, agg in per_skill.items():
         agg["verified_rate"] = _rate(agg["verified"], agg["attempted"])
         agg["findings"] = f_skill.get(skill, _fblank())
@@ -394,7 +411,7 @@ async def value_verdict(now: datetime | None = None, *,
     for e in exp_rows:
         st = str(e["spec"].get("status") or "UNKNOWN")
         exp_status[st] = exp_status.get(st, 0) + 1
-    outcomes = experiment_outcomes(exp_rows)
+    outcomes = await experiment_outcomes(db)
     confirmed = f_overall["defects"]["confirmed"]
     improved = outcomes["experiments_improved"] or 0
     value_points = confirmed + improved

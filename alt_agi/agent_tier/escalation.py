@@ -97,15 +97,25 @@ def select_escalations(candidates: list[dict[str, Any]], filed_today: list[dict[
                  "held_by_daily_cap": held_daily, "held_by_record_cap": held_record}
 
 
+def neutralise(text: Any) -> str:
+    """Make agent text inert in a (possibly PUBLIC) GitHub issue: @-mentions can't ping
+    (zero-width space after "@") and "<!--" can't open an HTML comment — so the text can
+    never spoof or hide the ``alt-agi-finding`` marker. Applied to every agent-supplied
+    string rendered into a title or body (_quote, _cell, title_for)."""
+    return str(text if text is not None else "").replace("@", "@\u200b").replace("<!--", "&lt;!--")
+
+
 def _quote(text: Any, limit: int = 1500) -> str:
     """Agent text as a markdown blockquote; @-mentions and HTML comments neutralised."""
-    t = str(text or "").strip()[:limit]
-    t = t.replace("@", "@\u200b").replace("<!--", "&lt;!--")
+    t = neutralise(str(text or "").strip()[:limit])
     return "\n".join(f"> {line}" if line else ">" for line in t.splitlines()) or "> (empty)"
 
 
 def _cell(text: Any, limit: int = 120) -> str:
-    return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ")[:limit]
+    """Inline / table-cell text: neutralised, no pipes, newlines or backticks (which could
+    close a code span)."""
+    t = str(text if text is not None else "").replace("\n", " ").replace("`", "'")[:limit]
+    return neutralise(t).replace("|", "\\|")
 
 
 def labels_for(severity: str | None) -> list[str]:
@@ -117,7 +127,7 @@ def title_for(finding: dict[str, Any]) -> str:
     sev = d.get("severity") or "unknown"
     head = f"[agent-finding][{sev}] {d.get('check') or finding.get('skill') or 'defect'}: "
     title = head + " ".join(str(finding.get("statement") or "").split())
-    title = title.replace("@", "@\u200b")
+    title = neutralise(title)
     return title if len(title) <= _TITLE_MAX else title[: _TITLE_MAX - 1] + "…"
 
 
@@ -149,16 +159,17 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
     if d.get("fix_area"):
         lines += ["", "**Suggested fix area (agent)**", _quote(d.get("fix_area"), 300)]
     lines += ["", "### Affected records"]
-    lines += [f"- `{r}` — `GET /v1/intelligence/{r}`" for r in record_ids] or ["- (none listed)"]
+    lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in record_ids] \
+        or ["- (none listed)"]
     lines += ["", "### Evidence (rendered from alt-agi's evidence ledger)",
               "| evidence id | tool | source | reference | data as of | known at | payload sha256 |",
               "|---|---|---|---|---|---|---|"]
     for g in grounded:
         e = entries.get(g)
         if e is None:
-            lines.append(f"| `{g}` | — | — | evidence purged or unknown | — | — | — |")
+            lines.append(f"| `{_cell(g)}` | — | — | evidence purged or unknown | — | — | — |")
             continue
-        lines.append(f"| `{g}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
+        lines.append(f"| `{_cell(g)}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
                      f"{_cell(e.get('source_reference'))} | {_cell(e.get('as_of'))} | {_cell(e.get('known_at'))} | "
                      f"`{_cell(e.get('payload_sha256'), 16)}` |")
     lines += ["", "### Provenance",
