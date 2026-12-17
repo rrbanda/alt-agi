@@ -8,7 +8,7 @@ it (``known_at``), and the evidence ids it was derived from.
 
 Bounds (config): a payload is kept only if it is at most ``EVIDENCE_MAX_PAYLOAD_BYTES``
 (256 KB), the run has fewer than ``EVIDENCE_MAX_ENTRIES_PER_RUN`` (2,000) entries and the
-run's total kept payload stays within ``EVIDENCE_MAX_RUN_PAYLOAD_BYTES`` (50 MB).
+run's total kept payload stays within ``EVIDENCE_MAX_RUN_PAYLOAD_BYTES`` (10 MB).
 Otherwise the entry is recorded digest-only (``payload_kept=false``): the agent still
 gets the data and the id can be cited, but references into its payload are refused
 with the reason (``drop_reason``).

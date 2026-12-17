@@ -59,6 +59,14 @@ Environment access (principals with an ``environments`` list)
 - Principals without a list (and the legacy token) are unrestricted. Recommended:
   ``hermes`` → ``["paper"]``, ``alt-ui`` → ``["paper"]``.
 
+Role principals (confinement)
+-----------------------------
+Principals named in ``EXPERIMENT_RUNNER_PRINCIPALS``, ``EXPERIMENT_PROMOTER_PRINCIPALS`` or
+``ISSUE_FILER_PRINCIPALS`` are host-side automation identities. Whatever their scopes, they
+may call only their role's (method, path) allow-list (``ROLE_ALLOWLISTS``); any other
+request → 403 ``ROLE_PRINCIPAL_FORBIDDEN``. A leaked runner token therefore cannot post
+CANDIDATES snapshots, read intelligence or create experiments.
+
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
 """
@@ -250,6 +258,71 @@ def required_scope(method: str, path: str) -> str:
     return "write"
 
 
+def _names(raw: str | None) -> frozenset[str]:
+    return frozenset(p.strip() for p in (raw or "").split(",") if p.strip())
+
+
+_SEG = r"[^/]+"
+# (methods, full-match path regex) per role. HEAD/OPTIONS are treated as GET.
+ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] = {
+    "experiment-runner": (
+        (frozenset({"PUT"}), re.compile(r"/v1/experiments/catalog")),
+        (frozenset({"POST"}), re.compile(r"/v1/experiments/claim")),
+        (frozenset({"POST"}), re.compile(rf"/v1/experiments/{_SEG}/runner-(result|failure)")),
+        (frozenset({"GET"}), re.compile(r"/v1/experiments(/.*)?")),
+    ),
+    "experiment-promoter": (
+        (frozenset({"GET"}), re.compile(rf"/v1/experiments/(promotions|reversals|{_SEG})")),
+        (frozenset({"POST"}), re.compile(
+            rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)")),
+    ),
+    "issue-filer": (
+        (frozenset({"GET"}), re.compile(r"/v1/agent/findings/escalations")),
+        # scripts/file_agent_issues.py state sync: list escalated findings, read one
+        (frozenset({"GET"}), re.compile(rf"/v1/agent/findings(/{_SEG})?")),
+        (frozenset({"POST"}), re.compile(rf"/v1/agent/findings/{_SEG}/(issue-filed|issue-state)")),
+    ),
+}
+
+
+def principal_roles(name: str | None) -> frozenset[str]:
+    """Confined roles held by ``name`` (from the *_PRINCIPALS settings)."""
+    if not name:
+        return frozenset()
+    roles = []
+    if name in _names(settings.EXPERIMENT_RUNNER_PRINCIPALS):
+        roles.append("experiment-runner")
+    if name in _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS):
+        roles.append("experiment-promoter")
+    if name in _names(settings.ISSUE_FILER_PRINCIPALS):
+        roles.append("issue-filer")
+    return frozenset(roles)
+
+
+def role_principal_names() -> frozenset[str]:
+    return (_names(settings.EXPERIMENT_RUNNER_PRINCIPALS) | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
+            | _names(settings.ISSUE_FILER_PRINCIPALS))
+
+
+def role_allows(roles: frozenset[str], method: str, path: str) -> bool:
+    method = method.upper()
+    if method in ("HEAD", "OPTIONS"):
+        method = "GET"
+    path = path.rstrip("/") or "/"
+    return any(method in methods and pattern.fullmatch(path)
+               for role in roles for methods, pattern in ROLE_ALLOWLISTS.get(role, ()))
+
+
+def enforce_role_confinement(request: Request, principal: Principal) -> None:
+    """403 ROLE_PRINCIPAL_FORBIDDEN when a role principal leaves its allow-list."""
+    roles = principal_roles(principal.name) if principal.authenticated else frozenset()
+    if roles and not role_allows(roles, request.method, request.url.path):
+        raise HTTPException(status_code=403, detail={
+            "error": "ROLE_PRINCIPAL_FORBIDDEN", "principal": principal.name,
+            "roles": sorted(roles),
+            "detail": "this principal may only call its role's endpoints"})
+
+
 _ANONYMOUS_TEST = Principal("anonymous-test", frozenset({"admin"}), authenticated=False)
 
 
@@ -340,6 +413,7 @@ async def require_token(request: Request) -> Principal:
     principal = resolve_principal(request)
     if scope == "admin":
         request.state.admin_audit.update(actor=principal.name, authenticated=principal.authenticated)
+    enforce_role_confinement(request, principal)
     _enforce(request, principal, scope)
     _enforce_environment_query(request, principal)
     return principal

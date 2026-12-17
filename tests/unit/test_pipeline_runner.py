@@ -80,7 +80,7 @@ def _env_recording_client(monkeypatch, seen: list[str]):
         seen.append(env)
         if env == "live":   # a paper-only pipeline principal is refused live reads
             return _httpx.Response(403, json={"detail": "environment not permitted"})
-        return _httpx.Response(200, json={"items": [{"snapshot_id": f"snap-{env}"}]})
+        return _httpx.Response(200, json={"items": [{"snapshot_id": f"snap-{env}", "produced_by": "pipeline"}]})
 
     real = _httpx.AsyncClient
     monkeypatch.setattr(_runner.httpx, "AsyncClient",

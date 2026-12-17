@@ -192,7 +192,7 @@ _SNAP_COLS = [
     "account_ref", "strategy_id", "strategy_version", "config_digest",
     "session_id", "session_date", "data_feed", "source_type", "quality",
     "content_digest", "observed_at", "available_at", "recorded_at",
-    "payload", "limitations", "source_ref", "canonical_digest",
+    "payload", "limitations", "source_ref", "canonical_digest", "produced_by",
 ]
 
 _INTEL_COLS = [
@@ -275,6 +275,9 @@ class SnapshotRepo:
                     "limitations": json.dumps(row.get("limitations", []), default=str),
                     "source_ref": row.get("source_ref", ""),
                     "canonical_digest": canonical,
+                    # Server-assigned provenance; not part of the canonical digest, so a
+                    # replay by another principal stays an idempotent "exists".
+                    "produced_by": row.get("produced_by"),
                 }
                 db.execute(_insert_sql("snapshots", _SNAP_COLS), [values[c] for c in _SNAP_COLS])
                 db.execute("COMMIT")

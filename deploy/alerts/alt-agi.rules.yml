@@ -7,6 +7,8 @@
 #   altagi_trading_session_today, altagi_freshness_last_evaluation_timestamp_seconds
 #   altagi_pipeline_enabled, altagi_pipeline_consecutive_errors, altagi_pipeline_job_consecutive_failures
 #   altagi_db_table_rows, altagi_db_row_threshold
+#   altagi_db_file_size_bytes, altagi_db_volume_size_bytes, altagi_db_volume_free_bytes
+#   altagi_purge_last_success_timestamp_seconds, altagi_purge_runs_total{outcome}
 #   altagi_kill_switch_halted
 #   altagi_backup_configured, altagi_backup_last_success_timestamp_seconds,
 #   altagi_backup_last_scheduled_timestamp_seconds
@@ -155,6 +157,29 @@ groups:
         annotations:
           summary: "DuckDB table {{ $labels.table }} above ALT_AGI_DB_ALERT_ROW_THRESHOLD"
           description: "Preview a purge with POST /v1/db/purge?dry_run=true."
+
+      - alert: AltAgiDbVolumeNearlyFull
+        # DuckDB file + WAL above 80% of the volume (ALT_AGI_DB_VOLUME_SIZE_BYTES, else the
+        # filesystem total), or under 10% of the volume free (backups share the volume).
+        expr: >
+          altagi_db_file_size_bytes > 0.8 * altagi_db_volume_size_bytes
+          or on(instance)
+          altagi_db_volume_free_bytes < 0.1 * altagi_db_volume_size_bytes
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "alt-agi DuckDB volume nearly full (file > 80% of volume or < 10% free)"
+          description: "Check GET /v1/db/stats and the scheduled purge (log 'purge: scheduled purge'); lower *_RETENTION_DAYS or grow the volume."
+
+      - alert: AltAgiPurgeFailing
+        expr: increase(altagi_purge_runs_total{outcome="error"}[1d]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "alt-agi scheduled retention purge failed"
+          description: "Check logs for 'purge: scheduled purge failed'; preview with POST /v1/db/purge?dry_run=true."
 
       - alert: AltAgiKillSwitchHalted
         expr: altagi_kill_switch_halted == 1

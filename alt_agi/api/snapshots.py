@@ -181,6 +181,7 @@ async def create_snapshot(
 
     snapshot_id = body["snapshot_id"]
     row = snapshot_row(body)
+    row["produced_by"] = getattr(_auth, "name", None)
 
     repo = _repo()
     try:

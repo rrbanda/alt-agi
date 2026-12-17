@@ -21,6 +21,8 @@ EXPORTED = {
     "altagi_agent_budget_exhausted", "altagi_agent_budget_remaining_tokens",
     "altagi_agent_findings_oldest_open_age_seconds", "altagi_agent_escalations_oldest_pending_age_seconds",
     "altagi_agent_value_verdict",
+    "altagi_db_file_size_bytes", "altagi_db_volume_size_bytes", "altagi_db_volume_free_bytes",
+    "altagi_purge_runs_total",
 }
 
 

@@ -166,6 +166,10 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_BACKUP_RETENTION_COUNT` | `7` | No |
 | `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `true` | No (daily backup on NYSE trading days) |
 | `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `16:30` | No |
+| `ALT_AGI_PURGE_SCHEDULE_ENABLED` / `_TIME_ET` | `true` / `16:45` | No (daily retention purge, `dry_run=false`, NYSE trading days, after the backup) |
+| `ALT_AGI_DB_VOLUME_SIZE_BYTES` | `0` | No (volume size for `altagi_db_volume_size_bytes` / the >80% alert; 0 = filesystem total) |
+| `ALT_AGI_MAX_REQUEST_BODY_BYTES` / `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `2 MB` / `32 MB` | No (413 above; large = snapshots, intelligence, experiment catalog, runner-result, results) |
+| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `"pipeline,legacy-api-token,anonymous-test"` | No (snapshots.produced_by the pipeline ranks; + pipeline principal + admin principals; never role/agent principals) |
 | `ALT_AGI_API_URL` | `http://localhost:8090` | No |
 | `ALT_AGI_BACKEND_BASE_URL` | `""` | No (import endpoint returns 503 if unset) |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `""` | No |
@@ -298,7 +302,14 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   report over the visible runs/findings/experiments). `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` must be within
   the agent principal's list (production refuses to start otherwise; dev warns) and on-demand runs with an
   `args.environment` outside it are 422.
-- **/mcp** is authenticated by `mcp_server/asgi.py` (read scope to connect; tools forward the same token
+- **Role principals** (`EXPERIMENT_RUNNER_PRINCIPALS`, `EXPERIMENT_PROMOTER_PRINCIPALS`,
+  `ISSUE_FILER_PRINCIPALS`) are confined to their role's (method, path) allow-list
+  (`ROLE_ALLOWLISTS` in `api/auth.py`); anything else → 403 `ROLE_PRINCIPAL_FORBIDDEN`. Production
+  refuses role tokens without exactly `["write"]` or listed as deterministic/agent/candidate producers.
+- **Snapshot provenance**: `snapshots.produced_by` (migration 17) = authenticated principal (in-process
+  backend imports: the pipeline principal). The pipeline ranks only CANDIDATES from
+  `CANDIDATE_SNAPSHOT_PRODUCERS` / the pipeline principal / admins (NULL = pre-migration legacy only).
+- **/mcp** is authenticated by `mcp_server/asgi.py` (in production only `AGENT_PRINCIPALS` may connect; tools forward the same token
   to REST, so writes need write scope and every rule above applies) and rate limited per principal.
 
 Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`), never UTC dates.

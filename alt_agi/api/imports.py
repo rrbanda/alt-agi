@@ -86,15 +86,20 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
             detail="Backend returned no snapshots — no data was imported",
         )
 
-    return await store_backend_snapshots(snapshots)
+    return await store_backend_snapshots(snapshots, produced_by=getattr(_auth, "name", None))
 
 
-async def store_backend_snapshots(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+async def store_backend_snapshots(snapshots: list[dict[str, Any]], *,
+                                  produced_by: str | None = None) -> dict[str, Any]:
     """Validate and store backend snapshots through the canonical snapshot path.
 
     Shared by POST /v1/import/backend and the post-close import (agent_tier/post_close_import.py).
+    ``produced_by`` is the authenticated principal (admin import); in-process callers
+    leave it None and the rows are stamped with the pipeline principal's name.
     Returns {"imported", "skipped", "rejected", "total", "snapshot_ids"}.
     """
+    from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
+    producer = produced_by or pipeline_principal_name()
     repo = _snap_repo()
     imported = 0
     skipped = 0
@@ -115,6 +120,7 @@ async def store_backend_snapshots(snapshots: list[dict[str, Any]]) -> dict[str, 
             continue
 
         row = snapshot_row(snap, default_source_ref="backend", default_quality="PARTIAL")
+        row["produced_by"] = producer
         try:
             result = await repo.insert(row)
             stored_ids.append(snap_id)

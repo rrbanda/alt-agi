@@ -362,6 +362,18 @@ def _migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
     migration_forward_confirmation(conn)
 
 
+SNAPSHOT_PRODUCED_BY_SINCE_KEY = "snapshots_produced_by_since"
+
+
+def _migration_17_snapshot_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
+    """snapshots.produced_by — the authenticated principal (or in-process importer) that
+    wrote each snapshot. Existing rows stay NULL (legacy); the instant the column appeared
+    is kept in metadata so a NULL row recorded later is never treated as legacy."""
+    conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
+    conn.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?)",
+                 [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(timezone.utc).isoformat()])
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -385,6 +397,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (15, "experiment_lifecycle per-ambiguity-mode verdicts (v1.5)", _migration_ambiguity_mode_verdicts),
     (16, "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
      _migration_forward_confirmation),
+    (17, "snapshots.produced_by — server-assigned snapshot provenance", _migration_17_snapshot_produced_by),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -541,6 +554,12 @@ class DuckDatabase:
     async def current_schema_version(self) -> int | None:
         """Schema version as recorded in the database file (metadata.schema_version)."""
         return await self.run_async(lambda: read_schema_version(self._db))
+
+    async def get_metadata(self, key: str) -> str | None:
+        def _do():
+            row = self._db.execute("SELECT value FROM metadata WHERE key=?", [key]).fetchone()
+            return row[0] if row else None
+        return await self.run_async(_do)
 
     # ── Maintenance ───────────────────────────────────────────────────────────
 

@@ -157,12 +157,13 @@ def _agent_tier_problems(tokens) -> list[str]:
     return problems
 
 
-def _experiment_role_problems() -> list[str]:
+def _experiment_role_problems(tokens=()) -> list[str]:
     """Experiment runner / promoter / issue-filer principals must be dedicated identities: never
     an agent principal (the agent would grade its own proposals) nor, for the experiment roles,
-    a deterministic producer."""
+    a deterministic producer; none may be a CANDIDATES snapshot producer, and a configured role
+    token must hold exactly the write scope (never admin: role tokens live in host env files)."""
     from alt_agi.api.experiments import promoter_principals, runner_principals  # noqa: PLC0415
-    from alt_agi.api.provenance import agent_principals, deterministic_producers  # noqa: PLC0415
+    from alt_agi.api.provenance import _csv, agent_principals, deterministic_producers  # noqa: PLC0415
     problems = []
     for role, names in (("EXPERIMENT_RUNNER_PRINCIPALS", runner_principals()),
                         ("EXPERIMENT_PROMOTER_PRINCIPALS", promoter_principals())):
@@ -174,6 +175,14 @@ def _experiment_role_problems() -> list[str]:
     clash = sorted(settings.issue_filer_principals & agent_principals())
     if clash:
         problems.append(f"ALT_AGI_ISSUE_FILER_PRINCIPALS {clash} overlap agent principals")
+    roles = runner_principals() | promoter_principals() | set(settings.issue_filer_principals)
+    clash = sorted(roles & _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS))
+    if clash:
+        problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
+    bad_scopes = sorted(e.name for e in tokens if e.name in roles and set(e.scopes) != {"write"})
+    if bad_scopes:
+        problems.append(f"role principal(s) {bad_scopes} must hold exactly the write scope in "
+                        "ALT_AGI_API_TOKENS (not read-only, not admin)")
     return problems
 
 
@@ -228,7 +237,7 @@ def _validate_startup_config() -> None:
             pipeline_problem = _pipeline_token_problem()
             if pipeline_problem:
                 problems.append(pipeline_problem)
-        problems += _experiment_role_problems()
+        problems += _experiment_role_problems(tokens)
         if settings.agent_required:
             problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
         else:
@@ -246,7 +255,7 @@ def _validate_startup_config() -> None:
         if pipeline_problem:
             logger.warning("config: %s — pipeline publishes will fail", pipeline_problem)
     if settings.ENVIRONMENT != "production":
-        for problem in _experiment_role_problems():
+        for problem in _experiment_role_problems(tokens):
             logger.warning("config: %s — those principals get 403 on those endpoints", problem)
     if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
         logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
@@ -285,6 +294,11 @@ async def lifespan(app: FastAPI):
             settings.BACKUP_SCHEDULE_TIME_ET,
         ))
 
+    purge_task = None
+    if settings.PURGE_SCHEDULE_ENABLED and settings.db_url != ":memory:":
+        from alt_agi.ops.purge import run_purge_schedule  # noqa: PLC0415
+        purge_task = asyncio.create_task(run_purge_schedule(get_duck, settings.PURGE_SCHEDULE_TIME_ET))
+
     # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
     freshness_task = asyncio.create_task(freshness_mod.run_monitor(get_duck))
 
@@ -316,7 +330,7 @@ async def lifespan(app: FastAPI):
         yield
 
     await agent_service.shutdown()
-    for task in (pipeline_task, backup_task, freshness_task, agent_task):
+    for task in (pipeline_task, backup_task, purge_task, freshness_task, agent_task):
         if task is not None:
             task.cancel()
             try:
@@ -405,6 +419,9 @@ class _RequestIDMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(_RequestIDMiddleware)
+# Outermost: reject oversized bodies before any middleware (audit) reads them.
+from alt_agi.api.bodylimit import BodySizeLimitMiddleware  # noqa: E402
+app.add_middleware(BodySizeLimitMiddleware)
 
 app.include_router(health_router)
 app.include_router(skills_router, dependencies=[Depends(require_token)])

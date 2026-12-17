@@ -225,6 +225,32 @@ async def refresh_db_gauges(db) -> None:
         if n >= 0:
             observability.DB_TABLE_ROWS.labels(table=table).set(n)
     observability.DB_ROW_THRESHOLD.set(settings.DB_ALERT_ROW_THRESHOLD)
+    disk = db_disk_usage(settings.db_url, settings.DB_VOLUME_SIZE_BYTES)
+    if disk is not None:
+        observability.DB_FILE_SIZE.set(disk["file_bytes"])
+        observability.DB_VOLUME_SIZE.set(disk["volume_bytes"])
+        observability.DB_VOLUME_FREE.set(disk["free_bytes"])
+
+
+def db_disk_usage(db_path: str, configured_volume_bytes: int = 0) -> dict[str, int] | None:
+    """DuckDB file (+ WAL) size and the volume's size / free bytes; None for :memory:."""
+    import os  # noqa: PLC0415
+    import shutil  # noqa: PLC0415
+    if not db_path or db_path == ":memory:":
+        return None
+    file_bytes = 0
+    for path in (db_path, db_path + ".wal"):
+        try:
+            file_bytes += os.path.getsize(path)
+        except OSError:
+            pass
+    try:
+        usage = shutil.disk_usage(os.path.dirname(db_path) or ".")
+    except OSError:
+        return None
+    return {"file_bytes": file_bytes,
+            "volume_bytes": configured_volume_bytes if configured_volume_bytes > 0 else usage.total,
+            "free_bytes": usage.free}
 
 
 async def run_monitor(get_db: Callable[[], Any], interval_seconds: float = 60.0) -> None:
