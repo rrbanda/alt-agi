@@ -51,6 +51,7 @@ _EVENT_TYPES = frozenset({
     "agent_run_started",
     "agent_run_finished",
     "agent_run_skipped",
+    "ops_alert",
     "heartbeat",
 })
 

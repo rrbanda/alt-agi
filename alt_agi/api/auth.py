@@ -61,8 +61,9 @@ Environment access (principals with an ``environments`` list)
 
 Role principals (confinement)
 -----------------------------
-Principals named in ``EXPERIMENT_RUNNER_PRINCIPALS``, ``EXPERIMENT_PROMOTER_PRINCIPALS`` or
-``ISSUE_FILER_PRINCIPALS`` are host-side automation identities. Whatever their scopes, they
+Principals named in ``EXPERIMENT_RUNNER_PRINCIPALS``, ``EXPERIMENT_PROMOTER_PRINCIPALS``,
+``ISSUE_FILER_PRINCIPALS`` or ``MONITORING_PRINCIPALS`` (Alertmanager webhook + /metrics
+scrape) are automation identities. Whatever their scopes, they
 may call only their role's (method, path) allow-list (``ROLE_ALLOWLISTS``); any other
 request → 403 ``ROLE_PRINCIPAL_FORBIDDEN``. A leaked runner token therefore cannot post
 CANDIDATES snapshots, read intelligence or create experiments.
@@ -282,6 +283,11 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(rf"/v1/agent/findings(/{_SEG})?")),
         (frozenset({"POST"}), re.compile(rf"/v1/agent/findings/{_SEG}/(issue-filed|issue-state)")),
     ),
+    # Alertmanager webhook receiver + Prometheus scrape (MONITORING_PRINCIPALS).
+    "monitoring": (
+        (frozenset({"POST"}), re.compile(r"/v1/ops/alerts/webhook")),
+        (frozenset({"GET"}), re.compile(r"/metrics")),
+    ),
 }
 
 
@@ -296,12 +302,25 @@ def principal_roles(name: str | None) -> frozenset[str]:
         roles.append("experiment-promoter")
     if name in _names(settings.ISSUE_FILER_PRINCIPALS):
         roles.append("issue-filer")
+    if name in _names(settings.MONITORING_PRINCIPALS):
+        roles.append("monitoring")
     return frozenset(roles)
 
 
 def role_principal_names() -> frozenset[str]:
     return (_names(settings.EXPERIMENT_RUNNER_PRINCIPALS) | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
-            | _names(settings.ISSUE_FILER_PRINCIPALS))
+            | _names(settings.ISSUE_FILER_PRINCIPALS) | _names(settings.MONITORING_PRINCIPALS))
+
+
+def require_named_principal(principal: Principal, names: frozenset[str], setting: str) -> None:
+    """403 PRINCIPAL_NOT_ALLOWED unless ``principal`` is one of ``names`` (endpoint-level
+    check on top of the scope policy). Auth-skipped test/fixture requests pass."""
+    if not principal.authenticated:
+        return
+    if principal.name not in names:
+        raise HTTPException(status_code=403, detail={
+            "error": "PRINCIPAL_NOT_ALLOWED", "principal": principal.name,
+            "detail": f"only principals listed in ALT_AGI_{setting} may call this endpoint"})
 
 
 def role_allows(roles: frozenset[str], method: str, path: str) -> bool:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +28,7 @@ from alt_agi.pipeline import runner as pipeline_runner
 from alt_agi import events as event_bus
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
+logger = logging.getLogger(__name__)
 
 
 def _today_utc() -> str:
@@ -179,6 +181,23 @@ async def session_today(
         "file_size_mb": db_stats.get("file_size_mb"),
     }
 
+    # ── 5b. Ops alerts (environment-neutral + this principal's environments) ──
+    try:
+        from alt_agi.ops import alerts as alerts_mod  # noqa: PLC0415
+        alert_state = await alerts_mod.summary(
+            db, environments=getattr(_auth, "environments", None), status="firing", limit=5)
+        alerts_summary = {
+            "firing_total": alert_state["counts"]["firing_total"],
+            "firing_by_severity": alert_state["counts"]["firing_by_severity"],
+            "monitoring": alert_state["monitoring"],
+            "latest": [{k: a.get(k) for k in ("fingerprint", "source", "alertname", "severity",
+                                              "summary", "starts_at", "last_seen")}
+                       for a in alert_state["alerts"]],
+        }
+    except Exception as exc:  # the dashboard must render without the alerts block
+        logger.warning("session/today: ops alerts unavailable: %s", exc)
+        alerts_summary = {"error": "unavailable"}
+
     # ── 6. Skill readiness summary ────────────────────────────────────────────
     complete_skills = [s for s, v in skills.items() if v.get("status") == "COMPLETE"]
     missing_skills = [s for s, v in skills.items() if not v.get("has_record")]
@@ -201,6 +220,7 @@ async def session_today(
         "pipeline": pipeline_summary,
         "generating": generating,
         "db": db_health,
+        "alerts": alerts_summary,
     }
 
 
@@ -332,6 +352,7 @@ _SSE_OPENAPI_EXTRA = {
                             "- `agent_run_started`: `{run_id, skill, environment}`\n"
                             "- `agent_run_finished`: `{run_id, skill, environment, status, verified, outcome}`\n"
                             "- `agent_run_skipped`: `{run_id, skill, environment, reason}`\n"
+                            "- `ops_alert`: `{fingerprint, source, alertname, severity, status, summary, starts_at, ends_at, last_seen[, environment]}` — an ops alert fired/resolved/changed severity (GET /v1/ops/alerts). Environment-neutral (strategy_id null); one tagged paper/live is only sent to principals allowed that environment\n"
                             "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history\n\n"
                             "Intelligence and pipeline_* events also carry `source_type` and `environment` of the "
                             "record/snapshot they describe; a token with an `environments` list only receives "
@@ -381,7 +402,7 @@ async def session_stream(
                     "Options: intelligence_published, pipeline_started, pipeline_step_started, "
                     "pipeline_step_complete, pipeline_complete, pipeline_error, "
                     "generation_started, generation_complete, agent_run_started, "
-                    "agent_run_finished, agent_run_skipped",
+                    "agent_run_finished, agent_run_skipped, ops_alert",
     ),
     last_event_id: int | None = Query(None, alias="Last-Event-ID", description="Resume from event ID"),
     last_event_id_header: str | None = Header(

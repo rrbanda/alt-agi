@@ -11,7 +11,9 @@ disables that category. Safeguards of the automatic purge:
   the manual POST /v1/db/purge keeps its behaviour;
 - (both paths) snapshots cited by an intelligence record and agent runs/evidence cited by
   an open or escalated finding are kept. Experiments, quarantine_log, QUARANTINED_FIXTURE rows and the
-append-only ops tables are never purged (see PurgeRepo).
+append-only ops tables are never purged (see PurgeRepo). Ops alerts: notification-log rows
+(``ops_alert_events``) older than ALERT_EVENT_RETENTION_DAYS and resolved ``ops_alerts`` older
+than ALERT_RESOLVED_RETENTION_DAYS are deleted; firing alerts and the heartbeat never are.
 """
 from __future__ import annotations
 
@@ -55,6 +57,11 @@ async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = Non
         snapshot_retention_days=s_ret, fixture_retention_days=f_ret, dry_run=dry_run,
         protect_actual=protect_actual)
     audit_result = await purge_repo.purge_agent_audit(retention_days=a_ret, dry_run=dry_run)
+    from alt_agi.storage.ops_alerts import OpsAlertRepo  # noqa: PLC0415
+    ev_ret = _resolve(None, settings.ALERT_EVENT_RETENTION_DAYS)
+    res_ret = _resolve(None, settings.ALERT_RESOLVED_RETENTION_DAYS)
+    alerts_result = await OpsAlertRepo(db).purge(
+        event_retention_days=ev_ret, resolved_retention_days=res_ret, dry_run=dry_run)
 
     if not dry_run:
         # Checkpoint after a real purge so freed pages are reclaimed from disk
@@ -67,12 +74,16 @@ async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = Non
         "intelligence": intel_result,
         "snapshots": snap_result,
         "agent_audit": audit_result,
-        total_key: sum(r.get(total_key, 0) for r in (intel_result, snap_result, audit_result)),
+        "ops_alerts": alerts_result,
+        total_key: sum(r.get(total_key, 0)
+                       for r in (intel_result, snap_result, audit_result, alerts_result)),
         "retention_used": {
             "intel_retention_days": i_ret,
             "snapshot_retention_days": s_ret,
             "fixture_retention_days": f_ret,
             "agent_audit_retention_days": a_ret,
+            "alert_event_retention_days": ev_ret,
+            "alert_resolved_retention_days": res_ret,
         },
     }
 
@@ -105,7 +116,7 @@ async def scheduled_purge(db) -> dict[str, Any]:
     except Exception:
         observability.PURGE_RUNS.labels(outcome="error").inc()
         raise
-    for category in ("intelligence", "snapshots", "agent_audit"):
+    for category in ("intelligence", "snapshots", "agent_audit", "ops_alerts"):
         n = int((result.get(category) or {}).get("total_deleted", 0) or 0)
         if n:
             observability.PURGE_DELETED.labels(category=category).inc(n)

@@ -1,11 +1,15 @@
-"""Operational endpoints — GET /v1/ops/freshness."""
+"""Operational endpoints — GET /v1/ops/freshness, ops alerts (/v1/ops/alerts*)."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import Principal, enforce_environment, require_named_principal, require_token
+from alt_agi.config import settings
+from alt_agi.ops import alerts as alerts_mod
+from alt_agi.ops.alerts import AlertmanagerWebhook, WorkerAlert
 from alt_agi.ops.freshness import compute_freshness
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -30,3 +34,66 @@ async def freshness(
         except ValueError:
             raise HTTPException(status_code=422, detail="session_date must be YYYY-MM-DD") from None
     return await compute_freshness(get_duck(), session_date)
+
+
+# ── Ops alerts ────────────────────────────────────────────────────────────────
+
+@router.post("/alerts/webhook")
+async def alertmanager_webhook(payload: AlertmanagerWebhook,
+                               principal: Principal = Depends(require_token)) -> dict:
+    """Alertmanager webhook receiver (``webhook_configs``, payload version "4").
+
+    Only ALT_AGI_MONITORING_PRINCIPALS (a role principal confined to this endpoint and
+    GET /metrics; configure ``http_config.authorization.credentials`` in Alertmanager).
+    Each alert is upserted by fingerprint into the current alert state and appended to
+    the notification log; ``alertname=Watchdog`` refreshes the monitoring heartbeat
+    instead of being stored as a problem. State changes are pushed as ``ops_alert`` SSE
+    events on /v1/session/stream.
+    """
+    require_named_principal(principal, settings.monitoring_principals, "MONITORING_PRINCIPALS")
+    return await alerts_mod.ingest_alertmanager(get_duck(), payload, received_by=principal.name)
+
+
+@router.post("/alerts/worker")
+async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(require_token)) -> dict:
+    """Worker alert (alt-backend ``app/alerting.py`` Slack-compatible JSON:
+    ``text``, ``event``, ``severity``, ``environment`` + stringified extra fields such as
+    ``symbol``). Only ALT_AGI_WORKER_ALERT_PRINCIPALS (write scope).
+
+    Fingerprint = sha256(source, event key, summary). The alert is firing and
+    auto-resolves ALT_AGI_WORKER_ALERT_TTL_MINUTES after its last notification; a repeat
+    inside that window is deduplicated (``deduplicated: true``) and extends it.
+
+    Note: alt-backend's sender currently posts without an Authorization header; it must
+    send ``Authorization: Bearer <orb-worker token>`` (401 otherwise).
+    """
+    require_named_principal(principal, settings.worker_alert_principals, "WORKER_ALERT_PRINCIPALS")
+    # A worker restricted to paper may not raise alerts tagged for live (and vice versa).
+    enforce_environment(principal, alerts_mod._account_env(payload.environment))
+    try:
+        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.get("/alerts")
+async def list_alerts(
+    status: Literal["firing", "resolved", "all"] = Query("firing"),
+    severity: str | None = Query(None, description="Comma-separated severities, e.g. critical,warning"),
+    since: datetime | None = Query(None, description="ISO-8601 tz-aware; alerts last seen at/after"),
+    limit: int = Query(100, ge=1, le=1000),
+    principal: Principal = Depends(require_token),
+) -> dict:
+    """Stored ops alerts + monitoring heartbeat for the UI.
+
+    ``monitoring.status``: ok (Watchdog heartbeat within
+    ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS) | stale | never. ``counts`` are firing
+    alerts by severity (independent of the filters). Alerts are environment-neutral ops
+    data; an alert tagged with an account environment (paper/live) is only returned to
+    principals allowed that environment.
+    """
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(status_code=422, detail="since must be timezone-aware")
+    severities = [s.strip().lower() for s in severity.split(",") if s.strip()] if severity else None
+    return await alerts_mod.summary(get_duck(), environments=principal.environments, status=status,
+                                    severities=severities, since=since, limit=limit)

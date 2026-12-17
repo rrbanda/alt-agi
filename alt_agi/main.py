@@ -158,7 +158,7 @@ def _agent_tier_problems(tokens) -> list[str]:
 
 
 def _experiment_role_problems(tokens=()) -> list[str]:
-    """Experiment runner / promoter / issue-filer principals must be dedicated identities: never
+    """Experiment runner / promoter / issue-filer / monitoring principals must be dedicated identities: never
     an agent principal (the agent would grade its own proposals) nor, for the experiment roles,
     a deterministic producer; none may be a CANDIDATES snapshot producer, and a configured role
     token must hold exactly the write scope (never admin: role tokens live in host env files)."""
@@ -175,7 +175,22 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     clash = sorted(settings.issue_filer_principals & agent_principals())
     if clash:
         problems.append(f"ALT_AGI_ISSUE_FILER_PRINCIPALS {clash} overlap agent principals")
-    roles = runner_principals() | promoter_principals() | set(settings.issue_filer_principals)
+    # Monitoring (Alertmanager webhook + /metrics scrape): never an agent / deterministic producer.
+    monitoring = set(settings.monitoring_principals)
+    clash = sorted(monitoring & (agent_principals() | deterministic_producers()))
+    if clash:
+        problems.append(f"ALT_AGI_MONITORING_PRINCIPALS {clash} overlap agent principals / deterministic producers")
+    # Worker alert senders: not an agent (it must not forge worker alerts) nor a role principal
+    # (role confinement would 403 every post).
+    workers = set(settings.worker_alert_principals)
+    clash = sorted(workers & agent_principals())
+    if clash:
+        problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} overlap agent principals")
+    roles = (runner_principals() | promoter_principals() | set(settings.issue_filer_principals)
+             | monitoring)
+    clash = sorted(workers & roles)
+    if clash:
+        problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} are role principals (confined)")
     clash = sorted(roles & _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS))
     if clash:
         problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")

@@ -104,6 +104,17 @@ class Settings(BaseSettings):
     AGENT_AUDIT_RETENTION_DAYS: int = 90 # finished agent_runs (+ their agent_evidence) and extractor_runs
     DB_ALERT_ROW_THRESHOLD: int = 100000 # log WARNING when any single table exceeds this count
 
+    # Ops alerts (POST /v1/ops/alerts/{webhook,worker}, GET /v1/ops/alerts).
+    # MONITORING_PRINCIPALS: role principals (Alertmanager / Prometheus) confined to
+    # POST /v1/ops/alerts/webhook and GET /metrics; exactly the write scope.
+    # WORKER_ALERT_PRINCIPALS: the only principals that may POST /v1/ops/alerts/worker.
+    MONITORING_PRINCIPALS: str = "monitoring"
+    WORKER_ALERT_PRINCIPALS: str = "orb-worker"
+    ALERT_EVENT_RETENTION_DAYS: int = 30     # ops_alert_events rows (every notification); 0 = keep
+    ALERT_RESOLVED_RETENTION_DAYS: int = 30  # resolved ops_alerts rows; 0 = keep
+    WORKER_ALERT_TTL_MINUTES: int = Field(default=60, ge=1)  # worker alert auto-resolves unless repeated
+    MONITORING_HEARTBEAT_STALE_SECONDS: int = Field(default=600, ge=1)  # Watchdog heartbeat stale after
+
     # Autonomous pre-session pipeline
     PIPELINE_ENABLED: bool = False             # must explicitly opt in
     PIPELINE_POLL_INTERVAL_SECONDS: int = 30   # how often to check for unprocessed snapshots
@@ -315,6 +326,14 @@ class Settings(BaseSettings):
     @property
     def issue_filer_principals(self) -> frozenset[str]:
         return frozenset(p.strip() for p in (self.ISSUE_FILER_PRINCIPALS or "").split(",") if p.strip())
+
+    @property
+    def monitoring_principals(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in (self.MONITORING_PRINCIPALS or "").split(",") if p.strip())
+
+    @property
+    def worker_alert_principals(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in (self.WORKER_ALERT_PRINCIPALS or "").split(",") if p.strip())
 
     @property
     def mcp_enabled(self) -> bool:

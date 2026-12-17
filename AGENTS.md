@@ -34,7 +34,7 @@ alt_agi/
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
 │   ├── db_admin.py       # GET /v1/db/stats, POST /v1/db/{purge,checkpoint} — lifecycle management
 │   ├── event_risk.py     # GET /v1/market-data/{event-calendar,eligibility}
-│   ├── ops.py            # GET /v1/ops/freshness — expected premarket records vs ET deadlines
+│   ├── ops.py            # GET /v1/ops/freshness; ops alerts: POST /v1/ops/alerts/{webhook,worker}, GET /v1/ops/alerts
 │   ├── market_data.py    # GET /v1/market-data/{daily,regime-inputs,sec-filings,news}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   └── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — UI dashboard + SSE
@@ -208,6 +208,11 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `blocker,high` | No (PIPELINE_AUDIT defect severities from verified runs eligible for automatic GitHub issues; empty disables) |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `public` | No (finding environments that may be filed — the tracker may be a public repo) |
 | `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `3` | No (hard cap on auto-filed issues per ET day, issues already recorded today count; blocker-first then oldest; plus 1 per (record_id, check) per day; 0 = none) |
+| `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | No (role principal for Alertmanager/Prometheus: only `POST /v1/ops/alerts/webhook` + `GET /metrics`; exactly `["write"]`) |
+| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `orb-worker` | No (only principals that may `POST /v1/ops/alerts/worker`; write scope; never an agent) |
+| `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | `60` | No (worker alert auto-resolves after this unless repeated; repeats inside it are deduplicated) |
+| `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | `600` | No (Watchdog heartbeat older than this → `monitoring.status=stale`) |
+| `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` / `_RESOLVED_RETENTION_DAYS` | `30` / `30` | No (purge of `ops_alert_events` / resolved `ops_alerts`; 0 = keep) |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | No (write-scoped principals that may read escalations and record issues / issue state; admin always, agents never) |
 | `ALT_AGI_AGENT_VALUE_START_DATE` | `""` | No (value assessment window start YYYY-MM-DD ET; empty = first verified scheduled run) |
 | `ALT_AGI_AGENT_VALUE_MIN_DAYS` / `_MIN_CONFIRMED` | `28` / `3` | No (verdict COLLECTING for N trading days; VALUE_SHOWN needs ≥ N confirmed defects + improved experiments and verified rate ≥ 0.8) |
@@ -303,9 +308,15 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   the agent principal's list (production refuses to start otherwise; dev warns) and on-demand runs with an
   `args.environment` outside it are 422.
 - **Role principals** (`EXPERIMENT_RUNNER_PRINCIPALS`, `EXPERIMENT_PROMOTER_PRINCIPALS`,
-  `ISSUE_FILER_PRINCIPALS`) are confined to their role's (method, path) allow-list
+  `ISSUE_FILER_PRINCIPALS`, `MONITORING_PRINCIPALS`) are confined to their role's (method, path) allow-list
   (`ROLE_ALLOWLISTS` in `api/auth.py`); anything else → 403 `ROLE_PRINCIPAL_FORBIDDEN`. Production
   refuses role tokens without exactly `["write"]` or listed as deterministic/agent/candidate producers.
+- **Ops alerts** are environment-neutral ops data (SSE `ops_alert`, `strategy_id` null, on fire/resolve/
+  severity change; `/v1/session/today` has an `alerts` block). An alert tagged `paper`/`live` (worker
+  `environment` field or Alertmanager `environment` label) is only shown to principals allowed that environment.
+  **Gap:** alt-backend `app/alerting.py` posts to `ALTOGUARDA_ALERT_WEBHOOK_URL` with no Authorization
+  header, so `POST /v1/ops/alerts/worker` answers 401 until alt-backend sends `Bearer <orb-worker token>`
+  (the endpoint is never unauthenticated).
 - **Snapshot provenance**: `snapshots.produced_by` (migration 17) = authenticated principal (in-process
   backend imports: the pipeline principal). The pipeline ranks only CANDIDATES from
   `CANDIDATE_SNAPSHOT_PRODUCERS` / the pipeline principal / admins (NULL = pre-migration legacy only).
@@ -353,6 +364,8 @@ verdicts; `ADD COLUMN IF NOT EXISTS`).
 `promoted_at = decided_at` and `forward_state.old_values` / `new_values` backfilled from their catalog version
 (`storage/experiment_loop.migration_forward_confirmation`; upgrade from 15 tested). A MONITORING row without old
 values for every promoted param is never forward-claimed (flagged "forward baseline unknown").
+18 ops alerts (`storage/ops_alerts.py`): `ops_alerts` (current state per fingerprint), `ops_alert_events`
+(every notification; only the retention purge deletes), `ops_monitoring_heartbeat` (Alertmanager Watchdog).
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -592,6 +605,9 @@ GET    /v1/market-data/sector-uptrend        ← % sectors in confirmed uptrend 
 GET    /v1/market-data/event-calendar        ← EventCalendar for a session (published record or live=true)
 GET    /v1/market-data/eligibility           ← EligibilityAssessment for a session (published or live=true)
 GET    /v1/ops/freshness                     ← expected premarket records vs ET deadlines (OK/LATE/MISSING/...)
+POST   /v1/ops/alerts/webhook                ← Alertmanager webhook v4; MONITORING_PRINCIPALS only (Watchdog → heartbeat)
+POST   /v1/ops/alerts/worker                 ← worker alert (alt-backend app/alerting.py JSON); WORKER_ALERT_PRINCIPALS only
+GET    /v1/ops/alerts                        ← stored alerts (?status=firing|resolved|all&severity=&since=&limit=) + monitoring heartbeat
 GET    /v1/db/stats                          ← row counts, file size, alert status, retention config
 POST   /v1/db/purge                          ← data lifecycle purge (dry_run=true default)
 POST   /v1/db/checkpoint                     ← flush WAL, write clean checkpoint file
