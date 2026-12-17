@@ -238,3 +238,21 @@ async def test_pipeline_events_carry_snapshot_environment(monkeypatch):
     assert {t for t, _ in pipe} >= {"pipeline_started", "pipeline_step_started",
                                      "pipeline_step_complete", "pipeline_complete"}
     assert all(d["environment"] == "live" and d["source_type"] == "LIVE_ACTUAL" for _, d in pipe)
+
+
+@pytest.mark.parametrize("etype", ["agent_run_started", "agent_run_finished", "agent_run_skipped"])
+def test_agent_run_events_are_known_event_types(etype, caplog):
+    """The agent tier publishes these; they were logged 'Unknown event type' and dropped."""
+    q = events.subscribe()
+    assert events.publish_nowait(etype, {"run_id": "agr_1", "skill": "session-debrief",
+                                         "environment": "paper"}) is not None
+    assert q.get_nowait()["type"] == etype
+    assert "Unknown event type" not in caplog.text
+
+
+def test_every_event_the_agent_tier_publishes_is_registered():
+    import re
+    from pathlib import Path
+    import alt_agi.agent_tier.service as service
+    published = set(re.findall(r'_publish\("([a-z_]+)"', Path(service.__file__).read_text()))
+    assert published and published <= events._EVENT_TYPES
