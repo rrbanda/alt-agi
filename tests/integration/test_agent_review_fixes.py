@@ -31,6 +31,16 @@ from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
 from tests.integration.test_data_integrity import _snap
 
 
+
+@pytest.fixture(autouse=True)
+def _gateway_up(monkeypatch):
+    """Scheduled starts are gated on a gateway probe; the fake harness is always 'up'."""
+    from alt_agi.agent_tier import gateway as _gw
+
+    async def _up(**_kw):
+        return {"configured": True, "up": True, "error": None}
+    monkeypatch.setattr(_gw, "probe", _up)
+
 @pytest.fixture(autouse=True)
 def _reset_state():
     post_close_import.reset()
@@ -808,3 +818,29 @@ def test_skill_specs_cover_every_agent_skill():
     assert SKILL_SPECS["session-debrief"].kinds == ("SESSION_DEBRIEF",)
     assert SKILL_SPECS["regime-review"].scope == SKILL_SPECS["catalyst-review"].scope == "public"
 
+
+
+async def test_scheduled_slot_not_spent_while_gateway_down(db, monkeypatch):
+    """Restart before Hermes resolves: the slot is deferred, no attempt is recorded."""
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _Z
+
+    from alt_agi.agent_tier import gateway as _gw
+    from alt_agi.agent_tier import service as _svc
+
+    async def _down(**_kw):
+        return {"configured": True, "up": False, "error": "ConnectError: Name or service not known"}
+    monkeypatch.setattr(_gw, "probe", _down)
+    monkeypatch.setattr(_svc.settings, "AGENT_URL", "http://hermes:8642")
+    monkeypatch.setattr(_svc.settings, "AGENT_SCHEDULE", "regime-review@16:20")
+    called = []
+
+    async def _no_start(*a, **k):
+        called.append(a)
+        raise AssertionError("must not start while the gateway is down")
+    monkeypatch.setattr(_svc, "start_run", _no_start)
+    now = _dt(2026, 12, 16, 22, 33, tzinfo=_Z("America/New_York"))
+    assert await _svc.maybe_start_scheduled(now) is None
+    assert called == []
+    assert "gateway down" in _svc._deferrals[("regime-review", "2026-12-16")]
+    _svc._deferrals.clear()

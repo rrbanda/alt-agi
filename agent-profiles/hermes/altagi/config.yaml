@@ -51,6 +51,10 @@ agent:
     - video_gen
     - computer_use
     - tts
+    # Live check (2026-12-17, v1.0.5): with the list above the api_server platform still
+    # enabled `todo` and `vision` (vision_analyze can fetch arbitrary URLs = an egress path).
+    - vision
+    - todo
     # No skill CRUD: alt-agi delivers the reviewed skill text inline in each run. A live
     # run showed the agent editing its own SKILL.md via skill_manage (same toolset as
     # skill_view/skills_list), so the whole `skills` toolset is disabled.
@@ -103,3 +107,18 @@ compression:
 memory:
   memory_enabled: false
   user_profile_enabled: false
+
+# Authoritative per-platform allowlist: runs arrive through the API server, and an
+# explicitly saved list is the ONLY set enabled there (no platform defaults, no native
+# toolset recovery). Live check 2026-12-17 (v1.0.5): without it, disabling todo/vision
+# made Hermes fall back to native toolsets (mobile_device). `altagi` = the MCP server.
+platform_toolsets:
+  api_server:
+    - altagi
+
+# Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
+# terminal backend is `local` (shell inside the pod) and the API server warns about it. A
+# docker backend has no docker socket in the pod, so even a re-enabled terminal tool fails
+# closed instead of running shell commands.
+terminal:
+  backend: docker
