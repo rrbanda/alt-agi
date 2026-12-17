@@ -160,8 +160,12 @@ class Settings(BaseSettings):
     # are recorded as skipped. Runs whose usage exceeds the per-run cap are flagged
     # (runtime.over_token_cap) — verification is unaffected. Live reference: a
     # regime-review run used ~72k tokens.
-    AGENT_DAILY_TOKEN_BUDGET: int = 400_000
-    AGENT_MAX_TOKENS_PER_RUN: int = 150_000
+    # Token usage is always measured and reported (agent_runs, /v1/agent/value, metrics).
+    # Owner decision (2026-12-16): quality over cost — by default nothing limits a run.
+    # 0 = unlimited. Set >0 only to opt in to a daily budget (skips runs once exhausted)
+    # or a per-run review flag (never stops a run).
+    AGENT_DAILY_TOKEN_BUDGET: int = 0
+    AGENT_MAX_TOKENS_PER_RUN: int = 0
     # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
     # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
     # liveness (/health) never depends on it.

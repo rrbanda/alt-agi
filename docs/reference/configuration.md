@@ -147,8 +147,8 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
 | `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
-| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `400000` | Tokens per ET day across all agent runs. A run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Raise after reviewing per-run usage. |
-| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `int` | `150000` | Per-run cap: runs above it are flagged `runtime.over_token_cap` (verification unchanged). Must be ≤ the daily budget. | |
+| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `0` | 0 = unlimited (default; owner decision: quality over cost). If >0: a run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Usage is always reported in `/v1/agent/value`. |
+| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `int` | `0` | 0 = no flag. If >0, runs above it are flagged `runtime.over_token_cap` for cost review (never stopped; verification unchanged). | |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Agent loop interval (gateway probe, metrics, schedule). | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |

@@ -20,7 +20,11 @@ from alt_agi.main import app  # noqa: E402
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck  # noqa: E402
 
 STRAT = "ALT-ORB-01"
-TODAY_UTC = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+# The ET trading date, as /v1/session/today uses — not the UTC calendar date (which
+# rolls over at 19:00/20:00 ET and made these tests fail every evening).
+from alt_agi.market_calendar import session_date_et as _session_date_et  # noqa: E402
+
+TODAY_UTC = _session_date_et()
 
 
 def _now(delta_s: int = 0) -> str:

@@ -45,7 +45,9 @@ def test_run_tokens(usage, expected):
 
 # ── daily budget ─────────────────────────────────────────────────────────────
 
-async def test_budget_state_counts_todays_usage(db):
+async def test_budget_state_counts_todays_usage(db, monkeypatch):
+    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
+    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
     await _spend(db, 72_000, run_id="agr_a")
     await _spend(db, 50_000, run_id="agr_b")
     state = await service.budget_state()
@@ -56,6 +58,9 @@ async def test_budget_state_counts_todays_usage(db):
 
 
 async def test_on_demand_refused_when_a_run_no_longer_fits(db, client, monkeypatch):
+    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
+    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
+    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
     from alt_agi.observability import AGENT_BUDGET_SKIPS
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
     await _spend(db, 300_000)   # 100k left < 150k per-run cap
@@ -73,6 +78,9 @@ async def test_on_demand_refused_when_a_run_no_longer_fits(db, client, monkeypat
 
 
 async def test_scheduled_runs_skipped_with_reason_when_budget_exhausted(db, monkeypatch):
+    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
+    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
+    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
     from datetime import datetime
     calls = []
 
@@ -94,6 +102,9 @@ async def test_scheduled_runs_skipped_with_reason_when_budget_exhausted(db, monk
 
 
 async def test_over_cap_run_is_flagged_not_unverified(db, monkeypatch):
+    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
+    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
+    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
     from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS
     inner = _fake_run_skill(publish=True)
 
@@ -238,3 +249,14 @@ def test_skills_only_use_mcp_limits_the_tools_accept():
             assert int(m.group(1)) <= 25, (path, m.group(0))
         for m in re.finditer(r"\bmax_results=(\d+)", path.read_text()):
             assert int(m.group(1)) <= 20, (path, m.group(0))
+
+
+
+async def test_default_is_unlimited_and_never_refuses(db, monkeypatch):
+    """Owner decision: quality over cost — by default no token limit refuses or skips a run;
+    usage is still measured and reported."""
+    from alt_agi.config import settings
+    assert settings.AGENT_DAILY_TOKEN_BUDGET == 0 and settings.AGENT_MAX_TOKENS_PER_RUN == 0
+    state = await service.budget_state()
+    assert state["unlimited"] is True and state["can_start_run"] is True
+    assert state["remaining_tokens"] is None

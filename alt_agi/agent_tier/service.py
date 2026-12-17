@@ -161,6 +161,16 @@ async def budget_state(now_et: datetime | None = None) -> dict[str, Any]:
     used = sum(run_tokens(r["usage"]) for r in rows)
     budget = max(0, settings.AGENT_DAILY_TOKEN_BUDGET)
     per_run = max(0, settings.AGENT_MAX_TOKENS_PER_RUN)
+    if budget == 0:
+        # Unlimited (default): usage is reported, never used to refuse a run.
+        try:
+            from alt_agi.observability import AGENT_BUDGET_REMAINING  # noqa: PLC0415
+            AGENT_BUDGET_REMAINING.set(-1)
+        except Exception:
+            pass
+        return {"date": now_et.date().isoformat(), "daily_budget_tokens": None,
+                "max_tokens_per_run": per_run or None, "used_tokens": used, "remaining_tokens": None,
+                "runs_today": len(rows), "can_start_run": True, "unlimited": True}
     remaining = budget - used
     needed = min(per_run, budget) if per_run else 1
     try:
@@ -170,7 +180,7 @@ async def budget_state(now_et: datetime | None = None) -> dict[str, Any]:
         pass
     return {"date": now_et.date().isoformat(), "daily_budget_tokens": budget,
             "max_tokens_per_run": per_run, "used_tokens": used, "remaining_tokens": max(0, remaining),
-            "runs_today": len(rows), "can_start_run": remaining >= needed and budget > 0}
+            "runs_today": len(rows), "can_start_run": remaining >= needed, "unlimited": False}
 
 
 def _budget_reason(state: dict[str, Any]) -> str:

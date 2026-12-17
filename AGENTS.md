@@ -183,8 +183,8 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
 | `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No (scope args of scheduled runs; old `AGENT_DEBRIEF_*` names accepted) |
-| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `400000` | No (tokens per ET day across all runs; a run starts only if a full per-run cap still fits) |
-| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `150000` | No (runs above it are flagged `runtime.over_token_cap`; verification unaffected) |
+| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `0` (unlimited) | No (owner decision: quality over cost — usage is always measured; set >0 only to opt in to a daily budget that skips runs once exhausted) |
+| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `0` (no flag) | No (>0 flags runs as `runtime.over_token_cap` for cost review; never stops a run) |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No (agent loop: gateway probe, metrics, schedule) |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` / `_TIMEOUT_SECONDS` | `60` / `5` | No (cache / timeout of the gateway probe) |
 | `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs; only their /mcp reads are recorded as evidence) |
@@ -642,8 +642,9 @@ catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One acti
 time; entries start in time order on the agent loop (every 60 s); a started or skipped
 entry is persisted (`trigger=schedule`, `session_date`) and never repeated that day.
 
-**Budgets.** `AGENT_DAILY_TOKEN_BUDGET` (400k/ET day) and `AGENT_MAX_TOKENS_PER_RUN`
-(150k). Before any run, today's usage is summed from `agent_runs.usage`; if a full
+**Budgets (opt-in; default unlimited).** Owner decision 2026-12-16: the agent must work
+properly regardless of token cost, so by default nothing limits a run — usage is measured and
+reported. If an operator sets `AGENT_DAILY_TOKEN_BUDGET` / `AGENT_MAX_TOKENS_PER_RUN` > 0: Before any run, today's usage is summed from `agent_runs.usage`; if a full
 per-run cap no longer fits, on-demand gets 429 and scheduled entries are recorded with
 `status=skipped` and the reason. After a run, `runtime.tokens` is recorded and runs over
 the cap get `runtime.over_token_cap=true` (verification unchanged). Live reference:
