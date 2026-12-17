@@ -25,22 +25,19 @@ Read `skills/_shared/context.md` first.
 ## Procedure
 
 1. `list_snapshots(snapshot_type="EXECUTIONS", session_date=..., environment=...)`.
-   No snapshot → publish nothing and say so. A snapshot with zero orders is a valid
+   No snapshot → `report_no_op` (step 4). A snapshot with zero orders is a valid
    no-trade session: still publish, stating that no orders were placed.
 2. `get_execution_analytics(executions_snapshot_id)` — the metrics (fill ratio,
    adverse slippage, rejections, cancellations) are computed by alt-agi; copy them,
    do not recompute.
 3. Optionally `get_snapshot(executions_snapshot_id)` to look at individual orders
    (status, timestamps) for observations such as late fills or repeated rejections.
-4. Publish with `publish_execution_analysis(session_date, summary, analysis={...},
-   data_scope=<environment>, input_snapshot_ids=[snapshot id], evidence=[...])`.
-   `analysis` is the `ExecutionAnalysis` typed output: populate it from the
-   analytics result and the snapshot id; the server validates it against the
-   contract and returns field-level errors — fix and retry once if it rejects.
-   If the server answers `Unsupported typed_output_type: 'ExecutionAnalysis'`, this
-   deployment predates the contract: publish the same content with
-   `publish_advisory_analysis(skill_name="execution-analysis",
-   analysis_kind="EXECUTION_ANALYSIS", ...)` instead.
+4. Publish with `publish_execution_analysis(summary=..., analytics_evidence_id=<the
+   evidence_id of the get_execution_analytics result>, limitations=[...])`. alt-agi
+   copies every number of the `ExecutionAnalysis` from that recorded output (you never
+   type them) and sets the session date, strategy and environment from the run.
+   If there is no EXECUTIONS snapshot for the date, call `report_no_op` with the
+   evidence id of the zero-row `list_snapshots("EXECUTIONS", session_date)` read.
 
 ## Pitfalls
 

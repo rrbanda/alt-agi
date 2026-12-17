@@ -1,7 +1,7 @@
 ---
 name: session-debrief
 description: "Post-close review of one ORB trading session: compare the deterministic decision records with executions and outcomes, publish an advisory debrief and propose experiments"
-version: 2.0.0
+version: 2.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,11 +24,24 @@ alt-agi starts this skill automatically once per trading day after the close
 ## When to Use
 
 - After the 16:00 ET close of a trading day, or on demand for a past session date.
-- Args: `session_date` (required), `strategy_id` (default `ALT-ORB-01`),
-  `environment` (default `paper`).
+- Args: `session_date`, `strategy_id`, `environment` (alt-agi fills them in and stamps
+  every record you publish with them — you cannot change them), and for scheduled runs
+  `inputs` — the status of the post-close backend import of EXECUTIONS / PERFORMANCE:
+  `complete` | `pending` | `incomplete` | `not_configured`, with `detail` and
+  `snapshot_ids`.
 
-Skip (publish nothing, say why in your final answer) when `get_session_summary`
-shows no deterministic records for the date.
+**No trades vs inputs missing — never confuse them.**
+- *No trades*: `inputs.status` is `complete` (or the snapshots are present) and the
+  EXECUTIONS snapshot has zero orders. That is an outcome: record it as an observation
+  grounded in that snapshot's evidence id and still publish the debrief.
+- *Inputs missing*: `inputs.status` is not `complete` and/or `list_snapshots` returns no
+  EXECUTIONS / PERFORMANCE for the date. That is a data gap: say "execution / performance
+  inputs missing (<inputs.status>: <inputs.detail>) — outcomes not assessed" in
+  `limitations`. Never write "no trades" from a missing snapshot.
+- *Nothing happened at all* (no deterministic records and no EXECUTIONS for the date,
+  e.g. the system was down): call `report_no_op` with the evidence ids of the zero-row
+  `list_intelligence(session_date, include_expired=true)` and
+  `list_snapshots("EXECUTIONS", session_date)` reads instead of publishing.
 
 ## Procedure
 
@@ -39,10 +52,11 @@ shows no deterministic records for the date.
    `get_intelligence(id)`. Read its `summary`, `findings`, `metrics`, `limitations`
    and `typed_output` as written — do not re-derive classifications.
 3. **What happened.** `list_snapshots` for `EXECUTIONS`, `PERFORMANCE` and
-   `TRADE_OUTCOME` on the session date. If present:
+   `TRADE_OUTCOME` on the session date. The export can produce more than one snapshot of
+   a type; use the **latest** (the list is newest first). If present:
    - `get_execution_analytics(executions_snapshot_id)`
    - `get_performance(performance_snapshot_id)`
-   No trades is a valid outcome — record it as an observation.
+   Apply the "no trades vs inputs missing" rule above.
 4. **Compare.** Write observations linking decisions to outcomes, each grounded in
    the `evidence_id`s returned by the reads above (`grounded_in`). Mark each as
    `observation` or `inference`. A reason for a move needs a cited news/filing
@@ -58,9 +72,12 @@ shows no deterministic records for the date.
    "deployed, lost money over 3 months: most likely why?" —, published ORB evidence such as RVOL-led selection vs the hypothesis,
    `invalidation_conditions`). Only if it survives, call `create_experiment` with
    those fields and put the returned `experiment_id` on the hypothesis.
-6. **Publish.** Call `publish_session_debrief` once with `session_date`, a concise
-   `summary`, `reviewed_record_ids`, `observations`, `hypotheses`, `disagreements`,
-   `open_questions`, `evidence_ids`, `input_snapshot_ids` and `limitations`.
+6. **Publish.** Call `publish_session_debrief` once with a concise `summary`,
+   `reviewed_record_ids`, `observations`, `hypotheses`, `disagreements`,
+   `open_questions`, `evidence_ids`, `input_snapshot_ids` and `limitations`
+   (session date, strategy and environment come from the run). Every number in the
+   summary and in each statement must appear in the evidence it cites — derive values
+   with `calc` and cite its evidence id.
 
 ## Pitfalls
 
@@ -71,9 +88,13 @@ shows no deterministic records for the date.
 
 ## Verification
 
-`publish_session_debrief` returns `created: true` and an `id`. alt-agi marks the run
-verified only if this skill was loaded via `skill_view`, at least one record was
-published by the run, and every published claim cites evidence ids from this run.
+`publish_session_debrief` returns `created: true`, an `id` and the scope alt-agi stamped
+(skill, session date, strategy, environment). This procedure is delivered to you inline
+by alt-agi (there is no `skill_view` step). alt-agi marks the run verified only if the
+gateway confirms the run completed, the run published a SESSION_DEBRIEF (or a justified
+`report_no_op`), and every published record passes the grounding checks again: claims
+cite this run's evidence ids, numbers appear in the cited evidence, and the scope matches
+the run. Verified means attributable and grounded — not that the analysis is right.
 
 ## Limitations
 

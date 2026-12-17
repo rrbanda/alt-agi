@@ -33,7 +33,7 @@ Read `skills/_shared/context.md` first.
 4. Write observations (exposure, concentration, unrelated holdings, open positions
    after the close for an intraday strategy) grounded in the snapshot id.
 5. `publish_advisory_analysis(skill_name="portfolio-analysis",
-   analysis_kind="PORTFOLIO_ANALYSIS", data_scope=<environment>,
+   analysis_kind="PORTFOLIO_ANALYSIS",
    input_snapshot_ids=[snapshot id], ...)`.
 
 ## Pitfalls

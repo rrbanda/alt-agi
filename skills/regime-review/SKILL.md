@@ -1,7 +1,7 @@
 ---
 name: regime-review
 description: "Explain and review the deterministic market-regime record for a session against public market data; publish an advisory review (never a replacement regime)"
-version: 1.0.0
+version: 1.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -28,22 +28,28 @@ that record and checks it against public data. It never publishes a
 ## Procedure
 
 1. `list_intelligence(strategy_id, session_date=..., skill_name="market-regime",
-   include_expired=true)`. If there is none, publish nothing and say so.
+   include_expired=true)`. If it returns zero items, call `report_no_op` with that
+   read's evidence id and a one-line reason, and stop (a provider error is not zero
+   items — see Gaps in `_shared/context.md`).
 2. `get_intelligence(id)` for the latest record. Read `findings`, `metrics`,
    `limitations` and `typed_output` as written; the classification rules are the
    code's, not yours — do not restate thresholds.
 3. `get_market_data(kind="regime-inputs")` and, if useful,
    `get_market_data(kind="daily", symbols=[...])` to see how the session evolved.
-4. Write observations: what the record said, what the data later showed, each
-   grounded in the record id or the data source. Put any disagreement in
-   `disagreements` with evidence.
-5. `publish_advisory_analysis(skill_name="regime-review", analysis_kind="REGIME_REVIEW",
-   data_scope="public", session_date=..., reviewed_record_ids=[<record id>], ...)`.
+4. Write observations: what the record said, what the data later showed. Ground each
+   one ONLY in `ev_…` evidence ids returned by the reads above (the `get_intelligence`
+   read of the record, the `get_market_data` reads) — never a record id or a provider
+   name. Put the record id in `reviewed_record_ids`. Put any disagreement in
+   `disagreements` with evidence. Numbers you write must appear in the evidence cited.
+5. `publish_advisory_analysis(summary=..., reviewed_record_ids=[<record id>], ...)`.
+   alt-agi sets the kind (REGIME_REVIEW), session date and strategy from the run, and
+   labels the record `public` only when every cited evidence id is public data.
 
 ## Pitfalls
 
 - Publishing your own regime label as if it were the operational one.
-- Labelling the review `paper` — it uses public data only (`data_scope="public"`).
+- Citing paper-account data (executions, the debrief) — the review is then labelled
+  with the run's account environment instead of public.
 
 ## Limitations
 

@@ -34,7 +34,7 @@ Read `skills/_shared/context.md` first.
 4. For a pattern worth testing, `create_experiment` with explicit metrics and
    acceptance criteria.
 5. `publish_advisory_analysis(skill_name="performance-evaluation",
-   analysis_kind="PERFORMANCE_ANALYSIS", data_scope=<environment>, ...)` with the
+   analysis_kind="PERFORMANCE_ANALYSIS", ...)` with the
    metrics quoted in observations and the snapshot ids in `input_snapshot_ids`.
 
 ## Pitfalls

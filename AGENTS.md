@@ -52,7 +52,10 @@ alt_agi/
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
 ├── agent_tier/
-│   ├── service.py        # start_run (one active run, token budget), verification, AGENT_SCHEDULE scheduler, AGENT_SKILLS allowlist
+│   ├── service.py        # start_run (one active run, token budget, stray-gateway check), verification, AGENT_SCHEDULE scheduler
+│   │                     # (bounded retries, debrief waits for the import), no-op outcome, orphan stop, AGENT_SKILLS allowlist
+│   ├── skill_outputs.py  # per-skill expected outputs (analysis_kind / typed), data scope (account|public), no-op reads
+│   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend (close+10m, SESSION_COMPLETE, once per session)
 │   ├── gateway.py        # cached GET {AGENT_URL}/v1/models probe (agent tier liveness; never gates /health)
 │   ├── value.py          # GET /v1/agent/value report + agent alert gauges
 │   ├── evidence.py       # evidence grounding: render_evidence() from the ledger, check_write() (REST rule 7), run_grounding_problems()
@@ -230,6 +233,26 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   Only reads by an agent principal are recorded, and only into its own active run (the first agent
   principal to read binds the run): a dashboard / researcher token reading /mcp during a run creates
   no ledger entry, gets no evidence id and cannot reference the run's evidence.
+- **Run scope (agent principals, rule 7 continued):** every agent record must belong to the active run that
+  produced it — `skill_name` = the run's skill, an `analysis_kind` / typed output that skill is expected to
+  produce (`agent_tier/skill_outputs.py`), `context.session_date` = the run's session date, `strategy_id` =
+  the run's strategy, environment = the run's account environment (`paper`/`live`, from the run args), or
+  `public` only for regime-review / catalyst-review when every cited evidence entry is public
+  (PUBLIC_OBSERVATION records, market data, calc over those). The MCP tools stamp these from the run and
+  refuse agent-supplied values that differ; the REST layer rejects mismatches (422). Numbers: every number in
+  an AdvisoryAnalysis `summary` must appear in the payload of evidence the record cites and every number in an
+  observation / disagreement / hypothesis statement in the evidence that claim cites (rounded to the written
+  precision; `%` also matches a fraction ×100; dates, times, identifiers, index names and the unit constants
+  0/1/2/100/252/365/10000 are not checked; `test_plan`, `open_questions`, `limitations` are not checked);
+  ExecutionAnalysis numbers must equal the `analytics` of a cited `get_execution_analytics` entry (the
+  `publish_execution_analysis` tool copies them server-side from `analytics_evidence_id`).
+- **The hermes token is for alt-agi-started runs only.** MCP calls carry no Hermes run/session id that
+  alt-agi could correlate, so attribution is by principal + the single active run: hermes-principal reads are
+  recorded (and its writes accepted) only while an alt-agi run is active, into that run. Do not use the hermes
+  token (or the Hermes gateway's API) for ad-hoc agent sessions — their reads/writes would be attributed to
+  whichever alt-agi run is active, or refused. alt-agi refuses to start a run while the gateway still reports
+  an earlier alt-agi harness run active (409 / scheduled entry deferred); the Hermes API has no "list runs"
+  endpoint, so runs started on the gateway by others cannot be detected.
 - **Environment access**: a token entry with `environments` (e.g. `["paper"]`) gets 403
   `ENVIRONMENT_FORBIDDEN` for any `environment=` query outside the list (session/health endpoints that
   default to `paper` are checked too), for `exclude_fixtures=false` without an `environment`, and for
@@ -237,6 +260,11 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   `POST /v1/intelligence`, `POST /v1/snapshots`). PUBLIC_OBSERVATION is always allowed; LIVE_ACTUAL is
   never returned to a principal whose list excludes `live`. No list = unrestricted (backward compatible).
   Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker → its own environment.
+  `/v1/agent/runs[/{id}]`, `/v1/agent/findings[/{id}]` and `/v1/agent/value` honour the list too (runs by
+  their account environment, findings by their record environment — public always visible — and the value
+  report over the visible runs/findings/experiments). `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` must be within
+  the agent principal's list (production refuses to start otherwise; dev warns) and on-demand runs with an
+  `args.environment` outside it are 422.
 - **/mcp** is authenticated by `mcp_server/asgi.py` (read scope to connect; tools forward the same token
   to REST, so writes need write scope and every rule above applies) and rate limited per principal.
 
@@ -257,15 +285,17 @@ a file with a newer version than the code refuses to start. Never edit `_SCHEMA`
 Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-stamped `__market__`
 (digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`),
 6 `extractor_runs`, 7 `agent_runs`, 8 `EventCalendar`/`EligibilityAssessment` public rows re-stamped `__market__`,
-9 `agent_evidence` (per-run evidence ledger).
+9 `agent_evidence` (per-run evidence ledger), 10 `agent_findings`, 11 `snapshots.session_date` backfilled from
+`payload.session_date` where NULL (TRADE_OUTCOME; digest unchanged) + `agent_runs.outcome`/`outcome_detail` +
+`agent_findings.environment` and the (kind, strategy_id, skill, statement_hash) dedupe key.
 
-Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
+Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at shutdown is stopped on the gateway (shielded, 5 s) and recorded `cancelled`.
 
 Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `ev_<run12>_<seq>_<nonce>`), run_id (→ `agent_runs.run_id`), seq, tool, args, payload (exact read result shown to the agent, kept only within the bounds below), payload_sha256, payload_bytes, payload_kept, source, source_reference, as_of (data time), known_at (when the server knew/retrieved it), derived_from, inputs, recorded_at. One row per agent-principal MCP read tool call made while a run is active; nothing is recorded outside a run. Evidence ids carry a 64-bit nonce (`secrets.token_hex(8)`). Bounds: a payload is kept only if ≤ 256 KB (`EVIDENCE_MAX_PAYLOAD_BYTES`), the run has < 2,000 entries (`EVIDENCE_MAX_ENTRIES_PER_RUN`) and its kept total stays ≤ 50 MB (`EVIDENCE_MAX_RUN_PAYLOAD_BYTES`); otherwise the read is still returned to the agent (flagged `evidence_payload_kept: false` + `evidence_note`) but recorded digest-only — citable, while path references into it are refused with the reason. Run verification reports `runtime.evidence_digest_only`.
 
 Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs`, `agent_evidence` and `agent_findings` (migration 10; never purged — it is the value record). `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
 
-Rollback of migration 9: back up (`POST /v1/db/backup`) before deploying; an older build refuses a v9 file, so roll back by restoring that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
+Rollback of migrations 9–11 (production is schema 8): back up (`POST /v1/db/backup`) before deploying; an older build refuses a v11 file, so rollback = restore that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -397,6 +427,8 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 24. Non-agent principals may not cite an agent run id as `producer_run_id` (422); agents may not write snapshots or extractor runs (403)
 25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
 26. Agent-principal writes must be grounded in the run's evidence ledger (see Security model, rule 7): unknown / other-run evidence ids, ungrounded claims, evidence not matching the ledger, non-existent `reviewed_record_ids`, experiments without thesis challenge + invalidation conditions, results without `evidence_ids` → 422
+27. Agent records must match the run's scope (skill, expected analysis_kind / typed output, session_date, strategy, environment; public only with all-public evidence) and their numbers must appear in the cited evidence (see Security model, "Run scope") → 422
+28. `POST /v1/snapshots` / backend import: without `context.session_date`, a valid ISO `payload.session_date` is stored as the session date (alt-backend's TRADE_OUTCOME); the inferred date is not part of the canonical digest, and a replay that sends the same date in context is the same snapshot (not 409)
 
 ---
 
@@ -511,7 +543,7 @@ POST   /v1/quarantine/snapshots/{snapshot_id}
 GET    /v1/quarantine/log
 GET    /v1/agent/runs                        ← agent run ledger (read)
 GET    /v1/agent/runs/{run_id}               ← one run: status, verified, tools_called, produced_record_ids
-POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202 (429 over budget)
+POST   /v1/agent/runs                        ← admin; run one agent skill now ({"skill", "args"}) → 202 (429 over budget, 409 busy / gateway still running an earlier run, 422 bad environment)
 GET    /v1/agent/status                      ← agent tier liveness: config, cached gateway probe, schedule, budget
 GET    /v1/agent/findings                    ← agent findings (status/kind/window_days filters)
 GET    /v1/agent/findings/{finding_id}
@@ -544,8 +576,12 @@ provenance is stamped by the tool, not trusted from the model.
 `get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
 (analytics take a snapshot id — numbers come from stored data, never typed by the model),
 `list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
-sec-filings), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`,
-`publish_execution_analysis`, `create_experiment`, `publish_experiment_result`. No raw
+sec-filings; news/filings items are tagged `after_session_date` relative to the run's session date because
+the providers take no upper date bound), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`,
+`publish_execution_analysis` (takes `analytics_evidence_id`; numbers copied server-side),
+`create_experiment`, `publish_experiment_result`, `report_no_op` (legitimate "nothing to review" — accepted
+only when the skill's list read for the run's date returned zero rows). Publish tools take no scope
+arguments that matter: skill, kind, session date, strategy and environment come from the run. No raw
 SQL, no generic HTTP tool, no operational typed outputs.
 
 **Evidence ledger:** during an active run every read result is recorded in `agent_evidence`
@@ -577,14 +613,24 @@ recorded as given.
 (a concurrent request → 409). Write tools stamp `producer_run_id = active run` and
 `model_id = agent:<model>`; the REST layer rejects agent writes citing a run that is not
 active. The harness sends the run id as Hermes `session_id` (fresh conversation) and
-`Idempotency-Key`. After the terminal event the run is **verified** only if the stream
-ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, the reviewed skill
-was delivered inline (or, fallback, a `skill_view` call naming it was observed), ≥ 1 record carries the run id, and every produced
-record is grounded in the run's ledger (`run_grounding_problems`; problems are listed in
-`runtime.grounding_problems`); otherwise it is stored with `verified=false` and the reason.
+`Idempotency-Key`. If the SSE stream drops without a terminal event the harness polls
+`GET /v1/runs/{id}` until terminal or the wall-clock budget (`runtime.terminal_via=status_poll`).
+**What `verified=true` means, exactly:** (a) the stream / status poll ended `completed` and Hermes
+`GET /v1/runs/{id}` confirms `completed`; (b) the reviewed skill was delivered inline (or, fallback, a
+`skill_view` naming it was observed); (c) the run published ≥ 1 record of its skill's expected kind
+(`skill_outputs.py`; `outcome=published`) — or it reported a justified no-op and published nothing
+(`outcome=no_op`, re-checked against the ledger); a run that published only unrelated records (e.g. just an
+experiment) is unverified; (d) every produced record passes the REST checks again
+(`run_grounding_problems`: grounding, evidence rendering, numbers, run scope; listed in
+`runtime.grounding_problems`). Verified means attributable, grounded and of the expected kind — not that the
+analysis is correct (human review of findings measures that). Otherwise `verified=false` with the reason.
 
 **Triggers:** (1) post-close schedule — `AGENT_SCHEDULE` entries, each once per NYSE
-trading day at/after its ET time, sequentially, deduplicated through `agent_runs`; (2) on demand —
+trading day at/after its ET time, sequentially, deduplicated through `agent_runs` — an attempt that never
+reached the agent (submit connect error / HTTP error, no harness run id) or was orphaned by a restart is
+retried with backoff (120 s, 300 s), at most 3 attempts per slot, never after 20:00 ET; the session-debrief
+waits up to 20 min after its slot for the post-close import (below) and gets its status in `args.inputs`;
+(2) on demand —
 `POST /v1/agent/runs` (admin). Both are fire-and-forget with results captured in
 `agent_runs`. (See "Agent tier mandate" below for the schedule, budgets and value measurement.) The 09:35 market-regime → catalyst-research → opportunity-ranking agent
 chain is retired; the pipeline never calls the harness.
@@ -639,8 +685,12 @@ does not depend on the gateway.
 
 **Schedule.** `AGENT_SCHEDULE` (default `session-debrief@16:15,regime-review@16:20,
 catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One active run at a
-time; entries start in time order on the agent loop (every 60 s); a started or skipped
-entry is persisted (`trigger=schedule`, `session_date`) and never repeated that day.
+time; entries start in time order on the agent loop (every 60 s); every attempt is
+persisted (`trigger=schedule`, `session_date`). A slot is done once an attempt is active or
+finished in a way that is final (the agent worked on it, or it was skipped); only attempts
+that never reached the agent or were orphaned are retried (bounded, see Triggers).
+`GET /v1/agent/status` shows each slot's attempts, `slot` state, `deferred` reason and the
+post-close import status.
 
 **Budgets (opt-in; default unlimited).** Owner decision 2026-12-16: the agent must work
 properly regardless of token cost, so by default nothing limits a run — usage is measured and
@@ -655,11 +705,21 @@ default (`list_intelligence` → id/type/status/as_of/summary/key typed fields u
 `include_ohlcv=true` for the rest; news clipped; lists capped at 25). The evidence ledger
 digests exactly the trimmed payload shown.
 
+**Post-close import (H1).** When `ALT_AGI_BACKEND_BASE_URL` is set, the agent loop imports the debrief's
+inputs from alt-backend's export API (`agent_tier/post_close_import.py`): due at session close + 10 min
+(16:10 ET; 13:10 on early-close days) on trading days, provenance-verified (`is_production_deployment`, fail
+closed), only once the backend's `GET /sessions/current` shows this session with `phase=SESSION_COMPLETE`
+(bounded retries: 8 attempts, 90 s apart), once per session and type (export snapshot ids embed observed_at,
+so a type already stored for the backend `session_id` is not fetched again). The debrief receives
+`args.inputs = {status: complete|pending|incomplete|not_configured, detail, snapshot_ids}` and must report
+"no trades" (inputs complete, zero orders) differently from "inputs missing" (a limitation, never "no trades").
+
 **Findings (migration 10, `agent_findings`).** Every agent AdvisoryAnalysis (incl.
 SESSION_DEBRIEF) publish extracts its disagreements, hypotheses and open questions into
-findings (`run_id`, `intelligence_id`, `grounded_in`, status `open`). Restatements are
-deduplicated per kind by a normalized-text hash (case, punctuation, numbers ignored) —
-a repeat increments `occurrences`, it does not count again. `observation_flag` is
+findings (`run_id`, `intelligence_id`, `grounded_in`, `environment`, status `open`). Restatements are
+deduplicated per (kind, strategy_id, skill) by a normalized-text hash (case, whitespace, punctuation and
+ISO dates ignored — numbers kept) — a repeat increments `occurrences`, it does not count again. Open
+questions cite no evidence (`details.ungrounded=true`) and are excluded from the headline value totals. `observation_flag` is
 reserved (not auto-extracted). Findings are never purged.
 
 **Review workflow.** `GET /v1/agent/findings?status=open` (read; `kind`, `window_days`),
@@ -667,9 +727,11 @@ then `POST /v1/agent/findings/{id}/review` (admin → admin audit log) with
 `{"verdict": "confirmed|rejected|actioned|duplicate", "note": "...", "actioned_ref": "<commit|PR|experiment>"}`
 (`actioned` requires `actioned_ref`). The agent's write principal can never review.
 
-**Value report.** `GET /v1/agent/value?window_days=30` (read): runs (scheduled /
-on-demand, completion and verified rates), tokens (total, per run, per verified run),
-findings by kind and status, confirmed rate = (confirmed + actioned) / reviewed,
+**Value report.** `GET /v1/agent/value?window_days=30[&environment=]` (read; token environments honoured):
+runs (scheduled / on-demand, completion and verified rates, `verified_published` vs `verified_no_op`),
+tokens (total, per run, per verified run), headline findings = grounded disagreements/hypotheses of
+VERIFIED runs by kind and status (`findings.excluded` counts unverified-run findings and open questions),
+confirmed rate = (confirmed + actioned) / (reviewed − duplicate),
 actioned count, median hours to review, agent-proposed experiments and their results,
 and an `assessment` that stays honest: no runs → "not being exercised"; < 10 reviewed
 findings → "value not yet demonstrated"; ≥ 30 % confirmed with ≥ 1 actioned → "value
@@ -683,7 +745,8 @@ demonstrated"; < 10 % → "low value". See docs/concepts/agent-value.md.
 `altagi_agent_findings_oldest_open_age_seconds`,
 `altagi_agent_scheduled_run_missing{skill}` / `_failed{skill}`. Alerts:
 AltAgiAgentScheduledRunMissing (30 min after the slot, trading days), AltAgiAgentScheduledRunFailed
-(finished without verified completion), AltAgiAgentGatewayDown (> 15 min, critical),
+(finished without verified completion; a verified no-op is a success, an attempt awaiting its bounded retry
+is not failed yet), AltAgiAgentGatewayDown (> 15 min, critical),
 AltAgiAgentBudgetExhausted, AltAgiAgentFindingsUnreviewed (> 7 days, warning).
 
 ### Nemotron Decision model — deterministic tier enhancement
@@ -827,7 +890,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 981 passed: 497 unit, 103 contract, 327 integration, 42 workflows, 12 eval
+# 1037 passed: 516 unit, 103 contract, 364 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

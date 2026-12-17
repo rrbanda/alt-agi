@@ -42,7 +42,7 @@ Read `skills/_shared/context.md` first.
    with pre-registered `acceptance_criteria`, `invalidation_conditions` and the
    thesis-challenge fields.
 7. `publish_advisory_analysis(skill_name="strategy-optimization",
-   analysis_kind="STRATEGY_PROPOSAL", data_scope=<environment>, ...)` listing the
+   analysis_kind="STRATEGY_PROPOSAL", ...)` listing the
    prioritised hypotheses with their `experiment_id`s and the evidence trail.
 
 ## Pitfalls
