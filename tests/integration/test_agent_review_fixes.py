@@ -210,6 +210,24 @@ async def test_debrief_waits_for_import_then_runs_with_inputs_status(db, monkeyp
     assert seen[0][1]["inputs"]["status"] == "pending"
 
 
+async def test_deferred_debrief_does_not_block_later_slots(db, monkeypatch):
+    monkeypatch.setattr(settings, "BACKEND_BASE_URL", "http://reader:8000")
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE",
+                        "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25")
+    seen: list = []
+    monkeypatch.setattr(service.agent_harness, "run_skill", _capture_run_skill(seen))
+    at = datetime(2026, 12, 15, 16, 21, tzinfo=ET)
+    run_id = await service.maybe_start_scheduled(at)          # debrief deferred → regime-review runs
+    assert run_id
+    await _wait_finished(run_id)
+    assert [s for s, _ in seen] == ["regime-review"]
+    assert "post-close import" in service._deferrals[("session-debrief", "2026-12-15")]
+    # once the bounded wait is over the (earlier) debrief slot is picked before catalyst-review
+    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 36, tzinfo=ET))
+    await _wait_finished(run_id)
+    assert [s for s, _ in seen] == ["regime-review", "session-debrief"]
+
+
 async def test_debrief_runs_immediately_once_import_complete(db, monkeypatch):
     monkeypatch.setattr(settings, "BACKEND_BASE_URL", "http://reader:8000")
     monkeypatch.setattr(settings, "AGENT_SCHEDULE", "session-debrief@16:15")
@@ -450,6 +468,27 @@ async def test_orphans_are_marked_and_stopped_on_the_gateway(db, monkeypatch):
     assert stopped == ["run_orph1"]
     row = await repo.get("agr_orph1")
     assert row["status"] == "error" and row["error"].startswith("orphaned:")
+
+
+async def test_graceful_shutdown_mid_run_is_a_retryable_attempt(db, monkeypatch):
+    from alt_agi.storage.agent_runs import is_retryable_attempt
+    started = asyncio.Event()
+
+    async def _hang(agent_url, api_key, skill, args, *, session_ref, on_submitted=None, **kw):
+        await on_submitted("run_hang1")
+        started.set()
+        await asyncio.sleep(3600)
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE", "regime-review@16:20")
+    monkeypatch.setattr(service.agent_harness, "run_skill", _hang)
+    now = datetime(2026, 12, 15, 16, 21, tzinfo=ET)
+    run_id = await service.maybe_start_scheduled(now)
+    await asyncio.wait_for(started.wait(), 5)
+    await service.shutdown()
+    row = await AgentRunRepo(db).get(run_id)
+    assert row["status"] == "error" and row["error"].startswith("shutdown:"), row
+    assert row["harness_run_id"] == "run_hang1"
+    assert is_retryable_attempt(row) and service.current_run() is None
+    assert service.slot_state([row], now)[0] in ("open", "retry_wait")   # not "taken"
 
 
 async def test_start_refused_while_gateway_still_runs_an_earlier_harness_run(db, client, monkeypatch):

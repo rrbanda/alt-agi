@@ -69,6 +69,9 @@ TERMINAL_EVENTS = {
 _MAX_TOOL_EVENTS = 200
 _SUBMIT_TIMEOUT = 30.0
 STATUS_POLL_SECONDS = 2.0
+# Consecutive 404s from GET /v1/runs/{id} after which the gateway is taken to have
+# forgotten the run (e.g. it restarted) — the run ends instead of holding the lock.
+STATUS_POLL_MAX_404 = 5
 _CANCEL_STOP_TIMEOUT = 5.0
 # Gateway run statuses (GET /v1/runs/{id}) that are final.
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"})
@@ -287,7 +290,9 @@ async def run_skill(
                     stream_error = f"event stream failed: {exc}"
                 if not observer.terminal and observer.approval is None:
                     await _poll_until_terminal(client, run_url, api_key, result, stream_error)
-                    observer.terminal = result.status in TERMINAL_STATUSES
+                    observer.terminal = True   # polling returns only with a final status
+                    if result.status not in TERMINAL_STATUSES:   # gateway lost the run
+                        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
         except TimeoutError:
             result.status = "timeout"
             result.error = f"run exceeded {total_timeout:.0f}s wall-clock budget" + (
@@ -362,13 +367,22 @@ async def _poll_until_terminal(client: httpx.AsyncClient, run_url: str, api_key:
     result.runtime["terminal_via"] = "status_poll"
     if stream_error:
         result.runtime["stream_error"] = stream_error[:300]
+    not_found = 0
     while True:
         try:
             resp = await client.get(run_url, headers=_headers(api_key), timeout=10.0)
+            not_found = not_found + 1 if resp.status_code == 404 else 0
             data = resp.json() if resp.status_code == 200 else {}
         except Exception as exc:  # transient: keep polling until the budget expires
             logger.info("agent_harness: status poll failed for %s: %s", run_url, exc)
             data = {}
+        if not_found >= STATUS_POLL_MAX_404:
+            from alt_agi.storage.agent_runs import GATEWAY_LOST_PREFIX  # noqa: PLC0415
+            result.status = "error"
+            result.error = (f"{GATEWAY_LOST_PREFIX} GET {run_url.rsplit('/', 1)[-1]} returned 404 "
+                            f"{not_found} times in a row — the gateway no longer knows the run"
+                            + (f" ({stream_error[:200]})" if stream_error else ""))
+            return
         status = str(data.get("status") or "") if isinstance(data, dict) else ""
         if status in TERMINAL_STATUSES:
             result.status = status

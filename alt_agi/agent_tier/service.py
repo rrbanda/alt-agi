@@ -331,7 +331,8 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
 
     try:
         await repo.update(run_id, status="running")
-        _publish("agent_run_started", {"run_id": run_id, "skill": skill})
+        _publish("agent_run_started", {"run_id": run_id, "skill": skill,
+                                       "environment": args.get("environment")})
         result = await agent_harness.run_skill(
             settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
             session_ref=run_id, model=settings.AGENT_MODEL or None,
@@ -340,10 +341,20 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
         )
         fields = await _verify(run_id, result)
     except asyncio.CancelledError:
+        # Graceful shutdown: the harness has already asked the gateway to stop the run.
+        # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
+        # retried after the restart instead of being lost for the day.
         _active = None
+        from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
         try:
-            await asyncio.shield(repo.finish(run_id, status="cancelled", verified=False,
-                                             error="cancelled: alt-agi shut down while the run was active"))
+            produced = await asyncio.shield(repo.produced_records(run_id))
+        except BaseException:
+            produced = []
+        try:
+            await asyncio.shield(repo.finish(
+                run_id, status="error", verified=False, produced_record_ids=produced,
+                error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active "
+                      "(gateway run stop requested)"))
         except BaseException:
             pass
         raise
@@ -360,6 +371,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
     from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
     inc_metric(AGENT_RUNS, status=str(fields.get("status") or "error"))
     _publish("agent_run_finished", {"run_id": run_id, "skill": skill,
+                                    "environment": args.get("environment"),
                                     "status": fields.get("status"),
                                     "verified": fields.get("verified"),
                                     "outcome": fields.get("outcome")})
@@ -715,8 +727,8 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
     Entries run in time order; while any run is active nothing new starts, so the
     schedule is sequential. A slot is done once an attempt is active or finished in a
     way that is final; attempts that never reached the agent (or were orphaned by a
-    restart) are retried with backoff (``slot_state``). The debrief waits up to
-    DEBRIEF_INPUT_WAIT for the post-close import.
+    restart / shutdown) are retried with backoff (``slot_state``). The debrief waits up
+    to DEBRIEF_INPUT_WAIT for the post-close import without blocking later slots.
     """
     global _schedule_error_logged
     now_et = now_et or datetime.now(_ET)
@@ -749,8 +761,11 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
             continue
         wait = await _defer_for_inputs(entry, session_date, now_et)
         if wait:
+            # The debrief waits for the post-close import, but later slots (regime-review,
+            # catalyst-review) do not depend on it: they may start meanwhile. The deferred
+            # slot is earlier in the order, so it is picked first once it is ready.
             _deferrals[(entry.skill, session_date)] = wait
-            return None
+            continue
         try:
             run_id = await start_run(entry.skill, scheduled_args(entry.skill, session_date),
                                      trigger="schedule", requested_by="scheduler",
@@ -790,7 +805,8 @@ async def _record_skipped(skill: str, args: dict[str, Any], *, session_date: str
                                  session_date=session_date, requested_by="scheduler", reason=reason)
     from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
     inc_metric(AGENT_RUNS, status="skipped")
-    _publish("agent_run_skipped", {"run_id": run_id, "skill": skill, "reason": reason})
+    _publish("agent_run_skipped", {"run_id": run_id, "skill": skill,
+                                   "environment": args.get("environment"), "reason": reason})
     logger.warning("agent_tier: scheduled %s skipped for %s — %s", skill, session_date, reason)
     return run_id
 

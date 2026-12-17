@@ -126,6 +126,20 @@ async def test_stream_drop_then_gateway_failed_is_failed(hermes, monkeypatch):
     assert res.status == "failed" and "failed" in res.error
 
 
+async def test_gateway_forgetting_the_run_ends_it_quickly_as_retryable_error(hermes, monkeypatch):
+    """GET /v1/runs/{id} → 404 repeatedly: end the run (bounded) instead of holding the
+    agent lock until the 900 s budget; retryable while it produced nothing."""
+    from alt_agi.storage.agent_runs import is_retryable_attempt
+    monkeypatch.setattr(agent_harness, "STATUS_POLL_SECONDS", 0.01)
+    hermes.scenario = [("close", "forget")]
+    res = await _run(hermes, timeout=30.0)
+    assert res.status == "error" and res.error.startswith("gateway lost run:")
+    assert res.elapsed_seconds < 5
+    row = {"status": "error", "error": res.error, "harness_run_id": res.run_id, "produced_record_ids": []}
+    assert is_retryable_attempt(row)
+    assert not is_retryable_attempt({**row, "produced_record_ids": ["rec-1"]})
+
+
 async def test_harness_run_id_reported_right_after_submit(hermes):
     seen = []
 

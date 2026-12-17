@@ -51,18 +51,25 @@ _COLS = (
 SUBMIT_FAILED_PREFIX = "submit failed"
 SUBMIT_HTTP_PREFIX = "submit returned HTTP"
 ORPHANED_PREFIX = "orphaned:"
+# alt-agi shut down gracefully while the run was active (the gateway run was stopped).
+SHUTDOWN_PREFIX = "shutdown:"
+# The gateway answered 404 for the run repeatedly while alt-agi polled its status.
+GATEWAY_LOST_PREFIX = "gateway lost run:"
 
 
 def is_retryable_attempt(row: dict[str, Any]) -> bool:
     """A finished scheduled attempt that may be retried: it failed before the gateway
-    accepted it (connect error / HTTP error on submit — no harness run id) or it was
-    orphaned by an alt-agi restart. Everything else (a run the agent actually worked
-    on, a skip) is final for the slot."""
+    accepted it (connect error / HTTP error on submit — no harness run id), it was
+    orphaned by an alt-agi restart or interrupted by a graceful shutdown, or the gateway
+    forgot it before it produced any record. Everything else (a run the agent actually
+    worked on, a skip) is final for the slot."""
     if row.get("status") != "error":
         return False
     err = str(row.get("error") or "")
-    if err.startswith(ORPHANED_PREFIX):
+    if err.startswith(ORPHANED_PREFIX) or err.startswith(SHUTDOWN_PREFIX):
         return True
+    if err.startswith(GATEWAY_LOST_PREFIX):
+        return not row.get("produced_record_ids")
     return not row.get("harness_run_id") and (
         err.startswith(SUBMIT_FAILED_PREFIX) or err.startswith(SUBMIT_HTTP_PREFIX))
 

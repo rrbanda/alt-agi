@@ -107,7 +107,10 @@ class FakeHermes:
                 elif kind == "close":
                     # ("close", status) — the stream drops, then the gateway's status
                     # endpoint reports `status` (e.g. completed): exercises status polling.
-                    if len(step) > 1:
+                    # ("close", "forget") — the gateway forgets the run (GET → 404).
+                    if len(step) > 1 and step[1] == "forget":
+                        self.statuses.pop(run_id, None)
+                    elif len(step) > 1:
                         self.statuses[run_id] = step[1]
                     yield b": stream closed\n\n"
                     return
