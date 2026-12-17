@@ -348,13 +348,15 @@ class AgentFindingsRepo:
     async def escalation_candidates(self, severities: tuple[str, ...], *,
                                     environments: set[str] | frozenset[str] | None = None,
                                     escalate_environments: set[str] | frozenset[str] | None = None,
-                                    limit: int = 50) -> list[dict[str, Any]]:
+                                    limit: int | None = None) -> list[dict[str, Any]]:
         """Open ``defect`` findings of the given severities from a VERIFIED run (the first
         or the latest occurrence) with no issue filed yet. Findings are already unique per
         dedupe key (kind, strategy, skill, normalized statement), so a restated defect is
         the same finding and is never escalated twice. ``escalate_environments``: only
         findings of these record environments are eligible (config; the tracker may be public).
-        ``environments``: the caller token's allowed list."""
+        ``environments``: the caller token's allowed list. Ordered by severity (blocker
+        first) then age (oldest first); the daily / per-record caps are applied on top by
+        ``agent_tier.escalation.select_escalations``."""
         if not severities or (escalate_environments is not None and not escalate_environments):
             return []
         where = ["f.kind='defect'", "f.status='open'", "i.finding_id IS NULL",
@@ -369,7 +371,13 @@ class AgentFindingsRepo:
             allowed = sorted(set(environments) | {"public"})
             where.append(f"f.environment IN ({', '.join('?' for _ in allowed)})")
             params += allowed
-        params.append(limit)
+        rank = " ".join(f"WHEN '{s}' THEN {i}" for i, s in enumerate(SEVERITIES))
+        order = (f"CASE json_extract_string(f.details, '$.severity') {rank} ELSE {len(SEVERITIES)} END, "
+                 "f.created_at, f.finding_id")
+        lim = ""
+        if limit is not None:
+            lim = " LIMIT ?"
+            params.append(limit)
         cols = ", ".join(f"f.{c}" for c in _COLS)
 
         def _do():
@@ -378,7 +386,18 @@ class AgentFindingsRepo:
                 "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
                 "LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
                 "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
-                f"WHERE {' AND '.join(where)} ORDER BY f.created_at LIMIT ?", params).fetchall()
+                f"WHERE {' AND '.join(where)} ORDER BY {order}{lim}", params).fetchall()
+        return [_row(r) for r in await self._db.run_async(_do)]
+
+    async def issues_filed_between(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """Findings (with their details) whose issue was recorded in [start, end) — the
+        escalations already spent against today's cap."""
+        cols = ", ".join(f"f.{c}" for c in _COLS)
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {cols} FROM agent_finding_issues i JOIN agent_findings f ON f.finding_id = i.finding_id "
+                "WHERE i.filed_at >= ? AND i.filed_at < ? ORDER BY i.filed_at", [start, end]).fetchall()
         return [_row(r) for r in await self._db.run_async(_do)]
 
     async def get_issue(self, finding_id: str) -> dict[str, Any] | None:

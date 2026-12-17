@@ -190,6 +190,11 @@ class Settings(BaseSettings):
     # Finding environments that may be filed (the tracker may be a PUBLIC repo): default
     # only findings about public records; add paper/live only for a private tracker.
     AGENT_AUTO_ESCALATE_ENVIRONMENTS: str = "public"
+    # Hard cap on auto-filed issues per ET calendar day (issues already recorded today
+    # count), taken blocker-first then oldest; also at most one escalation per
+    # (record_id, check) per day. Severity is the agent's choice and a reworded defect is
+    # a new finding, so this bounds the damage of a grounded-but-wrong audit. 0 = none.
+    AGENT_MAX_ESCALATIONS_PER_DAY: int = Field(default=3, ge=0)
     # Principals (ALT_AGI_API_TOKENS names, write scope) allowed to read escalations and
     # record filed issues / their state. Admin is always allowed; agent principals never.
     ISSUE_FILER_PRINCIPALS: str = "issue-filer"

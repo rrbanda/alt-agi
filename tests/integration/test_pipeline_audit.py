@@ -185,7 +185,7 @@ async def test_audit_no_op_needs_all_six_zero_reads(db, client):
 # ── automatic escalation ─────────────────────────────────────────────────────
 
 async def _defect_finding(db, *, run_id="agr_escal0000001", verified=True, severity="high",
-                          environment="public", statement="Gap sign wrong", ev_payload=None) -> str:
+                          environment="public", statement="Gap sign wrong", ev_payload=None, **defect_over) -> str:
     from alt_agi.agent_tier.evidence import ledger
     runs = AgentRunRepo(db)
     if await runs.get(run_id) is None:
@@ -199,8 +199,9 @@ async def _defect_finding(db, *, run_id="agr_escal0000001", verified=True, sever
     await AgentFindingsRepo(db).record_from_advisory(
         intelligence_id=f"{run_id}-adv", run_id=run_id, skill="pipeline-audit", session_date=SESSION,
         strategy_id="ALT-ORB-01", environment=environment,
-        typed_output={"defects": [_defect(statement=statement, severity=severity,
-                                          expected="@everyone positive", grounded_in=[entry["evidence_id"]])]})
+        typed_output={"defects": [_defect(**{"statement": statement, "severity": severity,
+                                             "expected": "@everyone positive", "grounded_in": [entry["evidence_id"]],
+                                             **defect_over})]})
     rows = [f for f in await AgentFindingsRepo(db).list(kind="defect") if f["statement"] == statement]
     return rows[0]["finding_id"]
 
@@ -226,7 +227,8 @@ async def test_escalations_eligibility_and_rendering(db, client):
     # admin may read too; empty severities disables escalation
     assert (await client.get("/v1/agent/findings/escalations", headers=H(ADMIN_TOK))).json()["count"] == 1
     settings.AGENT_AUTO_ESCALATE_SEVERITIES = ""
-    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json() == {
+    off = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
+    assert {k: off[k] for k in ("enabled", "severities", "environments", "items", "count")} == {
         "enabled": False, "severities": [], "environments": ["public"], "items": [], "count": 0}
 
 
@@ -276,6 +278,64 @@ async def test_issue_filed_is_idempotent_audited_and_state_sync_settles_finding(
     [dis] = await AgentFindingsRepo(db).list(kind="disagreement")
     assert (await client.post(f"/v1/agent/findings/{dis['finding_id']}/issue-filed",
                               json={"issue_url": url, "issue_number": 42}, headers=H(FILER_TOK))).status_code == 422
+
+
+async def test_escalations_daily_cap_orders_by_severity_then_age(db, client, monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_MAX_ESCALATIONS_PER_DAY", 3)
+    fids = []
+    for i, sev in enumerate(["high", "high", "blocker", "high", "blocker"]):
+        fids.append(await _defect_finding(db, run_id="agr_cap000000001", severity=sev, statement=f"defect {chr(97 + i)}",
+                                          record_ids=[f"rec-{i}"], check=f"check {chr(97 + i)}"))
+    data = (await client.get("/v1/agent/findings/escalations", params={"limit": 100}, headers=H(FILER_TOK))).json()
+    assert [it["finding_id"] for it in data["items"]] == [fids[2], fids[4], fids[0]]   # blockers first, then oldest
+    assert data["max_per_day"] == 3 and data["filed_today"] == 0 and data["remaining_today"] == 3
+    assert data["held_by_daily_cap"] == 2
+    # issues already recorded today (ET) count against the cap
+    for n, fid in enumerate(fids[2:4], start=1):
+        assert (await client.post(f"/v1/agent/findings/{fid}/issue-filed",
+                                  json={"issue_url": f"https://github.com/o/r/issues/{n}", "issue_number": n},
+                                  headers=H(FILER_TOK))).status_code == 200
+    data = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
+    assert data["filed_today"] == 2 and data["remaining_today"] == 1
+    assert [it["finding_id"] for it in data["items"]] == [fids[4]]
+    # an issue filed on an earlier ET day does not count
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE agent_finding_issues SET filed_at = filed_at - INTERVAL 2 DAY"))
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["count"] == 3
+    monkeypatch.setattr(settings, "AGENT_MAX_ESCALATIONS_PER_DAY", 0)
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["count"] == 0
+
+
+async def test_escalations_one_per_record_and_check_per_day(db, client):
+    a = await _defect_finding(db, run_id="agr_rec000000001", statement="Gap sign is wrong for SPY",
+                              check="Opening-gap sign")
+    b = await _defect_finding(db, run_id="agr_rec000000001", statement="SPY gap has the wrong sign (reworded)",
+                              severity="blocker", check="opening gap sign")
+    other = await _defect_finding(db, run_id="agr_rec000000001", statement="ATR window wrong", check="atr window")
+    data = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
+    assert [it["finding_id"] for it in data["items"]] == [b, other] and data["held_by_record_cap"] == 1
+    assert (await client.post(f"/v1/agent/findings/{b}/issue-filed",
+                              json={"issue_url": "https://github.com/o/r/issues/1", "issue_number": 1},
+                              headers=H(FILER_TOK))).status_code == 200
+    data = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
+    assert [it["finding_id"] for it in data["items"]] == [other] and data["held_by_record_cap"] == 1
+    assert a not in [it["finding_id"] for it in data["items"]]
+
+
+async def test_issue_state_rejects_a_different_issue_url(db, client):
+    fid = await _defect_finding(db)
+    url = "https://github.com/o/r/issues/5"
+    assert (await client.post(f"/v1/agent/findings/{fid}/issue-filed", json={"issue_url": url, "issue_number": 5},
+                              headers=H(FILER_TOK))).status_code == 200
+    bad = await client.post(f"/v1/agent/findings/{fid}/issue-state",
+                            json={"state": "closed", "state_reason": "completed",
+                                  "issue_url": "https://github.com/o/r/issues/6"}, headers=H(FILER_TOK))
+    assert bad.status_code == 409
+    assert (await client.get(f"/v1/agent/findings/{fid}", headers=H(ADMIN_TOK))).json()["status"] == "escalated"
+    ok = await client.post(f"/v1/agent/findings/{fid}/issue-state",
+                           json={"state": "closed", "state_reason": "completed", "issue_url": url},
+                           headers=H(FILER_TOK))
+    assert ok.status_code == 200 and ok.json()["finding"]["status"] == "confirmed"
 
 
 # ── autonomous value verdict ─────────────────────────────────────────────────

@@ -142,8 +142,22 @@ principal (`ALT_AGI_ISSUE_FILER_PRINCIPALS`; admin also allowed, agent principal
    `agent-finding` + `severity:<s>`, then `POST /v1/agent/findings/{id}/issue-filed
    {issue_url, issue_number}` (idempotent: a repeat returns `created: false`; a different
    issue → 409). The finding becomes `escalated`.
-3. For every `escalated` finding it reads the issue state and posts
-   `POST /v1/agent/findings/{id}/issue-state {state, state_reason}`.
+3. For every `escalated` finding it reads the state of the issue at the **stored**
+   `issue_url` (owner/repo/number parsed from it — never `--repo` + a bare number; a URL
+   that does not parse, whose number differs from the stored `issue_number`, or whose repo
+   is not `--repo` is skipped) and posts
+   `POST /v1/agent/findings/{id}/issue-state {state, state_reason, issue_url}` (a url other
+   than the recorded one → 409).
+
+**Hard escalation caps.** Severity is the agent's choice and a reworded defect is a new
+finding, so a grounded-but-wrong audit could otherwise file issues in bulk. The server
+applies two caps in `GET /v1/agent/findings/escalations`, whatever `limit` the filer asks
+for: at most `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` (default 3; 0 = none) per ET calendar
+day, counting issues already recorded today, taken blocker-first then oldest; and at most
+one per (record_id, normalized check) per ET day. The response reports `max_per_day`,
+`filed_today`, `remaining_today`, `held_by_daily_cap` and `held_by_record_cap`; held
+findings stay eligible for later days. The script files only the returned items and never
+more than `remaining_today`.
 
 Both callbacks are written to the admin audit log (actor = the filer principal). Run the
 script from cron / a systemd timer on the host, e.g. every 30 minutes from 16:45 ET:

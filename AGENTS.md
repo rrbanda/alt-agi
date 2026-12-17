@@ -198,6 +198,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `blocker,high` | No (PIPELINE_AUDIT defect severities from verified runs eligible for automatic GitHub issues; empty disables) |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `public` | No (finding environments that may be filed — the tracker may be a public repo) |
+| `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `3` | No (hard cap on auto-filed issues per ET day, issues already recorded today count; blocker-first then oldest; plus 1 per (record_id, check) per day; 0 = none) |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | No (write-scoped principals that may read escalations and record issues / issue state; admin always, agents never) |
 | `ALT_AGI_AGENT_VALUE_START_DATE` | `""` | No (value assessment window start YYYY-MM-DD ET; empty = first verified scheduled run) |
 | `ALT_AGI_AGENT_VALUE_MIN_DAYS` / `_MIN_CONFIRMED` | `28` / `3` | No (verdict COLLECTING for N trading days; VALUE_SHOWN needs ≥ N confirmed defects + improved experiments and verified rate ≥ 0.8) |
@@ -785,6 +786,13 @@ skills' list reads for the date returned zero rows.
 **Automatic escalation (no human in the loop).** Eligible = open `defect` finding, severity in
 `AGENT_AUTO_ESCALATE_SEVERITIES`, from a verified run (first or latest occurrence), environment in
 `AGENT_AUTO_ESCALATE_ENVIRONMENTS`, no issue recorded (one finding per dedupe key → never filed twice).
+Hard caps (server-side in `GET /v1/agent/findings/escalations`, `select_escalations`): at most
+`AGENT_MAX_ESCALATIONS_PER_DAY` (default 3) per ET day counting issues already recorded today, ordered
+severity (blocker first) then age; at most one per (record_id, normalized check) per ET day — severity is
+the agent's choice and a reworded defect is a new finding, so this bounds a grounded-but-wrong audit.
+The filer files only the returned list (never more than `remaining_today`). State sync reads the issue at
+the STORED `issue_url` (owner/repo/number parsed from it; mismatched number / repo → skipped) and sends
+`issue_url` back; a different url than the recorded one → 409.
 alt-agi holds NO GitHub token: the host-side `scripts/file_agent_issues.py` (gh CLI) reads
 `GET /v1/agent/findings/escalations`, finds an existing issue by the body marker
 `<!-- alt-agi-finding: fnd_… -->` or creates one (labels `agent-finding`, `severity:<s>`), posts

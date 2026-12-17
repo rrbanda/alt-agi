@@ -84,6 +84,9 @@ class IssueFiled(BaseModel):
 class IssueState(BaseModel):
     state: Literal["open", "closed"]
     state_reason: Literal["completed", "not_planned", "duplicate", "reopened"] | None = None
+    # The issue whose state this is. When sent it must equal the stored issue_url (409
+    # otherwise) — a filer syncing a different issue than the one recorded is rejected.
+    issue_url: str | None = Field(default=None, max_length=300)
 
 
 def _require_issue_filer(principal) -> None:
@@ -117,17 +120,29 @@ async def _audit(request: Request, principal, params: dict, status_code: int) ->
 @router.get("/findings/escalations")
 async def list_escalations(limit: int = Query(20, ge=1, le=100), principal=Depends(require_token)) -> dict:
     """Defects eligible for automatic escalation that have no issue yet, with the issue
-    title / body / labels rendered from server-side evidence (agent_tier/escalation.py)."""
-    from alt_agi.agent_tier.escalation import render_issue  # noqa: PLC0415
+    title / body / labels rendered from server-side evidence (agent_tier/escalation.py).
+
+    Hard caps, applied here whatever ``limit`` asks for: at most
+    ``ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY`` issues per ET day (issues already recorded
+    today count), blocker-first then oldest, and one per (record_id, check) per ET day.
+    The filer must file only the returned items."""
+    from alt_agi.agent_tier.escalation import et_day_bounds, render_issue, select_escalations  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
     _require_issue_filer(principal)
     severities = settings.auto_escalate_severities
-    rows = await AgentFindingsRepo(get_duck()).escalation_candidates(
+    repo = AgentFindingsRepo(get_duck())
+    rows = await repo.escalation_candidates(
         severities, environments=principal_environments(principal),
-        escalate_environments=settings.auto_escalate_environments, limit=limit)
-    items = [await render_issue(r) for r in rows]
+        escalate_environments=settings.auto_escalate_environments)
+    day, start, end = et_day_bounds()
+    filed_today = await repo.issues_filed_between(start, end)
+    chosen, caps = select_escalations(rows, filed_today, max_per_day=settings.AGENT_MAX_ESCALATIONS_PER_DAY,
+                                      limit=limit)
+    items = [await render_issue(r) for r in chosen]
     return {"enabled": bool(severities), "severities": list(severities),
-            "environments": sorted(settings.auto_escalate_environments), "items": items, "count": len(items)}
+            "environments": sorted(settings.auto_escalate_environments),
+            "max_per_day": settings.AGENT_MAX_ESCALATIONS_PER_DAY, "day_et": day.isoformat(), **caps,
+            "items": items, "count": len(items)}
 
 
 async def _finding_for_filer(finding_id: str, principal) -> dict:
@@ -163,7 +178,14 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
     """Sync the issue's state. closed+completed → finding confirmed; closed+not_planned /
     duplicate → rejected; reopened → escalated again."""
     await _finding_for_filer(finding_id, principal)
-    issue = await AgentFindingsRepo(get_duck()).apply_issue_state(
+    repo = AgentFindingsRepo(get_duck())
+    if body.issue_url is not None:
+        stored = await repo.get_issue(finding_id)
+        if stored is not None and stored["issue_url"] != body.issue_url:
+            await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 409)
+            raise HTTPException(status_code=409, detail={"message": "issue_url does not match the recorded issue",
+                                                         "issue": stored})
+    issue = await repo.apply_issue_state(
         finding_id, state=body.state, state_reason=body.state_reason,
         updated_by=getattr(principal, "name", "unknown"))
     if issue is None:

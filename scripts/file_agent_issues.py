@@ -14,9 +14,14 @@ Steps:
   1. GET /v1/agent/findings/escalations → for each item: find-or-create the issue
      (labels ``agent-finding`` + ``severity:<s>``), then
      POST /v1/agent/findings/{id}/issue-filed {issue_url, issue_number}.
-  2. For every finding with status ``escalated`` → read the issue state with ``gh`` and
-     POST /v1/agent/findings/{id}/issue-state {state, state_reason} (closed as completed
-     confirms the defect; not planned / duplicate rejects it).
+     The server applies the hard caps (ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY per ET day,
+     one per (record, check) per day); the script files only the returned items, never
+     more than the server's ``remaining_today``, and does not re-fetch within a run.
+  2. For every finding with status ``escalated`` → read the state of the issue at the
+     STORED ``issue_url`` (owner/repo/number parsed from it; skipped when it does not
+     parse, its number differs from the stored ``issue_number`` or its repo is not
+     ``--repo``) and POST /v1/agent/findings/{id}/issue-state {state, state_reason,
+     issue_url} (closed as completed confirms the defect; not planned / duplicate rejects it).
 
 The token is read from the environment, sent only in the Authorization header and never
 printed or logged. Run it from cron / a systemd timer (e.g. every 30 min after 16:30 ET).
@@ -36,6 +41,7 @@ import urllib.request
 LABEL_COLORS = {"agent-finding": "5319e7", "severity:blocker": "b60205", "severity:high": "d93f0b",
                 "severity:medium": "fbca04", "severity:low": "c2e0c6"}
 _ISSUE_URL = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/issues/(\d+)")
+_STORED_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/([1-9]\d*)")
 
 
 class ApiError(RuntimeError):
@@ -101,8 +107,16 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> int:
     if not data.get("enabled"):
         print("auto-escalation disabled (ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES empty)")
         return 0
+    items = list(data.get("items") or [])
+    budget = data.get("remaining_today")
+    if isinstance(budget, int) and budget < len(items):     # defence in depth: never exceed the server cap
+        items = items[:max(0, budget)]
+    held = (data.get("held_by_daily_cap") or 0) + (data.get("held_by_record_cap") or 0)
+    if held:
+        print(f"{held} eligible finding(s) held by the escalation caps "
+              f"(max {data.get('max_per_day')}/day, {data.get('filed_today')} filed today)")
     filed = 0
-    for item in data.get("items") or []:
+    for item in items:
         fid = item["finding_id"]
         existing = find_existing(repo, fid, item["marker"])
         if dry_run:
@@ -116,6 +130,12 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> int:
     return filed
 
 
+def parse_issue_url(url: str) -> tuple[str, int] | None:
+    """``owner/repo`` and issue number of a stored issue URL (None if it does not parse)."""
+    m = _STORED_URL.fullmatch(url or "")
+    return (f"{m.group(1)}/{m.group(2)}", int(m.group(3))) if m else None
+
+
 def sync_states(base: str, token: str, repo: str, dry_run: bool) -> int:
     rows = _api(base, token, "GET", "/v1/agent/findings",
                 params={"status": "escalated", "kind": "defect", "limit": "500"}).get("items") or []
@@ -123,10 +143,23 @@ def sync_states(base: str, token: str, repo: str, dry_run: bool) -> int:
     for row in rows:
         fid = row["finding_id"]
         issue = (_api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {})
-        if not issue.get("issue_number"):
+        url = str(issue.get("issue_url") or "")
+        parsed = parse_issue_url(url)
+        if parsed is None:
+            print(f"skip {fid}: stored issue_url does not parse: {url[:120]!r}", file=sys.stderr)
             continue
-        view = json.loads(_gh(["issue", "view", str(issue["issue_number"]), "--repo", repo,
-                               "--json", "state,stateReason"]) or "{}")
+        url_repo, number = parsed
+        if issue.get("issue_number") != number:
+            print(f"skip {fid}: issue_number {issue.get('issue_number')} != {url}", file=sys.stderr)
+            continue
+        if url_repo.lower() != repo.lower():
+            print(f"skip {fid}: issue {url} is not in --repo {repo}", file=sys.stderr)
+            continue
+        view = json.loads(_gh(["issue", "view", str(number), "--repo", url_repo,
+                               "--json", "number,url,state,stateReason"]) or "{}")
+        if view.get("number") not in (None, number) or (view.get("url") and view["url"] != url):
+            print(f"skip {fid}: gh returned a different issue for {url}", file=sys.stderr)
+            continue
         state = str(view.get("state") or "").lower()
         reason = str(view.get("stateReason") or "").lower() or None
         if state not in ("open", "closed") or (state == "open" and issue.get("state") == "open"):
@@ -134,11 +167,11 @@ def sync_states(base: str, token: str, repo: str, dry_run: bool) -> int:
         if reason not in (None, "completed", "not_planned", "duplicate", "reopened"):
             reason = None
         if dry_run:
-            print(f"[dry-run] {fid}: issue #{issue['issue_number']} is {state} ({reason})")
+            print(f"[dry-run] {fid}: issue {url} is {state} ({reason})")
             continue
         _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-state",
-             body={"state": state, "state_reason": reason})
-        print(f"{fid}: issue #{issue['issue_number']} {state} ({reason}) synced")
+             body={"state": state, "state_reason": reason, "issue_url": url})
+        print(f"{fid}: issue {url} {state} ({reason}) synced")
         synced += 1
     return synced
 

@@ -9,6 +9,15 @@ A finding is **eligible** when all of these hold (``AgentFindingsRepo.escalation
 * no issue was filed for it yet (findings are unique per dedupe key, so a restated
   defect is the same finding and is never escalated twice).
 
+Because severity is the agent's choice and a reworded statement is a new finding, a
+grounded-but-wrong audit could otherwise file issues in bulk. Two hard caps bound that,
+server-side (``select_escalations``), whatever the filer asks for:
+
+* at most ``ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY`` (default 3) issues per ET calendar day,
+  counting issues already recorded today; candidates are taken blocker-first, then oldest;
+* at most one escalation per (record_id, check) per ET day — a second defect on the same
+  record and check (e.g. a reworded restatement) waits, even if today's cap has room.
+
 alt-agi holds no GitHub credentials. The host-side ``scripts/file_agent_issues.py``
 (``gh`` CLI, already authenticated on the host) reads ``GET /v1/agent/findings/escalations``,
 creates each issue with the title/body/labels rendered here, and posts the result back
@@ -24,9 +33,12 @@ neutralised — and their numbers were checked against the cited evidence by the
 """
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from alt_agi.agent_tier.evidence import ledger
+from alt_agi.market_calendar import ET
+from alt_agi.storage.agent_findings import normalize_statement
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -38,6 +50,51 @@ _TITLE_MAX = 120
 def marker(finding_id: str) -> str:
     """Hidden marker in the issue body — the filer searches for it before creating."""
     return f"<!-- {MARKER_PREFIX} {finding_id} -->"
+
+
+def et_day_bounds(now: datetime | None = None) -> tuple[date, datetime, datetime]:
+    """Today's ET calendar date and its [start, end) instants in UTC."""
+    now = now or datetime.now(timezone.utc)
+    day = now.astimezone(ET).date()
+    start = datetime.combine(day, time.min, tzinfo=ET)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=ET)
+    return day, start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+def record_check_keys(finding: dict[str, Any]) -> set[tuple[str, str]]:
+    """(record_id, normalized check) pairs a defect finding is about."""
+    d = finding.get("details") if isinstance(finding.get("details"), dict) else {}
+    check = normalize_statement(str(d.get("check") or ""))
+    return {(r, check) for r in d.get("record_ids") or [] if isinstance(r, str)}
+
+
+def select_escalations(candidates: list[dict[str, Any]], filed_today: list[dict[str, Any]], *,
+                       max_per_day: int, limit: int) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Apply the hard caps to ``candidates`` (already ordered severity-first, then age).
+
+    Returns the findings that may be filed now and counters: ``filed_today``,
+    ``remaining_today`` (before this list), ``held_by_daily_cap``, ``held_by_record_cap``.
+    """
+    used: set[tuple[str, str]] = set()
+    for f in filed_today:
+        used |= record_check_keys(f)
+    remaining = max(0, max_per_day - len(filed_today))
+    out: list[dict[str, Any]] = []
+    held_daily = held_record = 0
+    for f in candidates:
+        keys = record_check_keys(f)
+        if keys & used:
+            held_record += 1
+            continue
+        if len(out) >= remaining:
+            held_daily += 1
+            continue
+        if len(out) >= limit:
+            break
+        used |= keys
+        out.append(f)
+    return out, {"filed_today": len(filed_today), "remaining_today": remaining,
+                 "held_by_daily_cap": held_daily, "held_by_record_cap": held_record}
 
 
 def _quote(text: Any, limit: int = 1500) -> str:

@@ -154,6 +154,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
 | `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `str` | `blocker,high` | PIPELINE_AUDIT defect severities from verified runs that become eligible for a GitHub issue (`GET /v1/agent/findings/escalations`). Empty disables escalation. | |
+| `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `int` | `3` | Hard cap on auto-filed issues per ET day (issues already recorded today count), taken blocker-first then oldest; also at most one per (record_id, check) per day. `0` = none. | Lower while the audit is new. |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `str` | `public` | Finding environments that may be escalated (the tracker may be a public repo). Add `paper`/`live` only for a private tracker. | |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `str` | `issue-filer` | Principals (write-scoped `ALT_AGI_API_TOKENS` names) that may read escalations and record filed issues / issue state (admin always; agent principals never). | Match the host filer's token name. |
 | `ALT_AGI_AGENT_VALUE_START_DATE` | `str` | `""` | Start of the value assessment window (YYYY-MM-DD ET); empty = the first verified scheduled run. | When re-baselining. |
