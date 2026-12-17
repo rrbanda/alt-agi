@@ -97,6 +97,7 @@ def time_range_bounds_error(value: Any, lo: Any, hi: Any, max_minutes: Any) -> s
 
 
 _ENGINE_REF = re.compile(r"^[0-9a-f]{40}$")
+_CORNER_NAME = re.compile(r"^[A-Za-z0-9_.:=|,+-]{1,120}$")
 
 
 def is_clean_engine_ref(value: Any) -> bool:
@@ -329,6 +330,17 @@ class ExperimentCatalog(BaseModel):
     params: list[CatalogParam] = Field(min_length=1, max_length=200)
     not_backtestable: list[str] = Field(default_factory=list, max_length=200)
     fidelity: CatalogFidelity | None = None
+    # v1.6: the bracket corners every runner-result must post in ``modes`` (opaque names,
+    # stamped into the plan / forward claim at claim time). Absent → any >= 2 corners.
+    required_corners: list[str] | None = Field(default=None, min_length=2, max_length=16)
+
+    @field_validator("required_corners")
+    @classmethod
+    def _corner_names(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            if len(set(v)) != len(v) or any(not _CORNER_NAME.match(n) for n in v):
+                raise ValueError("required_corners must be unique corner names")
+        return v
 
     @field_validator("params")
     @classmethod
@@ -411,6 +423,8 @@ class EvaluationPlan(BaseModel):
     fidelity: CatalogFidelity | None = None
     # v1.6: fidelity_ok of each overridden parameter in that catalog (stamped with fidelity).
     param_fidelity: dict[str, bool] | None = None
+    # v1.6: the catalog's required_corners at claim time (null = any >= 2 corners).
+    required_corners: list[str] | None = None
     # Pinned when the primary result is recorded (v1.4): the replication must report the
     # same engine_digest and baseline_digest, else NOT_REPLICATED. primary_engine_ref is
     # kept for provenance only (no equality required).
@@ -581,7 +595,6 @@ AMBIGUITY_SENSITIVE = "ambiguity-sensitive"
 FIDELITY_BRACKET_SENSITIVE = "fidelity-bracket-sensitive"
 AMBIGUITY_UNAVAILABLE = "ambiguity robustness unavailable"
 MIN_CORNERS, MAX_CORNERS = 2, 16
-_CORNER_NAME = re.compile(r"^[A-Za-z0-9_.:=|,+-]{1,120}$")
 
 
 def combine_mode_verdicts(verdicts: dict[str, str]) -> str:

@@ -342,6 +342,7 @@ def _forward_claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
         "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
         "phase": "forward", "window": window, "catalog_version": claim.get("catalog_version"),
         "trading_dates": segment_dates(window) if window else None,
+        "required_corners": claim.get("required_corners"),
         "pinned": None,
         "variant": {"base_preset": base_preset, "catalog_version": claim.get("catalog_version"),
                     "overrides": claim.get("variant_overrides") or {}},
@@ -377,6 +378,7 @@ def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
         "phase": phase, "window": window, "catalog_version": exp.get("catalog_version"),
         # every ``daily`` series of the result must list exactly these dates
         "trading_dates": segment_dates(window) if window else None,
+        "required_corners": plan.get("required_corners"),
         "pinned": {"engine_digest": plan.get("primary_engine_digest"), "baseline_digest": plan.get("baseline_digest"),
                    "engine_ref": plan.get("primary_engine_ref")}
         if phase == "replication" else None,
@@ -417,10 +419,17 @@ async def claim_experiment(body: dict[str, Any] | None = Body(default=None), pri
     return _claim_payload(exp)
 
 
-def _evaluate_posted(posted: RunnerResult, window: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, Any]:
+def _evaluate_posted(posted: RunnerResult, window: dict[str, Any], thresholds: dict[str, Any],
+                     required_corners: list[str] | None = None) -> dict[str, Any]:
     """Validate the daily coverage of ``arms`` and every posted corner against ``window``
     (422 on any error), evaluate each corner with the same pure functions and combine them
-    (v1.5 rule generalised in v1.6: a verdict only when every corner agrees)."""
+    (v1.5 rule generalised in v1.6: a verdict only when every corner agrees). When the
+    catalog declared ``required_corners`` (stamped at claim), every one must be posted (422)."""
+    if required_corners:
+        missing = sorted(set(required_corners) - set(posted.modes or {}))
+        if missing:
+            raise HTTPException(status_code=422, detail={"errors": [
+                f"modes must cover the catalog's required_corners; missing {missing}"]})
     arms = posted.arms.model_dump(mode="json")
     coverage = daily_coverage_errors(arms, window)
     corner_arms = ({name: a.model_dump(mode="json") for name, a in sorted(posted.modes.items())}
@@ -541,7 +550,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     if not plan.get(phase):
         raise HTTPException(status_code=409, detail=f"experiment has no {phase} window in its evaluation plan")
     # The plan's thresholds, never current config.
-    ev = _evaluate_posted(posted, plan[phase], plan["thresholds"])
+    ev = _evaluate_posted(posted, plan[phase], plan["thresholds"], plan.get("required_corners"))
     evaluation = ev["evaluation"]
     # Engine fidelity stamped at claim time (missing → partial, fail closed); v1.6: only gaps
     # affecting "all" or an overridden parameter (fidelity_ok=false) make it provisional.
@@ -596,7 +605,12 @@ def forward_transition(evaluation: dict[str, Any], corner_evals: dict[str, Any] 
         return None, f"informational: {days} of {min_days} forward trading days"
     if provisional:
         return None, f"informational: forward verdict {verdict} is provisional"
+    evals_all = list((corner_evals or {}).values()) or [evaluation]
     if verdict == "WORSE":
+        # WORSE already requires the trade minimums at each corner; checked again here because a
+        # revert proposal on a handful of trades must be impossible.
+        if not all(e["checks"]["enough_trades"] and e["checks"]["enough_oos_trades"] for e in evals_all):
+            return None, "forward verdict WORSE without enough trades at every corner — monitoring continues"
         return "REVERSAL_PROPOSED", "WORSE at every corner — revert proposed"
     if verdict == "IMPROVED":
         return "FORWARD_CONFIRMED", "IMPROVED at every corner"
@@ -615,7 +629,7 @@ async def _forward_result(experiment_id: str, exp: dict[str, Any], posted: Runne
         raise HTTPException(status_code=422, detail=f"catalog_version {posted.catalog_version!r} is not the "
                                                     f"forward claim's {claim.get('catalog_version')!r}")
     window = claim["window"]
-    ev = _evaluate_posted(posted, window, claim["thresholds"])
+    ev = _evaluate_posted(posted, window, claim["thresholds"], claim.get("required_corners"))
     evaluation = ev["evaluation"]
     fidelity = normalize_fidelity(claim.get("fidelity"))
     provisional_reasons = _common_provisional(posted, fidelity, claim.get("param_fidelity"),

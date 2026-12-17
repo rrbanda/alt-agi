@@ -46,6 +46,12 @@ stamped windows fall outside the new data window. Otherwise it is re-stamped wit
 version (on publish and again at claim). Description, `not_backtestable` and fidelity
 changes never invalidate queued work.
 
+By design, when a catalog **drops** a parameter (e.g. `dead_zone`), every QUEUED experiment
+overriding it — including a queued **replication** whose primary was IMPROVED — becomes
+NOT_RUNNABLE ("removed from the catalog"): the runner can no longer apply that override, so
+the primary result stands but the experiment can never become PROMOTABLE; re-propose it if
+the parameter returns.
+
 ## Engine fidelity — provisional verdicts
 
 The catalog carries `"fidelity": {"status": "matched"|"partial", "gaps": [...]}`: does
@@ -143,7 +149,9 @@ accepted):
   the full window, in-sample **and** OOS; paired-by-day two-sided p < 0.05 on the full
   window; variant max drawdown not worse than baseline by more than 2 percentage points;
   variant Sharpe ≥ baseline Sharpe − 0.05.
-* **WORSE** iff Δ ≤ −0.02R, mean daily difference < 0 and paired p < 0.05.
+* **WORSE** iff Δ ≤ −0.02R, mean daily difference < 0, paired p < 0.05 **and** the same
+  trade minimums as IMPROVED (≥ 1000 per arm full, ≥ 300 OOS; forward: the forward minimums) —
+  a handful of trades never yields WORSE.
 * **NO_EFFECT** iff |Δ| < 0.02R with enough trades.
 * **INCONCLUSIVE** otherwise (too few trades, sign disagreement, not significant,
   drawdown or Sharpe guard failed).
@@ -219,7 +227,10 @@ flatten is modelled exactly (no bracket). `modes` is keyed by **opaque corner na
 never parses them), e.g. `"amb=conservative|fill=through|exit=stop_first"`. To bound runtime
 the runner posts the two extreme corners per arm (all-pessimistic, all-optimistic) plus, for
 exit parameters (`profit_target_r`, `breakeven_at_r`, `eod_exit_min_before_close`), the two
-`exit_order` variants with entry settings pessimistic. alt-agi requires **2–16 corners**
+`exit_order` variants with entry settings pessimistic. The catalog may declare `required_corners` (2–16 unique corner names; stamped into the plan
+/ forward claim at claim time and echoed in the claim response): a result whose `modes` does
+not include every required corner — or has no `modes` — is refused (422). Without it
+alt-agi requires **2–16 corners**
 (fewer → 422), validates each exactly like `arms`, and requires top-level `arms` to equal
 `modes.conservative` when that corner exists, otherwise one of the posted corners.
 IMPROVED / WORSE / NO_EFFECT only when **every** posted corner gives that verdict, otherwise
@@ -274,6 +285,13 @@ alt-agi keeps checking that the change holds up on data the backtests never saw.
 * **MONITORING.** When the promotion PR syncs `merged`, alt-agi stamps `promoted_at` and
   captures `forward_state.old_values` (the catalog `current` values the experiment was
   evaluated against) and `new_values` (the overrides).
+* **Forward baseline.** The forward baseline must be known: a MONITORING experiment whose
+  `forward_state.old_values` does not cover every promoted parameter (e.g. its catalog version
+  is gone) is never forward-claimed — the baseline is never defaulted to the current preset,
+  which already holds the promoted value (baseline = variant would fake a FORWARD_CONFIRMED).
+  It is flagged instead (`forward_state.baseline_unknown`, `status_reasons` "forward baseline
+  unknown: …"). Migration 16 backfills `old_values` / `new_values` for experiments PROMOTED
+  before v1.7 from their catalog version, exactly like a v1.7 merge.
 * **FORWARD claims.** Every `EXPERIMENT_FORWARD_EVERY_DAYS` (20) NYSE trading days completed
   since the last checked forward window (or the promotion) — `EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS`
   (60) once FORWARD_CONFIRMED — `POST /v1/experiments/claim` hands out a claim with

@@ -137,8 +137,41 @@ def migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
     time. Idempotent (ADD COLUMN IF NOT EXISTS; the backfill only touches PROMOTED rows)."""
     for col, typ in _FORWARD_COLUMNS:
         conn.execute(f"ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS {col} {typ}")
-    conn.execute("UPDATE experiment_lifecycle SET status='MONITORING', "
-                 "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE status='PROMOTED'")
+    rows = conn.execute("SELECT experiment_id, variant, catalog_version, forward_state FROM experiment_lifecycle "
+                        "WHERE status='PROMOTED'").fetchall()
+    for exp_id, variant, version, fstate in rows:
+        # The forward baseline = the catalog ``current`` values the experiment was evaluated
+        # against (exactly what set_pr_state captures at a v1.7 merge). Without them a forward
+        # run would compare the deployed value with itself (false FORWARD_CONFIRMED).
+        cat = ExperimentLoopRepo._catalog_by_version_sync(conn, version)
+        fs = initial_forward_state((_j(variant) or {}).get("overrides") or {}, cat)
+        fs.update({k: v for k, v in (_j(fstate) or {}).items() if k not in fs or v})
+        conn.execute("UPDATE experiment_lifecycle SET status='MONITORING', forward_state=?, "
+                     "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE experiment_id=?",
+                     [_dump(fs), exp_id])
+
+
+def initial_forward_state(overrides: dict[str, Any], catalog: dict[str, Any] | None) -> dict[str, Any]:
+    """Forward state at the merge: ``new_values`` = the overrides; ``old_values`` = the
+    catalog ``current`` of each overridden parameter — only parameters the catalog actually
+    lists (a missing one leaves the baseline unknown; the forward claim then refuses)."""
+    params = {p["name"]: p for p in (catalog or {}).get("params") or []}
+    return {"old_values": {n: params[n].get("current") for n in sorted(overrides) if n in params},
+            "new_values": dict(overrides), "checked_through": None, "attempts": 0,
+            "history": [], "reversal_prs": []}
+
+
+def forward_baseline_problem(fstate: dict[str, Any], new_values: dict[str, Any]) -> str | None:
+    """None when the forward baseline (old values) covers every promoted parameter."""
+    old = fstate.get("old_values")
+    if not new_values:
+        return "forward baseline unknown: no promoted values recorded"
+    if not isinstance(old, dict):
+        return "forward baseline unknown: old values were not captured at promotion"
+    missing = sorted(set(new_values) - set(old))
+    if missing:
+        return f"forward baseline unknown: no old value for {missing}"
+    return None
 
 
 class QueueFull(Exception):
@@ -467,6 +500,7 @@ class ExperimentLoopRepo:
                         plan["fidelity"] = effective_fidelity(latest["catalog"])   # engine at claim time
                         pf = param_fidelity(latest["catalog"])
                         plan["param_fidelity"] = {n: pf.get(n, False) for n in sorted(overrides)}
+                        plan["required_corners"] = latest["catalog"].get("required_corners")
                         claim_id = f"clm_{uuid.uuid4().hex}"
                         db.execute(
                             "UPDATE experiment_lifecycle SET status='RUNNING', claim_id=?, claimed_by=?, "
@@ -515,6 +549,17 @@ class ExperimentLoopRepo:
             if len(new_days) < max(2, int(every)):
                 continue
             new_values = dict(fstate.get("new_values") or variant.get("overrides") or {})
+            problem = forward_baseline_problem(fstate, new_values)
+            if problem:
+                # Never default the baseline to {}: the current preset already holds the promoted
+                # value, so baseline == variant would produce a false FORWARD_CONFIRMED.
+                if fstate.get("baseline_unknown") != problem:
+                    fstate.update(baseline_unknown=problem, last_error=problem)
+                    db.execute("UPDATE experiment_lifecycle SET forward_state=?, status_reasons=?, updated_at=? "
+                               "WHERE experiment_id=?",
+                               [_dump(fstate), _dump([problem + " — not forward-claimed; record the old values "
+                                                      "(operator) to resume monitoring"]), now, exp_id])
+                continue
             missing = sorted(n for n in new_values if n not in params)
             if missing:
                 # Cannot run against this catalog: skip this cycle, keep the reason visible.
@@ -536,6 +581,7 @@ class ExperimentLoopRepo:
                 "engine_ref": catalog.get("engine_ref"),
                 "fidelity": effective_fidelity(catalog),
                 "param_fidelity": {n: pf.get(n, False) for n in sorted(new_values)},
+                "required_corners": catalog.get("required_corners"),
                 "thresholds": thresholds,
                 "min_days": int(cfg["min_days"]),
                 "baseline_overrides": dict(fstate.get("old_values") or {}),
@@ -884,10 +930,7 @@ class ExperimentLoopRepo:
                 return {"created": True, "status": "REJECTED", "promoted": False}
             overrides = (cur["variant"] or {}).get("overrides") or {}
             catalog = self._catalog_by_version_sync(db, cur["catalog_version"]) or {}
-            params = {p["name"]: p for p in catalog.get("params") or []}
-            fstate = {"old_values": {n: params.get(n, {}).get("current") for n in sorted(overrides)},
-                      "new_values": dict(overrides), "checked_through": None, "attempts": 0,
-                      "history": [], "reversal_prs": []}
+            fstate = initial_forward_state(overrides, catalog)
             db.execute("UPDATE experiment_lifecycle SET status='MONITORING', promoted_at=?, forward_state=?, "
                        "decided_by=?, decided_at=?, decision_reference=?, updated_at=? WHERE experiment_id=?",
                        [now, _dump(fstate), principal, now, f"PR merged: {pr_url}", now, experiment_id])

@@ -161,6 +161,21 @@
           "default": null,
           "title": "Replication Note"
         },
+        "required_corners": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required Corners"
+        },
         "split_fraction": {
           "title": "Split Fraction",
           "type": "number"

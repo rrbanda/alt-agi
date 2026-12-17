@@ -172,7 +172,9 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     the full window, in-sample and out-of-sample; paired-by-day p < max_p (full window);
     variant max_drawdown not worse than baseline by more than max_dd_worsening; variant
     sharpe >= baseline sharpe − sharpe_tolerance.
-    WORSE iff Δexpectancy_r <= −min_delta_r, mean daily difference < 0 and paired p < max_p.
+    WORSE iff Δexpectancy_r <= −min_delta_r, mean daily difference < 0, paired p < max_p AND
+    the same trade minimums as IMPROVED (min_trades per arm full, min_oos_trades OOS) — a
+    handful of trades never yields WORSE (forward: never a revert proposal).
     NO_EFFECT iff |Δexpectancy_r| < min_delta_r with enough trades. Otherwise INCONCLUSIVE
     (including too few trades).
     """
@@ -206,7 +208,8 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     if all(checks.values()):
         verdict = "IMPROVED"
         reasons.append("all pre-registered IMPROVED conditions met")
-    elif delta["full"] <= -min_delta + _EPS and significant and mean_daily["full"] < -_EPS:
+    elif (delta["full"] <= -min_delta + _EPS and significant and mean_daily["full"] < -_EPS
+          and checks["enough_trades"] and checks["enough_oos_trades"]):
         verdict = "WORSE"
         reasons.append(f"Δexpectancy_r {delta['full']:+.4f}R <= -{min_delta}R, mean daily difference "
                        f"{mean_daily['full']:+.4f}R with paired p={p:.4g}")

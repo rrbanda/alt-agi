@@ -339,7 +339,9 @@ verdicts; `ADD COLUMN IF NOT EXISTS`).
 16 `experiment_lifecycle` v1.6/v1.7 columns (`sensitivity`, `promoted_at`, `forward_state`, `forward_verdict`,
 `forward_mode_verdicts`, `forward_result_id`, `forward_days`, `forward_confirmed_at`, `reversal_pr_url`,
 `reverted_at`; `ADD COLUMN IF NOT EXISTS`); experiments already PROMOTED become MONITORING with
-`promoted_at = decided_at` (`storage/experiment_loop.migration_forward_confirmation`; upgrade from 15 tested).
+`promoted_at = decided_at` and `forward_state.old_values` / `new_values` backfilled from their catalog version
+(`storage/experiment_loop.migration_forward_confirmation`; upgrade from 15 tested). A MONITORING row without old
+values for every promoted param is never forward-claimed (flagged "forward baseline unknown").
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -782,7 +784,8 @@ sensitive catalog_version). Value-report hook: `storage/experiments_eval.experim
 variant}, "optimistic": {...}}` (each validated exactly like `arms` — sums, partition, both arms, plan-window
 coverage → 422; top-level `arms` must equal `modes.conservative`). The verdict is computed per mode;
 IMPROVED / WORSE / NO_EFFECT only when both modes agree, else INCONCLUSIVE ("ambiguity-sensitive");
-replication uses the same rule. No `modes` → provisional ("ambiguity robustness unavailable"; never
+replication uses the same rule. WORSE also requires the trade minimums (≥1000 per arm, ≥300 OOS; forward:
+forward minimums). Optional catalog `required_corners`: results must post every listed corner (else 422). No `modes` → provisional ("ambiguity robustness unavailable"; never
 replicated/promotable). Per-mode verdicts: `experiment_lifecycle.mode_verdicts` /
 `replication_mode_verdicts` (migration 15; GET /v1/experiments, MCP list/get) and the result's
 `mode_verdicts` / `mode_evaluations` / `mode_arms` / `mode_daily_digests`. `improved` / `promotable`

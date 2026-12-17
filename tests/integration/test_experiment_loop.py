@@ -1592,3 +1592,115 @@ async def test_forward_only_runner_gets_no_queued_work(client):  # noqa: F811
 async def test_claim_phases_body_validated(client, body):  # noqa: F811
     r = await client.post("/v1/experiments/claim", json=body, headers=H(RUNNER_TOK))
     assert r.status_code == 422, r.text
+
+
+# ── review round: forward baseline backfill, WORSE trade minimums, required corners ──
+
+async def test_migrated_promoted_row_forward_claim_carries_old_value(client, db, clock):  # noqa: F811
+    """A row PROMOTED before v1.7 (status PROMOTED, no forward state) is migrated by migration
+    16 with old/new values taken from its catalog version; its forward baseline is the old value."""
+    from alt_agi.storage.experiment_loop import migration_forward_confirmation
+    await _publish_catalog(client)
+    await client.post("/v1/experiments", json=_exp("e-mig", {"overrides": {"rvol_min": 1.5}}),
+                      headers=H(RESEARCH_TOK))
+    past = clock.now - timedelta(days=100)
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE experiment_lifecycle SET status='PROMOTED', pr_url='https://github.com/o/r/pull/3', "
+        "decided_at=?, promoted_at=NULL, forward_state=NULL WHERE experiment_id='e-mig'", [past]))
+    # the deployed catalog now holds the promoted value as `current` (published later)
+    clock.advance(1)
+    await _publish_catalog(client, {**CATALOG, "catalog_version": "sha256-cat-dep1",
+                                    "params": [{**CATALOG["params"][0], "current": 1.5}, *CATALOG["params"][1:]]})
+    await db.run_async(lambda: migration_forward_confirmation(db._db))
+    spec = (await client.get("/v1/experiments/e-mig", headers=H(READ_TOK))).json()["spec"]
+    assert spec["status"] == "MONITORING"
+    assert spec["forward_state"]["old_values"] == {"rvol_min": 1.0}
+    assert spec["forward_state"]["new_values"] == {"rvol_min": 1.5}
+    fwd = await _claim(client, ALL_PHASES)
+    assert fwd["phase"] == "forward" and fwd["experiment"]["experiment_id"] == "e-mig"
+    assert fwd["baseline"]["overrides"] == {"rvol_min": 1.0} and fwd["variant"]["overrides"] == {"rvol_min": 1.5}
+    assert fwd["forward"]["catalog_current"] == {"rvol_min": 1.5}
+
+
+def test_migration_16_backfills_forward_values_from_catalog(monkeypatch):
+    import duckdb
+
+    from alt_agi.storage import duckdb_database as dd
+    conn = duckdb.connect(":memory:")
+    with monkeypatch.context() as m:
+        m.setattr(dd, "MIGRATIONS", [x for x in dd.MIGRATIONS if x[0] <= 15])
+        m.setattr(dd, "LATEST_SCHEMA_VERSION", 15)
+        dd.apply_schema(conn)
+    conn.execute("INSERT INTO experiment_catalogs VALUES ('d1', 'sha256-cat-0001', 'p', ?, 'r', now(), now())",
+                 [json.dumps(CATALOG)])
+    for eid, version in (("p-ok", "sha256-cat-0001"), ("p-nocat", "sha256-cat-gone")):
+        conn.execute("INSERT INTO experiments VALUES (?, 'h', '{}', now(), now(), ?)", [eid, "d-" + eid])
+        conn.execute("INSERT INTO experiment_lifecycle (experiment_id, status, variant, catalog_version, attempts, "
+                     "decided_at, created_at, updated_at) VALUES (?, 'PROMOTED', ?, ?, 0, now(), now(), now())",
+                     [eid, json.dumps({"base_preset": "production", "overrides": {"rvol_min": 1.5}}), version])
+    assert dd.apply_schema(conn) == 16
+    fs = {r[0]: json.loads(r[1]) for r in conn.execute(
+        "SELECT experiment_id, forward_state FROM experiment_lifecycle").fetchall()}
+    assert fs["p-ok"]["old_values"] == {"rvol_min": 1.0} and fs["p-ok"]["new_values"] == {"rvol_min": 1.5}
+    assert fs["p-nocat"]["old_values"] == {}              # unknown baseline → the forward claim refuses
+    conn.close()
+
+
+async def test_monitoring_without_old_values_is_flagged_not_claimed(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-nob")
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE experiment_lifecycle SET forward_state=? WHERE experiment_id='e-nob'",
+        [json.dumps({"new_values": {"rvol_min": 1.5}})]))
+    clock.advance(100)
+    assert await _claim(client, ALL_PHASES) is None
+    spec = (await client.get("/v1/experiments/e-nob", headers=H(READ_TOK))).json()["spec"]
+    assert spec["status"] == "MONITORING" and spec["phase"] != "forward"
+    assert spec["forward_state"]["baseline_unknown"].startswith("forward baseline unknown")
+    assert spec["status_reasons"][0].startswith("forward baseline unknown")
+    # partial old values (a promoted param without one) are refused the same way
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE experiment_lifecycle SET forward_state=? WHERE experiment_id='e-nob'",
+        [json.dumps({"new_values": {"rvol_min": 1.5, "dead_zone": None}, "old_values": {"rvol_min": 1.0}})]))
+    assert await _claim(client, ALL_PHASES) is None
+    spec = (await client.get("/v1/experiments/e-nob", headers=H(READ_TOK))).json()["spec"]
+    assert "dead_zone" in spec["forward_state"]["baseline_unknown"]
+
+
+async def test_forward_worse_on_few_trades_never_proposes_reversal(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-few")
+    clock.advance(100)
+    fwd = await _claim(client, ALL_PHASES)
+    r = await client.post("/v1/experiments/e-few/runner-result",
+                          json=_fwd_result(fwd, base=0.6, var=-0.4, n=150, n_oos=40), headers=H(RUNNER_TOK))
+    body = r.json()
+    assert r.status_code == 201, body
+    assert body["verdict"] == "INCONCLUSIVE" and body["status"] == "MONITORING"
+    assert body["evaluation"]["checks"]["significant"] and not body["evaluation"]["checks"]["enough_trades"]
+    assert body["forward"]["transition"] is None
+
+
+async def test_required_corners_must_be_covered(client):  # noqa: F811
+    await _publish_catalog(client, {**CATALOG, "required_corners": list(CORNERS)})
+    got = (await client.get("/v1/experiments/catalog", headers=H(READ_TOK))).json()
+    assert got["catalog"]["required_corners"] == list(CORNERS)
+    await client.post("/v1/experiments", json=_exp("e-req", {"overrides": {"rvol_min": 1.5}}), headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    assert claim["required_corners"] == list(CORNERS)
+    arms = _arms_for(claim)
+    for modes in ({CORNERS[0]: arms, CORNERS[1]: arms},                          # one required corner missing
+                  {"conservative": arms, "optimistic": arms}):                   # other corner set
+        r = await client.post("/v1/experiments/e-req/runner-result", json=_corner_result(claim, modes),
+                              headers=H(RUNNER_TOK))
+        assert r.status_code == 422 and "required_corners" in r.text
+    r = await client.post("/v1/experiments/e-req/runner-result", json=_result(claim, modes=None), headers=H(RUNNER_TOK))
+    assert r.status_code == 422                                                  # no modes at all
+    extra = {**{c: arms for c in CORNERS}, "amb=optimistic|fill=touch|exit=stop_first": arms}
+    r = await client.post("/v1/experiments/e-req/runner-result", json=_corner_result(claim, extra),
+                          headers=H(RUNNER_TOK))
+    assert r.status_code == 201 and r.json()["verdict"] == "IMPROVED"
+
+
+@pytest.mark.parametrize("req", [["only-one"], ["a", "a"], ["ok", "bad name!"]])
+async def test_invalid_required_corners_422(client, req):  # noqa: F811
+    r = await client.put("/v1/experiments/catalog", json={**CATALOG, "required_corners": req}, headers=H(RUNNER_TOK))
+    assert r.status_code == 422

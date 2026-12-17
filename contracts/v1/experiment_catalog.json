@@ -259,6 +259,23 @@
       "minItems": 1,
       "title": "Params",
       "type": "array"
+    },
+    "required_corners": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 2,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Required Corners"
     }
   },
   "required": [
