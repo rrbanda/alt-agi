@@ -75,7 +75,7 @@ services:
       ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-}
       ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-}   # empty = agent profile model (not an alias)
       ALT_AGI_AGENT_PRINCIPALS: ${ALT_AGI_AGENT_PRINCIPALS:-hermes}
-      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30}
+      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40}
       ALT_AGI_AGENT_DAILY_TOKEN_BUDGET: ${ALT_AGI_AGENT_DAILY_TOKEN_BUDGET:-0}
       ALT_AGI_AGENT_MAX_TOKENS_PER_RUN: ${ALT_AGI_AGENT_MAX_TOKENS_PER_RUN:-0}
       # Auto-escalation of agent defects (issues filed host-side by scripts/file_agent_issues.py;

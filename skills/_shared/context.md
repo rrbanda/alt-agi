@@ -31,14 +31,15 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | `get_execution_analytics` | Fill ratio / slippage / rejections from an EXECUTIONS snapshot id |
 | `get_portfolio_analytics` | Exposure / concentration from a PORTFOLIO snapshot id |
 | `get_market_data` | Public data proxies: `daily` (dates/closes/returns, 10 sessions by default; `include_ohlcv` for the rest), `regime-inputs`, `news`, `sec-filings` |
-| `list_experiments` / `get_experiment` | Existing experiment proposals and results |
+| `list_experiments` / `get_experiment` | Experiments with lifecycle status, overrides, verdicts and queue state (filter by `status`); full plan and results |
+| `get_experiment_catalog` | The backtest parameter catalog (what a runnable variant may change) and the queue state |
 | `calc` | Safe arithmetic over evidence references (mean, stdev, sums, ratios) — the result is new evidence |
 | `publish_session_debrief` | The post-close debrief (AdvisoryAnalysis, SESSION_DEBRIEF) |
 | `publish_advisory_analysis` | Any other advisory analysis (regime/catalyst review, performance, portfolio, research, strategy proposal) |
 | `publish_execution_analysis` | Execution-quality analysis (typed output `ExecutionAnalysis`) |
-| `create_experiment` | Propose an experiment for a hypothesis |
+| `create_experiment` | Propose an experiment; with a `variant` (1–3 catalog overrides) it is queued for a deterministic backtest |
 | `publish_experiment_result` | Record the outcome of an experiment evaluation |
-| `report_no_op` | End the run with "nothing to review" when the relevant list read returned zero rows |
+| `report_no_op` | End the run with "nothing to review" when the relevant list read returned zero rows (research runs: full queue, no catalog, duplicate variant) |
 
 ## Token budget
 
@@ -175,6 +176,37 @@ A hypothesis becomes an experiment only after it survives a challenge, recorded 
 
 If the challenge is stronger than the hypothesis, do not create the experiment;
 record the hypothesis and the challenge as an `open_questions` entry instead.
+
+## Runnable experiments (the backtest loop)
+
+An experiment is runnable only as a `variant`: 1–3 overrides of parameters listed by
+`get_experiment_catalog`, applied to the catalog's base preset. alt-agi validates the
+variant (names, types, bounds, choices, different from `current`), stamps a
+pre-registered evaluation plan and queues it; a deterministic backtest runner tests
+baseline and variant; alt-agi computes the verdict (IMPROVED / WORSE / NO_EFFECT /
+INCONCLUSIVE), replicates an IMPROVED result on an independent window and, if it holds,
+lists it for an alt-backend PR that a human merges.
+
+- Read the catalog before proposing. A proposal without a variant, or with an invalid
+  one, is stored NOT_RUNNABLE — it is never tested. Anything in `not_backtestable`
+  (or absent from the catalog) cannot be tested: say so in the analysis instead.
+- State the expected direction of `expectancy_r` versus the production baseline in the
+  hypothesis, and why. Values come from the catalog bounds / choices and your cited
+  evidence — never from examples, and not tuned to the same sessions you cite.
+- Verdicts, replication and promotion are alt-agi's deterministic logic: never state a
+  verdict yourself and never `publish_experiment_result` for a backtest-loop experiment.
+- An identical variant returns the existing experiment (`duplicate: true`); a full
+  queue is refused. Both come with an `evidence_id` that `report_no_op` accepts in the
+  research slot (a duplicate only after reading the catalog, `list_experiments` and a
+  recent session-debrief / pipeline-audit record; capped, counted as low quality).
+- `fidelity.status = partial` in the catalog means the engine does not yet model the live
+  rules: verdicts are stored as `provisional` and nothing can become PROMOTABLE. A
+  provisional IMPROVED is not evidence of value; once fidelity is `matched` the same
+  overrides may be proposed again.
+- Caveats to carry into any discussion of results: backtests are BAR_MODELED (bar-modeled
+  fills), use SIP historical data while the paper worker trades on IEX data, and cover
+  only the catalog data window; with a small production expectancy most variants end
+  INCONCLUSIVE or NO_EFFECT — expected, not a failure.
 
 ## Strategy defaults
 

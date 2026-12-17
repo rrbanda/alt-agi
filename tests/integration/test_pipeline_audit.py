@@ -81,11 +81,11 @@ def test_pipeline_audit_spec_and_schedule():
         "market-regime", "premarket-scan", "catalyst-research", "opportunity-ranking", "event-calendar",
         "eligibility"}
     assert "pipeline-audit" in service.AGENT_SKILLS
-    assert [(e.skill, e.at_et) for e in service.parse_schedule()][-1] == ("pipeline-audit", "16:30")
+    assert ("pipeline-audit", "16:30") in [(e.skill, e.at_et) for e in service.parse_schedule()]
 
 
 async def test_migration_13_creates_issue_table(db):
-    assert LATEST_SCHEMA_VERSION == 13
+    assert LATEST_SCHEMA_VERSION >= 13     # 14 = experiment loop (PR #8)
     cols = {r[0] for r in await db.run_async(
         lambda: db._db.execute("DESCRIBE agent_finding_issues").fetchall())}
     assert {"finding_id", "issue_url", "issue_number", "state", "state_reason", "filed_by"} <= cols
@@ -393,7 +393,8 @@ async def test_verdict_value_shown_and_no_value_yet(db, monkeypatch):
     assert o["confirmed_defects"] == 3 and o["findings"]["defects"] == {
         "open": 1, "escalated": 0, "confirmed": 3, "rejected": 0}
     assert o["findings"]["informational"] == 1 and o["verified_rate"] == 1.0
-    assert o["experiments"]["experiments_improved"] is None and "not deployed" in o["experiments"]["note"]
+    # experiment lifecycle deployed (PR #8): no evaluated experiments → 0, not null
+    assert o["experiments"]["experiments_evaluated"] == 0 and o["experiments"]["experiments_improved"] == 0
     assert v["verdict"] == "VALUE_SHOWN" and v["recommendation"] is None
     assert v["per_skill"]["pipeline-audit"]["verified"] == 1
     monkeypatch.setattr(settings, "AGENT_VALUE_MIN_CONFIRMED", 4)

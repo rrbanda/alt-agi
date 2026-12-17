@@ -342,6 +342,13 @@ def _migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
     migration_13_agent_finding_issues(conn)
 
 
+def _migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
+    """experiment_catalogs + experiment_lifecycle (DDL owned by storage/experiment_loop.py).
+    Self-contained and idempotent: renumbering it on a rebase only changes its MIGRATIONS entry."""
+    from alt_agi.storage.experiment_loop import migration_experiment_loop  # noqa: PLC0415
+    migration_experiment_loop(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -361,6 +368,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
      _migration_12_agent_findings_rebuild),
     (13, "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
      _migration_13_agent_finding_issues),
+    (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
 ]
 
 BASE_SCHEMA_VERSION = 1

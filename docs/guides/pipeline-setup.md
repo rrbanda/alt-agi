@@ -91,7 +91,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 ```bash
 ALT_AGI_AGENT_URL=http://hermes:8642         # Hermes API server on the bridge network
 ALT_AGI_AGENT_API_KEY=<HERMES_API_SERVER_KEY> # same secret as Hermes API_SERVER_KEY
-ALT_AGI_AGENT_SCHEDULE=session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30   # ET, trading days
+ALT_AGI_AGENT_SCHEDULE=session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40   # ET, trading days
 ALT_AGI_AGENT_DAILY_TOKEN_BUDGET=0            # 0 = unlimited (default); usage still measured
 # The agent's own write-scoped principal (never the admin/legacy token):
 ALT_AGI_API_TOKENS='[..., {"name":"hermes","token_sha256":"<sha256 of ALT_AGI_HERMES_TOKEN>","scopes":["write"]}]'

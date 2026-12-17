@@ -22,7 +22,7 @@ modules only need ``Depends(require_token)``:
 
 - admin: POST /v1/db/{purge,checkpoint,backup}, /v1/quarantine/*,
   /v1/pipeline/trigger, /v1/risk/{halt,reinstate}, /v1/import/*, POST /v1/agent/runs,
-  POST /v1/agent/findings/{id}/review, and reads of
+  POST /v1/agent/findings/{id}/review, POST /v1/experiments/{id}/promotion, and reads of
   the admin audit log / backup listing.
 - write (+ endpoint check: ISSUE_FILER_PRINCIPALS or admin, audited explicitly):
   POST /v1/agent/findings/{id}/issue-filed and /issue-state.
@@ -68,6 +68,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -222,6 +223,10 @@ _ADMIN_POST_EXACT = {
 _ADMIN_POST_PREFIX = ("/v1/quarantine/", "/v1/import/",
                       "/v1/agent/findings/")   # finding reviews grade the agent: humans only
 _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")
+# POST /v1/experiments/{id}/promotion — admin override (REJECTED). The runner and promoter
+# endpoints (/catalog, /claim, /runner-*, /promotion-pr, /promotion-status) are write scope
+# plus a named-principal check in api/experiments.py.
+_ADMIN_POST_PATTERN = re.compile(r"^/v1/experiments/[^/]+/promotion$")
 # Issue-filer callbacks: write scope at the policy layer; the endpoint additionally
 # requires an ISSUE_FILER_PRINCIPALS name or admin (never an agent) and audits the call.
 _ISSUE_FILER_SUFFIX = ("/issue-filed", "/issue-state")
@@ -237,7 +242,8 @@ def required_scope(method: str, path: str) -> str:
         return "read"
     if path.startswith("/v1/agent/findings/") and path.endswith(_ISSUE_FILER_SUFFIX):
         return "write"
-    if path in _ADMIN_POST_EXACT or path.startswith(_ADMIN_POST_PREFIX):
+    if (path in _ADMIN_POST_EXACT or path.startswith(_ADMIN_POST_PREFIX)
+            or (method == "POST" and _ADMIN_POST_PATTERN.match(path))):
         return "admin"
     if path.startswith(_READ_POST_PREFIX):
         return "read"

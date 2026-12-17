@@ -87,8 +87,9 @@ def _token(ctx: Context) -> str:
     return auth
 
 
-async def _call(ctx: Context, method: str, path: str, *, params: dict | None = None,
-                body: dict | None = None) -> Any:
+async def _call_raw(ctx: Context, method: str, path: str, *, params: dict | None = None,
+                    body: dict | None = None) -> tuple[int, Any]:
+    """(HTTP status, JSON body) of an in-process REST call with the caller's token."""
     from alt_agi.main import app  # noqa: PLC0415 — in-process; avoids an import cycle
     headers = {"X-Request-ID": f"mcp-{uuid.uuid4().hex[:12]}"}
     auth = _token(ctx)
@@ -102,13 +103,23 @@ async def _call(ctx: Context, method: str, path: str, *, params: dict | None = N
         data = resp.json()
     except ValueError:
         data = {"raw": resp.text[:2000]}
-    if resp.status_code >= 400:
+    return resp.status_code, data
+
+
+async def _call(ctx: Context, method: str, path: str, *, params: dict | None = None,
+                body: dict | None = None) -> Any:
+    status, data = await _call_raw(ctx, method, path, params=params, body=body)
+    _raise_for(method, path, status, data)
+    return data
+
+
+def _raise_for(method: str, path: str, status: int, data: Any) -> None:
+    if status >= 400:
         detail = data.get("detail", data) if isinstance(data, dict) else data
         if method != "GET":
-            _log_write_rejection(method, path, resp.status_code, detail)
-        raise ToolError(f"alt-agi {method} {path} → HTTP {resp.status_code}: "
+            _log_write_rejection(method, path, status, detail)
+        raise ToolError(f"alt-agi {method} {path} → HTTP {status}: "
                         f"{json.dumps(detail, default=str)[:1500]}")
-    return data
 
 
 def _log_write_rejection(method: str, path: str, status: int, detail: Any) -> None:
@@ -423,10 +434,18 @@ def summarize_snapshot(snap: dict[str, Any]) -> dict[str, Any]:
 
 def summarize_experiment(row: dict[str, Any]) -> dict[str, Any]:
     spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+    variant = row.get("variant") if isinstance(row.get("variant"), dict) else {}
     return {k: v for k, v in {
         "experiment_id": row.get("experiment_id"),
         "hypothesis": _clip(row.get("hypothesis")),
-        "status": spec.get("status"),
+        "status": row.get("status"),
+        "phase": row.get("phase"),
+        "overrides": variant.get("overrides"),
+        "catalog_version": row.get("catalog_version"),
+        "verdict": row.get("verdict"),
+        "replication_verdict": row.get("replication_verdict"),
+        "provisional": row.get("provisional") or None,
+        "status_reasons": [_clip(r, 200) for r in row.get("status_reasons") or []][:5] or None,
         "proposed_change": _clip(spec.get("proposed_change")),
         "producer_run_id": spec.get("producer_run_id"),
         "created_at": row.get("created_at"),
@@ -767,16 +786,43 @@ async def calc(
                                   derived_from=derived, inputs=inputs)
 
 
-@mcp.tool(description=("List experiment specifications (summaries: id, hypothesis, status, proposed "
-                        "change) — get_experiment(id) for the full spec and results."))
+ExperimentStatusName = Literal["QUEUED", "NOT_RUNNABLE", "RUNNING", "EVALUATED", "PROMOTABLE",
+                               "NOT_REPLICATED", "FAILED", "PR_OPENED", "PROMOTED", "REJECTED"]
+
+
+@mcp.tool(description=("List experiments, newest first (summaries: id, hypothesis, lifecycle status, "
+                        "overrides, verdict, replication_verdict, provisional) plus the queue state "
+                        "(queue.active / max_queued / full). Filter with status (any of QUEUED, RUNNING, "
+                        "EVALUATED, PROMOTABLE, NOT_REPLICATED, ...). get_experiment(id) for the full "
+                        "spec, plan and results."))
 @_compact_result
-async def list_experiments(ctx: Context, limit: int = Field(default=10, ge=1, le=25)) -> dict[str, Any]:
-    data = _summarize_items(await _call(ctx, "GET", "/v1/experiments", params={"limit": str(limit)}),
+async def list_experiments(ctx: Context, limit: int = Field(default=10, ge=1, le=25),
+                           status: list[ExperimentStatusName] = Field(default_factory=list, max_length=10)
+                           ) -> dict[str, Any]:
+    params = {"limit": str(limit), "status": ",".join(status) or None}
+    data = _summarize_items(await _call(ctx, "GET", "/v1/experiments", params=params),
                             summarize_experiment)
-    return await _record_evidence(ctx, "list_experiments", {"limit": limit}, data,
+    args = {"limit": limit, "status": list(status)}
+    return await _record_evidence(ctx, "list_experiments", args, data,
                                   source="alt-agi:experiments",
-                                  source_reference=_query_ref("experiments", {"limit": limit}),
+                                  source_reference=_query_ref("experiments", params),
                                   derived_from=_item_ids(data, "experiment_id"))
+
+
+@mcp.tool(description=(
+    "The backtest parameter catalog published by the experiment runner: every backtestable parameter "
+    "(name, type float|int|bool|enum|time_range|null, current value, min/max, choices, description), "
+    "the base preset, the data window, the list of things that are NOT backtestable and the engine "
+    "fidelity (partial = the engine does not yet model the live rules: verdicts are provisional and "
+    "nothing can become PROMOTABLE). A runnable "
+    "experiment variant overrides 1–3 of these parameters. catalog=null means no catalog is published "
+    "(nothing is runnable). Also returns the queue state."))
+@_compact_result
+async def get_experiment_catalog(ctx: Context) -> dict[str, Any]:
+    data = await _call(ctx, "GET", "/v1/experiments/catalog")
+    return await _record_evidence(ctx, "get_experiment_catalog", {}, data,
+                                  source="alt-agi:experiment-catalog",
+                                  source_reference=str(data.get("catalog_version") or "no-catalog"))
 
 
 @mcp.tool(description="Fetch one experiment with its results.")
@@ -993,11 +1039,36 @@ class ExperimentCreated(BaseModel):
     created: bool
     experiment_id: str
     producer_run_id: str
+    status: str | None = None
+    status_reasons: list[str] = Field(default_factory=list)
+    duplicate: bool = False
+    evidence_id: str | None = None
+    detail: str | None = None
+
+
+OverrideValue = bool | int | float | str | list[str] | None
+
+
+class VariantInput(BaseModel):
+    """1–3 overrides of catalog parameters (get_experiment_catalog)."""
+    model_config = {"extra": "forbid"}
+
+    overrides: dict[Annotated[str, Field(min_length=1, max_length=64)], OverrideValue] = Field(
+        min_length=1, max_length=3,
+        description="parameter name -> new value (float/int number, bool, enum choice, "
+                    "[\"HH:MM\",\"HH:MM\"] or null for time_range|null)")
+    base_preset: str = Field(default="production", min_length=1, max_length=64)
+    catalog_version: str | None = Field(default=None, max_length=128,
+                                        description="omit (stamped) or the current catalog_version")
 
 
 @mcp.tool(description=(
-    "Propose an experiment for a hypothesis. Proposals are evaluated offline (replay/shadow) and "
-    "promoted only by a human — creating one changes nothing in trading. Requires the thesis "
+    "Propose an experiment for a hypothesis. With a `variant` (1–3 overrides of parameters from "
+    "get_experiment_catalog) it is QUEUED for a deterministic backtest whose verdict alt-agi computes "
+    "against pre-registered thresholds; without one (or if invalid) it is stored NOT_RUNNABLE with "
+    "reasons. Creating one changes nothing in trading. An identical variant returns the existing "
+    "experiment (duplicate=true); a full queue is refused — both return an evidence_id that "
+    "report_no_op accepts. Requires the thesis "
     "challenge: devils_advocate (the strongest case AGAINST, from the same evidence: "
     "challenge_evidence must be a subset of supporting_evidence), pre_mortem (assume the change was "
     "deployed and lost money over 3 months — the most likely reason), prior_evidence (what consensus / "
@@ -1031,6 +1102,8 @@ async def create_experiment(
                             description="Deployed and lost money over 3 months — most likely why?"),
     prior_evidence: str = Field(default="", max_length=2000,
                                 description="What consensus / published ORB evidence says versus this hypothesis"),
+    variant: VariantInput | None = Field(
+        default=None, description="The backtestable change: 1–3 catalog parameter overrides"),
 ) -> ExperimentCreated:
     run = _active_run()
     experiment_id = f"exp-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
@@ -1045,7 +1118,6 @@ async def create_experiment(
         "acceptance_criteria": acceptance_criteria,
         "out_of_sample_methodology": out_of_sample_methodology,
         "created_at": _iso(_now()), "model_id": run.model_id, "producer_run_id": run.run_id,
-        "status": "PROPOSED",
         "evidence": await _rendered_evidence(run.run_id, supporting_evidence, _now()),
         "invalidation_conditions": list(invalidation_conditions),
         # Incomplete challenges are sent as-is and rejected by the REST grounding check
@@ -1054,9 +1126,38 @@ async def create_experiment(
                              "challenge_evidence": list(challenge_evidence),
                              "pre_mortem": pre_mortem, "prior_evidence": prior_evidence},
     }
-    res = await _call(ctx, "POST", "/v1/experiments", body=body)
+    if variant is not None:
+        body["variant"] = variant.model_dump(exclude_none=True)
+    status, res = await _call_raw(ctx, "POST", "/v1/experiments", body=body)
+    detail = res.get("detail") if isinstance(res, dict) else None
+    queue_full = status == 409 and isinstance(detail, dict) and detail.get("error") == "EXPERIMENT_QUEUE_FULL"
+    if queue_full or (status == 200 and isinstance(res, dict) and res.get("duplicate")):
+        # Server-side guard outcomes are recorded in the run's ledger: their evidence id is
+        # what report_no_op accepts (the agent cannot fabricate it).
+        outcome = {"outcome": "queue_full", "queue": {"active": detail.get("active"),
+                                                      "max_queued": detail.get("max_queued"), "full": True}} \
+            if queue_full else {"outcome": "duplicate", "existing_experiment_id": res.get("experiment_id"),
+                                "existing_status": res.get("status"), "verdict": res.get("verdict"),
+                                "replication_verdict": res.get("replication_verdict"),
+                                "overrides": (variant.overrides if variant else None)}
+        recorded = await _record_evidence(ctx, "create_experiment", {"outcome": outcome["outcome"]}, outcome,
+                                          source="alt-agi:experiments",
+                                          source_reference=str(outcome.get("existing_experiment_id")
+                                                               or "experiment-queue"))
+        if queue_full:
+            raise ToolError(f"experiment queue full ({detail.get('active')}/{detail.get('max_queued')} "
+                            f"QUEUED/RUNNING) — nothing was created. Call report_no_op citing evidence_id "
+                            f"{recorded.get('evidence_id')}.")
+        return ExperimentCreated(created=False, duplicate=True, experiment_id=str(res.get("experiment_id")),
+                                 producer_run_id=run.run_id, status=res.get("status"),
+                                 evidence_id=recorded.get("evidence_id"),
+                                 detail=f"identical variant already exists (status {res.get('status')}, "
+                                        f"verdict {res.get('verdict')}) — nothing was created. Propose a "
+                                        "different variant or call report_no_op citing evidence_id.")
+    _raise_for("POST", "/v1/experiments", status, res)
     return ExperimentCreated(created=bool(res.get("created")), experiment_id=experiment_id,
-                             producer_run_id=run.run_id)
+                             producer_run_id=run.run_id, status=res.get("status"),
+                             status_reasons=list(res.get("status_reasons") or []))
 
 
 class ResultPublished(BaseModel):
@@ -1120,6 +1221,6 @@ async def publish_experiment_result(
 TOOL_NAMES = (
     "get_session_summary", "list_intelligence", "get_intelligence", "list_snapshots", "get_snapshot",
     "get_performance", "get_execution_analytics", "get_portfolio_analytics", "list_experiments",
-    "get_experiment", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
+    "get_experiment", "get_experiment_catalog", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
     "publish_execution_analysis", "create_experiment", "publish_experiment_result", "report_no_op",
 )

@@ -31,8 +31,10 @@ Read `skills/_shared/context.md` first.
    series exists — if absent, say so rather than estimating.
 3. Look for patterns across sessions (e.g. losses concentrated in a regime label,
    costs unknown on many trades). Ground each observation in snapshot ids.
-4. For a pattern worth testing, `create_experiment` with explicit metrics and
-   acceptance criteria.
+4. For a pattern worth testing, write it as an observation-grounded hypothesis in the
+   analysis and name the catalog parameter(s) it maps to (`get_experiment_catalog`), or
+   say it is not backtestable. The scheduled strategy-optimization run turns hypotheses
+   into runnable experiments; do not call `create_experiment` here.
 5. `publish_advisory_analysis(skill_name="performance-evaluation",
    analysis_kind="PERFORMANCE_ANALYSIS", ...)` with the
    metrics quoted in observations and the snapshot ids in `input_snapshot_ids`.

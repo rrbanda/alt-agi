@@ -1,0 +1,223 @@
+{
+  "$defs": {
+    "CatalogFidelity": {
+      "additionalProperties": false,
+      "description": "How faithfully the backtest engine models the live production rules. ``partial``\n(or absent) \u2192 verdicts are provisional: never replicated, never PROMOTABLE.",
+      "properties": {
+        "gaps": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Gaps",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "partial"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "CatalogFidelity",
+      "type": "object"
+    },
+    "CatalogParam": {
+      "additionalProperties": false,
+      "properties": {
+        "choices": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Choices"
+        },
+        "current": {
+          "default": null,
+          "title": "Current"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Description",
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "max_minutes": {
+          "anyOf": [
+            {
+              "maximum": 1440,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Minutes"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "float",
+            "int",
+            "bool",
+            "enum",
+            "time_range|null"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "CatalogParam",
+      "type": "object"
+    },
+    "DataWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "format": "date",
+          "title": "End",
+          "type": "string"
+        },
+        "start": {
+          "format": "date",
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "DataWindow",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "PUT /v1/experiments/catalog body. ``catalog_version`` is the runner's sha256 of\nthe params; alt-agi rejects (409) the same version with different params.",
+  "properties": {
+    "base_preset": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Base Preset",
+      "type": "string"
+    },
+    "catalog_version": {
+      "maxLength": 128,
+      "minLength": 8,
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "title": "Catalog Version",
+      "type": "string"
+    },
+    "data_window": {
+      "$ref": "#/$defs/DataWindow"
+    },
+    "engine": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Engine",
+      "type": "string"
+    },
+    "engine_ref": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Engine Ref",
+      "type": "string"
+    },
+    "fidelity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CatalogFidelity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "not_backtestable": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 200,
+      "title": "Not Backtestable",
+      "type": "array"
+    },
+    "params": {
+      "items": {
+        "$ref": "#/$defs/CatalogParam"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Params",
+      "type": "array"
+    }
+  },
+  "required": [
+    "catalog_version",
+    "engine",
+    "base_preset",
+    "engine_ref",
+    "data_window",
+    "params"
+  ],
+  "title": "ExperimentCatalog",
+  "type": "object",
+  "x_schema_version": "v1"
+}

@@ -430,6 +430,9 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     if scope is None:
         return [f"unknown run {run_id!r}"]
     spec = spec_for(scope.skill)
+    if spec is not None and spec.no_op_rule == "experiment_queue":
+        from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
+        return await experiment_queue_no_op_problems(run_id, evidence_ids)
     if spec is None or not spec.no_op_reads:
         return [f"skill {scope.skill!r} has no no-op outcome — publish its analysis"]
     entries = await ledger().get_many(list(dict.fromkeys(evidence_ids)))
@@ -464,6 +467,22 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     return problems
 
 
+async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
+    """``experiment:<id>`` for runnable experiments (QUEUED variant) this run created, when
+    the skill counts them as its expected output (SkillSpec.experiments)."""
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    spec = spec_for(skill)
+    if spec is None or not spec.experiments:
+        return []
+    db = get_duck()
+
+    def _do():
+        return db._db.execute(
+            "SELECT experiment_id FROM experiment_lifecycle WHERE producer_run_id=? "
+            "AND variant_digest IS NOT NULL ORDER BY experiment_id", [run_id]).fetchall()
+    return [f"experiment:{r[0]}" for r in await db.run_async(_do)]
+
+
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
     """Record a legitimate "nothing to review" outcome for the active run (MCP report_no_op)."""
     from alt_agi.agent_tier.skill_outputs import is_expected_output  # noqa: PLC0415
@@ -473,11 +492,22 @@ async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> Non
     produced = await _produced_intelligence(run_id)
     if any(is_expected_output(run.skill, p["typed_output_type"], p["typed_output"]) for p in produced):
         raise NoOpRefused("this run already published its analysis")
-    problems = await no_op_problems(run_id, evidence_ids)
+    if await _runnable_experiments(run.skill, run_id):
+        raise NoOpRefused("this run already created a runnable experiment")
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    spec = spec_for(run.skill)
+    justification = None
+    if spec is not None and spec.no_op_rule == "experiment_queue":
+        from alt_agi.agent_tier.experiment_no_op import assess_experiment_no_op  # noqa: PLC0415
+        problems, justification = await assess_experiment_no_op(run_id, evidence_ids)
+    else:
+        problems = await no_op_problems(run_id, evidence_ids)
     if problems:
         raise NoOpRefused("; ".join(problems))
-    await _repo().update(run_id, outcome="no_op",
-                         outcome_detail={"reason": reason[:1000], "evidence_ids": evidence_ids})
+    detail: dict[str, Any] = {"reason": reason[:1000], "evidence_ids": evidence_ids}
+    if justification:
+        detail["justification"] = justification
+    await _repo().update(run_id, outcome="no_op", outcome_detail=detail)
 
 
 async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any]:
@@ -517,6 +547,7 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     intel = await _produced_intelligence(run_id)
     expected = [p["intelligence_id"] for p in intel
                 if is_expected_output(skill, p["typed_output_type"], p["typed_output"])]
+    expected += await _runnable_experiments(skill, run_id)
     spec = spec_for(skill)
     no_op = row.get("outcome") == "no_op"
     if expected:
@@ -861,6 +892,13 @@ async def run_scheduler() -> None:
             raise
         except Exception:
             logger.warning("agent_tier: metrics refresh failed", exc_info=True)
+        try:   # experiment-loop claims past their TTL → QUEUED / FAILED by attempts
+            from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
+            await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
         try:
             await post_close_import.maybe_import()
         except asyncio.CancelledError:

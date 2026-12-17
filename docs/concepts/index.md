@@ -33,6 +33,12 @@ The agent tier is mandatory and advisory. How its claims become reviewable findi
 
 ---
 
+### [Experiment Loop](experiment-loop.md)
+
+How an agent proposal becomes a deterministic backtest: the runner's parameter catalog, variant validation, the pre-registered evaluation plan, server-computed verdicts, automatic replication on an independent window, and the promotion PR a human merges. Includes the honest caveats (BAR_MODELED, SIP vs IEX, data window, many INCONCLUSIVE results).
+
+---
+
 ### [Typed Outputs](typed-outputs.md)
 
 All 16 typed output types with field tables and example JSON. Covers what each type means, which skill produces it, and how to filter by `typed_output_type` in queries. Includes `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `TradeSignal`, `PositionSizeRecommendation`, and 11 others.

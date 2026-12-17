@@ -1,5 +1,310 @@
 {
   "$defs": {
+    "CatalogFidelity": {
+      "additionalProperties": false,
+      "description": "How faithfully the backtest engine models the live production rules. ``partial``\n(or absent) \u2192 verdicts are provisional: never replicated, never PROMOTABLE.",
+      "properties": {
+        "gaps": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Gaps",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "partial"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "CatalogFidelity",
+      "type": "object"
+    },
+    "DataWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "format": "date",
+          "title": "End",
+          "type": "string"
+        },
+        "start": {
+          "format": "date",
+          "title": "Start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "DataWindow",
+      "type": "object"
+    },
+    "EvaluationPlan": {
+      "description": "Server-stamped at creation, immutable. The verdict uses these thresholds, never\nthe configuration current at evaluation time.",
+      "properties": {
+        "baseline_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Digest"
+        },
+        "calendar": {
+          "title": "Calendar",
+          "type": "string"
+        },
+        "catalog_version": {
+          "title": "Catalog Version",
+          "type": "string"
+        },
+        "data_window": {
+          "$ref": "#/$defs/DataWindow"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogFidelity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "plan_version": {
+          "default": 1,
+          "title": "Plan Version",
+          "type": "integer"
+        },
+        "primary": {
+          "$ref": "#/$defs/EvaluationWindow"
+        },
+        "primary_engine_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Digest"
+        },
+        "primary_engine_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Ref"
+        },
+        "primary_metric": {
+          "const": "expectancy_r",
+          "default": "expectancy_r",
+          "title": "Primary Metric",
+          "type": "string"
+        },
+        "replication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvaluationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "replication_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replication Note"
+        },
+        "split_fraction": {
+          "title": "Split Fraction",
+          "type": "number"
+        },
+        "test": {
+          "title": "Test",
+          "type": "string"
+        },
+        "thresholds": {
+          "$ref": "#/$defs/EvaluationThresholds"
+        },
+        "window_years": {
+          "title": "Window Years",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "test",
+        "calendar",
+        "catalog_version",
+        "data_window",
+        "window_years",
+        "split_fraction",
+        "primary",
+        "thresholds"
+      ],
+      "title": "EvaluationPlan",
+      "type": "object"
+    },
+    "EvaluationThresholds": {
+      "properties": {
+        "max_dd_worsening": {
+          "title": "Max Dd Worsening",
+          "type": "number"
+        },
+        "max_p": {
+          "title": "Max P",
+          "type": "number"
+        },
+        "min_delta_r": {
+          "title": "Min Delta R",
+          "type": "number"
+        },
+        "min_oos_trades": {
+          "title": "Min Oos Trades",
+          "type": "integer"
+        },
+        "min_trades": {
+          "title": "Min Trades",
+          "type": "integer"
+        },
+        "sharpe_tolerance": {
+          "title": "Sharpe Tolerance",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min_trades",
+        "min_oos_trades",
+        "min_delta_r",
+        "max_p",
+        "max_dd_worsening",
+        "sharpe_tolerance"
+      ],
+      "title": "EvaluationThresholds",
+      "type": "object"
+    },
+    "EvaluationWindow": {
+      "properties": {
+        "end": {
+          "format": "date",
+          "title": "End",
+          "type": "string"
+        },
+        "in_sample_days": {
+          "title": "In Sample Days",
+          "type": "integer"
+        },
+        "in_sample_end": {
+          "format": "date",
+          "title": "In Sample End",
+          "type": "string"
+        },
+        "in_sample_start": {
+          "format": "date",
+          "title": "In Sample Start",
+          "type": "string"
+        },
+        "out_of_sample_days": {
+          "title": "Out Of Sample Days",
+          "type": "integer"
+        },
+        "out_of_sample_end": {
+          "format": "date",
+          "title": "Out Of Sample End",
+          "type": "string"
+        },
+        "out_of_sample_start": {
+          "format": "date",
+          "title": "Out Of Sample Start",
+          "type": "string"
+        },
+        "start": {
+          "format": "date",
+          "title": "Start",
+          "type": "string"
+        },
+        "trading_days": {
+          "title": "Trading Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "in_sample_start",
+        "in_sample_end",
+        "out_of_sample_start",
+        "out_of_sample_end",
+        "trading_days",
+        "in_sample_days",
+        "out_of_sample_days"
+      ],
+      "title": "EvaluationWindow",
+      "type": "object"
+    },
+    "ExperimentVariant": {
+      "additionalProperties": false,
+      "description": "1\u20133 overrides of catalog parameters applied to ``base_preset``. Semantic checks\n(names, types, bounds, choices, != current) run against the current catalog at\ncreate time; a failing variant is stored NOT_RUNNABLE with reasons.",
+      "properties": {
+        "base_preset": {
+          "default": "production",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Base Preset",
+          "type": "string"
+        },
+        "catalog_version": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Catalog Version"
+        },
+        "overrides": {
+          "additionalProperties": true,
+          "title": "Overrides",
+          "type": "object"
+        }
+      },
+      "title": "ExperimentVariant",
+      "type": "object"
+    },
     "ThesisChallenge": {
       "additionalProperties": false,
       "description": "The challenge a hypothesis must survive before it becomes an experiment.\n\nBuilt from the SAME evidence as the hypothesis (``challenge_evidence`` \u2286 the\nexperiment's ``supporting_evidence``), so the counter-case cannot cherry-pick.",
@@ -82,6 +387,17 @@
       "title": "Evaluation Periods",
       "type": "array"
     },
+    "evaluation_plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EvaluationPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "expected_mechanism": {
       "title": "Expected Mechanism",
       "type": "string"
@@ -142,6 +458,17 @@
     "transaction_cost_assumptions": {
       "title": "Transaction Cost Assumptions",
       "type": "string"
+    },
+    "variant": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExperimentVariant"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

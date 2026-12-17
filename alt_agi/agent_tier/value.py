@@ -262,14 +262,15 @@ def _trading_days_between(start, end) -> int:
 
 
 async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
-    """HOOK for the experiment-evaluation lifecycle (PR #8, feat/experiment-loop).
+    """Experiment-evaluation outcomes for the value verdict.
 
-    That branch stores evaluation verdicts in its ``experiment_lifecycle`` table and exposes
+    Verdicts live in ``experiment_lifecycle`` and are counted by
     ``await alt_agi.storage.experiments_eval.experiment_outcome_counts(db)`` (async, runs on
-    the single-writer executor; ``improved`` = non-provisional IMPROVED primary verdicts). This hook imports it
-    tolerantly: until that module exists (this branch) evaluated / improved are null, so the
-    count lights up automatically after the merge. Verdicts are never inferred from a proposal
-    status, an agent-reported ``acceptance_met`` or a spec field.
+    the single-writer executor). ``experiments_improved`` = NON-provisional IMPROVED primary
+    verdicts (a PROMOTABLE / PROMOTED experiment is one of them); provisional verdicts
+    (partial engine fidelity) never count as value. The import stays tolerant so the report
+    degrades to null instead of failing if the module is unavailable. Verdicts are never
+    inferred from a proposal status, an agent-reported ``acceptance_met`` or a spec field.
     """
     try:
         from alt_agi.storage.experiments_eval import experiment_outcome_counts  # noqa: PLC0415

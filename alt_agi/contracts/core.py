@@ -15,6 +15,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from alt_agi.contracts.experiments import (
+    EvaluationPlan,
+    EvaluationWindow,
+    ExperimentEvaluation,
+    ExperimentPhase,
+    ExperimentVariant,
+    StoredBacktestArms,
+)
+
 SCHEMA_VERSION = "v1"
 
 # Reserved strategy_id for strategy-neutral, market-wide PUBLIC_OBSERVATION records
@@ -577,6 +586,11 @@ class ExperimentSpecification(BaseModel):
     # (pre-registered, like acceptance_criteria). Required for agent proposals.
     invalidation_conditions: list[str] = Field(default_factory=list, max_length=20)
     thesis_challenge: ThesisChallenge | None = None
+    # Experiment loop: a backtestable change = 1–3 overrides of the runner's parameter
+    # catalog. Absent → free-text proposal (stored NOT_RUNNABLE).
+    variant: ExperimentVariant | None = None
+    # Server-stamped at creation (never accepted from a client); immutable.
+    evaluation_plan: EvaluationPlan | None = None
 
     @field_validator("created_at")
     @classmethod
@@ -598,6 +612,29 @@ class ExperimentResult(BaseModel):
     limitations: list[str]
     acceptance_met: bool | None
     recorded_at: datetime
+    # Experiment-loop backtest results (runner-result): per-arm metrics for the full
+    # window, in-sample and out-of-sample, and the verdict alt-agi computed from them.
+    phase: ExperimentPhase | None = None
+    window: EvaluationWindow | None = None
+    arms: StoredBacktestArms | None = None
+    # sha256 of both arms' per-day series the paired test ran on, and their day count.
+    daily_digest: str | None = None
+    daily_days: int | None = None
+    evaluation: ExperimentEvaluation | None = None
+    engine_ref: str | None = None
+    engine_ref_clean: bool | None = None
+    engine_digest: str | None = None
+    baseline_digest: str | None = None
+    catalog_version: str | None = None
+    baseline_config_hash: str | None = None
+    variant_config_hash: str | None = None
+    runtime_seconds: float | None = None
+    label: str | None = None
+    # Engine fidelity at claim time partial, engine_ref not a clean sha, engine_digest
+    # missing, or a replication that ran another engine_digest / baseline → provisional (never PROMOTABLE); reasons listed.
+    provisional: bool | None = None
+    provisional_reasons: list[str] | None = None
+    fidelity: dict[str, Any] | None = None
 
     @field_validator("recorded_at")
     @classmethod
