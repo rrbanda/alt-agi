@@ -15,17 +15,20 @@ No external services needed. Tests use in-memory DuckDB.
 ## Running tests
 
 ```bash
-uv run pytest tests/ -v
-# 233 passed: 57 contract, 130 unit, 46 integration
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
+# 1426 passed: 678 unit, 114 contract, 580 integration, 42 workflows, 12 eval
 ```
 
-The test suite is split into three categories:
+`tests/agent/` needs a live Hermes gateway and is not part of the default run.
+The main categories:
 
 | Directory | What is tested |
 |---|---|
 | `tests/contract/` | Pydantic validation, API contract enforcement, JSON schema drift |
 | `tests/unit/` | Analytics math (ATR, RSI, MACD, Sortino, VaR, GARCH, FTD, event bus) |
 | `tests/integration/` | Full API lifecycle with in-memory DuckDB via ASGITransport |
+| `tests/workflows/` | End-to-end workflows: pre-session, post-session, backend consumption, intelligence lifecycle |
+| `tests/eval/` | Extractor evaluation harness against a labelled dataset |
 
 Run a specific category:
 
@@ -36,7 +39,7 @@ uv run pytest tests/integration/ -v -k "test_session"
 
 ---
 
-## Running the smoke test (all 43 endpoints)
+## Running the smoke test
 
 ```bash
 # Start a local test server in the background
@@ -51,7 +54,7 @@ sleep 2
 kill $SERVER_PID
 ```
 
-The smoke test covers every endpoint, including market-data endpoints that degrade gracefully if Yahoo Finance / SEC EDGAR are unavailable.
+The smoke test exercises the core read/write paths (about 50 of the API's 91 operations — the experiment-loop, agent-tier and ops-alert endpoints are not covered), including market-data endpoints that degrade gracefully if Yahoo Finance / SEC EDGAR are unavailable.
 
 ---
 

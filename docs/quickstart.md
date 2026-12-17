@@ -39,7 +39,7 @@ The service starts on `http://localhost:8090`. In `test` mode, `ALT_AGI_API_TOKE
 
 ```bash
 curl http://localhost:8090/health
-# {"status":"ok","database":"ready","schema_version":"v1","db_engine":"duckdb"}
+# {"status":"ok","database":"ready","schema_version":17,"contract_version":"v1","db_engine":"duckdb","agent_tier":{...}}
 ```
 
 ---

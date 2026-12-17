@@ -19,7 +19,7 @@ alt-agi includes a background pipeline that produces intelligence on a schedule.
 | Tier | What runs | Speed | Requires |
 |---|---|---|---|
 | Deterministic | math-only analytics (realized vol, breadth, ranking) | ~25 seconds | nothing beyond alt-agi |
-| Agent (mandatory, off the order path) | post-close debrief / regime-review / catalyst-review + on-demand analysis via typed MCP tools; advisory records only | 16:15–16:25 ET / on demand | ALT_AGI_AGENT_URL pointing to a running agent gateway |
+| Agent (mandatory, off the order path) | post-close schedule (session-debrief, regime-review, catalyst-review, pipeline-audit, strategy-optimization) + on-demand analysis via typed MCP tools; advisory records only | 16:15–16:40 ET / on demand | ALT_AGI_AGENT_URL pointing to a running agent gateway |
 
 The deterministic tier produces the decision of record. The agent tier never runs on the order path: it reviews the session after the close and answers on-demand research requests, publishing advisory analyses (`AdvisoryAnalysis`) and experiment proposals that never supersede deterministic records.
 
@@ -222,7 +222,7 @@ Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
 |---|---|---|
 | `PIPELINE_ENABLED=false` | On demand | Development, one-off analysis |
 | `PIPELINE_ENABLED=true`, no AGENT_URL | ~30s after session start | Production deterministic only |
-| `PIPELINE_ENABLED=true` + AGENT_URL | deterministic on schedule; agent 16:15–16:25 ET / on demand | Production with advisory debriefs |
+| `PIPELINE_ENABLED=true` + AGENT_URL | deterministic on schedule; agent 16:15–16:40 ET / on demand | Production with advisory debriefs |
 | Agent prompted manually | Whenever you trigger | Debugging, specific skill runs |
 
 ---

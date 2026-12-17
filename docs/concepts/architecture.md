@@ -80,12 +80,13 @@ graph TB
 
 | Producer | When | Output |
 |---|---|---|
-| Deterministic pipeline (`market-regime`, `catalyst-research`, `opportunity-ranking`, `premarket-scan`) | Pre-open and at the 09:35 freeze | `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `PremktScanResult` — the decision of record |
-| Agent `session-debrief` | After the close (≥ 16:15 ET, trading days) | `AdvisoryAnalysis` (SESSION_DEBRIEF), experiment proposals |
-| Agent `regime-review`, `catalyst-review` | On demand | `AdvisoryAnalysis` reviewing the deterministic records |
+| Deterministic pipeline (`market-regime`, `premarket-scan`, `event-calendar`, `eligibility`, `catalyst-research`, `opportunity-ranking`) | Pre-open (08:00–09:28 ET), at the 09:35 freeze, 5-min intraday halt re-check | `MarketRegimeAssessment`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment`, `CatalystAssessment`, `CandidateRanking` — the decision of record |
+| Agent `session-debrief` | 16:15 ET (default `ALT_AGI_AGENT_SCHEDULE`, trading days) | `AdvisoryAnalysis` (SESSION_DEBRIEF) |
+| Agent `regime-review`, `catalyst-review` | 16:20 / 16:25 ET (schedule) or on demand | `AdvisoryAnalysis` reviewing the deterministic records |
 | Agent `pipeline-audit` | 16:30 ET (schedule) | `AdvisoryAnalysis` PIPELINE_AUDIT: checks + typed defects (severity, record ids, expected vs observed) |
+| Agent `strategy-optimization` | 16:40 ET (schedule) or on demand | `AdvisoryAnalysis` STRATEGY_PROPOSAL + at most one runnable experiment variant ([Experiment loop](experiment-loop.md)) |
 | Agent `performance-evaluation`, `execution-analysis`, `portfolio-analysis` | On demand | `AdvisoryAnalysis` / `ExecutionAnalysis` |
-| Agent `quantitative-research`, `strategy-optimization` | On demand | `ExperimentSpecification` / `ExperimentResult` proposals |
+| Agent `quantitative-research` | On demand | `AdvisoryAnalysis` RESEARCH |
 
 ---
 
