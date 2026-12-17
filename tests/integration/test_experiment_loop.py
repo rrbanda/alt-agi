@@ -169,6 +169,13 @@ async def test_runner_that_is_also_agent_or_deterministic_is_refused(client, mon
     assert _experiment_role_problems()
 
 
+def test_issue_filer_that_is_also_agent_is_a_role_problem(monkeypatch):
+    from alt_agi.main import _experiment_role_problems
+    assert not any("ISSUE_FILER" in p for p in _experiment_role_problems())
+    monkeypatch.setattr(settings, "ISSUE_FILER_PRINCIPALS", "issue-filer,hermes")
+    assert any("ALT_AGI_ISSUE_FILER_PRINCIPALS ['hermes']" in p for p in _experiment_role_problems())
+
+
 async def test_runner_cannot_write_operational_outputs(client):  # noqa: F811
     from tests.integration.test_data_integrity import _intel
     r = await client.post("/v1/intelligence", json=_intel("op-by-runner"), headers=H(RUNNER_TOK))
@@ -836,50 +843,41 @@ async def test_duplicate_no_op_cap(client, db, monkeypatch):  # noqa: F811
         assert res.isError and "cap reached" in res.content[0].text
 
 
-async def test_migration_14_upgrades_a_pr7_version_13_file(monkeypatch):
-    """PR #7 merges first and owns migration 13 (agent_finding_issues). A file at that
-    shape (version 13) upgrades to 14 with the experiment-loop tables; a version-12 file
-    (this branch alone) also reaches 14."""
+async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
+    """Migration 13 (agent_finding_issues, PR #7) then 14 (experiment loop). A real version-13
+    file — built by the actual MIGRATIONS up to 13 — upgrades to 14 keeping its issue rows and
+    backfilling legacy experiments NOT_RUNNABLE; 14 is self-contained, so a version-12 file
+    also reaches 14 (13 applied on the way). Both entries are idempotent."""
     import duckdb
 
     from alt_agi.storage import duckdb_database as dd
-    assert dd.LATEST_SCHEMA_VERSION == 14 and [m[0] for m in dd.MIGRATIONS][-1] == 14
-    assert 13 not in [m[0] for m in dd.MIGRATIONS]
+    versions = [m[0] for m in dd.MIGRATIONS]
+    assert dd.LATEST_SCHEMA_VERSION == 14 and versions[-2:] == [13, 14]
 
     def _tables(conn):
         return {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
 
     for start in (12, 13):
         conn = duckdb.connect(":memory:")
-        with monkeypatch.context() as m:                    # build the file as of version 12
-            m.setattr(dd, "MIGRATIONS", [x for x in dd.MIGRATIONS if x[0] <= 12])
-            m.setattr(dd, "LATEST_SCHEMA_VERSION", 12)
-            assert dd.apply_schema(conn) == 12
-        if start == 13:                                     # PR #7's migration 13, verbatim DDL
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS agent_finding_issues (
-                    finding_id        VARCHAR PRIMARY KEY,
-                    issue_url         VARCHAR NOT NULL,
-                    issue_number      INTEGER NOT NULL,
-                    filed_by          VARCHAR NOT NULL,
-                    filed_at          TIMESTAMPTZ NOT NULL,
-                    state             VARCHAR NOT NULL DEFAULT 'open',
-                    state_reason      VARCHAR,
-                    state_updated_at  TIMESTAMPTZ,
-                    state_updated_by  VARCHAR
-                )""")
+        with monkeypatch.context() as m:                    # build the file as of `start`
+            m.setattr(dd, "MIGRATIONS", [x for x in dd.MIGRATIONS if x[0] <= start])
+            m.setattr(dd, "LATEST_SCHEMA_VERSION", start)
+            assert dd.apply_schema(conn) == start
+        assert ("agent_finding_issues" in _tables(conn)) == (start == 13)
+        if start == 13:
             conn.execute("INSERT INTO agent_finding_issues (finding_id, issue_url, issue_number, filed_by, "
                          "filed_at) VALUES ('f1', 'https://github.com/o/r/issues/1', 1, 'p', now())")
-            conn.execute("INSERT INTO experiments VALUES ('legacy-x', 'h', '{}', now(), now(), 'd')")
-            conn.execute("UPDATE metadata SET value='13' WHERE key='schema_version'")
+        conn.execute("INSERT INTO experiments VALUES ('legacy-x', 'h', '{}', now(), now(), 'd')")
         assert "experiment_lifecycle" not in _tables(conn)
         assert dd.apply_schema(conn) == 14
         tables = _tables(conn)
-        assert {"experiment_catalogs", "experiment_lifecycle"} <= tables
+        assert {"agent_finding_issues", "experiment_catalogs", "experiment_lifecycle"} <= tables
         if start == 13:
             assert conn.execute("SELECT count(*) FROM agent_finding_issues").fetchone()[0] == 1
-            assert conn.execute("SELECT status FROM experiment_lifecycle WHERE experiment_id='legacy-x'"
-                                ).fetchone()[0] == "NOT_RUNNABLE"
+        assert conn.execute("SELECT status FROM experiment_lifecycle WHERE experiment_id='legacy-x'"
+                            ).fetchone()[0] == "NOT_RUNNABLE"
+        for _, _, fn in dd.MIGRATIONS[-2:]:                 # both entries idempotent
+            fn(conn)
         assert dd.apply_schema(conn) == 14                  # idempotent re-open
         conn.close()
 
@@ -932,3 +930,41 @@ async def test_expired_claim_result_rejected_and_swept(client, db):  # noqa: F81
     await ExperimentLoopRepo(db).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)     # periodic sweep
     spec = (await client.get("/v1/experiments/e-exp", headers=H(READ_TOK))).json()["spec"]
     assert spec["status"] == "QUEUED" and spec["attempts"] == 1
+
+
+async def test_value_verdict_counts_only_non_provisional_improved_experiments(client, db, monkeypatch):  # noqa: F811
+    """PR #7's value verdict reads experiment_outcome_counts: a non-provisional IMPROVED
+    (→ PROMOTABLE) experiment is a value point; a provisional IMPROVED one is not."""
+    from alt_agi.agent_tier.value import experiment_outcomes, value_verdict
+    await _publish_catalog(client, {**CATALOG, "fidelity": PARTIAL})
+    await client.post("/v1/experiments", json=_exp("e-val-prov", {"overrides": {"rvol_min": 1.5}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    r = await client.post("/v1/experiments/e-val-prov/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "IMPROVED" and r.json()["provisional"] is True
+    out = await experiment_outcomes(db)
+    assert out["experiments_evaluated"] == 1 and out["experiments_improved"] == 0
+    assert out["counts"]["provisional_improved"] == 1
+
+    await _publish_catalog(client, {**CATALOG, "catalog_version": "sha256-cat-0042"})
+    await client.post("/v1/experiments", json=_exp("e-val-full", {"overrides": {"rvol_min": 2.5}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    assert claim["experiment"]["experiment_id"] == "e-val-full"
+    r = await client.post("/v1/experiments/e-val-full/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "IMPROVED" and not r.json()["provisional"]
+    rep = await _claim(client)
+    r = await client.post("/v1/experiments/e-val-full/runner-result", json=_result(rep), headers=H(RUNNER_TOK))
+    assert r.json()["status"] == "PROMOTABLE"
+
+    out = await experiment_outcomes(db)
+    assert out["experiments_evaluated"] == 2 and out["experiments_improved"] == 1
+    assert out["counts"]["promotable"] == 1 and out["counts"]["provisional_improved"] == 1
+    monkeypatch.setattr(settings, "AGENT_VALUE_START_DATE", "2026-12-01")
+    v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
+    exps = v["overall"]["experiments"]
+    assert exps["experiments_improved"] == 1 and v["overall"]["value_points"] == 1
+    assert v["verdict"] == "COLLECTING"          # 12 of AGENT_VALUE_MIN_DAYS trading days
+    monkeypatch.setattr(settings, "AGENT_VALUE_MIN_DAYS", 5)
+    v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
+    assert "1 improved experiment(s)" in v["reason"] and v["overall"]["value_points"] == 1

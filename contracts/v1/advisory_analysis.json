@@ -9,10 +9,137 @@
         "EXECUTION_ANALYSIS",
         "PORTFOLIO_ANALYSIS",
         "RESEARCH",
-        "STRATEGY_PROPOSAL"
+        "STRATEGY_PROPOSAL",
+        "PIPELINE_AUDIT"
       ],
       "title": "AdvisoryKind",
       "type": "string"
+    },
+    "AuditCheck": {
+      "additionalProperties": false,
+      "description": "One check a PIPELINE_AUDIT performed on deterministic record(s).\n\n``pass`` / ``defect`` checks must cite the evidence they were decided on (for agent\nwrites: including this run's read of every listed record). ``not_checked`` records\na check that could not be performed (data gap) and says why in ``note``.",
+      "properties": {
+        "check": {
+          "description": "What was checked (e.g. opening-gap sign)",
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Check",
+          "type": "string"
+        },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Note",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "defect",
+            "not_checked"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "record_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Record Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "check",
+        "record_ids",
+        "outcome"
+      ],
+      "title": "AuditCheck",
+      "type": "object"
+    },
+    "Defect": {
+      "additionalProperties": false,
+      "description": "A concrete defect in a deterministic record found by a PIPELINE_AUDIT.\n\n``expected`` vs ``observed`` carry the grounded numbers (agent writes: every number\nin ``statement`` / ``expected`` / ``observed`` must appear in the cited evidence).\nExtracted into agent_findings as kind ``defect`` with the severity and record ids.",
+      "properties": {
+        "check": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Check",
+          "type": "string"
+        },
+        "expected": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Expected",
+          "type": "string"
+        },
+        "fix_area": {
+          "default": "",
+          "description": "Suggested code / data area to fix",
+          "maxLength": 300,
+          "title": "Fix Area",
+          "type": "string"
+        },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "observed": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Observed",
+          "type": "string"
+        },
+        "record_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Record Ids",
+          "type": "array"
+        },
+        "severity": {
+          "enum": [
+            "blocker",
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "statement": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "severity",
+        "record_ids",
+        "check",
+        "expected",
+        "observed"
+      ],
+      "title": "Defect",
+      "type": "object"
     },
     "Hypothesis": {
       "additionalProperties": false,
@@ -101,6 +228,22 @@
     },
     "analysis_kind": {
       "$ref": "#/$defs/AdvisoryKind"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/AuditCheck"
+      },
+      "maxItems": 60,
+      "title": "Checks",
+      "type": "array"
+    },
+    "defects": {
+      "items": {
+        "$ref": "#/$defs/Defect"
+      },
+      "maxItems": 30,
+      "title": "Defects",
+      "type": "array"
     },
     "disagreements": {
       "items": {

@@ -75,6 +75,13 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     "portfolio-analysis": SkillSpec(
         kinds=("PORTFOLIO_ANALYSIS",),
         no_op_reads=(("list_snapshots", {"snapshot_type": "PORTFOLIO"}),)),
+    # Nightly audit of the day's deterministic records. No-op only when NONE of the
+    # deterministic skills produced a record for the date (each list read returned 0).
+    "pipeline-audit": SkillSpec(
+        kinds=("PIPELINE_AUDIT",), scope="public",
+        no_op_reads=tuple(("list_intelligence", {"skill_name": s}) for s in (
+            "market-regime", "premarket-scan", "catalyst-research", "opportunity-ranking",
+            "event-calendar", "eligibility"))),
     "quantitative-research": SkillSpec(kinds=("RESEARCH",)),
     # Scheduled research slot: one runnable experiment variant, or a justified no-op.
     "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",), experiments=True,

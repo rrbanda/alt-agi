@@ -24,6 +24,7 @@ _SKILL_NAMES = [
     "session-debrief",
     "regime-review",
     "catalyst-review",
+    "pipeline-audit",
     "portfolio-analysis",
     "execution-analysis",
     "performance-evaluation",

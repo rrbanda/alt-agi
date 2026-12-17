@@ -14,6 +14,14 @@
 * ``assessment`` — plain wording, deliberately conservative: with fewer than
   ``MIN_REVIEWED`` reviewed findings it says value is not yet demonstrated.
 
+``value_verdict()`` adds the autonomous verdict (no human reviews needed): over an
+explicit assessment window (``AGENT_VALUE_START_DATE`` or the first verified scheduled
+run) it counts only AUTOMATIC signals — defects whose auto-filed GitHub issue was closed
+as completed (confirmed) or as not planned / duplicate (rejected), and experiments
+improved per their evaluation verdicts (hook; null until an evaluation lifecycle
+exists). Opinions and hypotheses are reported as informational, never as value.
+COLLECTING → VALUE_SHOWN | NO_VALUE_YET; see docs/concepts/agent-value.md.
+
 ``refresh_metrics()`` updates the Prometheus gauges behind the agent alert rules.
 """
 from __future__ import annotations
@@ -23,7 +31,7 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from alt_agi.storage.agent_findings import KINDS, STATUSES
+from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
 from alt_agi.storage.agent_runs import run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -236,6 +244,209 @@ def _assessment(window_days: int, attempted: int, reviewed: int, confirmed_rate:
     return text
 
 
+# ── autonomous value verdict ─────────────────────────────────────────────────
+
+VERDICTS = ("COLLECTING", "VALUE_SHOWN", "NO_VALUE_YET")
+VERDICT_MIN_VERIFIED_RATE = 0.80
+_FAILED_STATUSES = ("failed", "cancelled", "interrupted", "timeout", "approval_denied", "error")
+
+
+def _trading_days_between(start, end) -> int:
+    """NYSE trading days in [start, end] (dates, inclusive)."""
+    from alt_agi.market_calendar import is_trading_day  # noqa: PLC0415
+    n, d = 0, start
+    while d <= end:
+        n += 1 if is_trading_day(d) else 0
+        d += timedelta(days=1)
+    return n
+
+
+async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
+    """Experiment-evaluation outcomes for the value verdict.
+
+    Verdicts live in ``experiment_lifecycle`` and are counted by
+    ``await alt_agi.storage.experiments_eval.experiment_outcome_counts(db)`` (async, runs on
+    the single-writer executor). ``experiments_improved`` = NON-provisional IMPROVED primary
+    verdicts (a PROMOTABLE / PROMOTED experiment is one of them); provisional verdicts
+    (partial engine fidelity) never count as value. The import stays tolerant so the report
+    degrades to null instead of failing if the module is unavailable. Verdicts are never
+    inferred from a proposal status, an agent-reported ``acceptance_met`` or a spec field.
+    """
+    try:
+        from alt_agi.storage.experiments_eval import experiment_outcome_counts  # noqa: PLC0415
+    except ImportError:
+        experiment_outcome_counts = None
+    if experiment_outcome_counts is None or db is None:
+        return {"experiments_evaluated": None, "experiments_improved": None,
+                "note": "experiment evaluation lifecycle not deployed; experiments do not count "
+                        "toward the verdict until it is"}
+    counts = await experiment_outcome_counts(db) or {}
+    evaluated = counts.get("evaluated")
+    improved = counts.get("improved")
+    return {"experiments_evaluated": evaluated, "experiments_improved": improved,
+            "counts": counts, "note": "counted from experiment evaluation verdicts (experiment_lifecycle)"}
+
+
+def _blank_skill() -> dict[str, Any]:
+    return {"runs": 0, "attempted": 0, "verified": 0, "verified_no_op": 0, "failed": 0, "tokens": 0}
+
+
+async def value_verdict(now: datetime | None = None, *,
+                        environments: frozenset[str] | set[str] | None = None,
+                        environment: str | None = None) -> dict[str, Any]:
+    from alt_agi.config import settings  # noqa: PLC0415
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(_et()).date()
+    db = get_duck()
+    env_sql, env_params = run_environment_sql()
+    run_where, run_params = _env_filter(env_sql, env_params, environments, environment, public_ok=False)
+    f_where, f_params = _env_filter("f.environment", [], environments, environment, public_ok=True)
+    configured = (settings.AGENT_VALUE_START_DATE or "").strip()
+    min_days = max(1, int(settings.AGENT_VALUE_MIN_DAYS))
+    min_confirmed = max(1, int(settings.AGENT_VALUE_MIN_CONFIRMED))
+
+    def _first():
+        return db._db.execute(
+            "SELECT MIN(started_at) FROM agent_runs WHERE trigger='schedule' AND verified"
+            f"{run_where}", run_params).fetchone()[0]
+    if configured:
+        try:
+            start = datetime.fromisoformat(configured).date()
+        except ValueError:
+            raise ValueError(f"ALT_AGI_AGENT_VALUE_START_DATE {configured!r} is not YYYY-MM-DD") from None
+        source = "ALT_AGI_AGENT_VALUE_START_DATE"
+    else:
+        first = await db.run_async(_first)
+        start = first.astimezone(_et()).date() if first is not None else None
+        source = "first verified scheduled run" if start is not None else None
+    base = {"start_date": start.isoformat() if start else None, "start_source": source,
+            "until": now.isoformat(), "min_trading_days": min_days, "min_confirmed": min_confirmed,
+            "min_verified_rate": VERDICT_MIN_VERIFIED_RATE,
+            "signals": "automatic only: auto-filed issues closed completed (confirmed) / not planned or "
+                       "duplicate (rejected); experiment evaluation verdicts. No human reviews required."}
+    if start is None:
+        return {**base, "trading_days": 0, "verdict": "COLLECTING",
+                "reason": "no verified scheduled run yet — the assessment window has not started",
+                "recommendation": None, "per_skill": {}, "overall": None}
+    start_dt = datetime(start.year, start.month, start.day, tzinfo=_et())
+    trading_days = _trading_days_between(start, today)
+
+    def _do():
+        c = db._db
+        runs = c.execute(
+            "SELECT skill, status, verified, outcome, usage, run_id FROM agent_runs "
+            f"WHERE started_at >= ?{run_where}", [start_dt, *run_params]).fetchall()
+        findings = c.execute(
+            "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "
+            "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in, "
+            "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at "
+            "FROM agent_findings f LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
+            "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
+            "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
+            f"WHERE f.created_at >= ?{f_where}", [start_dt, *f_params]).fetchall()
+        exps = c.execute(
+            "SELECT e.experiment_id, e.spec, json_extract_string(e.spec, '$.producer_run_id') "
+            "FROM experiments e WHERE e.recorded_at >= ? "
+            "AND json_extract_string(e.spec, '$.producer_run_id') LIKE 'agr\\_%' ESCAPE '\\'",
+            [start_dt]).fetchall()
+        return runs, findings, exps
+    runs, findings, exps = await db.run_async(_do)
+    if environments is not None or environment:
+        visible = {r[5] for r in runs}
+        exps = [e for e in exps if e[2] in visible]
+
+    per_skill: dict[str, dict[str, Any]] = {}
+    overall = _blank_skill()
+    for skill, status, ver, outcome, usage, _rid in runs:
+        row = per_skill.setdefault(skill or "", _blank_skill())
+        tok = run_tokens(_json(usage))
+        for agg in (row, overall):
+            agg["runs"] += 1
+            agg["tokens"] += tok
+            if status not in ("skipped", "queued", "running"):
+                agg["attempted"] += 1
+            agg["verified"] += 1 if ver else 0
+            agg["verified_no_op"] += 1 if ver and outcome == "no_op" else 0
+            agg["failed"] += 1 if (status in _FAILED_STATUSES or (status == "completed" and not ver)) else 0
+
+    def _fblank() -> dict[str, Any]:
+        return {"by_kind": {}, "defects_by_severity": {s: 0 for s in SEVERITIES},
+                "defects": {"open": 0, "escalated": 0, "confirmed": 0, "rejected": 0},
+                "informational": 0, "from_unverified_runs": 0,
+                # human review verdicts: reported for information, never counted as value
+                "admin_reviewed": {v: 0 for v in ("confirmed", "actioned", "rejected", "duplicate")}}
+    f_overall = _fblank()
+    f_skill: dict[str, dict[str, Any]] = {}
+    settle_hours: list[float] = []
+    for (skill, kind, status, severity, created_at, _reviewed_at, run_verified, _grounded,
+         has_issue, issue_state, issue_reason, issue_updated_at) in findings:
+        fs = f_skill.setdefault(skill or "", _fblank())
+        # Only AUTOMATIC signals count: the auto-filed issue closed as completed confirms,
+        # not planned / duplicate rejects. An admin review verdict is reported separately.
+        closed = has_issue and issue_state == "closed"
+        auto = ISSUE_CLOSED_STATUS.get(issue_reason or "") if closed else None
+        for agg in (fs, f_overall):
+            if not run_verified:
+                agg["from_unverified_runs"] += 1
+                continue
+            agg["by_kind"][kind] = agg["by_kind"].get(kind, 0) + 1
+            if status in agg["admin_reviewed"] and auto is None:
+                agg["admin_reviewed"][status] += 1
+            if kind != "defect":
+                agg["informational"] += 1      # opinions / hypotheses / questions: never "value"
+                continue
+            if severity in agg["defects_by_severity"]:
+                agg["defects_by_severity"][severity] += 1
+            bucket = auto or ("escalated" if has_issue else "open")
+            agg["defects"][bucket] += 1
+        if run_verified and kind == "defect" and auto and created_at is not None and issue_updated_at is not None:
+            settle_hours.append((issue_updated_at - created_at).total_seconds() / 3600)
+    for skill, agg in per_skill.items():
+        agg["verified_rate"] = _rate(agg["verified"], agg["attempted"])
+        agg["findings"] = f_skill.get(skill, _fblank())
+    overall["verified_rate"] = _rate(overall["verified"], overall["attempted"])
+    overall["findings"] = f_overall
+
+    exp_rows = [{"experiment_id": e, "spec": _json(spec)} for e, spec, _rid in exps]
+    exp_status: dict[str, int] = {}
+    for e in exp_rows:
+        st = str(e["spec"].get("status") or "UNKNOWN")
+        exp_status[st] = exp_status.get(st, 0) + 1
+    outcomes = await experiment_outcomes(db)
+    confirmed = f_overall["defects"]["confirmed"]
+    improved = outcomes["experiments_improved"] or 0
+    value_points = confirmed + improved
+    overall["experiments"] = {"proposed": len(exp_rows), "by_status": exp_status, **outcomes}
+    overall["confirmed_defects"] = confirmed
+    overall["value_points"] = value_points
+    overall["tokens_per_confirmed_defect"] = round(overall["tokens"] / confirmed) if confirmed else None
+    overall["median_hours_to_settle"] = round(statistics.median(settle_hours), 2) if settle_hours else None
+
+    vr = overall["verified_rate"]
+    recommendation = None
+    if trading_days < min_days:
+        verdict = "COLLECTING"
+        reason = f"{trading_days} of {min_days} trading days elapsed since {start.isoformat()} ({source})"
+    elif value_points >= min_confirmed and vr is not None and vr >= VERDICT_MIN_VERIFIED_RATE:
+        verdict = "VALUE_SHOWN"
+        reason = (f"{confirmed} confirmed defect(s) + {improved} improved experiment(s) = {value_points} "
+                  f">= {min_confirmed}; verified rate {_pct(vr)}")
+    else:
+        verdict = "NO_VALUE_YET"
+        reason = (f"after {trading_days} trading days: {confirmed} confirmed defect(s) + {improved} improved "
+                  f"experiment(s) = {value_points} (need {min_confirmed}); verified rate {_pct(vr)} "
+                  f"(need {_pct(VERDICT_MIN_VERIFIED_RATE)})")
+        recommendation = ("No automatically confirmed value yet — consider ALT_AGI_AGENT_REQUIRED=false "
+                          "(owner decision; alt-agi never changes configuration itself).")
+    return {**base, "trading_days": trading_days, "verdict": verdict, "reason": reason,
+            "recommendation": recommendation, "per_skill": per_skill, "overall": overall}
+
+
+def _et():
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+    return ZoneInfo("America/New_York")
+
+
 # ── Prometheus gauges for the alert rules ────────────────────────────────────
 
 async def refresh_metrics(now_et: datetime | None = None) -> None:
@@ -251,6 +462,22 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     oldest = await repo.oldest_open_created_at()
     obs.AGENT_FINDINGS_OLDEST_OPEN_AGE.set(
         (datetime.now(timezone.utc) - oldest).total_seconds() if oldest is not None else 0)
+
+    try:
+        verdict = await value_verdict()
+        for v in VERDICTS:
+            obs.AGENT_VALUE_VERDICT.labels(verdict=v).set(1 if verdict["verdict"] == v else 0)
+        obs.AGENT_CONFIRMED_DEFECTS.set((verdict.get("overall") or {}).get("confirmed_defects") or 0)
+    except ValueError:
+        pass   # invalid AGENT_VALUE_START_DATE: reported by GET /v1/agent/value
+    from alt_agi.config import settings  # noqa: PLC0415
+    pending = await repo.escalation_candidates(settings.auto_escalate_severities, limit=1000,
+                                               escalate_environments=settings.auto_escalate_environments)
+    obs.AGENT_ESCALATIONS_PENDING.set(len(pending))
+    oldest_pending = min((p["created_at"] for p in pending), default=None)
+    obs.AGENT_ESCALATIONS_OLDEST_PENDING_AGE.set(
+        (datetime.now(timezone.utc) - datetime.fromisoformat(oldest_pending)).total_seconds()
+        if oldest_pending else 0)
 
     budget = await service.budget_state(now_et)
     obs.AGENT_BUDGET_EXHAUSTED.set(0 if budget["can_start_run"] else 1)
