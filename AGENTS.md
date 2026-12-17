@@ -316,9 +316,8 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
 - **Ops alerts** are environment-neutral ops data (SSE `ops_alert`, `strategy_id` null, on fire/resolve/
   severity change; `/v1/session/today` has an `alerts` block). An alert tagged `paper`/`live` (worker
   `environment` field or Alertmanager `environment` label) is only shown to principals allowed that environment.
-  **Gap:** alt-backend `app/alerting.py` posts to `ALTOGUARDA_ALERT_WEBHOOK_URL` with no Authorization
-  header, so `POST /v1/ops/alerts/worker` answers 401 until alt-backend sends `Bearer <orb-worker token>`
-  (the endpoint is never unauthenticated).
+  alt-backend's worker (`app/alerting.py`) and db-maintenance send `Bearer <their token>` to
+  `POST /v1/ops/alerts/worker` (principals in `ALT_AGI_WORKER_ALERT_PRINCIPALS`; never unauthenticated).
 - **Snapshot provenance**: `snapshots.produced_by` (migration 17) = authenticated principal (in-process
   backend imports: the pipeline principal). The pipeline ranks only CANDIDATES from
   `CANDIDATE_SNAPSHOT_PRODUCERS` / the pipeline principal / admins (NULL = pre-migration legacy only).

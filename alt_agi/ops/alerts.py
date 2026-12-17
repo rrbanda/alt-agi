@@ -85,6 +85,15 @@ class AlertmanagerAlert(BaseModel):
             raise ValueError("labels.alertname is required")
         return v
 
+    @field_validator("labels", "annotations")
+    @classmethod
+    def _bounded_values(cls, v: dict[str, str]) -> dict[str, str]:
+        """Bound every key/value (only the 2 MiB body cap applied before)."""
+        for k, val in v.items():
+            if len(k) > 256 or len(val) > _MAX_STR:
+                raise ValueError(f"label/annotation {k[:64]!r} exceeds the size limit")
+        return v
+
     @field_validator("startsAt", "endsAt")
     @classmethod
     def _tz(cls, v: datetime | None) -> datetime | None:
