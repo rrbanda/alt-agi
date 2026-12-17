@@ -624,8 +624,8 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
     """Parse ``skill@HH:MM[,skill@HH:MM...]`` (US/Eastern), sorted by time.
 
     Raises ValueError for unknown skills, skills without a reviewed SKILL.md, malformed
-    or pre-close times (the agent never runs while the ORB strategy trades) and
-    duplicate skills.
+    or pre-close times (the agent never runs while the ORB strategy trades), times at or
+    after SCHEDULE_RETRY_CUTOFF (they would always be missed) and duplicate skills.
     """
     raw = settings.AGENT_SCHEDULE if raw is None else raw
     entries: list[ScheduleEntry] = []
@@ -648,6 +648,9 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
         if t < _CLOSE:
             raise ValueError(f"AGENT_SCHEDULE time {at} for {skill} is before the 16:00 ET close "
                              "— the agent tier stays off the order path")
+        if t >= SCHEDULE_RETRY_CUTOFF:
+            raise ValueError(f"AGENT_SCHEDULE time {at} for {skill} is at/after the "
+                             f"{SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')} ET schedule cutoff — it would never run")
         if any(e.skill == skill for e in entries):
             raise ValueError(f"AGENT_SCHEDULE lists {skill!r} twice")
         entries.append(ScheduleEntry(skill, t))
@@ -668,11 +671,16 @@ def scheduled_args(skill: str, session_date: str) -> dict[str, Any]:
 # Retry policy for scheduled slots (M1): an attempt that never reached the agent (submit
 # connect error / HTTP error) or was orphaned by a restart is retried with backoff, at
 # most SCHEDULE_MAX_ATTEMPTS attempts per slot, never after SCHEDULE_RETRY_CUTOFF ET.
+# The same cutoff bounds FIRST attempts: a slot never attempted by then (e.g. alt-agi was
+# down or redeployed in the evening) is recorded skipped("missed: after cutoff"), not run.
 SCHEDULE_MAX_ATTEMPTS = 3
 SCHEDULE_RETRY_BACKOFF_SECONDS = (120, 300)
 SCHEDULE_RETRY_CUTOFF = dtime(20, 0)
-# The debrief waits for the post-close import (H1b) at most this long after its slot.
-DEBRIEF_INPUT_WAIT = timedelta(minutes=20)
+MISSED_REASON = f"missed: after cutoff {SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')} ET"
+# The debrief waits for the post-close import (H1b) until the import's own wall-clock
+# cutoff (post_close_import.give_up_at: close + GIVE_UP_AFTER, early-close aware) — at
+# that instant the import reports ``incomplete``, so the debrief never starts while the
+# import could still deliver, and never waits longer than the import tries.
 
 _deferrals: dict[tuple[str, str], str] = {}   # (skill, session_date) -> why it has not started yet
 
@@ -689,9 +697,12 @@ def _as_utc(ts: Any) -> datetime | None:
 
 
 def slot_state(attempts: list[dict[str, Any]], now_et: datetime) -> tuple[str, str | None]:
-    """("open" | "taken" | "retry_wait" | "exhausted", detail) for one scheduled slot."""
+    """("open" | "taken" | "retry_wait" | "exhausted" | "missed", detail) for one scheduled
+    slot. "missed" = never attempted and the cutoff has passed (record a skip, do not run)."""
     from alt_agi.storage.agent_runs import ACTIVE_STATUSES, is_retryable_attempt  # noqa: PLC0415
     if not attempts:
+        if now_et.time() >= SCHEDULE_RETRY_CUTOFF:
+            return "missed", MISSED_REASON
         return "open", None
     if any(a["status"] in ACTIVE_STATUSES or not is_retryable_attempt(a) for a in attempts):
         return "taken", None
@@ -744,12 +755,12 @@ async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: dat
     if entry.skill != "session-debrief":
         return None
     from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
-    if post_close_import.settled(session_date):
+    if post_close_import.settled(session_date, now_et):
         return None
-    slot = datetime.combine(now_et.date(), entry.at, tzinfo=_ET)
-    if now_et >= slot + DEBRIEF_INPUT_WAIT:
-        return None   # run with args.inputs.status=pending/incomplete — the skill states the gap
-    status = post_close_import.inputs_status(session_date)
+    deadline = post_close_import.give_up_at(session_date)
+    if deadline is None or now_et >= deadline:
+        return None   # run with args.inputs.status=incomplete — the skill states the gap
+    status = post_close_import.inputs_status(session_date, now_et)
     return f"waiting for the post-close import ({status['status']}: {status['detail']})"
 
 
@@ -760,7 +771,9 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
     schedule is sequential. A slot is done once an attempt is active or finished in a
     way that is final; attempts that never reached the agent (or were orphaned by a
     restart / shutdown) are retried with backoff (``slot_state``). The debrief waits up
-    to DEBRIEF_INPUT_WAIT for the post-close import without blocking later slots.
+    until the post-close import's cutoff (``post_close_import.give_up_at``) without
+    blocking later slots. A slot never attempted before SCHEDULE_RETRY_CUTOFF is recorded
+    as skipped (missed), never started late.
     """
     global _schedule_error_logged
     now_et = now_et or datetime.now(_ET)
@@ -781,6 +794,10 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
         attempts = await repo.attempts_for(skill=entry.skill, trigger="schedule", session_date=session_date)
         state, detail = slot_state(attempts, now_et)
         if state in ("taken", "exhausted"):
+            continue
+        if state == "missed":
+            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
+                                  session_date=session_date, reason=MISSED_REASON)
             continue
         if state == "retry_wait":
             return None   # sequential: later entries wait for this slot's retry

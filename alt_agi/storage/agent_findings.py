@@ -251,9 +251,17 @@ class AgentFindingsRepo:
     async def record_from_advisory(self, *, intelligence_id: str, run_id: str,
                                    typed_output: dict[str, Any], skill: str | None,
                                    session_date: str | None, strategy_id: str | None,
-                                   environment: str | None = None) -> dict[str, int]:
-        """Insert new findings / count repeats. Returns {"created": n, "repeated": m}."""
+                                   environment: str | None = None,
+                                   item_environments: list[str | None] | None = None) -> dict[str, int]:
+        """Insert new findings / count repeats. Returns {"created": n, "repeated": m}.
+
+        ``item_environments`` (aligned with ``extract_findings(typed_output)``): a per-finding
+        environment (``evidence.claim_environments``); default = ``environment`` for all."""
         items = extract_findings(typed_output)
+        if item_environments is not None and len(item_environments) == len(items):
+            items = [{**it, "environment": env} for it, env in zip(items, item_environments)]
+        else:
+            items = [{**it, "environment": environment} for it in items]
 
         def _do() -> dict[str, int]:
             db = self._db._db
@@ -276,7 +284,7 @@ class AgentFindingsRepo:
                         "environment) VALUES (?,?,?,?,?,?,?,'open',?,1,?,?,?,?,?,?,?,?)",
                         [fid, run_id, intelligence_id, item["kind"], item["statement"][:2000], digest,
                          json.dumps(item["grounded_in"]), now, now, run_id, intelligence_id, skill or "",
-                         session_date, strategy_id or "", json.dumps(item["details"]), environment])
+                         session_date, strategy_id or "", json.dumps(item["details"]), item["environment"]])
                     created += 1
                 elif existing[0] != intelligence_id:
                     db.execute(

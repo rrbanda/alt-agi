@@ -14,8 +14,13 @@ written. So the import:
   on NYSE trading days, only when ``ALT_AGI_BACKEND_BASE_URL`` is configured;
 * verifies backend provenance (``is_production_deployment``; fail closed, like
   POST /v1/import/backend) and requires the backend's current session to be this
-  session date with ``phase == SESSION_COMPLETE`` — otherwise it retries (bounded:
-  ``MAX_ATTEMPTS`` every ``RETRY_SECONDS``);
+  session date with ``phase == SESSION_COMPLETE`` — otherwise it polls again every
+  ``RETRY_SECONDS``. Waiting for the backend (session not current yet / phase not
+  complete) is not a failure and does not consume an attempt; real failures (errors,
+  rejected snapshots) are bounded by ``MAX_ATTEMPTS``. Either way the import gives up at
+  the wall-clock cutoff ``give_up_at`` = close + ``GIVE_UP_AFTER`` (16:45 ET; 13:45 on
+  early-close days) and reports ``incomplete``. The scheduled debrief waits for the
+  import until exactly that cutoff (service._defer_for_inputs), so the two stay consistent;
 * is once per session and type: export snapshot ids embed ``observed_at`` (every
   export call is a new snapshot), so a type already stored for the backend
   ``session_id`` is not fetched again;
@@ -45,8 +50,9 @@ logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 IMPORT_DELAY = timedelta(minutes=10)
-MAX_ATTEMPTS = 8
+MAX_ATTEMPTS = 8            # failed attempts (waits for SESSION_COMPLETE do not count)
 RETRY_SECONDS = 90.0
+GIVE_UP_AFTER = timedelta(minutes=45)   # wall-clock cutoff after the (early-close aware) close
 IMPORT_TYPES = ("EXECUTIONS", "PERFORMANCE")
 
 # session_date -> {"status", "attempts", "last_attempt_mono", "detail", "snapshot_ids", "session_id"}
@@ -62,10 +68,23 @@ def due_at(session_date: str) -> datetime | None:
     return close + IMPORT_DELAY if close is not None else None
 
 
+def give_up_at(session_date: str) -> datetime | None:
+    """Wall-clock cutoff: after it the import stops and reports ``incomplete``."""
+    close = session_close_et(session_date)
+    return close + GIVE_UP_AFTER if close is not None else None
+
+
 def _initial(session_date: str) -> dict[str, Any]:
-    return _state.setdefault(session_date, {"status": "pending", "attempts": 0, "last_attempt_mono": None,
+    return _state.setdefault(session_date, {"status": "pending", "attempts": 0, "waits": 0,
+                                            "last_attempt_mono": None,
                                             "detail": "post-close import not attempted yet",
                                             "snapshot_ids": {}, "session_id": None})
+
+
+def _past_cutoff(session_date: str, now_et: datetime | None) -> bool:
+    cutoff = give_up_at(session_date)
+    now_et = (now_et or datetime.now(_ET)).astimezone(_ET)
+    return cutoff is not None and now_et >= cutoff
 
 
 def inputs_status(session_date: str, now_et: datetime | None = None) -> dict[str, Any]:
@@ -75,16 +94,22 @@ def inputs_status(session_date: str, now_et: datetime | None = None) -> dict[str
                 "detail": "ALT_AGI_BACKEND_BASE_URL is not set — EXECUTIONS/PERFORMANCE are not imported "
                           "post-close; only snapshots pushed by the backend are available"}
     st = _initial(session_date)
-    status = st["status"]
-    if status != "complete" and st["attempts"] >= MAX_ATTEMPTS:
-        status = "incomplete"
-    return {"status": status, "detail": st["detail"], "attempts": st["attempts"],
+    status, detail = st["status"], st["detail"]
+    if status != "complete":
+        if st["attempts"] >= MAX_ATTEMPTS:
+            status = "incomplete"
+        elif _past_cutoff(session_date, now_et):
+            status = "incomplete"
+            cutoff = give_up_at(session_date)
+            detail = f"gave up at the {cutoff.strftime('%H:%M')} ET cutoff — last: {detail}"
+    return {"status": status, "detail": detail, "attempts": st["attempts"], "waits": st.get("waits", 0),
             "snapshot_ids": dict(st["snapshot_ids"]), "backend_session_id": st["session_id"]}
 
 
-def settled(session_date: str) -> bool:
-    """True when the import will not change any more (complete, exhausted or not configured)."""
-    s = inputs_status(session_date)["status"]
+def settled(session_date: str, now_et: datetime | None = None) -> bool:
+    """True when the import will not change any more (complete, exhausted, past the
+    cutoff or not configured)."""
+    s = inputs_status(session_date, now_et)["status"]
     return s in ("complete", "incomplete", "not_configured")
 
 
@@ -109,21 +134,28 @@ async def maybe_import(now_et: datetime | None = None, *, adapter=None) -> dict[
     if due is None or now_et < due:
         return None
     st = _initial(session_date)
-    if st["status"] == "complete" or st["attempts"] >= MAX_ATTEMPTS:
-        return inputs_status(session_date)
+    if st["status"] == "complete" or st["attempts"] >= MAX_ATTEMPTS or _past_cutoff(session_date, now_et):
+        return inputs_status(session_date, now_et)
     last = st["last_attempt_mono"]
     if last is not None and time.monotonic() - last < RETRY_SECONDS:
-        return inputs_status(session_date)
-    st["attempts"] += 1
+        return inputs_status(session_date, now_et)
     st["last_attempt_mono"] = time.monotonic()
+    st.pop("_waiting", None)
     try:
         await _attempt(session_date, st, adapter)
     except Exception as exc:   # never let the import break the agent loop
         st["status"], st["detail"] = "pending", f"import attempt failed: {type(exc).__name__}: {str(exc)[:300]}"
+    if st.pop("_waiting", False):
+        # The backend has not finished the session yet: a wait, not a failed attempt.
+        st["waits"] = st.get("waits", 0) + 1
+        logger.info("agent_tier: post-close import %s waiting (%d): %s", session_date, st["waits"], st["detail"])
+        return inputs_status(session_date, now_et)
+    if st["status"] != "complete" and st["attempts"] < MAX_ATTEMPTS:
+        st["attempts"] += 1
     level = logging.INFO if st["status"] == "complete" else logging.WARNING
     logger.log(level, "agent_tier: post-close import %s attempt %d: %s — %s", session_date,
                st["attempts"], st["status"], st["detail"])
-    return inputs_status(session_date)
+    return inputs_status(session_date, now_et)
 
 
 async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
@@ -142,10 +174,12 @@ async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
     if payload.get("session_date") != session_date:
         st["status"], st["detail"] = "pending", (
             f"backend current session is {payload.get('session_date')!r}, not {session_date}")
+        st["_waiting"] = True
         return
     if payload.get("phase") != "SESSION_COMPLETE":
         st["status"], st["detail"] = "pending", (
             f"backend session phase is {payload.get('phase')!r}; waiting for SESSION_COMPLETE")
+        st["_waiting"] = True
         return
     session_id = str(payload.get("session_id") or "")
     if not session_id:

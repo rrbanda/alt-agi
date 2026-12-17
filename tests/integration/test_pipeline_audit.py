@@ -194,7 +194,8 @@ async def _defect_finding(db, *, run_id="agr_escal0000001", verified=True, sever
         await runs.finish(run_id, status="completed", verified=verified)
     entry = await ledger().record(
         run_id=run_id, tool="get_intelligence", args={"intelligence_id": REC},
-        payload=ev_payload or {"intelligence_id": REC}, source="alt-agi:intelligence", source_reference=REC,
+        payload=ev_payload or {"intelligence_id": REC, "context": {"source_type": "PUBLIC_OBSERVATION"}},
+        source="alt-agi:intelligence", source_reference=REC,
         as_of=datetime(2026, 12, 15, 13, tzinfo=timezone.utc), known_at=datetime(2026, 12, 15, 13, tzinfo=timezone.utc))
     await AgentFindingsRepo(db).record_from_advisory(
         intelligence_id=f"{run_id}-adv", run_id=run_id, skill="pipeline-audit", session_date=SESSION,
@@ -230,6 +231,135 @@ async def test_escalations_eligibility_and_rendering(db, client):
     off = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
     assert {k: off[k] for k in ("enabled", "severities", "environments", "items", "count")} == {
         "enabled": False, "severities": [], "environments": ["public"], "items": [], "count": 0}
+
+
+async def test_mixed_audit_only_public_defect_escalates_and_body_leaks_no_paper_data(db, client):
+    """An audit citing the PAPER ranking is a paper record (conservative), but its
+    regime-only defect is public and escalation-eligible; the paper defect is not, and the
+    public issue body carries no paper record id, value or the paper advisory record id."""
+    await _seed_regime(client)
+    paper_rec = f"opportunity-ranking-{SESSION}-ALT-ORB-01-paperdigest0001"
+    body = _intel(paper_rec, skill_name="opportunity-ranking", metrics={"top_score": 77.31})
+    body["context"] = {**body["context"], "session_date": SESSION}
+    r = await client.post("/v1/intelligence", json=body, headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+    run_id = await _activate("agr_mixaudit00001", skill="pipeline-audit")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structuredContent[
+            "evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Audit of regime and ranking: two defects.",
+            "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev_pub]},
+                       {"check": "ranking score bound", "record_ids": [paper_rec], "outcome": "defect",
+                        "grounded_in": [ev_pap]}],
+            "defects": [
+                _defect(statement="Opening gap -0.42% is negative although prior close 601.25 is below the open",
+                        expected="a positive gap", observed="-0.42%", grounded_in=[ev_pub]),
+                _defect(statement="Ranking top score 77.31 exceeds the configured cap", record_ids=[paper_rec],
+                        check="ranking score bound", expected="a capped score", observed="77.31",
+                        fix_area="analytics/ranking.py", grounded_in=[ev_pap])]})
+        assert not res.isError, res.content
+        out = res.structuredContent
+    assert out["environment"] == "paper"                     # record-level scope stays conservative
+    envs = {f["details"]["record_ids"][0]: f["environment"] for f in await AgentFindingsRepo(db).list(kind="defect")}
+    assert envs == {REC: "public", paper_rec: "paper"}
+    service._active = None
+    await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
+    data = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
+    [item] = data["items"]
+    assert item["environment"] == "public" and item["record_ids"] == [REC]
+    issue = item["body"] + item["title"]
+    assert REC in issue and ev_pub in issue
+    assert paper_rec not in issue and ev_pap not in issue and "77.31" not in issue
+    assert out["id"] not in issue and "(non-public record withheld)" in issue
+    # the run read paper data: no agent free text at all, only server-rendered public parts
+    assert item["redacted"] is True
+    for text in ("Opening gap", "-0.42", "601.25", "opening-gap sign", "positive gap", "deterministic.py"):
+        assert text not in issue, text
+    assert item["title"] == f"[agent-finding][high] pipeline-audit defect in market-regime: {REC}"
+    assert f"GET /v1/agent/findings/{item['finding_id']}" in issue
+
+
+async def _mixed_audit_defect(db, client, run_id: str, **regime_defect) -> list[dict]:
+    """Mixed audit (public regime + paper ranking naming NVDA); one regime-cited defect."""
+    await _seed_regime(client)
+    paper_rec = f"opportunity-ranking-{SESSION}-ALT-ORB-01-paperdigest0002"
+    body = _intel(paper_rec, skill_name="opportunity-ranking", summary="Top paper candidate NVDA")
+    body["context"] = {**body["context"], "session_date": SESSION}
+    r = await client.post("/v1/intelligence", json=body, headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+    await _activate(run_id, skill="pipeline-audit")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structuredContent[
+            "evidence_id"]
+        defect = _defect(statement="Opening gap sign is wrong", expected="a positive gap",
+                         observed="a negative gap", grounded_in=[ev_pub])
+        defect.update({k: (v.replace("{paper_rec}", paper_rec) if isinstance(v, str) else v)
+                       for k, v in regime_defect.items()})
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Audit of regime and ranking.",
+            "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev_pub]},
+                       {"check": "ranking read", "record_ids": [paper_rec], "outcome": "pass",
+                        "grounded_in": [ev_pap]}],
+            "defects": [defect]})
+        assert not res.isError, res.content
+    service._active = None
+    await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
+    return await AgentFindingsRepo(db).list(kind="defect")
+
+
+async def test_public_defect_naming_a_paper_record_id_is_not_escalated(db, client):
+    [f] = await _mixed_audit_defect(db, client, "agr_leak00000001",
+                                    statement="Opening gap sign is wrong; compare {paper_rec}")
+    assert f["environment"] == "paper"
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"] == []
+
+
+@pytest.mark.parametrize("field", ["check", "fix_area"])
+async def test_public_defect_naming_a_paper_symbol_is_not_escalated(db, client, field):
+    [f] = await _mixed_audit_defect(db, client, f"agr_leaksym{field[:4]}01", **{field: "NVDA position sizing"})
+    assert f["environment"] == "paper"
+    assert (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"] == []
+
+
+async def test_clean_public_defect_of_mixed_run_escalates_redacted(db, client):
+    [f] = await _mixed_audit_defect(db, client, "agr_leakclean001")
+    assert f["environment"] == "public"
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["redacted"] and "Opening gap sign" not in item["body"] + item["title"]
+    assert "NVDA" not in item["body"] + item["title"]
+
+
+async def test_pure_public_audit_run_renders_agent_text(db, client):
+    await _seed_regime(client)
+    run_id = await _activate("agr_purepublic01", skill="pipeline-audit")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Audit of the regime record.",
+            "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev]}],
+            "defects": [_defect(statement="Opening gap sign is wrong", expected="a positive gap",
+                                observed="a negative gap", grounded_in=[ev])]})
+        assert not res.isError, res.content
+    service._active = None
+    await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["redacted"] is False
+    assert "> Opening gap sign is wrong" in item["body"] and "opening-gap sign" in item["title"]
+    assert "pipeline/deterministic.py previous close" in item["body"]
+
+
+async def test_public_defect_render_withholds_non_public_evidence(db, client):
+    """Defence in depth: a finding stored as public whose evidence is not public data
+    never renders that evidence or the records it names."""
+    fid = await _defect_finding(db, ev_payload={"intelligence_id": REC,
+                                                "context": {"source_type": "PAPER_ACTUAL"}, "x": 55.5})
+    [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
+    assert item["finding_id"] == fid
+    assert f"GET /v1/intelligence/{REC}" not in item["body"] and "alt-agi:intelligence" not in item["body"]
+    assert "non-public evidence withheld" in item["body"] and item["record_ids"] == []
 
 
 async def test_issue_filed_is_idempotent_audited_and_state_sync_settles_finding(db, client):
@@ -374,6 +504,29 @@ async def test_verdict_collecting_without_runs_and_during_window(db):
     v = await value_verdict(datetime(2026, 12, 16, 22, tzinfo=timezone.utc))
     assert v["start_date"] == "2026-12-01" and v["start_source"] == "first verified scheduled run"
     assert v["trading_days"] == 12 and v["verdict"] == "COLLECTING"
+
+
+async def test_verdict_start_date_is_persisted_and_survives_run_purge(db, monkeypatch):
+    """The derived window start is stored in metadata the first time: purging the first
+    agent runs (90-day retention) must not move it forward. An explicit config value wins."""
+    await _confirmed_defects(db, 1)
+    await _backdate(db, "agr_value0000001", datetime(2026, 12, 1, 21, tzinfo=timezone.utc))
+    now = datetime(2026, 12, 16, 22, tzinfo=timezone.utc)
+    assert (await value_verdict(now))["start_date"] == "2026-12-01"
+    stored = await db.run_async(lambda: db._db.execute(
+        "SELECT value FROM metadata WHERE key='agent_value_start_date'").fetchone())
+    assert stored == ("2026-12-01",)
+    # a later verified scheduled run remains; the first one is purged
+    runs = AgentRunRepo(db)
+    await runs.create(run_id="agr_value0000002", skill="pipeline-audit", trigger="schedule", args={},
+                      session_date=SESSION, requested_by="scheduler")
+    await runs.finish("agr_value0000002", status="completed", verified=True)
+    await db.run_async(lambda: db._db.execute("DELETE FROM agent_runs WHERE run_id='agr_value0000001'"))
+    v = await value_verdict(now)
+    assert v["start_date"] == "2026-12-01" and v["start_source"] == "first verified scheduled run"
+    monkeypatch.setattr(settings, "AGENT_VALUE_START_DATE", "2026-12-08")
+    v = await value_verdict(now)
+    assert v["start_date"] == "2026-12-08" and v["start_source"] == "ALT_AGI_AGENT_VALUE_START_DATE"
 
 
 async def test_verdict_value_shown_and_no_value_yet(db, monkeypatch):

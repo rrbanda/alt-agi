@@ -246,7 +246,9 @@ async def test_post_close_import_waits_for_close_plus_10_and_session_complete(db
     fake = FakeBackend(phase="SESSION_ACTIVE")
     assert await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 9, tzinfo=ET), adapter=fake) is None
     st = await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 10, tzinfo=ET), adapter=fake)
-    assert st["status"] == "pending" and "SESSION_COMPLETE" in st["detail"] and st["attempts"] == 1
+    # waiting for SESSION_COMPLETE is not a failed attempt
+    assert st["status"] == "pending" and "SESSION_COMPLETE" in st["detail"]
+    assert st["attempts"] == 0 and st["waits"] == 1
     assert "executions" not in fake.calls
     fake.phase = "SESSION_COMPLETE"
     st = await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 12, tzinfo=ET), adapter=fake)
@@ -266,10 +268,45 @@ async def test_post_close_import_early_close_and_bounded_retries(db, monkeypatch
     monkeypatch.setattr(post_close_import, "RETRY_SECONDS", 0.0)
     fake = FakeBackend(phase="SESSION_ACTIVE", session_date="2026-11-27")      # day after Thanksgiving
     assert post_close_import.due_at("2026-11-27").strftime("%H:%M") == "13:10"
+    assert post_close_import.give_up_at("2026-11-27").strftime("%H:%M") == "13:45"
+    # waits for SESSION_COMPLETE never exhaust the import: it keeps polling until the cutoff
+    t = datetime(2026, 11, 27, 13, 15, tzinfo=ET)
+    for _ in range(post_close_import.MAX_ATTEMPTS + 5):
+        st = await post_close_import.maybe_import(t, adapter=fake)
+    assert st["status"] == "pending" and st["attempts"] == 0
+    assert st["waits"] == post_close_import.MAX_ATTEMPTS + 5
+    assert not post_close_import.settled("2026-11-27", t)
+    # the worker finishes late (13:40, before the cutoff): imported
+    fake.phase = "SESSION_COMPLETE"
+    st = await post_close_import.maybe_import(datetime(2026, 11, 27, 13, 40, tzinfo=ET), adapter=fake)
+    assert st["status"] == "complete", st
+
+
+async def test_post_close_import_gives_up_at_wall_clock_cutoff(db, monkeypatch):
+    monkeypatch.setattr(settings, "BACKEND_BASE_URL", "http://reader:8000")
+    monkeypatch.setattr(post_close_import, "RETRY_SECONDS", 0.0)
+    fake = FakeBackend(phase="SESSION_ACTIVE")
+    assert post_close_import.give_up_at("2026-12-15").strftime("%H:%M") == "16:45"
+    st = await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 44, tzinfo=ET), adapter=fake)
+    assert st["status"] == "pending"
+    n_calls = len(fake.calls)
+    st = await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 45, tzinfo=ET), adapter=fake)
+    assert st["status"] == "incomplete" and "16:45 ET cutoff" in st["detail"]
+    assert len(fake.calls) == n_calls                      # no attempt after the cutoff
+    assert post_close_import.settled("2026-12-15", datetime(2026, 12, 15, 16, 45, tzinfo=ET))
+
+
+async def test_post_close_import_real_failures_are_bounded(db, monkeypatch):
+    monkeypatch.setattr(settings, "BACKEND_BASE_URL", "http://reader:8000")
+    monkeypatch.setattr(post_close_import, "RETRY_SECONDS", 0.0)
+
+    class Broken(FakeBackend):
+        async def current_session(self):
+            raise RuntimeError("reader 500")
     for _ in range(post_close_import.MAX_ATTEMPTS + 2):
-        st = await post_close_import.maybe_import(datetime(2026, 11, 27, 13, 15, tzinfo=ET), adapter=fake)
+        st = await post_close_import.maybe_import(datetime(2026, 12, 15, 16, 15, tzinfo=ET), adapter=Broken())
     assert st["status"] == "incomplete" and st["attempts"] == post_close_import.MAX_ATTEMPTS
-    assert post_close_import.settled("2026-11-27")
+    assert "reader 500" in st["detail"]
 
 
 async def test_post_close_import_refuses_test_backend(db, monkeypatch):
@@ -299,11 +336,14 @@ async def test_debrief_waits_for_import_then_runs_with_inputs_status(db, monkeyp
     # import still pending at the slot → deferred
     assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 16, tzinfo=ET)) is None
     assert "post-close import" in service._deferrals[("session-debrief", "2026-12-15")]
-    # after the bounded wait the debrief runs anyway, told that inputs are not complete
-    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 36, tzinfo=ET))
+    # the debrief waits exactly as long as the import tries (its 16:45 cutoff) ...
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 44, tzinfo=ET)) is None
+    assert seen == []
+    # ... then runs anyway, told that the inputs are incomplete
+    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 45, tzinfo=ET))
     assert run_id
     await _wait_finished(run_id)
-    assert seen[0][1]["inputs"]["status"] == "pending"
+    assert seen[0][1]["inputs"]["status"] == "incomplete"
 
 
 async def test_deferred_debrief_does_not_block_later_slots(db, monkeypatch):
@@ -319,7 +359,7 @@ async def test_deferred_debrief_does_not_block_later_slots(db, monkeypatch):
     assert [s for s, _ in seen] == ["regime-review"]
     assert "post-close import" in service._deferrals[("session-debrief", "2026-12-15")]
     # once the bounded wait is over the (earlier) debrief slot is picked before catalyst-review
-    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 36, tzinfo=ET))
+    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 45, tzinfo=ET))
     await _wait_finished(run_id)
     assert [s for s, _ in seen] == ["regime-review", "session-debrief"]
 
@@ -839,8 +879,38 @@ async def test_scheduled_slot_not_spent_while_gateway_down(db, monkeypatch):
         called.append(a)
         raise AssertionError("must not start while the gateway is down")
     monkeypatch.setattr(_svc, "start_run", _no_start)
-    now = _dt(2026, 12, 16, 22, 33, tzinfo=_Z("America/New_York"))
+    now = _dt(2026, 12, 16, 16, 33, tzinfo=_Z("America/New_York"))
     assert await _svc.maybe_start_scheduled(now) is None
     assert called == []
     assert "gateway down" in _svc._deferrals[("regime-review", "2026-12-16")]
+    assert await _svc._repo().attempts_for(skill="regime-review", trigger="schedule",
+                                           session_date="2026-12-16") == []
     _svc._deferrals.clear()
+
+
+async def test_never_attempted_slot_after_cutoff_is_recorded_missed_not_run(db, monkeypatch):
+    """A redeploy at 22:33 ET must not start today's slots late: each never-attempted slot
+    is recorded skipped("missed: after cutoff"), once, and nothing starts."""
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE", "session-debrief@16:15,regime-review@16:20")
+    started: list = []
+
+    async def _no_start(*a, **k):
+        started.append(a)
+        raise AssertionError("must not start after the cutoff")
+    monkeypatch.setattr(service, "start_run", _no_start)
+    late = datetime(2026, 12, 16, 22, 33, tzinfo=ET)
+    assert service.slot_state([], late) == ("missed", service.MISSED_REASON)
+    assert service.slot_state([], late.replace(hour=19, minute=59))[0] == "open"
+    assert await service.maybe_start_scheduled(late) is None
+    assert await service.maybe_start_scheduled(late.replace(minute=40)) is None     # idempotent
+    assert started == []
+    for skill in ("session-debrief", "regime-review"):
+        rows = await service._repo().attempts_for(skill=skill, trigger="schedule", session_date="2026-12-16")
+        assert [(r["status"], r["error"]) for r in rows] == [("skipped", "missed: after cutoff 20:00 ET")], rows
+    state = await service.schedule_state(late)
+    assert {e["slot"] for e in state["entries"]} == {"taken"}
+
+
+def test_schedule_rejects_times_at_or_after_the_cutoff():
+    with pytest.raises(ValueError, match="cutoff"):
+        service.parse_schedule("regime-review@20:00")

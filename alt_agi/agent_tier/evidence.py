@@ -234,6 +234,154 @@ def all_public(ids: list[str], entries: dict[str, dict[str, Any]]) -> bool:
     return bool(ids) and all(i in entries and entry_is_public(entries[i], entries) for i in ids)
 
 
+def claim_is_public(grounded: list[str], record_ids: list[str], entries: dict[str, dict[str, Any]],
+                    run_id: str) -> bool:
+    """A single claim's own data scope (e.g. one PIPELINE_AUDIT defect): public iff every
+    evidence entry it cites (``grounded_in``, minted in ``run_id``) is public data and every
+    record it names (``record_ids``) was read in full by one of those public cited reads.
+    Unknown / foreign / non-public anything → not public (fail closed)."""
+    own = {k: v for k, v in entries.items() if v.get("run_id") == run_id}
+    grounded = list(dict.fromkeys(grounded or []))
+    if not all_public(grounded, own):
+        return False
+    public_reads = {own[g].get("source_reference") for g in grounded if own[g].get("tool") in RECORD_READ_TOOLS}
+    return all(r in public_reads for r in record_ids or [])
+
+
+def _claim_record_ids(item: dict[str, Any]) -> list[str]:
+    d = item.get("details") if isinstance(item.get("details"), dict) else {}
+    return _ids(d.get("record_ids"))
+
+
+# ── leak guard for public findings (text naming non-public data) ─────────────
+# A claim's citations can all be public while its free text names something the run saw
+# in non-public evidence (a paper record id, a symbol held in the paper account). Those
+# tokens are what a public issue must never carry.
+DEFECT_FREE_TEXT_FIELDS = ("statement", "expected", "observed", "check", "fix_area")
+_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.:/-]*[A-Za-z0-9])?")
+_SYMBOL = re.compile(r"^[A-Z]{2,5}$")
+_ENUM = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
+_NUMERIC = re.compile(r"^[0-9.:+/TZ%-]+$")
+# Generic upper-case words / index ETFs that identify nothing account-specific.
+_SYMBOL_STOP = frozenset({
+    "ET", "UTC", "USD", "BUY", "SELL", "LONG", "SHORT", "OPEN", "HIGH", "LOW", "NONE", "TRUE", "FALSE",
+    "NULL", "PAPER", "LIVE", "OK", "NA", "BMO", "AMC", "ORB", "ATR", "RSI", "EMA", "SMA", "VWAP", "RVOL",
+    "FOMC", "CPI", "PPI", "GDP", "PCE", "SEC", "ETF", "IPO", "EPS", "API", "MCP", "SPY", "QQQ", "IWM", "VIX",
+    "DIA", "NYSE", "AND", "OR", "NOT", "THE", "FOR", "IS", "ID", "IDS", "GAP", "BAR", "BARS"})
+
+
+def _distinctive(token: str) -> str | None:
+    """Normalised form of a token that can identify data (an id or a ticker), else None."""
+    if _NUMERIC.match(token) or _ENUM.match(token):
+        return None
+    if _SYMBOL.match(token):
+        return None if token in _SYMBOL_STOP else token          # tickers: case-sensitive
+    if len(token) >= 6 and any(c.isdigit() for c in token) and any(c.isalpha() for c in token):
+        return token.lower()                                      # ids: digits + letters
+    return None
+
+
+def text_tokens(text: Any) -> set[str]:
+    return {d for t in _TOKEN.findall(str(text or "")) if (d := _distinctive(t)) is not None}
+
+
+def _value_strings(value: Any, out: list[str], _depth: int = 0) -> None:
+    """String values (never dict keys) of a JSON payload."""
+    if _depth > 12:
+        return
+    if isinstance(value, str):
+        out.append(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _value_strings(v, out, _depth + 1)
+    elif isinstance(value, list):
+        for v in value:
+            _value_strings(v, out, _depth + 1)
+
+
+def _entry_tokens(entry: dict[str, Any]) -> set[str]:
+    strings: list[str] = [str(entry.get("source_reference") or "")]
+    _value_strings(entry.get("args"), strings)
+    _value_strings(entry.get("payload"), strings)
+    out: set[str] = set()
+    for s_ in strings:
+        out |= text_tokens(s_)
+    return out
+
+
+@dataclass
+class RunExposure:
+    """What non-public data an agent run has seen (its whole evidence ledger)."""
+    read_non_public: bool
+    forbidden_tokens: set[str]
+    unverifiable: bool          # a non-public entry whose payload was not kept (fail closed)
+
+
+async def run_exposure(run_id: str) -> RunExposure:
+    rows = await ledger().list_for_run(run_id, include_payload=True)
+    entries = {r["evidence_id"]: r for r in rows}
+    public, private = [], []
+    for r in rows:
+        (public if entry_is_public(r, entries) else private).append(r)
+    pub_tokens: set[str] = set()
+    for r in public:
+        pub_tokens |= _entry_tokens(r)
+    forbidden: set[str] = set()
+    for r in private:
+        forbidden |= _entry_tokens(r)
+    return RunExposure(bool(private), forbidden - pub_tokens,
+                       any(not r.get("payload_kept") for r in private))
+
+
+def claim_texts(item: dict[str, Any]) -> list[str]:
+    d = item.get("details") if isinstance(item.get("details"), dict) else {}
+    return [str(item.get("statement") or "")] + [str(d.get(f) or "") for f in DEFECT_FREE_TEXT_FIELDS[1:]]
+
+
+def claim_text_leaks(item: dict[str, Any], exposure: RunExposure) -> set[str]:
+    """Tokens of the claim's free text that appear only in the run's non-public evidence."""
+    out: set[str] = set()
+    for t in claim_texts(item):
+        out |= text_tokens(t) & exposure.forbidden_tokens
+    return out
+
+
+async def claim_environments(items: list[dict[str, Any]], *, run_id: str, skill: str | None,
+                             record_environment: str | None) -> list[str | None]:
+    """Per-finding environment for the findings extracted from one advisory record.
+
+    The record's own environment is conservative (public only if ALL its evidence is
+    public). A finding of a public-review skill is narrower: it is ``public`` when the
+    evidence and records IT cites are all public (``claim_is_public``), so a public-only
+    defect in a mixed audit (regime + paper ranking) is still escalation-eligible.
+
+    Leak guard: a public finding from a run that read non-public evidence is downgraded
+    to the run's environment when any of its free-text fields (statement, expected,
+    observed, check, fix_area) names an id or ticker found only in that non-public
+    evidence (``claim_text_leaks``), or when that evidence's payload was not kept (cannot
+    be checked). Everything else keeps the record's environment."""
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    spec = spec_for(skill)
+    if spec is None or spec.scope != "public" or not items:
+        return [record_environment] * len(items)
+    if record_environment == "public":
+        envs: list[str | None] = ["public"] * len(items)
+    else:
+        closure = await evidence_closure([g for it in items for g in _ids(it.get("grounded_in"))])
+        envs = ["public" if claim_is_public(_ids(it.get("grounded_in")), _claim_record_ids(it), closure, run_id)
+                else record_environment for it in items]
+    if "public" not in envs:
+        return envs
+    exposure = await run_exposure(run_id)
+    if not exposure.read_non_public:
+        return envs
+    scope = await load_run_scope(run_id)
+    fallback = (record_environment if record_environment != "public" else None) or \
+        (scope.environment if scope is not None else None) or default_environment()
+    return [fallback if env == "public" and (exposure.unverifiable or claim_text_leaks(it, exposure)) else env
+            for env, it in zip(envs, items)]
+
+
 def scope_errors(body: dict[str, Any], scope: RunScope, entries: dict[str, dict[str, Any]]) -> list[str]:
     """The record must belong to the run that produced it (server-stamped by the MCP tools)."""
     from alt_agi.agent_tier.skill_outputs import is_expected_output, spec_for  # noqa: PLC0415

@@ -267,6 +267,27 @@ async def test_refresh_metrics_flags_missing_failed_backlog_and_budget(db, monke
     assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="regime-review") == 0
 
 
+async def test_missed_slot_skip_still_counts_as_missing(db, monkeypatch):
+    """An outage from 16:00 to 20:30 ET: the slots are recorded skipped("missed: after
+    cutoff"), which must keep AGENT_SCHEDULED_MISSING raised (and not set FAILED)."""
+    from alt_agi import observability as obs
+    from alt_agi.agent_tier import service
+    monkeypatch.setattr(service.settings, "AGENT_SCHEDULE", "session-debrief@16:15,regime-review@16:20")
+    late = datetime(2026, 12, 15, 20, 30, tzinfo=ET)
+    await service.maybe_start_scheduled(late)
+    rows = await AgentRunRepo(db).attempts_for(skill="regime-review", trigger="schedule", session_date="2026-12-15")
+    assert [r["status"] for r in rows] == ["skipped"]
+    await refresh_metrics(late)
+    for skill in ("session-debrief", "regime-review"):
+        assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill=skill) == 1
+        assert _gauge(obs.AGENT_SCHEDULED_FAILED, skill=skill) == 0
+    # a budget skip (not a missed slot) is not "missing"
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE agent_runs SET error='daily token budget exhausted' WHERE skill='regime-review'"))
+    await refresh_metrics(late)
+    assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="regime-review") == 0
+
+
 async def test_budget_exhausted_gauge(db, monkeypatch):
     from alt_agi import observability as obs
     from alt_agi.config import settings

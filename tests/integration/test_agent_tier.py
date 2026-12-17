@@ -1008,4 +1008,5 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     assert "connect_timeout" not in altagi                    # deprecated in Hermes v1.0.5
     assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]
     assert cfg["model"]["default"] == "${LLM_MODEL}"
+    assert cfg["agent"]["max_turns"] >= 60                    # pipeline-audit needs ~20-30 tool calls
     assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}
