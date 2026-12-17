@@ -1066,6 +1066,11 @@ supersedes it only if the late re-scan added symbols.
   `ILLIQUID`. Informational: `RESUMED_TODAY_AFTER_HALT`, `EX_DIVIDEND_TODAY`,
   `HALT_STATUS_UNKNOWN`, `CORPORATE_ACTIONS_UNKNOWN`, `LIQUIDITY_UNKNOWN`.
 - `status=INSUFFICIENT_DATA` when the halts feed was unavailable.
+- Assesses the union of every COMPLETE same-session scan's symbols (early + late), so a late
+  re-scan landing after the worker's freeze leaves no early-scan symbol unassessed.
+- Regular session (09:30 → close, early-close aware): halt status re-checked every 5 min;
+  the record is superseded (`eligibility-{date}-r<ts>`) only when a symbol's `halt_status` changes;
+  new halts publish at once, lifts only after 2 consecutive re-checks (debounced).
 
 **Worker adoption (not yet done — alt-backend unchanged):** read both at the ~09:25
 freeze; log `eligible=false` symbols and `high_importance_in_session` /
@@ -1074,7 +1079,7 @@ must fail open (trade baseline), exactly like the other intelligence types.
 
 **Freshness:** `GET /v1/ops/freshness?session_date=` reports each expected premarket
 record (regime 08:55, event calendar 09:00, scan + late re-scan 09:28, eligibility 09:28,
-ranking ≤5 min after each CANDIDATES snapshot) as OK | LATE | DEGRADED | MISSING |
+ranking ≤5 min after each CANDIDATES snapshot, `ranking_session` any deterministic ranking by 09:45) as OK | LATE | DEGRADED | MISSING |
 PENDING | NOT_EXPECTED | NOT_A_SESSION. Prometheus gauges + alert rules:
 `deploy/alerts/alt-agi.rules.yml`, documented in `docs/deployment/monitoring.md`.
 

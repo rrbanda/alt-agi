@@ -33,7 +33,7 @@ from alt_agi.config import settings
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
 PUBLIC_DATA_ENVIRONMENT = "public"
-from alt_agi.market_calendar import is_trading_day, session_date_et
+from alt_agi.market_calendar import is_trading_day, session_close_et, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
@@ -68,11 +68,14 @@ def get_executor() -> ThreadPoolExecutor:
 
 
 def shutdown_executor() -> None:
-    global _executor
+    global _executor, _halt_executor
     with _executor_lock:
         if _executor is not None:
             _executor.shutdown(wait=False, cancel_futures=True)
             _executor = None
+        if _halt_executor is not None:
+            _halt_executor.shutdown(wait=False, cancel_futures=True)
+            _halt_executor = None
 _pipeline_status: dict[str, Any] = {
     "enabled": False,
     "running": False,
@@ -283,14 +286,24 @@ def _public_ctx(today: str) -> dict[str, Any]:
     }
 
 
+# Minimum spacing between premarket regime attempts while the record is not COMPLETE
+# (provider outage). Retries are bounded by the 08:00–09:28 ET window.
+PREMARKET_REGIME_RETRY_SECONDS = 120.0
+_last_premarket_regime_attempt: float | None = None   # time.monotonic() of the last attempt
+
+
 async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> None:
     """Publish the market regime before the open (08:00–09:28 ET).
 
     The ORB worker reads the regime at session start (~08:55 ET); producing it only
     after the 09:35 candidate snapshot meant the worker never saw it. The 09:35
     pipeline run refreshes this record with the opening gap (superseding it).
+
+    The day is marked done only once a COMPLETE regime exists. An INSUFFICIENT_DATA
+    record (Yahoo flaky at 08:00) is retried every PREMARKET_REGIME_RETRY_SECONDS
+    until 09:28 and superseded (``<id>-r<ts>``) as soon as data returns.
     """
-    global _last_premarket_regime_date
+    global _last_premarket_regime_date, _last_premarket_regime_attempt
     if _last_premarket_regime_date == today:
         return
     now_et = datetime.now(_ET)
@@ -299,6 +312,11 @@ async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> 
     if not (now_et.replace(hour=8, minute=0, second=0, microsecond=0)
             <= now_et <= now_et.replace(hour=9, minute=28, second=0, microsecond=0)):
         return
+    mono = time.monotonic()
+    if (_last_premarket_regime_attempt is not None
+            and mono - _last_premarket_regime_attempt < PREMARKET_REGIME_RETRY_SECONDS):
+        return
+    _last_premarket_regime_attempt = mono
     try:
         runner = DeterministicSkillRunner(
             base_url=base, token=token, strategy_context=_public_ctx(today),
@@ -306,11 +324,19 @@ async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> 
         )
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(get_executor(), runner.run_market_regime)
-        _last_premarket_regime_date = today
-        observability.mark_job_success("premarket_regime")
+        # created=False is either {"existing": prev} (record already there) or the
+        # read-back record itself (idempotent replay) — both carry the status.
+        record = result.get("existing") or result
+        status = (record or {}).get("status")
+        if status == "COMPLETE":
+            _last_premarket_regime_date = today
+            observability.mark_job_success("premarket_regime")
+        else:
+            observability.mark_job_failure("premarket_regime")
         logger.info(
-            "pipeline: premarket market-regime session=%s created=%s",
-            today, result.get("created", True),
+            "pipeline: premarket market-regime session=%s created=%s status=%s%s",
+            today, result.get("created", True), status,
+            "" if status == "COMPLETE" else " (retrying until 09:28 ET)",
         )
     except Exception as exc:
         observability.mark_job_failure("premarket_regime")
@@ -364,8 +390,11 @@ async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
     """Publish EligibilityAssessment after the late re-scan (09:15–09:28 ET).
 
     Idempotent on the scan record id, so calling every poll in the window only
-    publishes when a new (superseding) scan appears.
+    publishes when a new (superseding) scan appears. From 09:30 ET to the close the
+    regular-session halt re-check runs instead: it is spawned in the background
+    (``_run_eligibility_halt_refresh_if_needed``) so it never delays this poll.
     """
+    await _run_eligibility_halt_refresh_if_needed(today, base, token)
     now_et = datetime.now(_ET)
     if not is_trading_day(now_et):
         return
@@ -387,6 +416,94 @@ async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
     except Exception as exc:
         observability.mark_job_failure("eligibility")
         logger.warning("pipeline: eligibility failed (retry next poll): %s", exc)
+
+ELIGIBILITY_HALT_REFRESH_MINUTES = 5
+_last_eligibility_halt_slot: str | None = None   # "<date>:<HH:MM>" of the last 5-min slot run
+HALT_REFRESH_TIMEOUT_SECONDS = 240   # < the 5-min halt slot
+_halt_refresh_task: asyncio.Task | None = None   # in-flight background re-check, if any
+# Own single thread: the re-check never takes a worker from the CANDIDATES chain's pool.
+_halt_executor: ThreadPoolExecutor | None = None
+
+
+def _abandon_halt_executor() -> None:
+    """Drop the (possibly hung) single-thread halts executor; the next slot gets a fresh one."""
+    global _halt_executor
+    with _executor_lock:
+        stale, _halt_executor = _halt_executor, None
+    if stale is not None:
+        stale.shutdown(wait=False, cancel_futures=True)
+
+
+def _get_halt_executor() -> ThreadPoolExecutor:
+    global _halt_executor
+    with _executor_lock:
+        if _halt_executor is None:
+            _halt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pipeline-halts")
+        return _halt_executor
+
+
+def _halt_refresh_slot(today: str) -> str | None:
+    """The current 5-min regular-session slot key, or None outside 09:30 → close (ET)."""
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return None
+    close_et = session_close_et(now_et.date())
+    if close_et is None:
+        return None
+    if not (now_et.replace(hour=9, minute=30, second=0, microsecond=0) <= now_et < close_et):
+        return None
+    minute = now_et.minute - now_et.minute % ELIGIBILITY_HALT_REFRESH_MINUTES
+    return f"{today}:{now_et.hour:02d}:{minute:02d}"
+
+
+async def _run_eligibility_halt_refresh_if_needed(today: str, base: str, token: str) -> None:
+    """Regular-session halt re-check: every 5 min from 09:30 ET to the (early-aware) close.
+
+    The worker re-reads eligibility every 5 min after its freeze and can lift a HALTED
+    symbol on a newer record, so intraday halts / resumptions must be republished.
+    ``run_eligibility_halt_refresh`` supersedes the record only when a symbol's
+    halt_status changed — no churn otherwise. The halts feed is cached (60 s).
+
+    Never awaited inline: the work is spawned as a background task on its own
+    one-thread executor, so a slow halts feed (LULD halts cluster 09:30–09:45) can
+    never delay the 09:35 CANDIDATES → ranking chain in the same poll. At most one
+    re-check is in flight; the slot is marked done only when it succeeds.
+    """
+    global _halt_refresh_task
+    slot = _halt_refresh_slot(today)
+    if slot is None or _last_eligibility_halt_slot == slot:
+        return
+    if _halt_refresh_task is not None and not _halt_refresh_task.done():
+        return
+    _halt_refresh_task = event_bus.spawn(_eligibility_halt_refresh_job(today, base, token, slot))
+
+
+async def _eligibility_halt_refresh_job(today: str, base: str, token: str, slot: str) -> None:
+    global _last_eligibility_halt_slot
+    try:
+        runner = DeterministicSkillRunner(
+            base_url=base, token=token, strategy_context=_public_ctx(today),
+            session_date=today, timeout=30.0,
+        )
+        loop = asyncio.get_running_loop()
+        # Bounded under the 5-min slot: a hung feed must not block every later slot.
+        result = await asyncio.wait_for(
+            loop.run_in_executor(_get_halt_executor(), runner.run_eligibility_halt_refresh),
+            timeout=HALT_REFRESH_TIMEOUT_SECONDS)
+        _last_eligibility_halt_slot = slot
+        observability.mark_job_success("eligibility_halt_refresh")
+        if result.get("created") is True:
+            logger.info("pipeline: eligibility republished (halt change) session=%s changes=%s",
+                        today, result.get("halt_changes"))
+    except TimeoutError:
+        _abandon_halt_executor()   # the hung thread can't be killed; don't queue behind it
+        observability.mark_job_failure("eligibility_halt_refresh")
+        logger.warning("pipeline: eligibility halt refresh timed out after %ss (retry next slot)",
+                       HALT_REFRESH_TIMEOUT_SECONDS)
+    except Exception as exc:
+        observability.mark_job_failure("eligibility_halt_refresh")
+        logger.warning("pipeline: eligibility halt refresh failed (retry next poll): %s", exc)
+
 
 async def run_forever() -> None:
     """Main background loop — runs until cancelled by lifespan shutdown."""

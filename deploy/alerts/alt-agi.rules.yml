@@ -106,6 +106,20 @@ groups:
           summary: "CandidateRanking missing >5 min after a CANDIDATES snapshot"
           description: "See GET /v1/ops/freshness (rankings[]) and GET /v1/pipeline/runs."
 
+      - alert: AltAgiSessionRankingMissing
+        # Fires even when no CANDIDATES snapshot was imported (the per-snapshot rule above
+        # cannot: without a snapshot the ranking check is NOT_EXPECTED).
+        expr: >
+          altagi_expected_record_missing{type="ranking_session"} == 1
+          and on(instance) altagi_trading_session_today == 1
+          and on(instance) altagi_pipeline_enabled == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No CandidateRanking for the session by 09:45 ET"
+          description: "The 09:35–10:00 CANDIDATES import or the skill chain has not produced a ranking. Check GET /v1/ops/freshness, GET /v1/pipeline/runs, ALT_AGI_BACKEND_BASE_URL and alt-backend's intelligence-export API."
+
       - alert: AltAgiPremarketRecordDegraded
         expr: >
           altagi_expected_record_late{type=~"premarket_scan|premarket_regime|event_calendar|eligibility"} == 1

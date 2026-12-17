@@ -134,15 +134,16 @@ Besides HTTP/process metrics, alt-agi exports trading-intelligence health on `/m
 | `altagi_pipeline_enabled` | | 1 while the pipeline loop runs |
 | `altagi_pipeline_consecutive_errors` | | snapshot skill-chain runs failed since the last complete run |
 | `altagi_pipeline_last_success_timestamp_seconds` | | last complete snapshot skill chain |
-| `altagi_pipeline_job_last_success_timestamp_seconds` / `altagi_pipeline_job_consecutive_failures` | `task` | premarket tasks: `premarket_scan`, `premarket_regime`, `event_calendar`, `eligibility`, `snapshot_chain` |
+| `altagi_pipeline_job_last_success_timestamp_seconds` / `altagi_pipeline_job_consecutive_failures` | `task` | premarket tasks: `premarket_scan`, `premarket_regime` (a non-COMPLETE regime counts as a failure; retried every 2 min until 09:28), `event_calendar`, `eligibility`, `eligibility_halt_refresh` (5-min regular-session halt re-check), `snapshot_chain` |
 | `altagi_provider_requests_total` | `provider`, `outcome` | upstream calls (`fed_calendar`, `fed_fomc_page`, `bls_schedule`, `bea_schedule`, `census_calendar`, `nasdaq_earnings`, `nasdaq_splits`, `nasdaq_halts`, `yfinance_events`) |
 | `altagi_db_table_rows` / `altagi_db_row_threshold` | `table` | DuckDB row counts vs `ALT_AGI_DB_ALERT_ROW_THRESHOLD` |
 | `altagi_kill_switch_halted` | | 1 when the persisted kill switch halts trading |
 | `altagi_backup_last_success_timestamp_seconds` / `altagi_backup_last_scheduled_timestamp_seconds` / `altagi_backup_configured` | | newest completed backup (manifest `created_at`) vs most recent scheduled slot (trading days at `ALT_AGI_BACKUP_SCHEDULE_TIME_ET`) |
 
 `type` values and deadlines (ET): `premarket_regime` 08:55, `event_calendar` 09:00,
-`premarket_scan` 09:28, `premarket_rescan_late` 09:28, `eligibility` 09:28, `ranking`
-5 minutes after each CANDIDATES snapshot. The same evaluation is available as JSON:
+`premarket_scan` 09:28, `premarket_rescan_late` 09:28, `eligibility` 09:28,
+`ranking_session` 09:45 (any deterministic CandidateRanking for the session — fires even when no
+CANDIDATES snapshot was imported), `ranking` 5 minutes after each CANDIDATES snapshot. The same evaluation is available as JSON:
 
 ```bash
 curl -s -H "Authorization: Bearer $READ_TOKEN" "http://localhost:8090/v1/ops/freshness" | jq '.overall, .checks[] | {check, status, age_seconds}'
@@ -171,6 +172,7 @@ promtool check rules deploy/alerts/alt-agi.rules.yml
 | `AltAgiPremarketRegimeMissing` | no premarket regime by 08:55 ET |
 | `AltAgiEventCalendarMissing` | no EventCalendar by 09:00 ET |
 | `AltAgiRankingMissingAfterSnapshot` | no CandidateRanking 5 min after a CANDIDATES snapshot |
+| `AltAgiSessionRankingMissing` | no CandidateRanking for the session by 09:45 ET (e.g. the CANDIDATES import never succeeded) |
 | `AltAgiPremarketRecordDegraded` | a premarket record arrived late or only as INSUFFICIENT_DATA (info) |
 | `AltAgiFreshnessMonitorStale` | freshness monitor not evaluated for 5 min (missing alerts would be blind) |
 | `AltAgiProviderDown` | a public-data provider had errors and no successes for 1h |

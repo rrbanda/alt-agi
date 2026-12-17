@@ -627,9 +627,11 @@ class DeterministicSkillRunner:
         base_id = record["intelligence_id"]
         supersedes = record.get("supersedes_id")
         try:
-            prev = self._get(f"/v1/intelligence/{base_id}")
+            prev = None if supersedes else self._get(f"/v1/intelligence/{base_id}")
         except Exception:
             prev = None
+        # An explicit supersedes_id (the latest visible record, e.g. a non-COMPLETE regime
+        # being retried) wins; otherwise link to the conflicting fixed-id record.
         if isinstance(prev, dict):
             pctx, rctx = prev.get("context") or {}, record.get("context") or {}
             if (prev.get("skill_name") == record.get("skill_name")
@@ -667,13 +669,17 @@ class DeterministicSkillRunner:
         record_ctx = {**self._ctx, "environment": "public", "source_type": "PUBLIC_OBSERVATION",
                       "strategy_id": MARKET_WIDE_STRATEGY_ID, "account_ref": "", "config_digest": ""}
         regime_supersedes_id: str | None = None
+        prev: dict[str, Any] | None = None
+        prev_phase: str | None = None
         if existing.get("items"):
             prev = existing["items"][0]
             prev_phase = (prev.get("metrics") or {}).get("regime_phase", "regular")
-            if not (prev_phase == "premarket" and phase == "regular"):
+            prev_complete = prev.get("status") == "COMPLETE"
+            if prev_complete and not (prev_phase == "premarket" and phase == "regular"):
                 logger.info("pipeline: market-regime already exists session=%s", self._session_date)
                 return {"created": False, "existing": prev}
-            # Premarket record → refresh at the open with the opening gap
+            # Premarket record → refresh at the open with the opening gap; a record that
+            # is not COMPLETE (provider outage) is retried and superseded once data returns.
             if (prev.get("context") or {}).get("environment") == record_ctx["environment"]:
                 regime_supersedes_id = prev.get("intelligence_id")
 
@@ -845,6 +851,17 @@ class DeterministicSkillRunner:
             ],
         }
 
+        if (prev is not None and prev.get("status") != "COMPLETE" and status != "COMPLETE"
+                and prev_phase == phase):
+            # Still no data in the same phase: keep the existing record rather than
+            # stacking identical INSUFFICIENT_DATA records on every retry.
+            logger.info("pipeline: market-regime still %s session=%s — keeping %s",
+                        status, self._session_date, prev.get("intelligence_id"))
+            return {"created": False, "existing": prev, "status": status}
+        if regime_supersedes_id and record["intelligence_id"] == regime_supersedes_id:
+            # Retrying a non-COMPLETE record of the same phase: same fixed id, so revise it
+            # under <id>-r<ts> (a record cannot supersede itself).
+            record["intelligence_id"] = f"{regime_supersedes_id}-r{int(now.timestamp())}"
         result = self._publish_fixed_id(record)
         logger.info(
             "pipeline: market-regime published session=%s created=%s",
@@ -2008,40 +2025,177 @@ class DeterministicSkillRunner:
                     self._session_date, len(typed["market_events"]), len(typed["earnings"]), status)
         return {**result, "status": status}
 
-    def run_eligibility(self, providers: Any = None) -> dict[str, Any]:
-        """Publish EligibilityAssessment for the latest premarket scan (log-only for the worker).
+    def _eligibility_scan_rows(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """(latest COMPLETE scan, rows to assess) for the session.
 
-        Re-runs (superseding) whenever the scan record it assessed has been superseded.
+        Rows are the union of every COMPLETE same-session scan record's candidates
+        (early + late, including superseded ones): if the late re-scan lands after the
+        worker's ~09:25 freeze, the worker trades the early scan's universe, so its
+        symbols must be assessed too. The latest scan's row wins for a symbol in both
+        (fresher close / volume) and its symbols come first (corporate-action lookups
+        are capped per run).
+        """
+        scan = self._latest_public("PremktScanResult")
+        if scan is None or scan.get("status") != "COMPLETE":
+            return None, []
+        try:
+            all_scans = self._get("/v1/intelligence", params={
+                "typed_output_type": "PremktScanResult",
+                "strategy_id": self._ctx.get("strategy_id", ""),
+                "session_date": self._session_date,
+                "exclude_expired": "false",
+                "exclude_superseded": "false",
+                "limit": "50",
+            }).get("items") or []
+        except Exception as exc:
+            logger.warning("pipeline: eligibility could not list earlier scans (latest only): %s", exc)
+            all_scans = []
+        others = sorted(
+            (s for s in all_scans
+             if s.get("status") == "COMPLETE" and s.get("intelligence_id") != scan.get("intelligence_id")),
+            key=lambda s: str(s.get("as_of") or ""), reverse=True,
+        )
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for rec in [scan, *others]:
+            for row in (rec.get("typed_output") or {}).get("candidates", []):
+                sym = str(row.get("symbol") or "").strip().upper()
+                if sym and sym not in seen:
+                    seen.add(sym)
+                    rows.append(row)
+        return scan, rows
+
+    def run_eligibility(self, providers: Any = None) -> dict[str, Any]:
+        """Publish EligibilityAssessment for the session's premarket scans (log-only for the worker).
+
+        Assesses the union of all same-session scan symbols (see ``_eligibility_scan_rows``).
+        Re-runs (superseding) whenever the latest scan record it assessed has been superseded.
         Returns {"skipped": ...} without publishing when no scan exists yet.
         """
         from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
 
-        scan = self._latest_public("PremktScanResult")
-        if scan is None or scan.get("status") != "COMPLETE":
+        scan, rows = self._eligibility_scan_rows()
+        if scan is None:
             return {"created": False, "skipped": "no COMPLETE premarket scan for session"}
         existing = self._latest_public("EligibilityAssessment")
-        if existing is not None and existing.get("status") == "COMPLETE" and (
+        same_scan = existing is not None and (
             (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
-        ):
+        )
+        if same_scan and existing.get("status") == "COMPLETE":
             return {"created": False, "existing": existing}
 
-        rows = (scan.get("typed_output") or {}).get("candidates", [])
         typed, limitations, halts_ok = build_eligibility(
             self._session_date, rows, _now_utc(), providers=providers,
             scan_intelligence_id=scan.get("intelligence_id"),
         )
-        now = _now_utc()
-        status = "COMPLETE" if halts_ok else "INSUFFICIENT_DATA"
-        if existing is not None and not halts_ok and (
-            (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
-        ):
+        if same_scan and not halts_ok:
             # Halts feed still down for the same scan: keep the existing record.
             return {"created": False, "existing": existing, "status": existing.get("status")}
+        return self._publish_eligibility(typed, limitations, halts_ok, existing)
+
+    def run_eligibility_halt_refresh(self, providers: Any = None) -> dict[str, Any]:
+        """Regular-session halt re-check (every 5 min, 09:30 → close).
+
+        Re-reads the trade-halts feed (cached provider) for the symbols in the current
+        COMPLETE EligibilityAssessment and supersedes it — recomputed in full with
+        ``build_eligibility`` on the same scan symbols — ONLY when some symbol's
+        ``halt_status`` changed (new halt, resumption, re-halt). No change, feed
+        unavailable, or a rebuild without the halts feed → nothing published.
+
+        Lifts are debounced: a HALTED symbol is republished as RESUMED_TODAY /
+        NOT_HALTED only after the lift is observed in ``HALT_LIFT_CONFIRM_SLOTS``
+        consecutive re-checks (state per session in ``_PENDING_HALT_LIFTS``); until then
+        its previous (HALTED) entry is carried forward. New halts publish immediately.
+
+        Without a COMPLETE record for the latest scan this falls back to
+        ``run_eligibility`` (first publish / retry of an INSUFFICIENT_DATA record).
+        """
+        from alt_agi.adapters.nasdaq_public import halt_status  # noqa: PLC0415
+        from alt_agi.pipeline.event_risk import EventProviders, build_eligibility  # noqa: PLC0415
+
+        existing = self._latest_public("EligibilityAssessment")
+        if existing is None or existing.get("status") != "COMPLETE":
+            return self.run_eligibility(providers=providers)
+        scan, rows = self._eligibility_scan_rows()
+        if scan is None:
+            return {"created": False, "skipped": "no COMPLETE premarket scan for session"}
+        prev_typed = existing.get("typed_output") or {}
+        if prev_typed.get("scan_intelligence_id") != scan.get("intelligence_id"):
+            return self.run_eligibility(providers=providers)
+
+        providers = providers or EventProviders()
+        halts = providers.halts()
+        if not halts.get("available"):
+            return {"created": False, "unchanged": True, "existing": existing,
+                    "reason": halts.get("error") or "halts feed unavailable"}
+        now = _now_utc()
+        for day in [d for d in _PENDING_HALT_LIFTS if d != self._session_date]:
+            del _PENDING_HALT_LIFTS[day]
+        pending = _PENDING_HALT_LIFTS.setdefault(self._session_date, {})
+        prev_entries = {e.get("symbol"): e for e in prev_typed.get("symbols") or [] if e.get("symbol")}
+        changed: dict[str, tuple[str, str]] = {}
+        lifting: set[str] = set()
+        for sym, entry in prev_entries.items():
+            new_status = halt_status(halts.get("halts", []), sym, now)["status"]
+            if new_status == entry.get("halt_status"):
+                continue
+            if entry.get("halt_status") == "HALTED":
+                lifting.add(sym)
+                pending[sym] = pending.get(sym, 0) + 1
+                if pending[sym] < HALT_LIFT_CONFIRM_SLOTS:
+                    continue      # lift not yet confirmed — keep HALTED for now
+            changed[sym] = (entry.get("halt_status"), new_status)
+        for sym in [s for s in pending if s not in lifting]:
+            del pending[sym]      # lift not observed this slot (re-halted / flapped): reset
+        if not changed:
+            return {"created": False, "unchanged": True, "existing": existing,
+                    **({"pending_lifts": dict(pending)} if pending else {})}
+
+        typed, limitations, halts_ok = build_eligibility(
+            self._session_date, rows, now, providers=providers,
+            scan_intelligence_id=scan.get("intelligence_id"),
+        )
+        if not halts_ok:
+            return {"created": False, "unchanged": True, "existing": existing,
+                    "reason": "halts feed unavailable on rebuild"}
+        # Carry forward the previous HALTED entry of any symbol whose lift is not
+        # confirmed (pending, or first seen by the rebuild's own feed read).
+        symbols_out = []
+        for entry in typed["symbols"]:
+            prev = prev_entries.get(entry["symbol"])
+            if (prev is not None and prev.get("halt_status") == "HALTED"
+                    and entry["halt_status"] != "HALTED" and entry["symbol"] not in changed):
+                entry = prev
+            symbols_out.append(entry)
+        eligible = sum(1 for e in symbols_out if e.get("eligible"))
+        typed = {**typed, "symbols": symbols_out, "eligible_count": eligible,
+                 "ineligible_count": len(symbols_out) - eligible}
+        logger.info("pipeline: eligibility halt status changed session=%s %s",
+                    self._session_date,
+                    ", ".join(f"{s}:{a}->{b}" for s, (a, b) in sorted(changed.items())))
+        result = self._publish_eligibility(typed, limitations, halts_ok, existing)
+        for sym in changed:
+            pending.pop(sym, None)
+        return {**result, "halt_changes": {s: list(v) for s, v in changed.items()}}
+
+    def _publish_eligibility(
+        self,
+        typed: dict[str, Any],
+        limitations: list[str],
+        halts_ok: bool,
+        existing: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        now = _now_utc()
+        status = "COMPLETE" if halts_ok else "INSUFFICIENT_DATA"
         base_id = _intel_id("eligibility", self._session_date)
         supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "eligibility") else None
         blocked = [s["symbol"] for s in typed["symbols"] if not s["eligible"]]
+        new_id = base_id if existing is None else f"{base_id}-r{int(now.timestamp())}"
+        if existing is not None and existing.get("intelligence_id", "").startswith(new_id):
+            # Two revisions within the same second: keep the id unique (no self-supersession).
+            new_id = f"{new_id}-{len(existing['intelligence_id'])}"
         record = {
-            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "intelligence_id": new_id,
             "supersedes_id": supersedes,
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "eligibility",
@@ -2072,6 +2226,12 @@ class DeterministicSkillRunner:
         logger.info("pipeline: eligibility published session=%s eligible=%d/%d status=%s",
                     self._session_date, typed["eligible_count"], len(typed["symbols"]), status)
         return {**result, "status": status}
+
+
+# Consecutive regular-session re-checks a halt lift must be observed in before the
+# eligibility record drops HALTED (new halts publish at once — the safety direction).
+HALT_LIFT_CONFIRM_SLOTS = 2
+_PENDING_HALT_LIFTS: dict[str, dict[str, int]] = {}   # session_date → {symbol: slots seen}
 
 
 def _degraded_input_limitations(
