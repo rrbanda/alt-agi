@@ -125,8 +125,9 @@ length in the cited evidence exactly. Dates, clock times and identifiers are not
   literal or a number typed into the expression credits no result at all.
 - Copy a number that is already in a payload directly from that read instead of
   re-deriving it with `calc` — fewer calls, same grounding.
-- If a tool-description tool (e.g. `tool_describe`) is available, ask for at most 10
-  tool names per call.
+- Call the altagi tools directly, one call per tool use. Do not batch several calls
+  into one generic call wrapper: a long hand-written JSON batch is fragile and wastes
+  the run.
 
 ## Epistemics
 
