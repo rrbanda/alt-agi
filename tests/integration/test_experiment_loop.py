@@ -134,8 +134,9 @@ async def _publish_catalog(client, catalog=CATALOG):  # noqa: F811
     return r
 
 
-async def _claim(client):  # noqa: F811
-    r = await client.post("/v1/experiments/claim", headers=H(RUNNER_TOK))
+async def _claim(client, phases: list[str] | None = None):  # noqa: F811
+    kw = {"json": {"phases": phases}} if phases is not None else {}
+    r = await client.post("/v1/experiments/claim", headers=H(RUNNER_TOK), **kw)
     assert r.status_code in (200, 204), r.text
     return r.json() if r.status_code == 200 else None
 
@@ -1285,6 +1286,9 @@ async def test_corner_payload_rules(client):  # noqa: F811
 
 # ── v1.7 forward confirmation ────────────────────────────────────────────────
 
+ALL_PHASES = ["primary", "replication", "forward"]
+
+
 class _Clock:
     def __init__(self, start: datetime):
         self.now = start
@@ -1337,7 +1341,7 @@ async def test_forward_full_cycle_to_reverted(client, db, clock):  # noqa: F811
     at every corner after >= 60 trading days → REVERSAL_PROPOSED → revert PR → merged → REVERTED."""
     claim = await _queued_claim(client, "e-fwd")
     r = await client.post("/v1/experiments/e-fwd/runner-result", json=_corner_result(claim), headers=H(RUNNER_TOK))
-    rep = await _claim(client)
+    rep = await _claim(client, ALL_PHASES)
     r = await client.post("/v1/experiments/e-fwd/runner-result", json=_corner_result(rep), headers=H(RUNNER_TOK))
     assert r.json()["status"] == "PROMOTABLE"
     pr = "https://github.com/rrbanda/alt-backend/pull/77"
@@ -1356,17 +1360,17 @@ async def test_forward_full_cycle_to_reverted(client, db, clock):  # noqa: F811
     r = await client.post("/v1/experiments/e-fwd/promotion", json={"decision": "REJECTED", "reference": "x"},
                           headers=H(ADMIN_TOK))
     assert r.status_code == 409
-    assert await _claim(client) is None                       # window starts the next session
+    assert await _claim(client, ALL_PHASES) is None                       # window starts the next session
 
     # ~30 trading days later: forward claim, informational only (< 60 days)
     clock.advance(45)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     assert fwd["phase"] == "forward" and fwd["window"]["start"] == "2027-01-05"
     assert fwd["baseline"]["overrides"] == {"rvol_min": 1.0} and fwd["variant"]["overrides"] == {"rvol_min": 1.5}
     assert fwd["catalog_version"] == CATALOG["catalog_version"] and fwd["forward"]["informational"] is True
     days1 = fwd["window"]["trading_days"]
     assert 20 <= days1 < 60
-    assert await _claim(client) is None                       # one active forward claim at a time
+    assert await _claim(client, ALL_PHASES) is None                       # one active forward claim at a time
     r = await client.post("/v1/experiments/e-fwd/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
                           headers=H(RUNNER_TOK))
     body = r.json()
@@ -1377,10 +1381,10 @@ async def test_forward_full_cycle_to_reverted(client, db, clock):  # noqa: F811
 
     # cadence: fewer than 20 new trading days → nothing due
     clock.advance(20)
-    assert await _claim(client) is None
+    assert await _claim(client, ALL_PHASES) is None
     # >= 60 trading days since promotion: WORSE at every corner → REVERSAL_PROPOSED
     clock.advance(35)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     assert fwd["phase"] == "forward" and fwd["window"]["trading_days"] >= 60
     assert fwd["window"]["start"] == "2027-01-05"             # cumulative since the promotion
     r = await client.post("/v1/experiments/e-fwd/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
@@ -1419,7 +1423,7 @@ async def test_forward_full_cycle_to_reverted(client, db, clock):  # noqa: F811
     assert r.json()["created"] is False
     assert (await client.get("/v1/experiments/reversals", headers=H(READ_TOK))).json()["items"] == []
     clock.advance(60)
-    assert await _claim(client) is None                       # REVERTED is never monitored again
+    assert await _claim(client, ALL_PHASES) is None                       # REVERTED is never monitored again
     counts = await experiment_outcome_counts(db)
     assert counts["promoted"] == 1 and counts["reverted"] == 1 and counts["forward_confirmed"] == 0
     assert counts["monitoring"] == 0
@@ -1429,15 +1433,15 @@ async def test_forward_confirmed_lower_cadence_and_value(client, db, clock, monk
     from alt_agi.agent_tier.value import experiment_outcomes
     await _promoted(client, db, "e-fc")
     clock.advance(100)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     assert fwd["window"]["trading_days"] >= 60
     r = await client.post("/v1/experiments/e-fc/runner-result", json=_fwd_result(fwd, base=0.0, var=0.3),
                           headers=H(RUNNER_TOK))
     assert r.json()["verdict"] == "IMPROVED" and r.json()["status"] == "FORWARD_CONFIRMED", r.text
     clock.advance(30)                                         # ~20 trading days < confirmed cadence (60)
-    assert await _claim(client) is None
+    assert await _claim(client, ALL_PHASES) is None
     clock.advance(70)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     assert fwd is not None and fwd["phase"] == "forward"
     # a later NO_EFFECT keeps it confirmed
     r = await client.post("/v1/experiments/e-fc/runner-result", json=_fwd_result(fwd, base=0.1, var=0.1),
@@ -1450,7 +1454,7 @@ async def test_forward_confirmed_lower_cadence_and_value(client, db, clock, monk
 async def test_forward_no_effect_negative_delta_keeps_monitoring(client, db, clock):  # noqa: F811
     await _promoted(client, db, "e-ne")
     clock.advance(100)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     r = await client.post("/v1/experiments/e-ne/runner-result", json=_fwd_result(fwd, base=0.11, var=0.10),
                           headers=H(RUNNER_TOK))
     assert r.json()["verdict"] == "NO_EFFECT" and r.json()["status"] == "MONITORING", r.text
@@ -1460,14 +1464,14 @@ async def test_forward_no_effect_negative_delta_keeps_monitoring(client, db, clo
 async def test_forward_corner_disagreement_or_provisional_never_reverses(client, db, clock):  # noqa: F811
     await _promoted(client, db, "e-fp")
     clock.advance(100)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     body = _fwd_result(fwd, base=0.3, var=0.0)
     flat = _fwd_result(fwd, base=0.1, var=0.1)["arms"]
     body["modes"] = {CORNERS[0]: body["arms"], CORNERS[1]: flat}
     r = await client.post("/v1/experiments/e-fp/runner-result", json=body, headers=H(RUNNER_TOK))
     assert r.json()["verdict"] == "INCONCLUSIVE" and r.json()["status"] == "MONITORING"
     clock.advance(30)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     r = await client.post("/v1/experiments/e-fp/runner-result",
                           json={**_fwd_result(fwd, base=0.3, var=0.0), "engine_digest": None},
                           headers=H(RUNNER_TOK))
@@ -1478,7 +1482,7 @@ async def test_forward_corner_disagreement_or_provisional_never_reverses(client,
 async def test_reversal_closed_resumes_monitoring(client, db, clock):  # noqa: F811
     await _promoted(client, db, "e-rc")
     clock.advance(100)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     await client.post("/v1/experiments/e-rc/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
                       headers=H(RUNNER_TOK))
     revert = "https://github.com/o/alt-backend/pull/501"
@@ -1493,25 +1497,25 @@ async def test_reversal_closed_resumes_monitoring(client, db, clock):  # noqa: F
                           headers=H(PROMOTER_TOK))
     assert r.json()["created"] is False and r.json()["status"] == "MONITORING"
     clock.advance(30)
-    assert (await _claim(client))["phase"] == "forward"       # monitoring resumed
+    assert (await _claim(client, ALL_PHASES))["phase"] == "forward"       # monitoring resumed
 
 
 async def test_forward_failures_skip_the_window_after_max_attempts(client, db, clock):  # noqa: F811
     await _promoted(client, db, "e-ff")
     clock.advance(100)
     for attempt in range(settings.EXPERIMENT_MAX_ATTEMPTS):
-        fwd = await _claim(client)
+        fwd = await _claim(client, ALL_PHASES)
         assert fwd["phase"] == "forward" and fwd["attempt"] == attempt + 1
         r = await client.post("/v1/experiments/e-ff/runner-failure",
                               json={"claim_id": fwd["claim_id"], "error": "bars download failed"},
                               headers=H(RUNNER_TOK))
         assert r.json()["status"] == "MONITORING" and r.json()["phase"] == "forward"
-    assert await _claim(client) is None                       # window skipped until the next cycle
+    assert await _claim(client, ALL_PHASES) is None                       # window skipped until the next cycle
     spec = (await client.get("/v1/experiments/e-ff", headers=H(READ_TOK))).json()["spec"]
     assert "exhausted" in spec["forward_state"]["last_error"]
     # an expired forward claim is swept the same way (status unchanged)
     clock.advance(30)
-    fwd = await _claim(client)
+    fwd = await _claim(client, ALL_PHASES)
     clock.advance(2)
     r = await client.post("/v1/experiments/e-ff/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
                           headers=H(RUNNER_TOK))
@@ -1556,3 +1560,35 @@ async def test_migration_16_upgrades_a_version_15_file(monkeypatch):
     dd.MIGRATIONS[-1][2](conn)                                 # idempotent
     assert dd.apply_schema(conn) == 16
     conn.close()
+
+
+async def test_forward_claims_only_for_runners_that_declare_forward(client, db, clock):  # noqa: F811
+    """A runner without "forward" in its phases (or without a body — today's runner) never
+    gets a forward claim, and the due window keeps its attempts."""
+    await _promoted(client, db, "e-cap")
+    await client.post("/v1/experiments", json=_exp("e-cap-q", {"overrides": {"rvol_min": 2.5}}),
+                      headers=H(RESEARCH_TOK))
+    clock.advance(100)                                          # forward window is due
+    got = await _claim(client)                                  # no body: primary/replication only
+    assert got["phase"] == "primary" and got["experiment"]["experiment_id"] == "e-cap-q"
+    assert await _claim(client) is None
+    assert await _claim(client, ["primary", "replication"]) is None
+    spec = (await client.get("/v1/experiments/e-cap", headers=H(READ_TOK))).json()["spec"]
+    assert spec["status"] == "MONITORING" and spec["phase"] != "forward"
+    assert not spec["forward_state"].get("attempts") and spec["forward_state"].get("checked_through") is None
+    fwd = await _claim(client, ["forward"])                     # a capable runner still gets the window
+    assert fwd["phase"] == "forward" and fwd["attempt"] == 1 and fwd["window"]["trading_days"] >= 60
+
+
+async def test_forward_only_runner_gets_no_queued_work(client):  # noqa: F811
+    await _publish_catalog(client)
+    await client.post("/v1/experiments", json=_exp("e-fo", {"overrides": {"rvol_min": 1.5}}), headers=H(RESEARCH_TOK))
+    assert await _claim(client, ["forward"]) is None
+    assert (await _claim(client, ["primary"]))["phase"] == "primary"
+
+
+@pytest.mark.parametrize("body", [{"phases": []}, {"phases": ["backtest"]}, {"phases": "primary"},
+                                  {"phase": ["primary"]}, ["primary"]])
+async def test_claim_phases_body_validated(client, body):  # noqa: F811
+    r = await client.post("/v1/experiments/claim", json=body, headers=H(RUNNER_TOK))
+    assert r.status_code == 422, r.text

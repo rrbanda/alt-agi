@@ -619,7 +619,7 @@ POST   /v1/agent/findings/{finding_id}/issue-state ← issue-filer/admin (audite
 GET    /v1/agent/value                       ← value report (?window_days=30) with plain assessment + autonomous `verdict`
 PUT    /v1/experiments/catalog               ← runner principal; backtest parameter catalog (idempotent, versioned)
 GET    /v1/experiments/catalog               ← latest catalog (catalog=null when none) + queue state
-POST   /v1/experiments/claim                 ← runner; oldest QUEUED (FIFO) → claim + phase/window, or 204
+POST   /v1/experiments/claim                 ← runner; optional {"phases": [...]} (default primary+replication); due forward window, else oldest QUEUED of a listed phase → claim + phase/window, or 204
 POST   /v1/experiments/{id}/runner-result    ← runner; per-arm metrics → server verdict, next status
 POST   /v1/experiments/{id}/runner-failure   ← runner; back to QUEUED or FAILED by attempts
 GET    /v1/experiments/promotions            ← PROMOTABLE / PR_OPENED with overrides, current values, results
@@ -800,7 +800,9 @@ affects "all" or an overridden param is not fidelity_ok (`evaluation_plan.param_
 otherwise eligible for replication / PROMOTABLE even under `status: partial`.
 **Forward confirmation (contract v1.7):** a merged promotion PR → MONITORING (`promoted_at`; old / new values
 captured). Every `EXPERIMENT_FORWARD_EVERY_DAYS` (20) trading days (`_CONFIRMED_EVERY_DAYS` 60 once confirmed)
-`POST /v1/experiments/claim` hands out a FORWARD claim first (`phase: "forward"`, window = trading days after
+`POST /v1/experiments/claim` hands out a FORWARD claim first — only to runners whose optional claim body
+`{"phases": [...]}` lists `forward` (absent → `["primary", "replication"]`; only listed phases are handed out,
+so incapable runners never burn forward attempts) — (`phase: "forward"`, window = trading days after
 the ET date of `promoted_at` up to the last completed session, split like the plan; `baseline.overrides` = old
 values, `variant.overrides` = new values; current catalog / engine; thresholds = the plan's with
 `EXPERIMENT_FORWARD_MIN_TRADES` / `_MIN_OOS_TRADES`). Results `<id>-forward-<window end>`. Before

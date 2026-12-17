@@ -434,11 +434,16 @@ class ExperimentLoopRepo:
     # ── runner ───────────────────────────────────────────────────────────────
 
     async def claim(self, *, principal: str, ttl: timedelta, max_attempts: int,
-                    forward: dict[str, Any] | None = None) -> dict[str, Any] | None:
+                    forward: dict[str, Any] | None = None,
+                    phases: list[str] | None = None) -> dict[str, Any] | None:
         """Expire stale claims, then hand out (1) the oldest-promoted experiment whose FORWARD
         window is due (v1.7, only when ``forward`` config is given), else (2) the oldest
         QUEUED experiment (FIFO by creation). A QUEUED experiment proposed against a catalog
-        that is no longer current is set NOT_RUNNABLE instead of being handed out."""
+        that is no longer current is set NOT_RUNNABLE instead of being handed out.
+        ``phases``: QUEUED phases the runner can run (default primary + replication); others
+        stay QUEUED untouched (no attempt used)."""
+        queued_phases = list(phases) if phases is not None else ["primary", "replication"]
+
         def _do():
             db = self._db._db
             now = _now()
@@ -449,12 +454,13 @@ class ExperimentLoopRepo:
                 claimed = None
                 if latest is not None and forward is not None:
                     claimed = self._claim_forward_sync(db, latest, principal, now, ttl, forward)
-                if latest is not None and claimed is None:
+                if latest is not None and claimed is None and queued_phases:
                     self._restamp_queued_sync(db, latest, now)
                     r = db.execute(
                         "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "
                         "JOIN experiments e USING (experiment_id) WHERE l.status='QUEUED' "
-                        "ORDER BY e.recorded_at, l.experiment_id LIMIT 1").fetchone()
+                        "AND coalesce(l.phase, 'primary') IN (" + ",".join("?" * len(queued_phases)) + ") "
+                        "ORDER BY e.recorded_at, l.experiment_id LIMIT 1", queued_phases).fetchone()
                     if r is not None:
                         plan = _j(r[1]) or {}
                         overrides = (_j(r[2]) or {}).get("overrides") or {}

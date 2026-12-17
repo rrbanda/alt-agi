@@ -29,7 +29,7 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
@@ -57,6 +57,7 @@ from alt_agi.contracts.experiments import (
     AdminPromotionDecision,
     EvaluationPlan,
     ExperimentCatalog,
+    ExperimentPhase,
     ExperimentStatus,
     ExperimentVariant,
     PromotionPR,
@@ -384,11 +385,33 @@ def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+DEFAULT_CLAIM_PHASES = frozenset({"primary", "replication"})
+
+
+def _claim_phases(body: Any) -> frozenset[str]:
+    if body is None or (isinstance(body, dict) and body.get("phases") is None and not set(body) - {"phases"}):
+        return DEFAULT_CLAIM_PHASES
+    known = {p.value for p in ExperimentPhase}
+    phases = body.get("phases") if isinstance(body, dict) else None
+    if (not isinstance(body, dict) or set(body) - {"phases"} or not isinstance(phases, list) or not phases
+            or len(phases) > len(known) or any(not isinstance(p, str) or p not in known for p in phases)):
+        raise HTTPException(status_code=422, detail={"errors": [
+            f'body must be {{"phases": [...]}} with a non-empty subset of {sorted(known)}']})
+    return frozenset(phases)
+
+
 @router.post("/claim")
-async def claim_experiment(principal=Depends(require_token)):
+async def claim_experiment(body: dict[str, Any] | None = Body(default=None), principal=Depends(require_token)):
+    """Optional body ``{"phases": [...]}``: the phases this runner can run. Absent →
+    ["primary", "replication"] (runners predating v1.7). Only claims of a listed phase are
+    handed out, so a forward window is never claimed (and never burns attempts) by a runner
+    that cannot run it."""
     name = _require_role(principal, runner_principals(), "experiment-runner")
+    phases = _claim_phases(body)
     exp = await _loop().claim(principal=name, ttl=timedelta(hours=settings.EXPERIMENT_CLAIM_TTL_HOURS),
-                              max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS, forward=_forward_cfg())
+                              max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS,
+                              forward=_forward_cfg() if "forward" in phases else None,
+                              phases=sorted(phases - {"forward"}))
     if exp is None:
         return Response(status_code=204)
     return _claim_payload(exp)

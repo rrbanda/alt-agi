@@ -277,7 +277,8 @@ alt-agi keeps checking that the change holds up on data the backtests never saw.
 * **FORWARD claims.** Every `EXPERIMENT_FORWARD_EVERY_DAYS` (20) NYSE trading days completed
   since the last checked forward window (or the promotion) — `EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS`
   (60) once FORWARD_CONFIRMED — `POST /v1/experiments/claim` hands out a claim with
-  `phase: "forward"` (before QUEUED work). Window = every trading day after the ET date of
+  `phase: "forward"` (before QUEUED work) to a runner that declares `forward` in its
+  `phases`. Window = every trading day after the ET date of
   `promoted_at` up to the last completed session (cumulative), split in-sample /
   out-of-sample like the plan so the result has the usual shape; `trading_dates` lists the
   exact days. `baseline.overrides` = the old values and `variant.overrides` = the new values,
@@ -288,6 +289,12 @@ alt-agi keeps checking that the change holds up on data the backtests never saw.
   with `phase: "forward"` and optionally `live_trades {count, mean_r, source}` (backtest-vs-live
   drift, informational). If an overridden parameter is no longer in the catalog the window is
   skipped (reason in `forward_state.last_error`).
+* **Runner capability.** `POST /v1/experiments/claim` takes an optional body
+  `{"phases": ["primary", "replication", "forward"]}` — the phases this runner can run
+  (non-empty subset of the known phases, else 422). Absent → `["primary", "replication"]`
+  (runners predating v1.7). Only claims of a listed phase are handed out, so a forward
+  window is never claimed by a runner that cannot run it and no attempt is used while no
+  capable runner asks; it is handed out (attempt 1) to the first runner that lists `forward`.
 * **Forward verdict.** The plan's thresholds with `EXPERIMENT_FORWARD_MIN_TRADES` (200) /
   `EXPERIMENT_FORWARD_MIN_OOS_TRADES` (50) as trade-count minimums (a forward window is far
   shorter than a backtest window), the same corner rule. Before
