@@ -907,7 +907,7 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
 
     from alt_agi.storage import duckdb_database as dd
     versions = [m[0] for m in dd.MIGRATIONS]
-    assert dd.LATEST_SCHEMA_VERSION == 16 and versions[-4:] == [13, 14, 15, 16]
+    assert dd.LATEST_SCHEMA_VERSION >= 16 and versions[versions.index(13):versions.index(16) + 1] == [13, 14, 15, 16]
 
     def _tables(conn):
         return {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
@@ -924,7 +924,7 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
                          "filed_at) VALUES ('f1', 'https://github.com/o/r/issues/1', 1, 'p', now())")
         conn.execute("INSERT INTO experiments VALUES ('legacy-x', 'h', '{}', now(), now(), 'd')")
         assert "experiment_lifecycle" not in _tables(conn)
-        assert dd.apply_schema(conn) == 16
+        assert dd.apply_schema(conn) == dd.LATEST_SCHEMA_VERSION
         tables = _tables(conn)
         assert {"agent_finding_issues", "experiment_catalogs", "experiment_lifecycle"} <= tables
         if start == 13:
@@ -933,7 +933,7 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
                             ).fetchone()[0] == "NOT_RUNNABLE"
         for _, _, fn in dd.MIGRATIONS[-4:]:                 # all entries idempotent
             fn(conn)
-        assert dd.apply_schema(conn) == 16                  # idempotent re-open
+        assert dd.apply_schema(conn) == dd.LATEST_SCHEMA_VERSION                  # idempotent re-open
         conn.close()
 
 
@@ -1552,13 +1552,13 @@ async def test_migration_16_upgrades_a_version_15_file(monkeypatch):
     cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns "
                                        "WHERE table_name='experiment_lifecycle'").fetchall()}
     assert "promoted_at" not in cols
-    assert dd.apply_schema(conn) == 16
+    assert dd.apply_schema(conn) == dd.LATEST_SCHEMA_VERSION
     rows = dict(conn.execute("SELECT experiment_id, status FROM experiment_lifecycle").fetchall())
     assert rows == {"p1": "MONITORING", "q1": "NOT_RUNNABLE"}
     promoted_at = conn.execute("SELECT promoted_at FROM experiment_lifecycle WHERE experiment_id='p1'").fetchone()[0]
     assert promoted_at.astimezone(timezone.utc) == datetime(2026, 12, 10, 21, 0, tzinfo=timezone.utc)
     dd.MIGRATIONS[-1][2](conn)                                 # idempotent
-    assert dd.apply_schema(conn) == 16
+    assert dd.apply_schema(conn) == dd.LATEST_SCHEMA_VERSION
     conn.close()
 
 
@@ -1638,7 +1638,7 @@ def test_migration_16_backfills_forward_values_from_catalog(monkeypatch):
         conn.execute("INSERT INTO experiment_lifecycle (experiment_id, status, variant, catalog_version, attempts, "
                      "decided_at, created_at, updated_at) VALUES (?, 'PROMOTED', ?, ?, 0, now(), now(), now())",
                      [eid, json.dumps({"base_preset": "production", "overrides": {"rvol_min": 1.5}}), version])
-    assert dd.apply_schema(conn) == 16
+    assert dd.apply_schema(conn) == dd.LATEST_SCHEMA_VERSION
     fs = {r[0]: json.loads(r[1]) for r in conn.execute(
         "SELECT experiment_id, forward_state FROM experiment_lifecycle").fetchall()}
     assert fs["p-ok"]["old_values"] == {"rvol_min": 1.0} and fs["p-ok"]["new_values"] == {"rvol_min": 1.5}

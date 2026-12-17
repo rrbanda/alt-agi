@@ -83,6 +83,25 @@ DB_TABLE_ROWS = _get_or_create(
 DB_ROW_THRESHOLD = _get_or_create(
     Gauge, "altagi_db_row_threshold", "Configured ALT_AGI_DB_ALERT_ROW_THRESHOLD",
 )
+DB_FILE_SIZE = _get_or_create(
+    Gauge, "altagi_db_file_size_bytes", "DuckDB file + WAL size in bytes (refreshed every minute)",
+)
+DB_VOLUME_SIZE = _get_or_create(
+    Gauge, "altagi_db_volume_size_bytes",
+    "Size of the DuckDB volume (ALT_AGI_DB_VOLUME_SIZE_BYTES, else the filesystem total)",
+)
+DB_VOLUME_FREE = _get_or_create(
+    Gauge, "altagi_db_volume_free_bytes", "Free bytes on the filesystem holding the DuckDB file",
+)
+PURGE_DELETED = _get_or_create(
+    Counter, "altagi_purge_deleted_rows", "Rows deleted by the scheduled retention purge", ("category",),
+)
+PURGE_RUNS = _get_or_create(
+    Counter, "altagi_purge_runs", "Scheduled retention purge runs by outcome", ("outcome",),
+)
+PURGE_LAST_SUCCESS = _get_or_create(
+    Gauge, "altagi_purge_last_success_timestamp_seconds", "Unix time the scheduled purge last succeeded",
+)
 
 # ── agent tier (advisory, off the order path) ────────────────────────────────
 AGENT_GATEWAY_UP = _get_or_create(

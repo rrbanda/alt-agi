@@ -82,52 +82,14 @@ async def purge_old_data(
         POST /v1/db/purge?dry_run=false
         → {"dry_run":false,"total_deleted":142,...}
     """
-    db = get_duck()
-    purge_repo = PurgeRepo(db)
-
-    def _resolve(override: int | None, configured: int) -> int | None:
-        if override is not None:
-            return override
-        # Config 0 (or a negative misconfiguration) disables the category rather
-        # than meaning "delete everything older than now".
-        return configured if configured and configured > 0 else None
-
-    i_ret = _resolve(intel_retention_days, settings.INTEL_RETENTION_DAYS)
-    s_ret = _resolve(snapshot_retention_days, settings.SNAPSHOT_RETENTION_DAYS)
-    f_ret = _resolve(fixture_retention_days, settings.FIXTURE_RETENTION_DAYS)
-    a_ret = _resolve(agent_audit_retention_days, settings.AGENT_AUDIT_RETENTION_DAYS)
-
-    intel_result = await purge_repo.purge_expired_intelligence(
-        intel_retention_days=i_ret,
-        fixture_retention_days=f_ret,
-        dry_run=dry_run,
+    from alt_agi.ops.purge import run_purge  # noqa: PLC0415
+    return await run_purge(
+        get_duck(), dry_run=dry_run,
+        intel_retention_days=intel_retention_days,
+        snapshot_retention_days=snapshot_retention_days,
+        fixture_retention_days=fixture_retention_days,
+        agent_audit_retention_days=agent_audit_retention_days,
     )
-    snap_result = await purge_repo.purge_old_snapshots(
-        snapshot_retention_days=s_ret,
-        fixture_retention_days=f_ret,
-        dry_run=dry_run,
-    )
-
-    audit_result = await purge_repo.purge_agent_audit(retention_days=a_ret, dry_run=dry_run)
-
-    if not dry_run:
-        # Checkpoint after a real purge so freed pages are reclaimed from disk
-        await db.checkpoint()
-
-    total_key = "total_eligible" if dry_run else "total_deleted"
-    return {
-        "dry_run": dry_run,
-        "intelligence": intel_result,
-        "snapshots": snap_result,
-        "agent_audit": audit_result,
-        total_key: sum(r.get(total_key, 0) for r in (intel_result, snap_result, audit_result)),
-        "retention_used": {
-            "intel_retention_days": i_ret,
-            "snapshot_retention_days": s_ret,
-            "fixture_retention_days": f_ret,
-            "agent_audit_retention_days": a_ret,
-        },
-    }
 
 
 @router.post("/checkpoint")

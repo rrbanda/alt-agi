@@ -100,7 +100,7 @@ def test_ledger_default_caps():
     s = Settings(_env_file=None)
     assert s.EVIDENCE_MAX_PAYLOAD_BYTES == 256 * 1024
     assert s.EVIDENCE_MAX_ENTRIES_PER_RUN == 2_000
-    assert s.EVIDENCE_MAX_RUN_PAYLOAD_BYTES == 50_000_000
+    assert s.EVIDENCE_MAX_RUN_PAYLOAD_BYTES == 10_000_000
 
 
 def test_payload_over_256kb_is_digest_only(ledger_db):

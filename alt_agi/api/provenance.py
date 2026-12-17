@@ -163,3 +163,55 @@ async def _run_is_active(run_id: str) -> bool:
 
 def body_model_id(body: dict[str, Any]) -> str:
     return body.get("model_id") or "deterministic"
+
+
+# ── CANDIDATES snapshot producers (defense in depth for the ranking pipeline) ──
+
+def _csv(raw: str | None) -> set[str]:
+    return {p.strip() for p in (raw or "").split(",") if p.strip()}
+
+
+def pipeline_principal_name() -> str:
+    """Name of the principal the in-process pipeline authenticates as ("pipeline" when no
+    token is configured/resolvable). In-process imports stamp snapshots with it."""
+    from alt_agi.api.auth import TokenConfigError, authenticate  # noqa: PLC0415
+    token = settings.pipeline_token
+    try:
+        principal = authenticate(token) if token else None
+    except TokenConfigError:
+        principal = None
+    return principal.name if principal is not None else "pipeline"
+
+
+def candidate_snapshot_producers() -> set[str]:
+    """Principals whose CANDIDATES snapshots the pipeline may rank: CANDIDATE_SNAPSHOT_PRODUCERS
+    + the pipeline principal + configured admin principals — never a role or agent principal."""
+    from alt_agi.api.auth import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
+    names = _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS) | {pipeline_principal_name()}
+    try:
+        names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
+    except TokenConfigError:
+        pass
+    return names - set(role_principal_names()) - agent_principals()
+
+
+def candidate_snapshot_trusted(snapshot: dict[str, Any], *, producers: set[str],
+                               legacy_cutoff: str | None) -> bool:
+    """True when the pipeline may rank this CANDIDATES snapshot.
+
+    ``produced_by`` must be one of ``producers``; a NULL ``produced_by`` (row written
+    before migration 17) is accepted only when it was recorded before ``legacy_cutoff``
+    (the ISO instant the column appeared)."""
+    from datetime import datetime  # noqa: PLC0415
+    produced_by = snapshot.get("produced_by")
+    if produced_by:
+        return produced_by in producers
+    if not legacy_cutoff:
+        return False
+    try:
+        recorded = snapshot.get("recorded_at")
+        recorded_dt = recorded if isinstance(recorded, datetime) else datetime.fromisoformat(
+            str(recorded).replace("Z", "+00:00"))
+        return recorded_dt < datetime.fromisoformat(legacy_cutoff)
+    except (TypeError, ValueError):
+        return False

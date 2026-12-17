@@ -4,6 +4,8 @@
 - The connecting principal must hold a valid alt-agi token (read scope or higher). The
   same token is forwarded by each tool to the REST API, so write tools additionally need
   the write scope and agent principals are subject to api/provenance.py.
+- In production only agent principals (ALT_AGI_AGENT_PRINCIPALS) may connect: /mcp is the
+  agent tier's interface, every other consumer uses the REST API (403 otherwise).
 - Per-principal rate limit ``ALT_AGI_RATE_LIMIT_MCP`` (429 + Retry-After).
 """
 from __future__ import annotations
@@ -13,6 +15,7 @@ from contextlib import asynccontextmanager
 
 from alt_agi.api import ratelimit
 from alt_agi.api.auth import authenticate, configured_tokens
+from alt_agi.api.provenance import is_agent_principal
 from alt_agi.config import settings
 from alt_agi.mcp_server.server import mcp
 
@@ -36,14 +39,14 @@ class McpEndpoint:
         if not settings.mcp_enabled:
             await _reject(send, 404, "Not Found")
             return
-        key = (scope.get("client") or ("unknown",))[0]
+        limit_key = (scope.get("client") or ("unknown",))[0]
         if settings.require_auth:
             if not configured_tokens():
                 await _reject(send, 503, "API tokens not configured")
                 return
             auth = ""
-            for key, value in scope.get("headers", []):
-                if key == b"authorization":
+            for header, value in scope.get("headers", []):
+                if header == b"authorization":
                     auth = value.decode("latin-1")
                     break
             principal = authenticate(auth[7:]) if auth.startswith("Bearer ") and len(auth) > 7 else None
@@ -53,8 +56,11 @@ class McpEndpoint:
             if not principal.has("read"):
                 await _reject(send, 403, "INSUFFICIENT_SCOPE")
                 return
-            key = principal.name
-        retry_after = ratelimit.hit("mcp", settings.RATE_LIMIT_MCP, key)
+            if settings.ENVIRONMENT == "production" and not is_agent_principal(principal.name):
+                await _reject(send, 403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent principals")
+                return
+            limit_key = principal.name
+        retry_after = ratelimit.hit("mcp", settings.RATE_LIMIT_MCP, limit_key)
         if retry_after is not None:
             await _reject(send, 429, "RATE_LIMITED: MCP request limit reached; retry later",
                           retry_after=retry_after)

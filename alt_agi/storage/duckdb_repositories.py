@@ -43,6 +43,8 @@ NON_OPERATIONAL_SOURCE_TYPES = frozenset({
 })
 # Source types bound to a specific trading environment.
 ENVIRONMENT_BOUND_SOURCE_TYPES = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+# Real account observations — never deleted by the scheduled (automatic) purge.
+ACTUAL_SOURCE_TYPES = tuple(sorted(ENVIRONMENT_BOUND_SOURCE_TYPES))
 
 # ── Market-wide (strategy-neutral) public records ─────────────────────────────
 # MARKET_WIDE_STRATEGY_ID / MARKET_WIDE_TYPED_OUTPUT_TYPES (contracts.core): one
@@ -192,7 +194,7 @@ _SNAP_COLS = [
     "account_ref", "strategy_id", "strategy_version", "config_digest",
     "session_id", "session_date", "data_feed", "source_type", "quality",
     "content_digest", "observed_at", "available_at", "recorded_at",
-    "payload", "limitations", "source_ref", "canonical_digest",
+    "payload", "limitations", "source_ref", "canonical_digest", "produced_by",
 ]
 
 _INTEL_COLS = [
@@ -275,6 +277,9 @@ class SnapshotRepo:
                     "limitations": json.dumps(row.get("limitations", []), default=str),
                     "source_ref": row.get("source_ref", ""),
                     "canonical_digest": canonical,
+                    # Server-assigned provenance; not part of the canonical digest, so a
+                    # replay by another principal stays an idempotent "exists".
+                    "produced_by": row.get("produced_by"),
                 }
                 db.execute(_insert_sql("snapshots", _SNAP_COLS), [values[c] for c in _SNAP_COLS])
                 db.execute("COMMIT")
@@ -339,8 +344,13 @@ class SnapshotRepo:
         known_at: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
+        produced_by_in: set[str] | None = None,
+        legacy_before: str | None = None,
     ) -> list[dict[str, Any]]:
         """List snapshots with environment isolation.
+
+        produced_by_in: only snapshots whose produced_by is in the set, or (legacy) NULL
+        and recorded before ``legacy_before`` — applied in SQL, before LIMIT.
 
         known_at: point-in-time read — only snapshots recorded at/before known_at,
         with the source_type in force then (see pit_relation).
@@ -360,6 +370,15 @@ class SnapshotRepo:
         if session_date:
             clauses.append("session_date=?")
             params.append(session_date)
+        if produced_by_in is not None:
+            names = sorted(produced_by_in)
+            trusted = f"produced_by IN ({','.join('?' * len(names))})" if names else "FALSE"
+            if legacy_before:
+                clauses.append(f"({trusted} OR (produced_by IS NULL AND recorded_at < ?::TIMESTAMPTZ))")
+                params.extend([*names, legacy_before])
+            else:
+                clauses.append(trusted)
+                params.extend(names)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         params = pit_params + params + [limit, offset]
 
@@ -1083,8 +1102,11 @@ class PurgeRepo:
         intel_retention_days: int | None = 90,
         fixture_retention_days: int | None = 7,
         dry_run: bool = True,
+        protect_actual: bool = False,
     ) -> dict[str, Any]:
         """Purge intelligence records past their retention window.
+
+        ``protect_actual`` (the scheduled purge) keeps every PAPER_ACTUAL / LIVE_ACTUAL record.
 
         Eligibility:
         - SYNTHETIC_FIXTURE with recorded_at older than fixture_retention_days
@@ -1097,6 +1119,9 @@ class PurgeRepo:
             "stale": self._cutoff(intel_retention_days),
         }
         cats = self._INTEL_CATEGORIES
+        if protect_actual:
+            keep = f" AND source_type NOT IN ({', '.join(repr(t) for t in ACTUAL_SOURCE_TYPES)})"
+            cats = {name: pred + keep for name, pred in cats.items()}
 
         def _count(pred: str, params: list[Any]) -> int:
             return self._db._db.execute(
@@ -1161,38 +1186,45 @@ class PurgeRepo:
         snapshot_retention_days: int | None = 90,
         fixture_retention_days: int | None = 7,
         dry_run: bool = True,
+        protect_actual: bool = False,
     ) -> dict[str, Any]:
         """Purge snapshot records past their retention window.
 
         Eligibility:
         - SYNTHETIC_FIXTURE with recorded_at older than fixture_retention_days
         - Operational/research snapshots with recorded_at older than snapshot_retention_days
-        QUARANTINED_FIXTURE is never eligible.
+        QUARANTINED_FIXTURE is never eligible. A snapshot cited by any intelligence record's
+        ``input_snapshot_ids`` is never deleted (reported as ``cited_snapshots_retained``).
+        ``protect_actual`` (the scheduled purge) also keeps every PAPER_ACTUAL / LIVE_ACTUAL
+        snapshot (``actual_snapshots_retained``).
         """
         cutoffs = {
             "fixture": self._cutoff(fixture_retention_days),
             "old": self._cutoff(snapshot_retention_days),
         }
         cats = self._SNAP_CATEGORIES
+        cited = ("EXISTS (SELECT 1 FROM intelligence i WHERE "
+                 "list_contains(from_json(i.input_snapshot_ids, '[\"VARCHAR\"]'), snapshots.snapshot_id))")
+        actual = f"source_type IN ({', '.join(repr(t) for t in ACTUAL_SOURCE_TYPES)})"
+        guard = f"NOT {cited}" + (f" AND NOT ({actual})" if protect_actual else "")
+
+        def _count(sql: str, params: list[Any]) -> int:
+            return int(self._db._db.execute(sql, params).fetchone()[0])
 
         def _do():
+            elig, p = self._eligible_predicate(cats, cutoffs)
             counts = {
-                name: (self._db._db.execute(
-                    f"SELECT COUNT(*) FROM snapshots WHERE {cats[name]}", [cut]
-                ).fetchone()[0] if cut is not None else 0)
+                name: (_count(f"SELECT COUNT(*) FROM snapshots WHERE ({cats[name]}) AND {guard}", [cut])
+                       if cut is not None else 0)
                 for name, cut in cutoffs.items()
             }
-            elig, p = self._eligible_predicate(cats, cutoffs, "s")
-            snap_ref_count = self._db._db.execute(
-                f"""SELECT COUNT(*) FROM snapshots s
-                    WHERE {elig}
-                    AND EXISTS (
-                      SELECT 1 FROM intelligence i
-                      WHERE list_contains(from_json(i.input_snapshot_ids, '["VARCHAR"]'), s.snapshot_id)
-                    )""",
-                p,
-            ).fetchone()[0]
+            cited_kept = _count(f"SELECT COUNT(*) FROM snapshots WHERE {elig} AND {cited}", p)
+            actual_kept = (_count(f"SELECT COUNT(*) FROM snapshots WHERE {elig} AND NOT {cited} "
+                                  f"AND ({actual})", p) if protect_actual else 0)
             total = counts["fixture"] + counts["old"]
+            retained = {"cited_snapshots_retained": cited_kept,
+                        "actual_snapshots_retained": actual_kept,
+                        "snapshot_reference_break_count": 0}
 
             if dry_run:
                 return {
@@ -1200,15 +1232,14 @@ class PurgeRepo:
                     "fixture_snapshots_eligible": counts["fixture"],
                     "old_operational_snapshots_eligible": counts["old"],
                     "total_eligible": total,
-                    "snapshot_reference_break_count": snap_ref_count,
+                    **retained,
                     "deleted": 0,
                     "disabled_categories": [n for n, c in cutoffs.items() if c is None],
                 }
 
-            pred, params = self._eligible_predicate(cats, cutoffs)
             self._db._db.execute("BEGIN")
             try:
-                self._db._db.execute(f"DELETE FROM snapshots WHERE {pred}", params)
+                self._db._db.execute(f"DELETE FROM snapshots WHERE {elig} AND {guard}", p)
                 self._db._db.execute("COMMIT")
             except Exception:
                 try:
@@ -1222,6 +1253,7 @@ class PurgeRepo:
                 "fixture_snapshots_deleted": counts["fixture"],
                 "old_operational_snapshots_deleted": counts["old"],
                 "total_deleted": total,
+                **retained,
                 "disabled_categories": [n for n, c in cutoffs.items() if c is None],
             }
 
@@ -1243,10 +1275,16 @@ class PurgeRepo:
         """
         cutoff = self._cutoff(retention_days)
         disabled = cutoff is None
+        # Runs cited by an open or escalated finding keep their row and evidence (the finding
+        # is still being reviewed / tracked as an issue and must stay verifiable).
+        cited_runs = ("SELECT run_id FROM agent_findings WHERE status IN ('open', 'escalated') "
+                      "UNION SELECT last_run_id FROM agent_findings "
+                      "WHERE status IN ('open', 'escalated') AND last_run_id IS NOT NULL")
         runs_pred = ("status NOT IN ('queued', 'running') AND started_at < ? "
-                     "AND COALESCE(finished_at, started_at) < ?")
+                     f"AND COALESCE(finished_at, started_at) < ? AND run_id NOT IN ({cited_runs})")
         runs_sub = f"SELECT run_id FROM agent_runs WHERE {runs_pred}"
-        orphan_pred = "recorded_at < ? AND run_id NOT IN (SELECT run_id FROM agent_runs)"
+        orphan_pred = (f"recorded_at < ? AND run_id NOT IN (SELECT run_id FROM agent_runs) "
+                       f"AND run_id NOT IN ({cited_runs})")
 
         def _count(sql: str, params: list[Any]) -> int:
             return int(self._db._db.execute(sql, params).fetchone()[0])

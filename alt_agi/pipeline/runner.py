@@ -132,6 +132,8 @@ async def _auto_import_if_needed(today: str) -> None:
             logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", today)
             return
 
+        from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
+        producer = pipeline_principal_name()
         repo = _snap_repo()
         imported = 0
         for snap in snapshots:
@@ -163,6 +165,7 @@ async def _auto_import_if_needed(today: str) -> None:
                 "payload": snap.get("payload", {}),
                 "limitations": snap.get("limitations", []),
                 "source_ref": snap.get("source_ref", "backend"),
+                "produced_by": producer,
             }
             try:
                 result = await repo.insert(row)
@@ -544,7 +547,10 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
             resp = await client.get(
                 f"{base}/v1/snapshots",
                 params={"snapshot_type": "CANDIDATES", "session_date": session_date,
-                        "environment": env, "limit": "10"},
+                        "environment": env, "limit": "10",
+                        # producer filter in SQL (before limit): untrusted rows cannot
+                        # crowd trusted ones out of the page
+                        "trusted_candidate_producers": "true"},
                 headers=headers,
             )
             if resp.status_code != 200:
@@ -554,7 +560,34 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
                 if snap.get("snapshot_id") not in seen:
                     seen.add(snap.get("snapshot_id"))
                     snapshots.append(snap)
-    return snapshots
+    return await _trusted_candidates(snapshots)
+
+
+async def _trusted_candidates(snapshots: list[dict]) -> list[dict]:
+    """Drop CANDIDATES snapshots not written by a configured candidate producer.
+
+    The CandidateRanking drives the worker's sizing, so only alt-agi's own backend import
+    (pipeline principal), admin imports and CANDIDATE_SNAPSHOT_PRODUCERS are ranked — a
+    leaked write token cannot inject a watchlist. Pre-migration-17 rows (produced_by NULL,
+    recorded before the column appeared) are accepted as legacy."""
+    from alt_agi.api.provenance import candidate_snapshot_producers, candidate_snapshot_trusted  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY, get_duck  # noqa: PLC0415
+    if not snapshots:
+        return snapshots
+    try:
+        cutoff = await get_duck().get_metadata(SNAPSHOT_PRODUCED_BY_SINCE_KEY)
+    except Exception:
+        cutoff = None
+    producers = candidate_snapshot_producers()
+    trusted = []
+    for snap in snapshots:
+        if candidate_snapshot_trusted(snap, producers=producers, legacy_cutoff=cutoff):
+            trusted.append(snap)
+        else:
+            logger.warning("pipeline: ignoring CANDIDATES snapshot %s from untrusted producer %r "
+                           "(not in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS)",
+                           snap.get("snapshot_id"), snap.get("produced_by"))
+    return trusted
 
 
 # Consecutive poll-failure counters per kind. The first failure and every

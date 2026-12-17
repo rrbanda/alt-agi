@@ -83,6 +83,19 @@ class Settings(BaseSettings):
     BACKUP_RETENTION_COUNT: int = 7
     BACKUP_SCHEDULE_ENABLED: bool = True
     BACKUP_SCHEDULE_TIME_ET: str = "16:30"      # daily, after the 16:00 ET close (trading days)
+    # Automatic retention purge (POST /v1/db/purge dry_run=false with the configured
+    # *_RETENTION_DAYS) once per NYSE trading day, after the scheduled backup.
+    PURGE_SCHEDULE_ENABLED: bool = True
+    PURGE_SCHEDULE_TIME_ET: str = "16:45"
+    # Size of the volume holding DB_PATH (bytes) for the altagi_db_volume_size_bytes gauge
+    # and the "DB file > 80% of volume" alert. 0 = the filesystem's total size.
+    DB_VOLUME_SIZE_BYTES: int = Field(default=0, ge=0)
+
+    # Request body limits (bytes; 413 above). LARGE applies to the endpoints that carry
+    # bulk observations / backtest series: POST /v1/snapshots, POST /v1/intelligence,
+    # PUT /v1/experiments/catalog, POST /v1/experiments/{id}/runner-result and /results.
+    MAX_REQUEST_BODY_BYTES: int = Field(default=2 * 1024 * 1024, ge=1024)
+    MAX_LARGE_REQUEST_BODY_BYTES: int = Field(default=32 * 1024 * 1024, ge=1024)
 
     # Data retention windows (days). Set to 0 to disable category from automatic purge.
     INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
@@ -105,6 +118,13 @@ class Settings(BaseSettings):
     # paper|live). Must match the pipeline principal's token environments — a principal
     # restricted to ["paper"] gets 403 on every live poll otherwise.
     PIPELINE_ENVIRONMENTS: str = "paper"
+    # Principals whose CANDIDATES snapshots the pipeline ranks (snapshots.produced_by).
+    # In production CANDIDATES arrive only through alt-agi's own backend import (in-process,
+    # stamped with the pipeline principal's name) or the admin POST /v1/import/backend; the
+    # pipeline principal and admin principals are always accepted. Snapshots from anyone
+    # else (e.g. a leaked write token) are never ranked. Rows written before the
+    # produced_by column existed (NULL) are accepted as legacy.
+    CANDIDATE_SNAPSHOT_PRODUCERS: str = "pipeline,legacy-api-token,anonymous-test"
 
     # LLM extractors (alt_agi/extractors) — schema-constrained classification of
     # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
@@ -180,7 +200,7 @@ class Settings(BaseSettings):
     # cited, not referenced by path.
     EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144          # kept payload per entry (256 KB)
     EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000          # entries per run that keep their payload
-    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 50_000_000   # total kept payload per run (50 MB)
+    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 10_000_000   # total kept payload per run (10 MB)
     # Automatic escalation of agent findings (no human in the loop). A PIPELINE_AUDIT
     # defect of one of these severities from a verified run becomes eligible for a GitHub
     # issue (GET /v1/agent/findings/escalations). Empty disables escalation. alt-agi holds
@@ -259,6 +279,14 @@ class Settings(BaseSettings):
     # Empty string blocks all cross-origin requests (safe default for production).
     # "*" permits any origin (acceptable for local dev only).
     CORS_ORIGINS: str = ""
+
+    @field_validator("PURGE_SCHEDULE_TIME_ET")
+    @classmethod
+    def _hh_mm(cls, v: str) -> str:
+        hh, sep, mm = (v or "").strip().partition(":")
+        if not (sep and hh.isdigit() and mm.isdigit() and 0 <= int(hh) < 24 and 0 <= int(mm) < 60):
+            raise ValueError(f"must be HH:MM (24h, US/Eastern), got {v!r}")
+        return f"{int(hh):02d}:{int(mm):02d}"
 
     @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
