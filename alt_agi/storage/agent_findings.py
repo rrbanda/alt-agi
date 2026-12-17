@@ -32,9 +32,13 @@ import duckdb
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
-KINDS = ("disagreement", "hypothesis", "open_question", "observation_flag")
-STATUSES = ("open", "confirmed", "rejected", "actioned", "duplicate")
+KINDS = ("disagreement", "hypothesis", "open_question", "observation_flag", "defect")
+# ``escalated``: filed as a GitHub issue (automatic escalation, migration 13); the issue's
+# closure later moves it to confirmed (closed as completed) or rejected (not planned /
+# duplicate) — see ``apply_issue_state``.
+STATUSES = ("open", "confirmed", "rejected", "actioned", "duplicate", "escalated")
 VERDICTS = ("confirmed", "rejected", "actioned", "duplicate")
+SEVERITIES = ("blocker", "high", "medium", "low")
 
 _COLS = (
     "finding_id", "run_id", "intelligence_id", "kind", "statement", "statement_hash",
@@ -125,6 +129,33 @@ def migration_12_rebuild_agent_findings(conn: duckdb.DuckDBPyConnection) -> None
     _create_indexes(conn)
 
 
+def migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_finding_issues — the GitHub issue filed for an escalated finding (one per
+    finding) and its last synced state. A separate table, not new agent_findings
+    columns: DuckDB refuses ALTER TABLE ADD COLUMN on a table with indexes."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_finding_issues (
+            finding_id        VARCHAR PRIMARY KEY,
+            issue_url         VARCHAR NOT NULL,
+            issue_number      INTEGER NOT NULL,
+            filed_by          VARCHAR NOT NULL,
+            filed_at          TIMESTAMPTZ NOT NULL,
+            state             VARCHAR NOT NULL DEFAULT 'open',
+            state_reason      VARCHAR,
+            state_updated_at  TIMESTAMPTZ,
+            state_updated_by  VARCHAR
+        )
+    """)
+
+
+_ISSUE_COLS = ("finding_id", "issue_url", "issue_number", "filed_by", "filed_at", "state", "state_reason",
+               "state_updated_at", "state_updated_by")
+
+# GitHub issue closure → finding status (automatic confirmation for value scoring).
+# Only "closed as completed" confirms a defect; not planned / duplicate reject it.
+ISSUE_CLOSED_STATUS = {"completed": "confirmed", "not_planned": "rejected", "duplicate": "rejected"}
+
+
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _NON_WORD = re.compile(r"[^a-z0-9#%.\s]+")
 _STRAY_DOT = re.compile(r"(?<!\d)\.|\.(?!\d)")
@@ -154,7 +185,8 @@ def finding_id_for(kind: str, digest: str, strategy_id: str | None = "", skill: 
 
 
 def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
-    """Disagreements, hypotheses and open questions of an AdvisoryAnalysis typed output."""
+    """Disagreements, hypotheses, PIPELINE_AUDIT defects and open questions of an
+    AdvisoryAnalysis typed output."""
     out: list[dict[str, Any]] = []
     for d in typed_output.get("disagreements") or []:
         if isinstance(d, dict) and d.get("statement"):
@@ -165,6 +197,12 @@ def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
             out.append({"kind": "hypothesis", "statement": h["statement"],
                         "grounded_in": list(h.get("grounded_in") or []),
                         "details": {k: h[k] for k in ("test_plan", "experiment_id") if h.get(k)}})
+    for d in typed_output.get("defects") or []:
+        if isinstance(d, dict) and d.get("statement"):
+            out.append({"kind": "defect", "statement": d["statement"],
+                        "grounded_in": list(d.get("grounded_in") or []),
+                        "details": {k: d.get(k) for k in ("severity", "record_ids", "check", "expected",
+                                                          "observed", "fix_area") if d.get(k)}})
     for q in typed_output.get("open_questions") or []:
         if isinstance(q, str) and q.strip():
             out.append({"kind": "open_question", "statement": q, "grounded_in": [],
@@ -304,3 +342,107 @@ class AgentFindingsRepo:
                 "SELECT MIN(created_at) FROM agent_findings WHERE status='open'").fetchone()
         row = await self._db.run_async(_do)
         return row[0] if row and row[0] is not None else None
+
+    # ── automatic escalation (GitHub issues filed by the issue-filer principal) ──
+
+    async def escalation_candidates(self, severities: tuple[str, ...], *,
+                                    environments: set[str] | frozenset[str] | None = None,
+                                    escalate_environments: set[str] | frozenset[str] | None = None,
+                                    limit: int = 50) -> list[dict[str, Any]]:
+        """Open ``defect`` findings of the given severities from a VERIFIED run (the first
+        or the latest occurrence) with no issue filed yet. Findings are already unique per
+        dedupe key (kind, strategy, skill, normalized statement), so a restated defect is
+        the same finding and is never escalated twice. ``escalate_environments``: only
+        findings of these record environments are eligible (config; the tracker may be public).
+        ``environments``: the caller token's allowed list."""
+        if not severities or (escalate_environments is not None and not escalate_environments):
+            return []
+        where = ["f.kind='defect'", "f.status='open'", "i.finding_id IS NULL",
+                 "(COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE))",
+                 f"json_extract_string(f.details, '$.severity') IN ({', '.join('?' for _ in severities)})"]
+        params: list[Any] = list(severities)
+        if escalate_environments is not None:
+            allowed_esc = sorted(escalate_environments)
+            where.append(f"f.environment IN ({', '.join('?' for _ in allowed_esc)})")
+            params += allowed_esc
+        if environments is not None:
+            allowed = sorted(set(environments) | {"public"})
+            where.append(f"f.environment IN ({', '.join('?' for _ in allowed)})")
+            params += allowed
+        params.append(limit)
+        cols = ", ".join(f"f.{c}" for c in _COLS)
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {cols} FROM agent_findings f "
+                "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
+                "LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
+                "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
+                f"WHERE {' AND '.join(where)} ORDER BY f.created_at LIMIT ?", params).fetchall()
+        return [_row(r) for r in await self._db.run_async(_do)]
+
+    async def get_issue(self, finding_id: str) -> dict[str, Any] | None:
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_ISSUE_COLS)} FROM agent_finding_issues WHERE finding_id=?",
+                [finding_id]).fetchone()
+        row = await self._db.run_async(_do)
+        if row is None:
+            return None
+        out = dict(zip(_ISSUE_COLS, row))
+        for col in ("filed_at", "state_updated_at"):
+            if isinstance(out.get(col), datetime):
+                out[col] = out[col].astimezone(timezone.utc).isoformat()
+        return out
+
+    async def record_issue(self, finding_id: str, *, issue_url: str, issue_number: int,
+                           filed_by: str) -> tuple[dict[str, Any], bool]:
+        """Store the filed issue (idempotent: an existing row is returned unchanged,
+        created=False) and move an open finding to ``escalated``."""
+        def _do() -> bool:
+            db = self._db._db
+            if db.execute("SELECT 1 FROM agent_finding_issues WHERE finding_id=?", [finding_id]).fetchone():
+                return False
+            now = _now()
+            db.execute(
+                "INSERT INTO agent_finding_issues (finding_id, issue_url, issue_number, filed_by, filed_at, state) "
+                "VALUES (?,?,?,?,?,'open')", [finding_id, issue_url, issue_number, filed_by, now])
+            db.execute(
+                "UPDATE agent_findings SET status='escalated', reviewer=?, reviewed_at=?, actioned_ref=?, "
+                "review_note=? WHERE finding_id=? AND status='open'",
+                [filed_by, now, issue_url, "automatically escalated: GitHub issue filed", finding_id])
+            return True
+        created = await self._db.run_async(_do)
+        return await self.get_issue(finding_id), created
+
+    async def apply_issue_state(self, finding_id: str, *, state: str, state_reason: str | None,
+                                updated_by: str) -> dict[str, Any] | None:
+        """Sync the issue's state; a closed issue settles the finding automatically:
+        completed → confirmed, not_planned / duplicate → rejected; reopened → escalated.
+        Findings with a human (non-filer) verdict other than escalated keep it."""
+        reason = (state_reason or "").lower() or None
+
+        def _do() -> bool:
+            db = self._db._db
+            if db.execute("SELECT 1 FROM agent_finding_issues WHERE finding_id=?", [finding_id]).fetchone() is None:
+                return False
+            now = _now()
+            db.execute(
+                "UPDATE agent_finding_issues SET state=?, state_reason=?, state_updated_at=?, state_updated_by=? "
+                "WHERE finding_id=?", [state, reason, now, updated_by, finding_id])
+            if state == "closed":
+                new = ISSUE_CLOSED_STATUS.get(reason or "")
+                if new is not None:
+                    db.execute(
+                        "UPDATE agent_findings SET status=?, reviewed_at=?, review_note=?, reviewer=? "
+                        "WHERE finding_id=? AND status IN ('escalated', 'confirmed', 'rejected')",
+                        [new, now, f"GitHub issue closed ({reason})", updated_by, finding_id])
+            else:
+                db.execute(
+                    "UPDATE agent_findings SET status='escalated', reviewed_at=?, review_note=? "
+                    "WHERE finding_id=? AND status IN ('confirmed', 'rejected') AND reviewer=?",
+                    [now, "GitHub issue reopened", finding_id, updated_by])
+            return True
+        if not await self._db.run_async(_do):
+            return None
+        return await self.get_issue(finding_id)

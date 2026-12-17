@@ -581,7 +581,8 @@ async def test_agent_runs_api_disabled_without_agent_url(client, monkeypatch):
 def test_default_schedule_parses_to_existing_skills():
     entries = service.parse_schedule()
     assert [(e.skill, e.at_et) for e in entries] == [
-        ("session-debrief", "16:15"), ("regime-review", "16:20"), ("catalyst-review", "16:25")]
+        ("session-debrief", "16:15"), ("regime-review", "16:20"), ("catalyst-review", "16:25"),
+        ("pipeline-audit", "16:30")]
     for e in entries:   # every scheduled skill has a reviewed SKILL.md delivered inline
         assert service.load_skill_text(e.skill)
 
@@ -619,9 +620,9 @@ async def test_schedule_runs_each_skill_once_sequentially_after_close(db, monkey
     rows = [await AgentRunRepo(db).get(r) for r in started]
     assert [r["skill"] for r in rows] == ["session-debrief", "regime-review"]
     assert all(r["trigger"] == "schedule" and r["args"]["session_date"] == "2026-12-15" for r in rows)
-    # 16:30 → only the remaining entry runs; nothing is repeated (persisted dedupe)
+    # 16:30 → only the remaining entries run; nothing is repeated (persisted dedupe)
     started = await _run_schedule_until_idle(datetime(2026, 12, 15, 16, 30, tzinfo=ET))
-    assert [(await AgentRunRepo(db).get(r))["skill"] for r in started] == ["catalyst-review"]
+    assert [(await AgentRunRepo(db).get(r))["skill"] for r in started] == ["catalyst-review", "pipeline-audit"]
     assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 23, 0, tzinfo=ET)) is None
 
 
@@ -655,7 +656,8 @@ async def test_status_reports_todays_schedule(db, client, monkeypatch):
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
     state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
     assert [(e["skill"], e["due"], e["run_id"]) for e in state["entries"]] == [
-        ("session-debrief", True, None), ("regime-review", False, None), ("catalyst-review", False, None)]
+        ("session-debrief", True, None), ("regime-review", False, None), ("catalyst-review", False, None),
+        ("pipeline-audit", False, None)]
     run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
     await _wait_finished(run_id)
     state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))

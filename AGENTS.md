@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent` v1.0.5 pinned by digest, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent` v1.0.5 pinned by digest, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review, pipeline-audit after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -57,7 +57,8 @@ alt_agi/
 │   ├── skill_outputs.py  # per-skill expected outputs (analysis_kind / typed), data scope (account|public), no-op reads
 │   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend (close+10m, SESSION_COMPLETE, once per session)
 │   ├── gateway.py        # cached GET {AGENT_URL}/v1/models probe (agent tier liveness; never gates /health)
-│   ├── value.py          # GET /v1/agent/value report + agent alert gauges
+│   ├── value.py          # GET /v1/agent/value report + autonomous verdict (value_verdict) + agent alert gauges
+│   ├── escalation.py     # auto-escalation: issue title/body/labels rendered from the evidence + run ledgers
 │   ├── evidence.py       # evidence grounding: render_evidence() from the ledger, check_write() (REST rule 7), run_grounding_problems()
 │   ├── refs.py           # compute by reference: InputRef {ref, path} | {given}, resolve_path(), resolve_inputs() (same-step refusal)
 │   └── safe_calc.py      # AST-whitelist arithmetic evaluator for the `calc` MCP tool (no eval/exec, bounded)
@@ -113,10 +114,11 @@ alt_agi/
 └── cli.py        # `alt-agi serve` CLI entry point
 
 contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
-skills/              # 8 advisory agent skills (SKILL.md) using the MCP tools — session-debrief, regime-review,
-                     # catalyst-review, performance-evaluation, execution-analysis, portfolio-analysis,
+skills/              # 9 advisory agent skills (SKILL.md) using the MCP tools — session-debrief, regime-review,
+                     # catalyst-review, pipeline-audit (nightly audit → PIPELINE_AUDIT defects), performance-evaluation, execution-analysis, portfolio-analysis,
                      # quantitative-research, strategy-optimization. market-regime / catalyst-research /
                      # opportunity-ranking agent skills are retired (those are deterministic pipeline skills)
+scripts/file_agent_issues.py  # HOST-side filer (gh CLI): files auto-escalated defects as issues, syncs state back
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP server connection, disabled toolsets, skills dir
 postgres-init/       # PostgreSQL role init scripts for fresh-start deployments
 tests/
@@ -184,7 +186,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_MODEL` | `""` | No (empty = the agent profile's configured model; a value is sent as the provider model — Hermes does not treat it as an alias) |
 | `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
-| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
+| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No (scope args of scheduled runs; old `AGENT_DEBRIEF_*` names accepted) |
 | `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `0` (unlimited) | No (owner decision: quality over cost — usage is always measured; set >0 only to opt in to a daily budget that skips runs once exhausted) |
 | `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `0` (no flag) | No (>0 flags runs as `runtime.over_token_cap` for cost review; never stops a run) |
@@ -194,6 +196,11 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | No (kept payload per evidence entry, 256 KB; larger → digest-only) |
 | `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | No (entries per run that keep their payload; later reads digest-only) |
 | `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `blocker,high` | No (PIPELINE_AUDIT defect severities from verified runs eligible for automatic GitHub issues; empty disables) |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `public` | No (finding environments that may be filed — the tracker may be a public repo) |
+| `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | No (write-scoped principals that may read escalations and record issues / issue state; admin always, agents never) |
+| `ALT_AGI_AGENT_VALUE_START_DATE` | `""` | No (value assessment window start YYYY-MM-DD ET; empty = first verified scheduled run) |
+| `ALT_AGI_AGENT_VALUE_MIN_DAYS` / `_MIN_CONFIRMED` | `28` / `3` | No (verdict COLLECTING for N trading days; VALUE_SHOWN needs ≥ N confirmed defects + improved experiments and verified rate ≥ 0.8) |
 | `ALT_AGI_MCP_ENABLED` | unset | **Must not be `false` in production** (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
@@ -201,7 +208,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 
 Note: `ALT_AGI_STRATEGY_ID` is not a config.py field. It is an env var consumed directly by Hermes containers and compose files. The pipeline uses `ALT-ORB-01` as a fallback default in skills.
 
-Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens configured → 503). In `production` the service refuses to start with no token, a known default token (e.g. `altagi-dev-token`), or CORS `*`. Endpoint scopes: GETs and `POST /v1/analytics/*` = read; other POSTs = write; purge/checkpoint/backup/quarantine/pipeline trigger/risk halt+reinstate/import/audit = admin. `/health` is the only always-unauthenticated endpoint.
+Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens configured → 503). In `production` the service refuses to start with no token, a known default token (e.g. `altagi-dev-token`), or CORS `*`. Endpoint scopes: GETs and `POST /v1/analytics/*` = read; other POSTs = write; purge/checkpoint/backup/quarantine/pipeline trigger/risk halt+reinstate/import/audit = admin. `/v1/agent/findings/{id}/issue-filed|issue-state` = write scope + `ISSUE_FILER_PRINCIPALS`/admin check in the endpoint (audited). `/health` is the only always-unauthenticated endpoint.
 
 ### Security model (principals, provenance, environment access)
 
@@ -300,7 +307,9 @@ Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-
 because DuckDB refuses CREATE INDEX after UPDATEs in the same transaction): NULL strategy_id/skill → `''`,
 NULL environment → the producing run's `args.environment`, else `paper`; legacy unique (kind, statement_hash)
 index dropped; (kind, strategy_id, skill, statement_hash) dedupe key created. Verified on v8 (d462c69),
-v10 (cb5625e) and v11 (272d075) files.
+v10 (cb5625e) and v11 (272d075) files. 13 `agent_finding_issues` (finding_id PK, issue_url, issue_number,
+filed_by/at, state, state_reason, state_updated_at/by) — a separate table because DuckDB refuses ALTER TABLE
+ADD COLUMN on an indexed table; never purged.
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -308,7 +317,7 @@ Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `
 
 Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs`, `agent_evidence` and `agent_findings` (migration 10; never purged — it is the value record). `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
 
-Rollback of migrations 9–12 (production is schema 8): back up (`POST /v1/db/backup`) before deploying; an older build refuses a v12 file, so rollback = restore that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
+Rollback of migrations 9–13 (production is schema 8): back up (`POST /v1/db/backup`) before deploying; an older build refuses a v13 file, so rollback = restore that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -443,7 +452,7 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 17. `input_snapshot_ids` may not cite a quarantined snapshot
 18. Experiments: tz-aware `created_at`; results need a valid `source_type` and finite metrics; same id + different content → 409
 19. Intelligence/experiment writes with `model_id != "deterministic"` require a non-empty `producer_run_id` (422)
-20. Agent principals (`AGENT_PRINCIPALS`) must cite the `producer_run_id` of an **active** agent run (422 otherwise) and may only publish advisory typed outputs: AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation, ExperimentSpecification, ExperimentResult
+20. Agent principals (`AGENT_PRINCIPALS`) must cite the `producer_run_id` of an **active** agent run (422 otherwise) and may only publish advisory typed outputs: AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation, ExperimentSpecification, ExperimentResult (PIPELINE_AUDIT checks/defects: see "Pipeline audit")
 21. Operational typed outputs (MarketRegimeAssessment, CatalystAssessment, CandidateRanking, PremktScanResult, EventCalendar, EligibilityAssessment) only from `DETERMINISTIC_PRODUCERS` principals (403)
 22. `strategy_id="__market__"` only on PUBLIC_OBSERVATION records of a market-wide type (422)
 23. Supersession ownership: own records; deterministic producers also NULL / `legacy-api-token` / other deterministic owners; admin any (422) — checked after the idempotent-replay short-circuit
@@ -571,7 +580,10 @@ GET    /v1/agent/status                      ← agent tier liveness: config, ca
 GET    /v1/agent/findings                    ← agent findings (status/kind/window_days filters)
 GET    /v1/agent/findings/{finding_id}
 POST   /v1/agent/findings/{finding_id}/review ← admin (audited); verdict + note (+ actioned_ref)
-GET    /v1/agent/value                       ← value report (?window_days=30) with plain assessment
+GET    /v1/agent/findings/escalations        ← issue-filer/admin; eligible defects not yet filed (rendered title/body/labels)
+POST   /v1/agent/findings/{finding_id}/issue-filed ← issue-filer/admin (audited); {issue_url, issue_number}, idempotent
+POST   /v1/agent/findings/{finding_id}/issue-state ← issue-filer/admin (audited); {state, state_reason} → confirmed/rejected
+GET    /v1/agent/value                       ← value report (?window_days=30) with plain assessment + autonomous `verdict`
 POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
 
@@ -595,12 +607,13 @@ disables terminal/code/file/web toolsets, so there is no code path holding a tok
 provenance is stamped by the tool, not trusted from the model.
 
 **Tools** (`alt_agi/mcp_server/server.py`, `TOOL_NAMES`): read — `get_session_summary`,
-`list_intelligence` (with `known_at` passthrough), `get_intelligence`, `list_snapshots`,
+`list_intelligence` (with `known_at` passthrough; `include_superseded`), `get_intelligence`, `list_snapshots`,
 `get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
 (analytics take a snapshot id — numbers come from stored data, never typed by the model),
 `list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
 sec-filings; news/filings items are tagged `after_session_date` relative to the run's session date because
-the providers take no upper date bound), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`,
+the providers take no upper date bound), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`
+(`checks` / `defects` for PIPELINE_AUDIT only; their record ids are added to `reviewed_record_ids`),
 `publish_execution_analysis` (takes `analytics_evidence_id`; numbers copied server-side),
 `create_experiment`, `publish_experiment_result`, `report_no_op` (legitimate "nothing to review" — accepted
 only when the skill's list read for the run's date returned zero rows). Publish tools take no scope
@@ -694,7 +707,7 @@ default, `trust`, `tools.include`), user-guide/features/api-server.md (`/v1/runs
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | Nothing automatic | Shadow mode — gate always fails open |
 | `PIPELINE_ENABLED=true` | Deterministic pipeline (decision of record) | Premarket regime 08:00–09:28 ET, chain at the 09:35 freeze |
-| `AGENT_URL=<url>` set (mandatory in production) | + agent tier, off the order path | debrief 16:15, regime-review 16:20, catalyst-review 16:25 ET on trading days; on-demand via `POST /v1/agent/runs` |
+| `AGENT_URL=<url>` set (mandatory in production) | + agent tier, off the order path | debrief 16:15, regime-review 16:20, catalyst-review 16:25, pipeline-audit 16:30 ET on trading days; on-demand via `POST /v1/agent/runs` |
 
 ### Agent tier mandate — schedule, budgets, value measurement
 
@@ -711,7 +724,7 @@ state in `agent_tier` but never probes and never changes `status` — alt-agi's 
 does not depend on the gateway.
 
 **Schedule.** `AGENT_SCHEDULE` (default `session-debrief@16:15,regime-review@16:20,
-catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One active run at a
+catalyst-review@16:25, pipeline-audit@16:30` ET) on NYSE trading days (`market_calendar.py`). One active run at a
 time; entries start in time order on the agent loop (every 60 s); every attempt is
 persisted (`trigger=schedule`, `session_date`). A slot is done once an attempt is active or
 finished in a way that is final (the agent worked on it, or it was skipped); only attempts
@@ -745,7 +758,8 @@ so a type already stored for the backend `session_id` is not fetched again). The
 "no trades" (inputs complete, zero orders) differently from "inputs missing" (a limitation, never "no trades").
 
 **Findings (migration 10, `agent_findings`).** Every agent AdvisoryAnalysis (incl.
-SESSION_DEBRIEF) publish extracts its disagreements, hypotheses and open questions into
+SESSION_DEBRIEF) publish extracts its disagreements, hypotheses, PIPELINE_AUDIT defects (kind `defect`,
+`details` = severity, record_ids, check, expected, observed, fix_area) and open questions into
 findings (`run_id`, `intelligence_id`, `grounded_in`, `environment`, status `open`). Restatements are
 deduplicated per (kind, strategy_id, skill) by a normalized-text hash (case, whitespace, punctuation and
 ISO dates ignored — numbers kept) — a repeat increments `occurrences`, it does not count again. Open
@@ -756,6 +770,28 @@ reserved (not auto-extracted). Findings are never purged.
 then `POST /v1/agent/findings/{id}/review` (admin → admin audit log) with
 `{"verdict": "confirmed|rejected|actioned|duplicate", "note": "...", "actioned_ref": "<commit|PR|experiment>"}`
 (`actioned` requires `actioned_ref`). The agent's write principal can never review.
+
+**Pipeline audit (`skills/pipeline-audit`, 16:30 ET).** Audits the session's deterministic records
+(regime incl. the `-open` refresh, premarket scan, catalysts, ranking, event calendar, eligibility) against
+independently fetched public data and publishes AdvisoryAnalysis `PIPELINE_AUDIT` (scope public when all
+evidence is public): `checks[]` (`pass`|`defect`|`not_checked`; ≥ 1 performed check required, so a clean
+audit lists what it verified) and `defects[]` (severity blocker|high|medium|low, record_ids, check,
+expected, observed, fix_area). REST rule 7 adds: defects and performed checks need `grounded_in`; numbers in
+defect statement/expected/observed and in check notes must be in the cited evidence; every judged record
+must have a `get_intelligence`/`get_snapshot` read in this run cited by the item; their record ids must be
+in `reviewed_record_ids`; checks/defects on any other kind → 422. No-op only when all six deterministic
+skills' list reads for the date returned zero rows.
+
+**Automatic escalation (no human in the loop).** Eligible = open `defect` finding, severity in
+`AGENT_AUTO_ESCALATE_SEVERITIES`, from a verified run (first or latest occurrence), environment in
+`AGENT_AUTO_ESCALATE_ENVIRONMENTS`, no issue recorded (one finding per dedupe key → never filed twice).
+alt-agi holds NO GitHub token: the host-side `scripts/file_agent_issues.py` (gh CLI) reads
+`GET /v1/agent/findings/escalations`, finds an existing issue by the body marker
+`<!-- alt-agi-finding: fnd_… -->` or creates one (labels `agent-finding`, `severity:<s>`), posts
+`/issue-filed` (finding → `escalated`) and later syncs `/issue-state`: closed completed → `confirmed`,
+not_planned / duplicate → `rejected`, reopened → `escalated`. Callbacks: `ISSUE_FILER_PRINCIPALS` or admin
+(agents 403), policy scope write, written to `admin_audit_log` explicitly. Only defects are ever confirmed
+automatically; opinions/hypotheses are informational.
 
 **Value report.** `GET /v1/agent/value?window_days=30[&environment=]` (read; token environments honoured):
 runs (scheduled / on-demand, completion and verified rates, `verified_published` vs `verified_no_op`),
@@ -777,7 +813,20 @@ demonstrated"; < 10 % → "low value". See docs/concepts/agent-value.md.
 AltAgiAgentScheduledRunMissing (30 min after the slot, trading days), AltAgiAgentScheduledRunFailed
 (finished without verified completion; a verified no-op is a success, an attempt awaiting its bounded retry
 is not failed yet), AltAgiAgentGatewayDown (> 15 min, critical),
-AltAgiAgentBudgetExhausted, AltAgiAgentFindingsUnreviewed (> 7 days, warning).
+AltAgiAgentBudgetExhausted, AltAgiAgentFindingsUnreviewed (> 7 days, warning),
+AltAgiAgentEscalationsNotFiled (eligible defect unfiled > 24 h — host filer down, warning),
+AltAgiAgentNoValueYet (verdict NO_VALUE_YET for 1 d, info). Gauges: `altagi_agent_value_verdict{verdict}`,
+`altagi_agent_confirmed_defects`, `altagi_agent_escalations_pending`,
+`altagi_agent_escalations_oldest_pending_age_seconds`.
+
+**Autonomous verdict** (`verdict` in `GET /v1/agent/value`, `value.py::value_verdict`): window from
+`AGENT_VALUE_START_DATE` or the first verified scheduled run; per skill + overall runs / verified / no-op /
+failed / tokens, findings by kind and defect severity, defects open/escalated/confirmed/rejected,
+informational count, experiments by status with `experiments_evaluated` / `experiments_improved` = null
+until an evaluation lifecycle writes verdicts (hook `experiment_outcomes`), tokens per confirmed defect,
+median hours to settle. `COLLECTING` (< `AGENT_VALUE_MIN_DAYS` trading days or no verified scheduled run) →
+`VALUE_SHOWN` (confirmed defects + improved experiments ≥ `AGENT_VALUE_MIN_CONFIRMED` and verified rate
+≥ 0.8) | `NO_VALUE_YET` (recommendation "consider ALT_AGI_AGENT_REQUIRED=false"; config never changed).
 
 ### Nemotron Decision model — deterministic tier enhancement
 
@@ -920,7 +969,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1096 passed: 569 unit, 103 contract, 370 integration, 42 workflows, 12 eval
+# 1123 passed: 573 unit, 110 contract, 386 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

@@ -144,7 +144,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_MODEL` | `str` | `""` | Empty = the agent profile's configured model; a value is sent as the provider model id. | Rarely. |
 | `ALT_AGI_AGENT_RUNS_PATH` | `str` | `/v1/runs` | Runs path on the gateway. | Rarely. |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `float` | `900` | Wall-clock budget per run; on expiry the run is stopped. | Long research runs. |
-| `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
+| `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
 | `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
 | `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `0` | 0 = unlimited (default; owner decision: quality over cost). If >0: a run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Usage is always reported in `/v1/agent/value`. |
@@ -153,6 +153,12 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
 | `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `str` | `blocker,high` | PIPELINE_AUDIT defect severities from verified runs that become eligible for a GitHub issue (`GET /v1/agent/findings/escalations`). Empty disables escalation. | |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `str` | `public` | Finding environments that may be escalated (the tracker may be a public repo). Add `paper`/`live` only for a private tracker. | |
+| `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `str` | `issue-filer` | Principals (write-scoped `ALT_AGI_API_TOKENS` names) that may read escalations and record filed issues / issue state (admin always; agent principals never). | Match the host filer's token name. |
+| `ALT_AGI_AGENT_VALUE_START_DATE` | `str` | `""` | Start of the value assessment window (YYYY-MM-DD ET); empty = the first verified scheduled run. | When re-baselining. |
+| `ALT_AGI_AGENT_VALUE_MIN_DAYS` | `int` | `28` | Trading days the verdict stays `COLLECTING`. | |
+| `ALT_AGI_AGENT_VALUE_MIN_CONFIRMED` | `int` | `3` | Automatically confirmed defects + improved experiments needed for `VALUE_SHOWN` (with verified-run rate ≥ 0.8). | |
 | `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. `false` is refused in production while the tier is required. | `true` only for an external agent without `AGENT_URL`. |
 
 ---

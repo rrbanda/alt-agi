@@ -125,6 +125,23 @@ AGENT_SCHEDULED_FAILED = _get_or_create(
     Gauge, "altagi_agent_scheduled_run_failed",
     "1 when today's scheduled agent run finished without a verified completion", ("skill",),
 )
+AGENT_VALUE_VERDICT = _get_or_create(
+    Gauge, "altagi_agent_value_verdict",
+    "1 for the current autonomous value verdict (COLLECTING|VALUE_SHOWN|NO_VALUE_YET), 0 for the others",
+    ("verdict",),
+)
+AGENT_CONFIRMED_DEFECTS = _get_or_create(
+    Gauge, "altagi_agent_confirmed_defects",
+    "Agent defects confirmed automatically (auto-filed issue closed as completed) in the assessment window",
+)
+AGENT_ESCALATIONS_PENDING = _get_or_create(
+    Gauge, "altagi_agent_escalations_pending",
+    "Defect findings eligible for automatic escalation with no GitHub issue recorded yet",
+)
+AGENT_ESCALATIONS_OLDEST_PENDING_AGE = _get_or_create(
+    Gauge, "altagi_agent_escalations_oldest_pending_age_seconds",
+    "Age of the oldest eligible-but-unfiled escalation; 0 when none (issue filer not running?)",
+)
 AGENT_BUDGET_REMAINING = _get_or_create(
     Gauge, "altagi_agent_budget_remaining_tokens",
     "AGENT_DAILY_TOKEN_BUDGET minus tokens used by agent runs started today (ET)",

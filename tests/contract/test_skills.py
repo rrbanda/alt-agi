@@ -13,6 +13,7 @@ EXPECTED_SKILLS = [
     "strategy-optimization",
     "quantitative-research",
     "session-debrief",
+    "pipeline-audit",
 ]
 
 

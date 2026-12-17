@@ -70,12 +70,12 @@ async def test_skills_list(api_client):
     resp = await api_client.get("/v1/skills")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["count"] == 8
+    assert data["count"] == 9
     names = {s["name"] for s in data["skills"]}
     expected = {
         "session-debrief", "regime-review", "catalyst-review",
         "portfolio-analysis", "execution-analysis", "performance-evaluation",
-        "strategy-optimization", "quantitative-research",
+        "strategy-optimization", "quantitative-research", "pipeline-audit",
     }
     assert names == expected
 

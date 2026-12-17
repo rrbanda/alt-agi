@@ -223,3 +223,21 @@ groups:
         annotations:
           summary: "Agent findings unreviewed for more than 7 days"
           description: "Value cannot be demonstrated without reviews. GET /v1/agent/findings?status=open, then POST /v1/agent/findings/{id}/review (admin)."
+
+      - alert: AltAgiAgentEscalationsNotFiled
+        expr: altagi_agent_escalations_oldest_pending_age_seconds > 86400
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Auto-escalated agent defects not filed as GitHub issues for more than 24h"
+          description: "altagi_agent_escalations_pending defects are eligible but no issue was recorded. The host-side scripts/file_agent_issues.py (gh CLI, issue-filer token) is not running or failing — without it defects are never confirmed and the value verdict cannot move."
+
+      - alert: AltAgiAgentNoValueYet
+        expr: altagi_agent_value_verdict{verdict="NO_VALUE_YET"} == 1
+        for: 1d
+        labels:
+          severity: info
+        annotations:
+          summary: "Agent tier has shown no automatically confirmed value after the assessment window"
+          description: "GET /v1/agent/value → verdict. Fewer than ALT_AGI_AGENT_VALUE_MIN_CONFIRMED confirmed defects / improved experiments, or verified-run rate < 80%. Owner decision: consider ALT_AGI_AGENT_REQUIRED=false (never changed automatically)."

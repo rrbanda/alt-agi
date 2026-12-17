@@ -111,6 +111,7 @@ cover it in `tests/integration/test_agent_tier.py`.
 | `session-debrief/` | Post-close debrief (`publish_session_debrief`), experiment proposals |
 | `regime-review/` | Review of the deterministic regime record (public data) |
 | `catalyst-review/` | Review of catalyst classifications against filings/news |
+| `pipeline-audit/` | Nightly audit of the day's deterministic records → typed defects (PIPELINE_AUDIT) |
 | `performance-evaluation/` | Performance analysis from PERFORMANCE snapshots |
 | `execution-analysis/` | `ExecutionAnalysis` from EXECUTIONS snapshots |
 | `portfolio-analysis/` | Exposure / concentration analysis |

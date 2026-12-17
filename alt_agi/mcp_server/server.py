@@ -42,7 +42,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field, field_validator
 
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
-from alt_agi.contracts.advisory import AdvisoryKind, Hypothesis, Observation
+from alt_agi.contracts.advisory import AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation
 from alt_agi.contracts.core import SnapshotType
 
 logger = logging.getLogger(__name__)
@@ -549,7 +549,8 @@ async def get_session_summary(ctx: Context, session_date: DATE, strategy_id: STR
     "List intelligence records (deterministic decision records and advisory analyses). Returns "
     "summaries (id, type, status, as_of, summary, key typed fields) — call get_intelligence(id) for a "
     "full record, or include_full=true (costly). known_at (ISO timestamp) asks for what was known at "
-    "that time where the server supports bitemporal reads."))
+    "that time where the server supports bitemporal reads. include_superseded=true also returns records "
+    "that a later record superseded (e.g. the premarket regime next to its -open refresh)."))
 @_compact_result
 async def list_intelligence(
     ctx: Context,
@@ -560,6 +561,7 @@ async def list_intelligence(
     typed_output_type: str | None = Field(default=None, max_length=64),
     known_at: datetime | None = None,
     include_expired: bool = False,
+    include_superseded: bool = False,
     include_full: bool = False,
     limit: int = Field(default=10, ge=1, le=25),
 ) -> dict[str, Any]:
@@ -567,7 +569,8 @@ async def list_intelligence(
         "strategy_id": strategy_id, "environment": environment, "session_date": session_date,
         "skill_name": skill_name, "typed_output_type": typed_output_type,
         "known_at": _iso(known_at) if known_at else None,
-        "exclude_expired": "false" if include_expired else "true", "limit": str(limit)}
+        "exclude_expired": "false" if include_expired else "true",
+        "exclude_superseded": "false" if include_superseded else None, "limit": str(limit)}
     data = await _call(ctx, "GET", "/v1/intelligence", params=params)
     if not include_full:
         data = _summarize_items(data, summarize_intelligence)
@@ -839,7 +842,7 @@ async def get_market_data(
 
 AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-analysis",
                      "portfolio-analysis", "quantitative-research", "strategy-optimization",
-                     "regime-review", "catalyst-review"]
+                     "regime-review", "catalyst-review", "pipeline-audit"]
 
 
 @mcp.tool(description=(
@@ -847,7 +850,10 @@ AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-ana
     "deterministic records; reviewed records are referenced by id only. skill_name, session_date, "
     "strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is "
     "refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each "
-    "statement must appear in the evidence it cites (use calc for derived values)."))
+    "statement must appear in the evidence it cites (use calc for derived values). checks / defects are "
+    "for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected "
+    "record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are "
+    "added to reviewed_record_ids."))
 async def publish_advisory_analysis(
     ctx: Context,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
@@ -864,6 +870,8 @@ async def publish_advisory_analysis(
     limitations: list[str] = Field(default_factory=list, max_length=20),
     input_snapshot_ids: list[str] = Field(default_factory=list, max_length=20),
     valid_days: int = Field(default=30, ge=1, le=365),
+    checks: list[AuditCheck] = Field(default_factory=list, max_length=60),
+    defects: list[Defect] = Field(default_factory=list, max_length=30),
 ) -> PublishResult:
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
     run = _active_run()
@@ -872,17 +880,26 @@ async def publish_advisory_analysis(
     if spec is not None and kind not in spec.kinds:
         raise ToolError(f"analysis_kind {kind!r} is not an output of skill {run.skill!r}; "
                         f"allowed: {list(spec.kinds)}")
+    if (checks or defects) and kind != AdvisoryKind.PIPELINE_AUDIT.value:
+        raise ToolError("checks / defects are only accepted for analysis_kind PIPELINE_AUDIT "
+                        "(skill pipeline-audit); put other disagreements in `disagreements`")
+    reviewed = list(dict.fromkeys([*reviewed_record_ids,
+                                   *(r for item in [*checks, *defects] for r in item.record_ids)]))
     typed = {
         "advisory_only": True, "analysis_kind": kind,
-        "reviewed_record_ids": reviewed_record_ids,
+        "reviewed_record_ids": reviewed,
         "observations": [o.model_dump() for o in observations],
         "hypotheses": [h.model_dump() for h in hypotheses],
         "disagreements": [d.model_dump() for d in disagreements],
         "open_questions": open_questions,
     }
+    if kind == AdvisoryKind.PIPELINE_AUDIT.value:
+        typed["checks"] = [c.model_dump() for c in checks]
+        typed["defects"] = [d.model_dump() for d in defects]
     return await _publish_record(
         ctx, typed_output_type="AdvisoryAnalysis", typed_output=typed, summary=summary,
-        cited_evidence=_claim_ids(observations, hypotheses, disagreements) + list(evidence_ids),
+        cited_evidence=_claim_ids(observations, hypotheses, disagreements, checks, defects)
+        + list(evidence_ids),
         limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=valid_days,
         requested_skill=skill_name, requested_strategy=strategy_id, requested_session_date=session_date)
 
@@ -909,7 +926,7 @@ async def publish_session_debrief(
         summary=summary, strategy_id=strategy_id, session_date=session_date,
         reviewed_record_ids=reviewed_record_ids, observations=observations, hypotheses=hypotheses,
         disagreements=disagreements, open_questions=open_questions, evidence_ids=evidence_ids,
-        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=90)
+        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=90, checks=[], defects=[])
 
 
 @mcp.tool(description=(
