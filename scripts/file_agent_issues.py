@@ -4,7 +4,10 @@
 Runs on a HOST where the ``gh`` CLI is already authenticated (alt-agi holds no GitHub
 token). Uses only the standard library + ``gh``. Idempotent: before creating an issue it
 searches the repo for an issue whose body carries the finding's marker
-(``<!-- alt-agi-finding: fnd_… -->``) and records that one instead.
+(``<!-- alt-agi-finding: fnd_… -->``) and records that one instead. Only issues AUTHORED BY
+the authenticated ``gh`` identity (``gh api user``) are ever linked or synced: on a public
+repo anyone can open an issue carrying the marker, and linking it would let an outsider
+close it as completed and inflate "confirmed".
 
     ALT_AGI_URL=http://localhost:8090 \\
     ALT_AGI_ISSUE_FILER_TOKEN=<plaintext of the issue-filer token> \\
@@ -20,7 +23,7 @@ Steps:
   2. For every finding with status ``escalated`` → read the state of the issue at the
      STORED ``issue_url`` (owner/repo/number parsed from it; skipped when it does not
      parse, its number differs from the stored ``issue_number`` or its repo is not
-     ``--repo``) and POST /v1/agent/findings/{id}/issue-state {state, state_reason,
+     ``--repo``, or the issue's author is not the filer identity) and POST /v1/agent/findings/{id}/issue-state {state, state_reason,
      issue_url} (closed as completed confirms the defect; not planned / duplicate rejects it).
 
 The token is read from the environment, sent only in the Authorization header and never
@@ -65,16 +68,41 @@ def _api(base: str, token: str, method: str, path: str, body: dict | None = None
 
 
 def _gh(args: list[str], stdin: str | None = None) -> str:
-    proc = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=60, check=False)
+    what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}".strip()
+    try:
+        proc = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{what} timed out after 60s") from None
+    except OSError as exc:
+        raise RuntimeError(f"{what} could not run: {exc}") from None
     if proc.returncode != 0:
         raise RuntimeError(f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed: {proc.stderr.strip()[:300]}")
     return proc.stdout
 
 
-def find_existing(repo: str, finding_id: str, marker: str) -> tuple[str, int] | None:
-    out = _gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", "20",
-               "--search", f"{finding_id} in:body", "--json", "number,url,body"])
+# Per-item failures: gh/alt-agi errors, gh timeouts / missing binary, malformed JSON or items.
+ITEM_ERRORS = (ApiError, RuntimeError, subprocess.TimeoutExpired, OSError, KeyError, ValueError)
+
+
+def filer_login() -> str:
+    """Login of the account ``gh`` is authenticated as (the only author whose issues we trust)."""
+    login = _gh(["api", "user", "--jq", ".login"]).strip()
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?", login):
+        raise RuntimeError(f"could not determine the gh login (got {login[:60]!r})")
+    return login
+
+
+def _author(issue: dict) -> str:
+    author = issue.get("author")
+    return str((author.get("login") if isinstance(author, dict) else author) or "")
+
+
+def find_existing(repo: str, finding_id: str, marker: str, filer: str) -> tuple[str, int] | None:
+    out = _gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", "20", "--author", "@me",
+               "--search", f"{finding_id} in:body", "--json", "number,url,body,author"])
     for issue in json.loads(out or "[]"):
+        if _author(issue).lower() != filer.lower():     # defence in depth on top of --author @me
+            continue
         if marker in (issue.get("body") or ""):
             return issue["url"], int(issue["number"])
     return None
@@ -102,7 +130,7 @@ def create_issue(repo: str, item: dict) -> tuple[str, int]:
     return m.group(0), int(m.group(1))
 
 
-def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, int]:
+def file_escalations(base: str, token: str, repo: str, dry_run: bool, filer: str) -> tuple[int, int]:
     """Returns (filed, failed). Fetching the list is fatal; a failing item is not."""
     data = _api(base, token, "GET", "/v1/agent/findings/escalations", params={"limit": "50"})
     if not data.get("enabled"):
@@ -120,14 +148,14 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool) -> tuple[i
     for item in items:
         fid = item.get("finding_id", "?")
         try:
-            existing = find_existing(repo, fid, item["marker"])
+            existing = find_existing(repo, fid, item["marker"], filer)
             if dry_run:
                 print(f"[dry-run] {fid}: {'existing ' + existing[0] if existing else 'would create'} — {item['title']}")
                 continue
             url, number = existing if existing else create_issue(repo, item)
             res = _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-filed",
                        body={"issue_url": url, "issue_number": number})
-        except (ApiError, RuntimeError, KeyError, ValueError) as exc:   # one bad item never stops the run
+        except ITEM_ERRORS as exc:   # one bad item never stops the run
             print(f"error: {fid}: {exc}", file=sys.stderr)
             failed += 1
             continue
@@ -142,7 +170,7 @@ def parse_issue_url(url: str) -> tuple[str, int] | None:
     return (f"{m.group(1)}/{m.group(2)}", int(m.group(3))) if m else None
 
 
-def sync_states(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, int]:
+def sync_states(base: str, token: str, repo: str, dry_run: bool, filer: str) -> tuple[int, int]:
     """Returns (synced, failed). Listing is fatal; a failing finding is not."""
     rows = _api(base, token, "GET", "/v1/agent/findings",
                 params={"status": "escalated", "kind": "defect", "limit": "500"}).get("items") or []
@@ -150,8 +178,8 @@ def sync_states(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, i
     for row in rows:
         fid = row.get("finding_id", "?")
         try:
-            done = _sync_one(base, token, repo, dry_run, fid)
-        except (ApiError, RuntimeError, ValueError) as exc:   # json errors are ValueError
+            done = _sync_one(base, token, repo, dry_run, fid, filer)
+        except ITEM_ERRORS as exc:   # json errors are ValueError
             print(f"error: {fid}: {exc}", file=sys.stderr)
             failed += 1
             continue
@@ -159,7 +187,7 @@ def sync_states(base: str, token: str, repo: str, dry_run: bool) -> tuple[int, i
     return synced, failed
 
 
-def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str) -> bool:
+def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str, filer: str) -> bool:
     issue = (_api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {})
     url = str(issue.get("issue_url") or "")
     parsed = parse_issue_url(url)
@@ -174,9 +202,13 @@ def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str) -> bool
         print(f"skip {fid}: issue {url} is not in --repo {repo}", file=sys.stderr)
         return False
     view = json.loads(_gh(["issue", "view", str(number), "--repo", url_repo,
-                           "--json", "number,url,state,stateReason"]) or "{}")
+                           "--json", "number,url,state,stateReason,author"]) or "{}")
     if view.get("number") not in (None, number) or (view.get("url") and view["url"] != url):
         print(f"skip {fid}: gh returned a different issue for {url}", file=sys.stderr)
+        return False
+    if _author(view).lower() != filer.lower():
+        print(f"warning: skip {fid}: issue {url} was authored by {_author(view)[:60]!r}, "
+              f"not the filer {filer!r}", file=sys.stderr)
         return False
     state = str(view.get("state") or "").lower()
     reason = str(view.get("stateReason") or "").lower() or None
@@ -208,9 +240,10 @@ def main(argv: list[str] | None = None) -> int:
         print("--repo owner/name (or ALT_AGI_GITHUB_ISSUES_REPO) is required", file=sys.stderr)
         return 2
     try:
-        filed, file_failed = file_escalations(args.url, token, args.repo, args.dry_run)
-        synced, sync_failed = sync_states(args.url, token, args.repo, args.dry_run)
-    except (ApiError, RuntimeError, ValueError) as exc:
+        filer = filer_login()
+        filed, file_failed = file_escalations(args.url, token, args.repo, args.dry_run, filer)
+        synced, sync_failed = sync_states(args.url, token, args.repo, args.dry_run, filer)
+    except (ApiError, RuntimeError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     failed = file_failed + sync_failed
