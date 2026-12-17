@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import re
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import forbid_agent_principal
 from alt_agi.contracts.core import SnapshotType, SourceSnapshot
-from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.duckdb_database import SESSION_DATE_INFERRED_TYPES, get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
     ConflictError,
@@ -92,6 +93,71 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     return errors
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def payload_session_date(payload: Any) -> str | None:
+    """``payload.session_date`` when it is a valid ISO date (YYYY-MM-DD), else None."""
+    value = payload.get("session_date") if isinstance(payload, dict) else None
+    if not isinstance(value, str) or not _ISO_DATE.match(value):
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
+def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
+    """(session_date, inferred) for a snapshot body.
+
+    ``context.session_date`` wins. When it is absent and the snapshot is a
+    post-session type (``SESSION_DATE_INFERRED_TYPES``), the payload's own ISO
+    ``session_date`` is used (alt-backend's orb_eod published TRADE_OUTCOME without
+    context.session_date, which hid every outcome from session-scoped reads). An
+    inferred date is stored in the ``session_date`` column but is not client-supplied
+    context, so it is excluded from the canonical digest (replays stay idempotent).
+    """
+    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    if ctx.get("session_date"):
+        return ctx.get("session_date"), False
+    if body.get("snapshot_type") not in SESSION_DATE_INFERRED_TYPES:
+        return None, False
+    inferred = payload_session_date(body.get("payload"))
+    return inferred, inferred is not None
+
+
+def snapshot_row(body: dict[str, Any], *, default_source_ref: str = "",
+                 default_quality: str | None = None) -> dict[str, Any]:
+    """Flat repository row for a validated snapshot body (shared by POST and import)."""
+    context = body.get("context") or {}
+    session_date, inferred = resolve_session_date(body)
+    return {
+        "snapshot_id": body["snapshot_id"],
+        "snapshot_type": body.get("snapshot_type", ""),
+        "installation_id": context.get("installation_id", ""),
+        "environment": context.get("environment", ""),
+        "account_ref": context.get("account_ref", ""),
+        "strategy_id": context.get("strategy_id", ""),
+        "strategy_version": context.get("strategy_version", ""),
+        "config_digest": context.get("config_digest", ""),
+        "session_id": context.get("session_id"),
+        "session_date": session_date,
+        "session_date_inferred": inferred,
+        "data_feed": context.get("data_feed", ""),
+        "source_type": context.get("source_type", ""),
+        "quality": body.get("quality") or default_quality,
+        # Producer digest (opaque, optional). The canonical digest used for
+        # idempotency is always computed server-side by the repository.
+        "content_digest": body.get("content_digest") or "",
+        "observed_at": body.get("observed_at", ""),
+        "available_at": body.get("available_at", ""),
+        "payload": body.get("payload", {}),
+        "limitations": body.get("limitations", []),
+        "source_ref": body.get("source_ref") or default_source_ref,
+    }
+
+
 def _repo() -> SnapshotRepo:
     return SnapshotRepo(get_duck())
 
@@ -110,31 +176,7 @@ async def create_snapshot(
         raise HTTPException(status_code=422, detail={"errors": errors})
 
     snapshot_id = body["snapshot_id"]
-    context = body.get("context", {})
-
-    row = {
-        "snapshot_id": snapshot_id,
-        "snapshot_type": body["snapshot_type"],
-        "installation_id": context.get("installation_id", ""),
-        "environment": context.get("environment", ""),
-        "account_ref": context.get("account_ref", ""),
-        "strategy_id": context.get("strategy_id", ""),
-        "strategy_version": context.get("strategy_version", ""),
-        "config_digest": context.get("config_digest", ""),
-        "session_id": context.get("session_id"),
-        "session_date": context.get("session_date"),
-        "data_feed": context.get("data_feed", ""),
-        "source_type": context.get("source_type", ""),
-        "quality": body["quality"],
-        # Producer digest (opaque, optional). The canonical digest used for
-        # idempotency is always computed server-side by the repository.
-        "content_digest": body.get("content_digest") or "",
-        "observed_at": body["observed_at"],
-        "available_at": body["available_at"],
-        "payload": body["payload"],
-        "limitations": body.get("limitations", []),
-        "source_ref": body.get("source_ref", ""),
-    }
+    row = snapshot_row(body)
 
     repo = _repo()
     try:

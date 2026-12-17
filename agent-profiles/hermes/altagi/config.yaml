@@ -9,10 +9,17 @@
 #                                             alt-agi's ALT_AGI_API_TOKENS (never admin)
 #   API_SERVER_ENABLED / API_SERVER_KEY / API_SERVER_HOST — Hermes API server (port 8642)
 #
+# The agent tier is MANDATORY in alt-agi production deployments (ALT_AGI_AGENT_REQUIRED)
+# and advisory only. Cost is bounded by alt-agi, not by this profile: a daily token
+# budget and per-run cap (ALT_AGI_AGENT_DAILY_TOKEN_BUDGET / _MAX_TOKENS_PER_RUN) and
+# compact, summarised MCP read payloads.
+#
 # The agent reaches alt-agi ONLY through the typed MCP tools below. It has no terminal,
 # code-execution, file, browser or web tools, so it never sees the alt-agi token and
 # cannot call alt-agi (or anything else) outside those tools.
-_config_version: 51
+# Validated against Hermes v1.0.5 — docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a
+# (the digest compose.yaml / compose.dev.yaml pin). Bump _config_version with the image.
+_config_version: 59
 
 model:
   provider: openai
@@ -64,7 +71,8 @@ mcp_servers:
       Authorization: "Bearer ${ALT_AGI_HERMES_TOKEN}"
     trust: full
     timeout: 120
-    connect_timeout: 30
+    # Must equal alt_agi.mcp_server.server.TOOL_NAMES (tests/integration/test_agent_tier.py);
+    # alt-backend's kube/hermes-configmap.yaml mirrors this list.
     tools:
       include:
         - get_session_summary
@@ -78,11 +86,13 @@ mcp_servers:
         - list_experiments
         - get_experiment
         - get_market_data
+        - calc
         - publish_advisory_analysis
         - publish_session_debrief
         - publish_execution_analysis
         - create_experiment
         - publish_experiment_result
+        - report_no_op
       resources: false
       prompts: false
 

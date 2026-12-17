@@ -329,6 +329,9 @@ _SSE_OPENAPI_EXTRA = {
                             "- `resync`: `{reason, last_event_id}` — subscriber was too slow and was dropped; the stream ends. Reconnect with Last-Event-ID.\n"
                             "- `generation_started`: `{typed_output_type, producer, snapshot_id, started_at, strategy_id, ts}`\n"
                             "- `generation_complete`: `{typed_output_type, strategy_id, ts}`\n"
+                            "- `agent_run_started`: `{run_id, skill, environment}`\n"
+                            "- `agent_run_finished`: `{run_id, skill, environment, status, verified, outcome}`\n"
+                            "- `agent_run_skipped`: `{run_id, skill, environment, reason}`\n"
                             "- `heartbeat`: `{type, ts, subscribers}` — sent every 15s, not in event history\n\n"
                             "Intelligence and pipeline_* events also carry `source_type` and `environment` of the "
                             "record/snapshot they describe; a token with an `environments` list only receives "
@@ -377,7 +380,8 @@ async def session_stream(
         description="Comma-separated event types to filter (default: all). "
                     "Options: intelligence_published, pipeline_started, pipeline_step_started, "
                     "pipeline_step_complete, pipeline_complete, pipeline_error, "
-                    "generation_started, generation_complete",
+                    "generation_started, generation_complete, agent_run_started, "
+                    "agent_run_finished, agent_run_skipped",
     ),
     last_event_id: int | None = Query(None, alias="Last-Event-ID", description="Resume from event ID"),
     last_event_id_header: str | None = Header(

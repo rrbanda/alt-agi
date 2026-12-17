@@ -27,6 +27,12 @@ Why `LIVE_ACTUAL` and `PAPER_ACTUAL` intelligence are strictly separated, and wh
 
 ---
 
+### [Agent Value Measurement](agent-value.md)
+
+The agent tier is mandatory and advisory. How its claims become reviewable findings, how operators grade them, and how `GET /v1/agent/value` reports — honestly — whether the agent earns its token cost.
+
+---
+
 ### [Typed Outputs](typed-outputs.md)
 
 All 16 typed output types with field tables and example JSON. Covers what each type means, which skill produces it, and how to filter by `typed_output_type` in queries. Includes `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `TradeSignal`, `PositionSizeRecommendation`, and 11 others.

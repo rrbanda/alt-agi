@@ -172,3 +172,54 @@ groups:
           severity: warning
         annotations:
           summary: "Scheduled backups are enabled but no completed backup exists"
+
+  # Agent tier — advisory, OFF the order path, but mandated ON in every deployment.
+  # None of these affect trading; they keep the tier observable and its value measurable.
+  # Gauges come from the agent loop (every AGENT_POLL_INTERVAL_SECONDS, default 60s).
+  - name: alt-agi-agent-tier
+    rules:
+      - alert: AltAgiAgentScheduledRunMissing
+        # 1 only on NYSE trading days, 30 min after the entry's AGENT_SCHEDULE slot.
+        expr: altagi_agent_scheduled_run_missing == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled agent run {{ $labels.skill }} has not started today"
+          description: "Check GET /v1/agent/status (gateway, schedule, budget) and the alt-agi logs. The tier is mandated ON."
+
+      - alert: AltAgiAgentScheduledRunFailed
+        expr: altagi_agent_scheduled_run_failed == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Today's scheduled agent run {{ $labels.skill }} did not finish verified"
+          description: "Inspect GET /v1/agent/runs?skill={{ $labels.skill }} — status, error and grounding_problems."
+
+      - alert: AltAgiAgentGatewayDown
+        expr: altagi_agent_gateway_up == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent gateway unreachable for 15 minutes"
+          description: "GET {AGENT_URL}/v1/models has not answered 2xx. alt-agi itself stays healthy; agent runs cannot start. See GET /v1/agent/status?refresh=true."
+
+      - alert: AltAgiAgentBudgetExhausted
+        expr: altagi_agent_budget_exhausted == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent daily token budget exhausted"
+          description: "The remaining budget (altagi_agent_budget_remaining_tokens) cannot fit one more run; scheduled runs are skipped (recorded with the reason) until the next ET day. Review per-run usage (runtime.over_token_cap) before raising ALT_AGI_AGENT_DAILY_TOKEN_BUDGET."
+
+      - alert: AltAgiAgentFindingsUnreviewed
+        expr: altagi_agent_findings_oldest_open_age_seconds > 7 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent findings unreviewed for more than 7 days"
+          description: "Value cannot be demonstrated without reviews. GET /v1/agent/findings?status=open, then POST /v1/agent/findings/{id}/review (admin)."

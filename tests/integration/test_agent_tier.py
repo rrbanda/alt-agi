@@ -124,6 +124,8 @@ def _advisory(intel_id: str, run_id: str | None, entry: dict | None = None, **ov
                   typed_output_type="AdvisoryAnalysis",
                   typed_output={"advisory_only": True, "analysis_kind": "SESSION_DEBRIEF"})
     body["producer_run_id"] = run_id or ""
+    # agent records are stamped with the run's scope (session 2026-12-15, ALT-ORB-01, paper)
+    body["context"] = {**body["context"], "session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"}
     if entry is not None:
         body["evidence"] = [_rendered(entry)]
         body["typed_output"] = {**body["typed_output"], "observations": [
@@ -344,7 +346,7 @@ async def test_mcp_publish_debrief_stamps_provenance(db, client):
         ev_id = read.structuredContent["evidence_id"]
         res = await sess.call_tool("publish_session_debrief", {
             "session_date": "2026-12-15",
-            "summary": "Two trades; both stopped out in the first 15 minutes.",
+            "summary": "Both trades stopped out shortly after entry.",
             "observations": [{"statement": "Both entries came within 2 minutes of the OR break",
                               "grounded_in": [ev_id], "kind": "observation"}],
             "hypotheses": [{"statement": "A 5-minute confirmation filter reduces false breaks",
@@ -374,18 +376,33 @@ async def test_mcp_publish_debrief_stamps_provenance(db, client):
 
 
 async def test_mcp_public_scope_maps_to_public_observation(db, client):
+    """regime-review is a public-review skill: public only when ALL cited evidence is public."""
+    from tests.integration.test_data_integrity import _snap
     await _activate(skill="regime-review")
+    r = await client.post("/v1/snapshots", json=_snap("snap-public-1", source_type="PUBLIC_OBSERVATION",
+                                                       environment="public", snapshot_type="MARKET"),
+                          headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
-        ev_id = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
-                 ).structuredContent["evidence_id"]
+        pub_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-public-1"})
+                  ).structuredContent["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
-            "skill_name": "regime-review", "analysis_kind": "REGIME_REVIEW", "data_scope": "public",
-            "summary": "Deterministic regime agrees with breadth.", "session_date": "2026-12-15",
-            "evidence_ids": [ev_id]})
+            "summary": "Deterministic regime agrees with breadth.", "evidence_ids": [pub_ev]})
+        assert not res.isError, res.content
+        out = res.structuredContent
+        assert out["environment"] == "public" and out["skill_name"] == "regime-review"
+        rec = (await client.get(f"/v1/intelligence/{out['id']}", headers=H(READ_TOK))).json()
+        assert rec["context"]["source_type"] == "PUBLIC_OBSERVATION"
+        assert rec["typed_output"]["analysis_kind"] == "REGIME_REVIEW"
+        # citing paper data as well → labelled with the run's account environment
+        paper_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+                    ).structuredContent["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Regime vs fills.", "evidence_ids": [pub_ev, paper_ev]})
         assert not res.isError, res.content
         rec = (await client.get(f"/v1/intelligence/{res.structuredContent['id']}", headers=H(READ_TOK))).json()
-        assert rec["context"]["source_type"] == "PUBLIC_OBSERVATION"
+        assert rec["context"]["source_type"] == "PAPER_ACTUAL" and rec["context"]["environment"] == "paper"
 
 
 async def test_mcp_experiment_lifecycle(db, client):
@@ -548,27 +565,90 @@ async def test_agent_runs_api_disabled_without_agent_url(client, monkeypatch):
     assert r.status_code == 503
 
 
-# ── post-close debrief scheduling ────────────────────────────────────────────
+# ── post-close schedule ──────────────────────────────────────────────────────
 
-def test_debrief_due_only_after_close_on_trading_days(monkeypatch):
-    monkeypatch.setattr(settings, "AGENT_DEBRIEF_TIME_ET", "16:15")
-    assert not service.debrief_due(datetime(2026, 12, 15, 16, 10, tzinfo=ET))
-    assert service.debrief_due(datetime(2026, 12, 15, 16, 20, tzinfo=ET))
-    assert not service.debrief_due(datetime(2026, 12, 19, 17, 0, tzinfo=ET))   # Saturday
-    assert not service.debrief_due(datetime(2026, 12, 25, 17, 0, tzinfo=ET))   # Christmas
-    monkeypatch.setattr(settings, "AGENT_DEBRIEF_TIME_ET", "09:35")             # misconfigured
-    assert not service.debrief_due(datetime(2026, 12, 15, 9, 40, tzinfo=ET))
+def test_default_schedule_parses_to_existing_skills():
+    entries = service.parse_schedule()
+    assert [(e.skill, e.at_et) for e in entries] == [
+        ("session-debrief", "16:15"), ("regime-review", "16:20"), ("catalyst-review", "16:25")]
+    for e in entries:   # every scheduled skill has a reviewed SKILL.md delivered inline
+        assert service.load_skill_text(e.skill)
 
 
-async def test_debrief_starts_once_per_day(db, monkeypatch):
+@pytest.mark.parametrize("raw,match", [
+    ("session-debrief@09:35", "before the 16:00 ET close"),
+    ("market-regime@16:30", "not an agent skill"),
+    ("session-debrief", "skill@HH:MM"),
+    ("session-debrief@4pm", "not HH:MM"),
+    ("session-debrief@16:15,session-debrief@16:30", "twice"),
+])
+def test_schedule_rejects_unsafe_or_malformed_entries(raw, match):
+    with pytest.raises(ValueError, match=match):
+        service.parse_schedule(raw)
+
+
+async def _run_schedule_until_idle(now) -> list[str]:
+    """Drive the scheduler like its poll loop: start, wait for the run, repeat."""
+    started = []
+    for _ in range(10):
+        run_id = await service.maybe_start_scheduled(now)
+        if run_id is None:
+            break
+        started.append(run_id)
+        await _wait_finished(run_id)
+    return started
+
+
+async def test_schedule_runs_each_skill_once_sequentially_after_close(db, monkeypatch):
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
-    now = datetime(2026, 12, 15, 16, 30, tzinfo=ET)
-    run_id = await service.maybe_start_debrief(now)
-    assert run_id
-    row = await _wait_finished(run_id)
-    assert row["skill"] == "session-debrief" and row["trigger"] == "schedule"
-    assert row["args"]["session_date"] == "2026-12-15"
-    assert await service.maybe_start_debrief(now) is None   # persisted: not twice
+    # before the close / first slot: nothing
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 10, tzinfo=ET)) is None
+    # 16:21 → debrief then regime-review are due; catalyst-review (16:25) is not
+    started = await _run_schedule_until_idle(datetime(2026, 12, 15, 16, 21, tzinfo=ET))
+    rows = [await AgentRunRepo(db).get(r) for r in started]
+    assert [r["skill"] for r in rows] == ["session-debrief", "regime-review"]
+    assert all(r["trigger"] == "schedule" and r["args"]["session_date"] == "2026-12-15" for r in rows)
+    # 16:30 → only the remaining entry runs; nothing is repeated (persisted dedupe)
+    started = await _run_schedule_until_idle(datetime(2026, 12, 15, 16, 30, tzinfo=ET))
+    assert [(await AgentRunRepo(db).get(r))["skill"] for r in started] == ["catalyst-review"]
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 23, 0, tzinfo=ET)) is None
+
+
+async def test_schedule_waits_while_a_run_is_active(db, monkeypatch):
+    gate = asyncio.Event()
+
+    async def _slow(*a, **k):
+        await gate.wait()
+        return RunResult(run_id="r", status="failed", error="x")
+    monkeypatch.setattr(service.agent_harness, "run_skill", _slow)
+    now = datetime(2026, 12, 15, 17, 0, tzinfo=ET)
+    first = await service.maybe_start_scheduled(now)
+    assert first and await service.maybe_start_scheduled(now) is None   # single active run
+    gate.set()
+    await _wait_finished(first)
+    second = await service.maybe_start_scheduled(now)
+    assert (await AgentRunRepo(db).get(second))["skill"] == "regime-review"
+    await _wait_finished(second)
+
+
+async def test_schedule_skips_weekends_holidays_and_bad_config(db, monkeypatch):
+    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 19, 17, 0, tzinfo=ET)) is None  # Saturday
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 25, 17, 0, tzinfo=ET)) is None  # Christmas
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE", "session-debrief@09:35")
+    assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 17, 0, tzinfo=ET)) is None
+    assert await AgentRunRepo(db).list() == []
+
+
+async def test_status_reports_todays_schedule(db, client, monkeypatch):
+    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
+    state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    assert [(e["skill"], e["due"], e["run_id"]) for e in state["entries"]] == [
+        ("session-debrief", True, None), ("regime-review", False, None), ("catalyst-review", False, None)]
+    run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    await _wait_finished(run_id)
+    state = await service.schedule_state(datetime(2026, 12, 15, 16, 16, tzinfo=ET))
+    assert state["entries"][0]["run_id"] == run_id and state["entries"][0]["status"] == "failed"
 
 
 # ── evidence ledger & grounding (migration 9) ────────────────────────────────
@@ -705,7 +785,7 @@ async def test_get_performance_resolves_returns_by_reference(db, client):
         assert not res.isError, res.content
         out = res.structuredContent
         assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
-                "from": "ref"} in out["inputs"]
+                "from": "ref", "value": None} in out["inputs"]
         assert any(i["name"] == "trades" and i["from"] == "snapshot" for i in out["inputs"])
         assert out["given_inputs"] == []
         # the same returns given as literals are accepted but flagged as NOT derived
@@ -727,7 +807,7 @@ async def test_get_performance_resolves_returns_by_reference(db, client):
     assert perf["tool"] == "get_performance"
     assert perf["derived_from"] == ["snap-perf-1", snap["evidence_id"]]
     assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
-            "from": "ref"} in perf["inputs"]
+            "from": "ref", "value": None} in perf["inputs"]
     # a debrief citing the literal-input result renders that flag into its evidence
     from alt_agi.agent_tier.evidence import render_evidence
     from datetime import timezone
@@ -753,9 +833,9 @@ async def test_calc_tool_records_result_as_evidence(db, client):
         assert any("expression constants" in g for g in res.structuredContent["given_inputs"])
         res = await sess.call_tool("calc", {"expression": "__import__('os')", "variables": {}})
         assert res.isError and "calc refused" in res.content[0].text
-        # the calc result can itself be cited in a debrief
-        pub = await sess.call_tool("publish_session_debrief", {
-            "session_date": "2026-12-15", "summary": "s",
+        # the calc result can itself be cited in the skill's analysis
+        pub = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "s",
             "observations": [{"statement": "annualised mean return from the recorded series",
                               "grounded_in": [out["evidence_id"]]}]})
         assert not pub.isError, pub.content
@@ -788,7 +868,7 @@ async def test_experiment_result_metrics_by_reference(db, client):
     result = exp["results"][0]["result"] if "result" in exp["results"][0] else exp["results"][0]
     assert result["baseline_metrics"] == {"net_pnl": -82.0}          # resolved server-side
     assert {"name": "baseline_metrics.net_pnl", "ref": ev, "path": "payload.closed_trades[1].net_pnl",
-            "from": "ref"} in result["inputs"]
+            "from": "ref", "value": "-82"} in result["inputs"]
     assert any(i["name"] == "variant_metrics.net_pnl" and i["from"] == "given" for i in result["inputs"])
     assert any("agent-supplied literals" in lim and "variant_metrics.net_pnl" in lim
                for lim in result["limitations"])
@@ -871,8 +951,8 @@ async def test_over_cap_read_returns_data_is_citable_not_referenceable(db, clien
             "r": {"ref": over["evidence_id"], "path": "payload.daily_returns"}}})
         assert res.isError and "cannot be referenced by path" in res.content[0].text
         # citing it needs only the digest → accepted
-        pub = await sess.call_tool("publish_session_debrief", {
-            "session_date": "2026-12-15", "summary": "s",
+        pub = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "s",
             "observations": [{"statement": "five daily returns recorded",
                               "grounded_in": [over["evidence_id"]]}]})
         assert not pub.isError, pub.content
@@ -895,3 +975,21 @@ def test_agent_profile_disables_skill_crud():
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
     assert "skills" in cfg["agent"]["disabled_toolsets"]
     assert "external_dirs" not in (cfg.get("skills") or {})
+
+
+def test_agent_profile_exposes_exactly_the_mcp_tools():
+    import pathlib
+
+    import yaml
+
+    from alt_agi.mcp_server.server import TOOL_NAMES
+    cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
+    altagi = cfg["mcp_servers"]["altagi"]
+    include = altagi["tools"]["include"]
+    assert set(include) == set(TOOL_NAMES) and len(include) == len(set(include))   # drift is caught
+    assert "report_no_op" in include
+    assert cfg["_config_version"] == 59                       # Hermes v1.0.5
+    assert "connect_timeout" not in altagi                    # deprecated in Hermes v1.0.5
+    assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]
+    assert cfg["model"]["default"] == "${LLM_MODEL}"
+    assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}

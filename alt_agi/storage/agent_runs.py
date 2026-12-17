@@ -12,18 +12,66 @@ from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
+
+def run_tokens(usage: Any) -> int:
+    """Total tokens of one run from the gateway's usage object (0 when unknown).
+
+    Accepts ``total_tokens`` or the sum of input/output (``input_tokens``/``output_tokens``
+    or ``prompt_tokens``/``completion_tokens``).
+    """
+    if not isinstance(usage, dict):
+        return 0
+
+    def _n(key: str) -> int:
+        try:
+            return max(0, int(usage.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+    total = _n("total_tokens")
+    if total:
+        return total
+    return (_n("input_tokens") or _n("prompt_tokens")) + (_n("output_tokens") or _n("completion_tokens"))
+
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = (
     "completed", "failed", "cancelled", "interrupted", "timeout",
     "approval_denied", "error",
+    "skipped",   # never submitted (e.g. daily token budget exhausted); reason in ``error``
 )
 
-_JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids")
+_JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids", "outcome_detail")
 _COLS = (
     "run_id", "harness_run_id", "skill", "trigger", "args", "session_date", "status",
     "started_at", "finished_at", "usage", "runtime", "tools_called", "skill_loaded",
     "verified", "error", "produced_record_ids", "requested_by",
+    "outcome", "outcome_detail",          # migration 11: published | no_op (+ reason/evidence)
 )
+
+# Error prefixes of attempts that never reached the agent (retryable, M1).
+SUBMIT_FAILED_PREFIX = "submit failed"
+SUBMIT_HTTP_PREFIX = "submit returned HTTP"
+ORPHANED_PREFIX = "orphaned:"
+# alt-agi shut down gracefully while the run was active (the gateway run was stopped).
+SHUTDOWN_PREFIX = "shutdown:"
+# The gateway answered 404 for the run repeatedly while alt-agi polled its status.
+GATEWAY_LOST_PREFIX = "gateway lost run:"
+
+
+def is_retryable_attempt(row: dict[str, Any]) -> bool:
+    """A finished scheduled attempt that may be retried: it failed before the gateway
+    accepted it (connect error / HTTP error on submit — no harness run id), it was
+    orphaned by an alt-agi restart or interrupted by a graceful shutdown, or the gateway
+    forgot it before it produced any record. Everything else (a run the agent actually
+    worked on, a skip) is final for the slot."""
+    if row.get("status") != "error":
+        return False
+    err = str(row.get("error") or "")
+    if err.startswith(ORPHANED_PREFIX) or err.startswith(SHUTDOWN_PREFIX):
+        return True
+    if err.startswith(GATEWAY_LOST_PREFIX):
+        return not row.get("produced_record_ids")
+    return not row.get("harness_run_id") and (
+        err.startswith(SUBMIT_FAILED_PREFIX) or err.startswith(SUBMIT_HTTP_PREFIX))
 
 
 def _now() -> datetime:
@@ -61,6 +109,20 @@ class AgentRunRepo:
             )
         await self._db.run_async(_do)
 
+    async def create_skipped(self, *, run_id: str, skill: str, trigger: str, args: dict[str, Any],
+                             session_date: str | None, requested_by: str, reason: str) -> None:
+        """Record a run that was never submitted (status ``skipped``, reason in ``error``)."""
+        def _do() -> None:
+            now = _now()
+            self._db._db.execute(
+                "INSERT INTO agent_runs (run_id, skill, trigger, args, session_date, status, "
+                "started_at, finished_at, tools_called, produced_record_ids, requested_by, error) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [run_id, skill, trigger, json.dumps(args, default=str), session_date, "skipped",
+                 now, now, "[]", "[]", requested_by, reason],
+            )
+        await self._db.run_async(_do)
+
     async def update(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
@@ -95,12 +157,25 @@ class AgentRunRepo:
         return bool(row and row["status"] in ACTIVE_STATUSES)
 
     async def list(self, *, skill: str | None = None, status: str | None = None,
-                   session_date: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+                   session_date: str | None = None, limit: int = 50,
+                   environments: frozenset[str] | set[str] | None = None,
+                   environment: str | None = None) -> list[dict[str, Any]]:
+        """``environments`` (a token's allowed list) / ``environment`` filter on the run's
+        account environment (args.environment, default AGENT_SCHEDULE_ENVIRONMENT)."""
+        from alt_agi.agent_tier.value import run_environment_sql  # noqa: PLC0415
         where, params = [], []
         for col, val in (("skill", skill), ("status", status), ("session_date", session_date)):
             if val:
                 where.append(f"{col}=?")
                 params.append(val)
+        env_sql, env_params = run_environment_sql()
+        if environments is not None:
+            allowed = sorted(environments)
+            where.append(f"{env_sql} IN ({', '.join('?' for _ in allowed) or 'NULL'})")
+            params += env_params + allowed
+        if environment:
+            where.append(f"{env_sql} = ?")
+            params += env_params + [environment]
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         params.append(limit)
 
@@ -111,29 +186,64 @@ class AgentRunRepo:
             ).fetchall()
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
-    async def exists_for(self, *, skill: str, trigger: str, session_date: str) -> bool:
-        """True if a run for (skill, trigger, session_date) was already started."""
+    async def usage_since(self, since: datetime) -> list[dict[str, Any]]:
+        """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
         def _do():
             return self._db._db.execute(
-                "SELECT 1 FROM agent_runs WHERE skill=? AND trigger=? AND session_date=? LIMIT 1",
-                [skill, trigger, session_date],
-            ).fetchone()
-        return (await self._db.run_async(_do)) is not None
+                "SELECT run_id, status, usage FROM agent_runs WHERE started_at >= ?", [since]
+            ).fetchall()
+        out = []
+        for run_id, status, usage in await self._db.run_async(_do):
+            if isinstance(usage, str):
+                try:
+                    usage = json.loads(usage)
+                except ValueError:
+                    usage = {}
+            out.append({"run_id": run_id, "status": status, "usage": usage or {}})
+        return out
 
-    async def mark_orphans(self) -> int:
-        """At startup: runs left queued/running by a previous process can never finish."""
+    async def attempts_for(self, *, skill: str, trigger: str, session_date: str) -> list[dict[str, Any]]:
+        """Every attempt for (skill, trigger, session_date), oldest first."""
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE skill=? AND trigger=? AND session_date=? "
+                "ORDER BY started_at", [skill, trigger, session_date]).fetchall()
+        return [_row_to_dict(r) for r in await self._db.run_async(_do)]
+
+    async def exists_for(self, *, skill: str, trigger: str, session_date: str) -> bool:
+        """True if the slot (skill, trigger, session_date) is taken: an attempt is active,
+        or one finished in a way that is final for the slot (anything but a retryable
+        pre-gateway failure / orphan — see ``is_retryable_attempt``)."""
+        rows = await self.attempts_for(skill=skill, trigger=trigger, session_date=session_date)
+        return any(r["status"] in ACTIVE_STATUSES or not is_retryable_attempt(r) for r in rows)
+
+    async def mark_orphans(self) -> list[dict[str, Any]]:
+        """At startup: runs left queued/running by a previous process can never finish.
+
+        Returns [{run_id, harness_run_id}] so the caller can ask the gateway to stop the
+        harness runs that may still be going (best-effort)."""
         def _do():
             rows = self._db._db.execute(
-                "SELECT run_id FROM agent_runs WHERE status IN ('queued','running')"
+                "SELECT run_id, harness_run_id FROM agent_runs WHERE status IN ('queued','running')"
             ).fetchall()
-            for (rid,) in rows:
+            for rid, _hid in rows:
                 self._db._db.execute(
                     "UPDATE agent_runs SET status='error', finished_at=?, "
-                    "error='orphaned: alt-agi restarted while the run was active' WHERE run_id=?",
+                    f"error='{ORPHANED_PREFIX} alt-agi restarted while the run was active' WHERE run_id=?",
                     [_now(), rid],
                 )
-            return len(rows)
+            return [{"run_id": rid, "harness_run_id": hid} for rid, hid in rows]
         return await self._db.run_async(_do)
+
+    async def recent_unconfirmed(self, since: datetime, limit: int = 5) -> list[dict[str, Any]]:
+        """Recent finished runs with a harness run id that did not complete normally — the
+        gateway may still be running them (stop failed, crash). Newest first."""
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE harness_run_id IS NOT NULL "
+                "AND status NOT IN ('queued','running','completed','skipped') AND started_at >= ? "
+                "ORDER BY started_at DESC LIMIT ?", [since, limit]).fetchall()
+        return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
     async def produced_records(self, run_id: str) -> list[str]:
         """IDs of intelligence records, experiments and experiment results stamped with run_id."""

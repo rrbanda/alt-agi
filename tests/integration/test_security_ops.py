@@ -232,6 +232,8 @@ def _prod(monkeypatch, *, tokens="", legacy="", cors=""):
     monkeypatch.setattr(settings, "API_TOKEN", legacy)
     monkeypatch.setattr(settings, "CORS_ORIGINS", cors)
     monkeypatch.setattr(settings, "PIPELINE_ENABLED", False)   # hermetic vs. a local .env
+    # The mandatory-agent-tier checks have their own tests (test_agent_mandate.py).
+    monkeypatch.setattr(settings, "AGENT_REQUIRED", False)
 
 
 def test_production_refuses_empty_token(monkeypatch):
@@ -391,3 +393,28 @@ def test_production_pipeline_accepts_deterministic_write_token(monkeypatch):
     monkeypatch.setattr(settings, "PIPELINE_API_TOKEN", _PIPE_TOK)
     monkeypatch.setattr(settings, "DETERMINISTIC_PRODUCERS", "pipeline")
     main_mod._validate_startup_config()  # no exception
+
+
+def test_invalid_pipeline_environments_refused(monkeypatch):
+    monkeypatch.setattr(settings, "PIPELINE_ENVIRONMENTS", "paper,staging")
+    with pytest.raises(RuntimeError, match="PIPELINE_ENVIRONMENTS"):
+        main_mod._validate_startup_config()
+
+
+def test_pipeline_environments_outside_principal_scope_warn(monkeypatch, caplog):
+    import logging
+    tokens = json.loads(TOKENS_JSON) + [{"name": "pipeline", "token": _PIPE_TOK, "scopes": ["write"],
+                                         "environments": ["paper"]}]
+    _prod(monkeypatch, tokens=json.dumps(tokens), cors="https://dash.example.com")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "PIPELINE_ENABLED", True)
+    monkeypatch.setattr(settings, "PIPELINE_API_TOKEN", _PIPE_TOK)
+    monkeypatch.setattr(settings, "PIPELINE_ENVIRONMENTS", "paper,live")
+    with caplog.at_level(logging.WARNING, logger="alt_agi.main"):
+        main_mod._validate_startup_config()
+    assert "restricted to ['paper']" in caplog.text and _PIPE_TOK not in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(settings, "PIPELINE_ENVIRONMENTS", "paper")
+    with caplog.at_level(logging.WARNING, logger="alt_agi.main"):
+        main_mod._validate_startup_config()
+    assert "restricted to" not in caplog.text

@@ -84,8 +84,62 @@ DB_ROW_THRESHOLD = _get_or_create(
     Gauge, "altagi_db_row_threshold", "Configured ALT_AGI_DB_ALERT_ROW_THRESHOLD",
 )
 
+# ── agent tier (advisory, off the order path) ────────────────────────────────
+AGENT_GATEWAY_UP = _get_or_create(
+    Gauge, "altagi_agent_gateway_up",
+    "1 when the agent gateway answered GET /v1/models with 2xx on the last probe",
+)
+AGENT_TIER_REQUIRED = _get_or_create(
+    Gauge, "altagi_agent_tier_required", "1 when the agent tier is mandatory (AGENT_REQUIRED)",
+)
+AGENT_GATEWAY_UP.set(0)
+AGENT_RUNS = _get_or_create(
+    Counter, "altagi_agent_runs",
+    "Agent runs that reached a terminal status, by status (skipped = never submitted)", ("status",),
+)
+AGENT_TOKENS = _get_or_create(Counter, "altagi_agent_tokens", "LLM tokens used by finished agent runs")
+AGENT_OVER_TOKEN_CAP = _get_or_create(
+    Counter, "altagi_agent_runs_over_token_cap", "Agent runs whose usage exceeded AGENT_MAX_TOKENS_PER_RUN",
+)
+AGENT_BUDGET_SKIPS = _get_or_create(
+    Counter, "altagi_agent_budget_skips",
+    "Agent runs refused/skipped because the daily token budget could not fit one more run", ("trigger",),
+)
+AGENT_BUDGET_EXHAUSTED = _get_or_create(
+    Gauge, "altagi_agent_budget_exhausted",
+    "1 when today's remaining token budget cannot fit one more run (AGENT_MAX_TOKENS_PER_RUN)",
+)
+AGENT_FINDINGS = _get_or_create(
+    Gauge, "altagi_agent_findings_total",
+    "Agent findings (deduplicated) by review status (open|confirmed|rejected|actioned|duplicate)", ("status",),
+)
+AGENT_FINDINGS_OLDEST_OPEN_AGE = _get_or_create(
+    Gauge, "altagi_agent_findings_oldest_open_age_seconds",
+    "Age of the oldest unreviewed (open) agent finding; 0 when none",
+)
+AGENT_SCHEDULED_MISSING = _get_or_create(
+    Gauge, "altagi_agent_scheduled_run_missing",
+    "1 when a scheduled agent run has not started 30 min after its slot on a trading day", ("skill",),
+)
+AGENT_SCHEDULED_FAILED = _get_or_create(
+    Gauge, "altagi_agent_scheduled_run_failed",
+    "1 when today's scheduled agent run finished without a verified completion", ("skill",),
+)
+AGENT_BUDGET_REMAINING = _get_or_create(
+    Gauge, "altagi_agent_budget_remaining_tokens",
+    "AGENT_DAILY_TOKEN_BUDGET minus tokens used by agent runs started today (ET)",
+)
+
 _job_lock = threading.Lock()
 _job_failures: dict[str, int] = {}
+
+
+def inc_metric(metric, amount: float = 1, **labels: str) -> None:
+    """Increment a counter without ever breaking the caller."""
+    try:
+        (metric.labels(**labels) if labels else metric).inc(amount)
+    except Exception:
+        pass
 
 
 def record_provider_call(provider: str, *, ok: bool) -> None:

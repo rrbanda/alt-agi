@@ -48,6 +48,9 @@ _EVENT_TYPES = frozenset({
     "pipeline_error",
     "generation_started",
     "generation_complete",
+    "agent_run_started",
+    "agent_run_finished",
+    "agent_run_skipped",
     "heartbeat",
 })
 

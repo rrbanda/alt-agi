@@ -1,0 +1,306 @@
+"""agent_findings — reviewable claims extracted from agent advisory records (migration 10).
+
+The agent tier exists to PROVE that agentic work adds value. Each disagreement,
+hypothesis and open question an agent publishes in an AdvisoryAnalysis (incl. the
+SESSION_DEBRIEF) becomes one finding that a human reviews:
+
+    open → confirmed | rejected | actioned | duplicate
+
+``actioned`` carries an ``actioned_ref`` (commit, PR, experiment id) — the strongest
+evidence of value. Near-identical statements repeated across days are deduplicated
+by a normalized-text hash keyed on (kind, strategy_id, skill): a repeat bumps ``occurrences`` / ``last_seen_at``
+on the existing finding instead of creating a new one, so a finding the agent keeps
+restating counts once in the value metrics. Normalization ignores only case,
+whitespace, punctuation and ISO dates — numbers are kept, so "VIX closed at 27.4" and
+"VIX closed at 31.0" are different findings.
+
+Open questions carry no evidence (they are plain strings), so they are stored as
+findings (``details.ungrounded = true``) but excluded from the headline value totals.
+
+``observation_flag`` is reserved for flagged observations (not auto-extracted).
+Findings are the value record and are not purged with the agent-run audit trail.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+import duckdb
+
+from alt_agi.storage.duckdb_database import DuckDatabase
+
+KINDS = ("disagreement", "hypothesis", "open_question", "observation_flag")
+STATUSES = ("open", "confirmed", "rejected", "actioned", "duplicate")
+VERDICTS = ("confirmed", "rejected", "actioned", "duplicate")
+
+_COLS = (
+    "finding_id", "run_id", "intelligence_id", "kind", "statement", "statement_hash",
+    "grounded_in", "status", "reviewer", "review_note", "actioned_ref", "created_at",
+    "reviewed_at", "occurrences", "last_seen_at", "last_run_id", "last_intelligence_id",
+    "skill", "session_date", "strategy_id", "details", "environment",
+)
+_JSON_COLS = ("grounded_in", "details")
+_TS_COLS = ("created_at", "reviewed_at", "last_seen_at")
+
+
+def _create_table(conn: duckdb.DuckDBPyConnection, name: str) -> None:
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {name} (
+            finding_id           VARCHAR PRIMARY KEY,
+            run_id               VARCHAR NOT NULL,
+            intelligence_id      VARCHAR NOT NULL,
+            kind                 VARCHAR NOT NULL,
+            statement            VARCHAR NOT NULL,
+            statement_hash       VARCHAR NOT NULL,
+            grounded_in          JSON,
+            status               VARCHAR NOT NULL DEFAULT 'open',
+            reviewer             VARCHAR,
+            review_note          VARCHAR,
+            actioned_ref         VARCHAR,
+            created_at           TIMESTAMPTZ NOT NULL,
+            reviewed_at          TIMESTAMPTZ,
+            occurrences          INTEGER NOT NULL DEFAULT 1,
+            last_seen_at         TIMESTAMPTZ NOT NULL,
+            last_run_id          VARCHAR,
+            last_intelligence_id VARCHAR,
+            skill                VARCHAR,
+            session_date         VARCHAR,
+            strategy_id          VARCHAR,
+            details              JSON,
+            environment          VARCHAR
+        )
+    """)
+
+
+def _create_indexes(conn: duckdb.DuckDBPyConnection) -> None:
+    conn.execute(_KEY_INDEX)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_findings_status ON agent_findings (status, created_at)")
+
+
+def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    _create_table(conn, "agent_findings")
+    _create_indexes(conn)
+
+
+_KEY_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_findings_key "
+              "ON agent_findings (kind, strategy_id, skill, statement_hash)")
+
+
+def migration_12_rebuild_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    """Bring agent_findings from any earlier build of migration 10 to the current shape.
+
+    DuckDB refuses CREATE INDEX on a table with outstanding UPDATEs in the same
+    transaction ("Cannot create index with outstanding updates"), which broke the old
+    in-place approach on files whose findings had NULL strategy_id / skill. The table is
+    rebuilt instead: a new table with the current DDL is filled by INSERT … SELECT
+    (strategy_id / skill NULL → '' — the values the finding ids were minted with;
+    environment NULL → the producing run's args.environment, else 'paper'), the old
+    table (and its indexes, e.g. the legacy unique (kind, statement_hash)) is dropped,
+    the new one renamed, and the indexes created. Ids, hashes and review state are kept.
+    Idempotent: on a current-shape table it only backfills NULL environments.
+    """
+    old_cols = {r[0] for r in conn.execute("DESCRIBE agent_findings").fetchall()}
+
+    def col(name: str, fallback: str = "NULL") -> str:
+        return f"f.{name}" if name in old_cols else fallback
+
+    run_env = "NULLIF(json_extract_string(r.args, '$.environment'), '')"
+    exprs = {c: col(c) for c in _COLS}
+    exprs["skill"] = f"COALESCE({col('skill')}, '')"
+    exprs["strategy_id"] = f"COALESCE({col('strategy_id')}, '')"
+    exprs["environment"] = f"COALESCE({col('environment')}, {run_env}, 'paper')"
+    exprs["status"] = f"COALESCE({col('status')}, 'open')"
+    exprs["occurrences"] = f"COALESCE({col('occurrences')}, 1)"
+    conn.execute("DROP TABLE IF EXISTS agent_findings__rebuild")
+    _create_table(conn, "agent_findings__rebuild")
+    conn.execute(
+        f"INSERT INTO agent_findings__rebuild ({', '.join(_COLS)}) "
+        f"SELECT {', '.join(exprs[c] for c in _COLS)} FROM agent_findings f "
+        "LEFT JOIN agent_runs r ON r.run_id = f.run_id")
+    conn.execute("DROP TABLE agent_findings")
+    conn.execute("ALTER TABLE agent_findings__rebuild RENAME TO agent_findings")
+    _create_indexes(conn)
+
+
+_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_NON_WORD = re.compile(r"[^a-z0-9#%.\s]+")
+_STRAY_DOT = re.compile(r"(?<!\d)\.|\.(?!\d)")
+_SPACE = re.compile(r"\s+")
+
+
+def normalize_statement(text: str) -> str:
+    """Lowercase, ISO dates → ``#date``, punctuation dropped (decimal points and ``%``
+    inside numbers kept), whitespace collapsed. Numbers are NOT normalized:
+
+    "VIX closed at 27.4 on 2026-12-15." and "vix closed at 27.4 on 2026-12-16" are the same
+    finding; "VIX closed at 31.0" is a different one.
+    """
+    t = _ISO_DATE.sub("#date", (text or "").lower())
+    t = _NON_WORD.sub(" ", t)
+    t = _STRAY_DOT.sub(" ", t)
+    return _SPACE.sub(" ", t).strip()
+
+
+def statement_hash(text: str) -> str:
+    return hashlib.sha256(normalize_statement(text).encode()).hexdigest()
+
+
+def finding_id_for(kind: str, digest: str, strategy_id: str | None = "", skill: str | None = "") -> str:
+    key = f"{kind}|{strategy_id or ''}|{skill or ''}|{digest}"
+    return "fnd_" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
+def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
+    """Disagreements, hypotheses and open questions of an AdvisoryAnalysis typed output."""
+    out: list[dict[str, Any]] = []
+    for d in typed_output.get("disagreements") or []:
+        if isinstance(d, dict) and d.get("statement"):
+            out.append({"kind": "disagreement", "statement": d["statement"],
+                        "grounded_in": list(d.get("grounded_in") or []), "details": {}})
+    for h in typed_output.get("hypotheses") or []:
+        if isinstance(h, dict) and h.get("statement"):
+            out.append({"kind": "hypothesis", "statement": h["statement"],
+                        "grounded_in": list(h.get("grounded_in") or []),
+                        "details": {k: h[k] for k in ("test_plan", "experiment_id") if h.get(k)}})
+    for q in typed_output.get("open_questions") or []:
+        if isinstance(q, str) and q.strip():
+            out.append({"kind": "open_question", "statement": q, "grounded_in": [],
+                        "details": {"ungrounded": True}})
+    return out
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _row(row: tuple) -> dict[str, Any]:
+    out = dict(zip(_COLS, row))
+    for col in _JSON_COLS:
+        if isinstance(out.get(col), str):
+            try:
+                out[col] = json.loads(out[col])
+            except ValueError:
+                pass
+    for col in _TS_COLS:
+        if isinstance(out.get(col), datetime):
+            out[col] = out[col].astimezone(timezone.utc).isoformat()
+    return out
+
+
+class AgentFindingsRepo:
+    def __init__(self, db: DuckDatabase) -> None:
+        self._db = db
+
+    async def record_from_advisory(self, *, intelligence_id: str, run_id: str,
+                                   typed_output: dict[str, Any], skill: str | None,
+                                   session_date: str | None, strategy_id: str | None,
+                                   environment: str | None = None) -> dict[str, int]:
+        """Insert new findings / count repeats. Returns {"created": n, "repeated": m}."""
+        items = extract_findings(typed_output)
+
+        def _do() -> dict[str, int]:
+            db = self._db._db
+            now = _now()
+            created = repeated = 0
+            seen: set[str] = set()
+            for item in items:
+                digest = statement_hash(item["statement"])
+                fid = finding_id_for(item["kind"], digest, strategy_id, skill)
+                if fid in seen:          # the same claim twice in one record counts once
+                    continue
+                seen.add(fid)
+                existing = db.execute(
+                    "SELECT last_intelligence_id FROM agent_findings WHERE finding_id=?", [fid]).fetchone()
+                if existing is None:
+                    db.execute(
+                        "INSERT INTO agent_findings (finding_id, run_id, intelligence_id, kind, statement, "
+                        "statement_hash, grounded_in, status, created_at, occurrences, last_seen_at, "
+                        "last_run_id, last_intelligence_id, skill, session_date, strategy_id, details, "
+                        "environment) VALUES (?,?,?,?,?,?,?,'open',?,1,?,?,?,?,?,?,?,?)",
+                        [fid, run_id, intelligence_id, item["kind"], item["statement"][:2000], digest,
+                         json.dumps(item["grounded_in"]), now, now, run_id, intelligence_id, skill or "",
+                         session_date, strategy_id or "", json.dumps(item["details"]), environment])
+                    created += 1
+                elif existing[0] != intelligence_id:
+                    db.execute(
+                        "UPDATE agent_findings SET occurrences = occurrences + 1, last_seen_at=?, "
+                        "last_run_id=?, last_intelligence_id=? WHERE finding_id=?",
+                        [now, run_id, intelligence_id, fid])
+                    repeated += 1
+            return {"created": created, "repeated": repeated}
+        return await self._db.run_async(_do)
+
+    async def get(self, finding_id: str) -> dict[str, Any] | None:
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_COLS)} FROM agent_findings WHERE finding_id=?", [finding_id]).fetchone()
+        row = await self._db.run_async(_do)
+        return _row(row) if row else None
+
+    async def list(self, *, status: str | None = None, kind: str | None = None,
+                   since: datetime | None = None, limit: int = 100,
+                   environments: set[str] | frozenset[str] | None = None,
+                   environment: str | None = None) -> list[dict[str, Any]]:
+        """``environments`` (a token's allowed list): only findings from those account
+        environments or ``public``; ``environment``: one environment exactly."""
+        where, params = [], []
+        if environments is not None:
+            allowed = sorted(set(environments) | {"public"})
+            where.append(f"environment IN ({', '.join('?' for _ in allowed)})")
+            params += allowed
+        if environment:
+            where.append("environment=?")
+            params.append(environment)
+        if status:
+            where.append("status=?")
+            params.append(status)
+        if kind:
+            where.append("kind=?")
+            params.append(kind)
+        if since is not None:
+            where.append("last_seen_at >= ?")
+            params.append(since)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        params.append(limit)
+
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_COLS)} FROM agent_findings {clause} "
+                "ORDER BY created_at DESC LIMIT ?", params).fetchall()
+        return [_row(r) for r in await self._db.run_async(_do)]
+
+    async def review(self, finding_id: str, *, verdict: str, note: str, reviewer: str,
+                     actioned_ref: str | None) -> dict[str, Any] | None:
+        if verdict not in VERDICTS:
+            raise ValueError(f"verdict must be one of {VERDICTS}")
+
+        def _do():
+            db = self._db._db
+            if db.execute("SELECT 1 FROM agent_findings WHERE finding_id=?", [finding_id]).fetchone() is None:
+                return False
+            db.execute(
+                "UPDATE agent_findings SET status=?, review_note=?, reviewer=?, actioned_ref=?, "
+                "reviewed_at=? WHERE finding_id=?",
+                [verdict, note, reviewer, actioned_ref, _now(), finding_id])
+            return True
+        if not await self._db.run_async(_do):
+            return None
+        return await self.get(finding_id)
+
+    async def status_counts(self) -> dict[str, int]:
+        def _do():
+            return self._db._db.execute(
+                "SELECT status, COUNT(*) FROM agent_findings GROUP BY status").fetchall()
+        counts = {s: 0 for s in STATUSES}
+        counts.update({s: int(n) for s, n in await self._db.run_async(_do)})
+        return counts
+
+    async def oldest_open_created_at(self) -> datetime | None:
+        def _do():
+            return self._db._db.execute(
+                "SELECT MIN(created_at) FROM agent_findings WHERE status='open'").fetchone()
+        row = await self._db.run_async(_do)
+        return row[0] if row and row[0] is not None else None

@@ -67,7 +67,7 @@ Rules enforced by `tests/contract/test_skills.py`:
 
 - Reference only tools in `TOOL_NAMES`; no `httpx`, URLs, `/v1/` paths, tokens or
   `execute_code`.
-- No `supersedes_id`, no source-type labels (choose `data_scope`; the tool maps it).
+- No `supersedes_id`, no source-type labels, no scope arguments: skill, kind, session date, strategy and data scope are stamped by alt-agi from the run (`agent_tier/skill_outputs.py`).
 - No example payloads with market numbers — models copy them. Numbers must come from
   tool results in the run.
 - Do not restate deterministic thresholds or weights from the code; read the record's

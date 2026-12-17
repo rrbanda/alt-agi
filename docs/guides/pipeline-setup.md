@@ -19,7 +19,7 @@ alt-agi includes a background pipeline that produces intelligence on a schedule.
 | Tier | What runs | Speed | Requires |
 |---|---|---|---|
 | Deterministic | math-only analytics (realized vol, breadth, ranking) | ~25 seconds | nothing beyond alt-agi |
-| Agent (off the order path) | post-close debrief + on-demand analysis via typed MCP tools; advisory records only | after 16:15 ET / on demand | ALT_AGI_AGENT_URL pointing to a running agent gateway |
+| Agent (mandatory, off the order path) | post-close debrief / regime-review / catalyst-review + on-demand analysis via typed MCP tools; advisory records only | 16:15–16:25 ET / on demand | ALT_AGI_AGENT_URL pointing to a running agent gateway |
 
 The deterministic tier produces the decision of record. The agent tier never runs on the order path: it reviews the session after the close and answers on-demand research requests, publishing advisory analyses (`AdvisoryAnalysis`) and experiment proposals that never supersede deterministic records.
 
@@ -86,20 +86,25 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ---
 
-## Step 4 — Add the agent tier (off the order path)
+## Step 4 — Configure the agent tier (mandatory, off the order path)
 
 ```bash
 ALT_AGI_AGENT_URL=http://hermes:8642         # Hermes API server on the bridge network
 ALT_AGI_AGENT_API_KEY=<HERMES_API_SERVER_KEY> # same secret as Hermes API_SERVER_KEY
-ALT_AGI_AGENT_DEBRIEF_TIME_ET=16:15           # post-close debrief (trading days, >= 16:00)
+ALT_AGI_AGENT_SCHEDULE=session-debrief@16:15,regime-review@16:20,catalyst-review@16:25   # ET, trading days
+ALT_AGI_AGENT_DAILY_TOKEN_BUDGET=0            # 0 = unlimited (default); usage still measured
 # The agent's own write-scoped principal (never the admin/legacy token):
 ALT_AGI_API_TOKENS='[..., {"name":"hermes","token_sha256":"<sha256 of ALT_AGI_HERMES_TOKEN>","scopes":["write"]}]'
 ```
 
 **What the agent tier does**
 
-- **Post-close debrief** — once per NYSE trading day after `AGENT_DEBRIEF_TIME_ET`,
-  alt-agi starts the `session-debrief` skill.
+- **Post-close schedule** — once per NYSE trading day each `AGENT_SCHEDULE` entry runs
+  (one at a time, in time order): `session-debrief`, `regime-review`, `catalyst-review`.
+  Skipped with a recorded reason when the daily token budget cannot fit another run.
+- **Value measurement** — the agent's disagreements, hypotheses and open questions become
+  findings that an operator reviews; `GET /v1/agent/value` reports whether the tier earns
+  its cost ([Agent value measurement](../concepts/agent-value.md)).
 - **On demand** — `POST /v1/agent/runs` (admin) with `{"skill": "<name>", "args": {...}}`
   for `performance-evaluation`, `execution-analysis`, `portfolio-analysis`,
   `quantitative-research`, `strategy-optimization`, `regime-review`, `catalyst-review`.
@@ -120,7 +125,7 @@ deterministic records are never touched.
 
 ```bash
 # .env: HERMES_API_SERVER_KEY, ALT_AGI_HERMES_TOKEN, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
-podman-compose --profile hermes up -d hermes          # production compose
+podman-compose up -d hermes                            # production compose (mandatory tier)
 podman compose -f compose.dev.yaml --profile agent up -d agent   # dev stack
 ```
 
@@ -204,7 +209,7 @@ ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS=90
 ```
 Day 1–5:   PIPELINE_ENABLED=false — baseline, no intelligence
 Day 6–10:  PIPELINE_ENABLED=true — deterministic only, verify outputs
-Day 11+:   Add AGENT_URL — post-close debriefs and on-demand advisory analyses appear
+Day 1+:    AGENT_URL is mandatory in production — post-close reviews and on-demand advisory analyses appear
 Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
            to verify skills are running and intelligence is being consumed
 ```
@@ -217,7 +222,7 @@ Week 3+:   Review /v1/intelligence/skill-coverage and /v1/session/history
 |---|---|---|
 | `PIPELINE_ENABLED=false` | On demand | Development, one-off analysis |
 | `PIPELINE_ENABLED=true`, no AGENT_URL | ~30s after session start | Production deterministic only |
-| `PIPELINE_ENABLED=true` + AGENT_URL | deterministic on schedule; agent after 16:15 ET / on demand | Production with advisory debriefs |
+| `PIPELINE_ENABLED=true` + AGENT_URL | deterministic on schedule; agent 16:15–16:25 ET / on demand | Production with advisory debriefs |
 | Agent prompted manually | Whenever you trigger | Debugging, specific skill runs |
 
 ---

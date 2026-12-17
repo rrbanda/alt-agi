@@ -1041,7 +1041,8 @@ async def test_session_today_with_real_record(api_client):
     """session_today correctly reflects a published intelligence record."""
     from datetime import datetime, timezone, timedelta
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    from alt_agi.market_calendar import session_date_et
+    today = session_date_et()  # ET trading date, as /v1/session/today uses
     now = datetime.now(timezone.utc).isoformat()
     future = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
 

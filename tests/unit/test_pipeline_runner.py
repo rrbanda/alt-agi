@@ -66,3 +66,46 @@ def test_auto_import_skips_outside_window():
                     mock_cls.assert_not_called()
 
     asyncio.run(run())
+
+
+# ── PIPELINE_ENVIRONMENTS ────────────────────────────────────────────────────
+
+def _env_recording_client(monkeypatch, seen: list[str]):
+    import httpx as _httpx
+
+    from alt_agi.pipeline import runner as _runner
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        env = request.url.params.get("environment")
+        seen.append(env)
+        if env == "live":   # a paper-only pipeline principal is refused live reads
+            return _httpx.Response(403, json={"detail": "environment not permitted"})
+        return _httpx.Response(200, json={"items": [{"snapshot_id": f"snap-{env}"}]})
+
+    real = _httpx.AsyncClient
+    monkeypatch.setattr(_runner.httpx, "AsyncClient",
+                        lambda *a, **k: real(transport=_httpx.MockTransport(handler), **k))
+
+
+async def test_pipeline_polls_only_configured_environments(monkeypatch):
+    from alt_agi.config import settings as _settings
+    from alt_agi.pipeline import runner as _runner
+    seen: list[str] = []
+    _env_recording_client(monkeypatch, seen)
+    monkeypatch.setattr(_settings, "PIPELINE_ENVIRONMENTS", "paper")
+    snaps = await _runner._list_candidate_snapshots("http://alt-agi", {}, "2026-12-16")
+    assert seen == ["paper"] and [s["snapshot_id"] for s in snaps] == ["snap-paper"]
+    # the old behaviour (both environments) fails every poll for a paper-only principal
+    monkeypatch.setattr(_settings, "PIPELINE_ENVIRONMENTS", "paper,live")
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        await _runner._list_candidate_snapshots("http://alt-agi", {}, "2026-12-16")
+
+
+def test_pipeline_environments_parsing(monkeypatch):
+    from alt_agi.config import settings as _settings
+    monkeypatch.setattr(_settings, "PIPELINE_ENVIRONMENTS", " Paper , live,paper ")
+    assert _settings.pipeline_environments == ("paper", "live")
+    for bad in ("", "staging", "paper,prod"):
+        monkeypatch.setattr(_settings, "PIPELINE_ENVIRONMENTS", bad)
+        with pytest.raises(ValueError, match="PIPELINE_ENVIRONMENTS"):
+            _settings.pipeline_environments

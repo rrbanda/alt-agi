@@ -57,6 +57,7 @@ from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
+from alt_agi.api.agent_value import router as agent_value_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
 )
@@ -100,6 +101,76 @@ def _pipeline_token_problem() -> str | None:
     return None
 
 
+def _agent_tier_problems(tokens) -> list[str]:
+    """Why the (mandatory) agent tier could not run, or [] when it is fully configured.
+
+    Owner mandate: the advisory agent tier is ON in every deployment. It needs a gateway
+    (AGENT_URL + AGENT_API_KEY), the in-process MCP server (its only interface) and a
+    write-scoped — never admin — agent principal in ALT_AGI_API_TOKENS. No secret values
+    are included in the messages.
+    """
+    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+    from alt_agi.config import KNOWN_DEFAULT_TOKENS  # noqa: PLC0415
+
+    problems: list[str] = []
+    if not settings.AGENT_URL:
+        problems.append("ALT_AGI_AGENT_URL is not set (agent gateway)")
+    if not settings.AGENT_API_KEY:
+        problems.append("ALT_AGI_AGENT_API_KEY is not set (agent gateway bearer)")
+    elif settings.AGENT_API_KEY.strip() in KNOWN_DEFAULT_TOKENS:
+        problems.append("ALT_AGI_AGENT_API_KEY is a known default/placeholder value")
+    if not settings.mcp_enabled:
+        problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
+    from alt_agi.agent_tier.service import parse_schedule  # noqa: PLC0415
+    try:
+        if not parse_schedule():
+            problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
+    except ValueError as exc:
+        problems.append(str(exc))
+    if settings.AGENT_DAILY_TOKEN_BUDGET < 0 or settings.AGENT_MAX_TOKENS_PER_RUN < 0:
+        problems.append("ALT_AGI_AGENT_*_TOKEN settings must be >= 0 (0 = unlimited)")
+    elif (settings.AGENT_DAILY_TOKEN_BUDGET > 0
+          and settings.AGENT_MAX_TOKENS_PER_RUN > settings.AGENT_DAILY_TOKEN_BUDGET):
+        problems.append("ALT_AGI_AGENT_MAX_TOKENS_PER_RUN exceeds ALT_AGI_AGENT_DAILY_TOKEN_BUDGET")
+    names = agent_principals()
+    agents = [e for e in tokens if e.name in names]
+    writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
+    if not writers:
+        problems.append(f"no ALT_AGI_AGENT_PRINCIPALS principal {sorted(names)} with write scope "
+                        "in ALT_AGI_API_TOKENS")
+    admins = sorted(e.name for e in agents if "admin" in e.scopes)
+    if admins:
+        problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
+    env = settings.AGENT_SCHEDULE_ENVIRONMENT
+    if env not in ("paper", "live"):
+        problems.append(f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}")
+    else:
+        # Scheduled runs read and publish in this environment with the agent's token:
+        # outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
+        restricted = [e for e in writers if e.environments is not None and env not in e.environments]
+        if restricted:
+            problems.append(
+                f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT={env!r} is outside the environments list of agent "
+                f"principal(s) {sorted(e.name for e in restricted)} "
+                f"({sorted(set().union(*(e.environments or () for e in restricted)))}) — scheduled runs "
+                "could not read or publish")
+    return problems
+
+
+def _pipeline_environment_problem() -> str | None:
+    """PIPELINE_ENVIRONMENTS the pipeline principal may not read (every poll would 403)."""
+    from alt_agi.api.auth import authenticate  # noqa: PLC0415
+    principal = authenticate(settings.pipeline_token) if settings.pipeline_token else None
+    allowed = getattr(principal, "environments", None)
+    if principal is None or allowed is None:
+        return None
+    denied = [e for e in settings.pipeline_environments if e not in allowed]
+    if denied:
+        return (f"ALT_AGI_PIPELINE_ENVIRONMENTS includes {denied} but the pipeline principal "
+                f"{principal.name!r} is restricted to {sorted(allowed)}")
+    return None
+
+
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
     try:
@@ -107,6 +178,14 @@ def _validate_startup_config() -> None:
     except TokenConfigError as exc:
         raise RuntimeError(f"Invalid token configuration: {exc}") from None
     validate_limits()
+    try:
+        settings.pipeline_environments
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if settings.PIPELINE_ENABLED and tokens:
+        env_problem = _pipeline_environment_problem()
+        if env_problem:
+            logger.warning("config: %s — those polls would fail with 403", env_problem)
 
     if settings.API_TOKEN:
         logger.warning(
@@ -129,6 +208,11 @@ def _validate_startup_config() -> None:
             pipeline_problem = _pipeline_token_problem()
             if pipeline_problem:
                 problems.append(pipeline_problem)
+        if settings.agent_required:
+            problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
+        else:
+            logger.warning("config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
+                           "requires the advisory agent tier ON in every deployment")
         if problems:
             raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
         if not origins:
@@ -144,17 +228,15 @@ def _validate_startup_config() -> None:
         logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
     if not settings.SEC_EDGAR_USER_AGENT:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
-    if settings.PIPELINE_ENABLED and not settings.AGENT_URL:
-        logger.info("config: pipeline enabled without AGENT_URL — deterministic tier only")
-    if settings.AGENT_URL:
-        from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
-        if not ({e.name for e in tokens} & agent_principals()):
-            logger.warning(
-                "config: AGENT_URL set but no ALT_AGI_API_TOKENS entry named %s — the agent "
-                "cannot authenticate to /mcp", sorted(agent_principals()),
-            )
-    if settings.AGENT_URL and not settings.mcp_enabled:
-        logger.warning("config: AGENT_URL set but MCP_ENABLED=false — the agent has no tools to publish with")
+    try:
+        from alt_agi.observability import AGENT_TIER_REQUIRED  # noqa: PLC0415
+        AGENT_TIER_REQUIRED.set(1 if settings.agent_required else 0)
+    except Exception:
+        pass
+    if settings.ENVIRONMENT != "production" and not settings.is_test:
+        for problem in _agent_tier_problems(tokens):
+            logger.warning("config: agent tier %s: %s",
+                           "REQUIRED" if settings.agent_required else "mandated ON", problem)
     if settings.mcp_enabled and not settings.AGENT_URL:
         logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
 
@@ -192,12 +274,16 @@ async def lifespan(app: FastAPI):
         )
 
     # Agent tier (off the order path): post-close debrief scheduler.
-    agent_task = None
+    # The loop always runs (gateway probe + agent metrics, so a missing tier is visible
+    # to the alert rules); it schedules runs only when AGENT_URL is set.
+    from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
+    agent_task = asyncio.create_task(agent_service.run_scheduler())
     if settings.AGENT_URL:
-        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
-        agent_task = asyncio.create_task(agent_service.run_scheduler())
-        logger.info("Agent tier enabled (post-close debrief at %s ET, on-demand via POST /v1/agent/runs)",
-                    settings.AGENT_DEBRIEF_TIME_ET)
+        logger.info("Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)",
+                    settings.AGENT_SCHEDULE)
+    else:
+        logger.warning("Agent tier NOT configured (ALT_AGI_AGENT_URL unset) — mandated ON; "
+                       "scheduled-run alerts will fire on trading days")
 
     async with contextlib.AsyncExitStack() as stack:
         if settings.mcp_enabled:
@@ -205,9 +291,7 @@ async def lifespan(app: FastAPI):
             await stack.enter_async_context(mcp_lifespan())
         yield
 
-    if agent_task is not None:
-        from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
-        await agent_service.shutdown()
+    await agent_service.shutdown()
     for task in (pipeline_task, backup_task, freshness_task, agent_task):
         if task is not None:
             task.cancel()
@@ -318,6 +402,7 @@ app.include_router(backup_router)
 app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
 app.include_router(agent_runs_router)
+app.include_router(agent_value_router)
 
 # MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route
 # is always registered; McpEndpoint answers 404 unless settings.mcp_enabled (MCP_ENABLED,

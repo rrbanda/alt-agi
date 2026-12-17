@@ -3,7 +3,7 @@
 # Startup order:
 #   1. alt-agi        (self-contained, starts immediately)
 #   2. alt-backend    (needs alpharadar-basic-observe-db already running)
-#   3. hermes         (opt-in via --profile hermes, bridge network, connects to alt-agi)
+#   3. hermes         (mandatory agent tier; bridge network, connects to alt-agi)
 #   4. altoguarda-orb-worker is managed separately — NOT in this file
 #
 # Before starting:
@@ -14,7 +14,7 @@
 #   podman-compose up -d alt-agi alt-backend
 #
 # Start Hermes agent (optional):
-#   podman-compose --profile hermes up -d hermes
+#   podman-compose up -d hermes
 
 services:
 
@@ -67,13 +67,17 @@ services:
       ALT_AGI_PIPELINE_ENABLED: ${ALT_AGI_PIPELINE_ENABLED:-false}
       ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS: ${ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS:-30}
       ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS: ${ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS:-90}
-      # Agent tier (off the order path): set ALT_AGI_AGENT_URL=http://hermes:8642 when the
-      # hermes profile runs. The gateway key is the same secret Hermes uses as API_SERVER_KEY.
-      ALT_AGI_AGENT_URL: ${ALT_AGI_AGENT_URL:-}
+      # Only environments the pipeline principal's token may read (paper-only → "paper").
+      ALT_AGI_PIPELINE_ENVIRONMENTS: ${ALT_AGI_PIPELINE_ENVIRONMENTS:-paper}
+      # Agent tier — MANDATORY in production (startup refuses without it), advisory and
+      # off the order path. The gateway key is the same secret Hermes uses as API_SERVER_KEY.
+      ALT_AGI_AGENT_URL: ${ALT_AGI_AGENT_URL:-http://hermes:8642}
       ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-}
-      ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-hermes-agent}
+      ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-}   # empty = agent profile model (not an alias)
       ALT_AGI_AGENT_PRINCIPALS: ${ALT_AGI_AGENT_PRINCIPALS:-hermes}
-      ALT_AGI_AGENT_DEBRIEF_TIME_ET: ${ALT_AGI_AGENT_DEBRIEF_TIME_ET:-16:15}
+      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-session-debrief@16:15,regime-review@16:20,catalyst-review@16:25}
+      ALT_AGI_AGENT_DAILY_TOKEN_BUDGET: ${ALT_AGI_AGENT_DAILY_TOKEN_BUDGET:-0}
+      ALT_AGI_AGENT_MAX_TOKENS_PER_RUN: ${ALT_AGI_AGENT_MAX_TOKENS_PER_RUN:-0}
       # Unset/empty → /mcp served only when ALT_AGI_AGENT_URL is set; true/false forces it.
       ALT_AGI_MCP_ENABLED: ${ALT_AGI_MCP_ENABLED:-}
       ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}
@@ -97,8 +101,10 @@ services:
   #   http://alt-backend-reader:8000
   # Do NOT start it from this compose — start it from the trading stack.
 
-  # ── 3. Hermes agent (opt-in) ────────────────────────────────────────────────
-  # Advisory agent tier, OFF the order path: post-close debrief + on-demand analysis.
+  # ── 3. Hermes agent (mandatory) ─────────────────────────────────────────────
+  # Advisory agent tier, OFF the order path, ON in every deployment: post-close
+  # debrief / regime-review / catalyst-review + on-demand analysis. alt-agi does not
+  # depend on it for liveness (a down gateway only raises AltAgiAgentGatewayDown).
   # alt-agi drives it through the Hermes API server (POST /v1/runs on :8642, bridge
   # network only); the agent reaches alt-agi ONLY through alt-agi's MCP server
   # (http://alt-agi:8090/mcp) using its own write-scoped `hermes` principal — never the
@@ -106,12 +112,12 @@ services:
   #   HERMES_API_SERVER_KEY   gateway bearer (openssl rand -hex 32); alt-agi uses it too
   #   ALT_AGI_HERMES_TOKEN    plaintext of the `hermes` entry in ALT_AGI_API_TOKENS
   #   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
-  # and on alt-agi: ALT_AGI_AGENT_URL=http://hermes:8642
+  # and on alt-agi: ALT_AGI_AGENT_URL=http://hermes:8642 (the default above)
   # The image's own ENTRYPOINT (s6 dispatcher) is kept; `gateway run` is the documented
   # container command (Hermes docs user-guide/docker.md).
-  # Start with: podman-compose --profile hermes up -d hermes
+  # Started with the stack: podman compose up -d alt-agi hermes
   hermes:
-    image: nousresearch/hermes-agent:stable
+    image: docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a  # v1.0.5 (profile _config_version 59)
     container_name: hermes
     restart: unless-stopped
     command: ["gateway", "run"]
@@ -136,7 +142,6 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       ALT_AGI_MCP_URL: ${ALT_AGI_MCP_URL:-http://alt-agi:8090/mcp}
       ALT_AGI_HERMES_TOKEN: ${ALT_AGI_HERMES_TOKEN:-}
-    profiles: ["hermes"]
     depends_on:
       alt-agi:
         condition: service_healthy

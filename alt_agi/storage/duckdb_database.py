@@ -287,6 +287,55 @@ def _migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
     migration_9_agent_evidence(conn)
 
 
+def _migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_findings — reviewable agent findings (DDL owned by storage/agent_findings.py)."""
+    from alt_agi.storage.agent_findings import migration_10_agent_findings  # noqa: PLC0415
+    migration_10_agent_findings(conn)
+
+
+# Post-session snapshot types whose payload ``session_date`` names the session they
+# describe. Only these get an inferred session_date (POST /v1/snapshots, backend import,
+# migration 11); every other type (CANDIDATES, MARKET, UNIVERSE, …) keeps exactly the
+# context the producer sent.
+SESSION_DATE_INFERRED_TYPES = frozenset({"TRADE_OUTCOME", "EXECUTIONS", "PERFORMANCE"})
+
+
+def _migration_11_snapshot_session_date(conn: duckdb.DuckDBPyConnection) -> None:
+    """Backfill snapshots.session_date from the payload's ISO session_date where NULL.
+
+    alt-backend's orb_eod published TRADE_OUTCOME without context.session_date, so the
+    debrief's session-scoped reads never found them. POST /v1/snapshots now infers the
+    date from ``payload.session_date`` for the post-session types only
+    (``SESSION_DATE_INFERRED_TYPES``: TRADE_OUTCOME, EXECUTIONS, PERFORMANCE); this
+    applies the same rule to stored rows. The canonical digest is NOT recomputed: an
+    inferred date is excluded from the digest at insert time too, so replays stay
+    idempotent. Idempotent (NULLs only).
+    """
+    types = sorted(SESSION_DATE_INFERRED_TYPES)
+    conn.execute(r"""
+        UPDATE snapshots
+           SET session_date = json_extract_string(payload, '$.session_date')
+         WHERE session_date IS NULL
+           AND snapshot_type IN (""" + ", ".join("?" for _ in types) + r""")
+           AND regexp_full_match(coalesce(json_extract_string(payload, '$.session_date'), ''),
+                                 '\d{4}-\d{2}-\d{2}')
+           AND try_cast(json_extract_string(payload, '$.session_date') AS DATE) IS NOT NULL
+    """, types)
+    # Agent-run outcome (published | no_op) — a run may legitimately end with "nothing to
+    # review" when the relevant reads returned zero rows (agent_tier/service.py).
+    conn.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS outcome VARCHAR")
+    conn.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS outcome_detail JSON")
+
+
+def _migration_12_agent_findings_rebuild(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_findings: environment column + (kind, strategy_id, skill, statement_hash)
+    key for files created by an earlier build of migration 10 (never deployed to
+    production; production is schema 8). Rebuilt, not altered in place — see
+    storage/agent_findings.migration_12_rebuild_agent_findings."""
+    from alt_agi.storage.agent_findings import migration_12_rebuild_agent_findings  # noqa: PLC0415
+    migration_12_rebuild_agent_findings(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -299,6 +348,11 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
     (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
     (9, "agent_evidence — per-run evidence ledger (server-minted evidence ids)", _migration_9_agent_evidence),
+    (10, "agent_findings — reviewable agent findings (value measurement)", _migration_10_agent_findings),
+    (11, "snapshots.session_date from payload (TRADE_OUTCOME/EXECUTIONS/PERFORMANCE); agent_runs.outcome",
+     _migration_11_snapshot_session_date),
+    (12, "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
+     _migration_12_agent_findings_rebuild),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -501,7 +555,7 @@ class DuckDatabase:
 # gauge (metadata is reported by table_stats but never alerted on).
 MONITORED_TABLES = (
     "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
-    "extractor_runs", "agent_runs", "agent_evidence",
+    "extractor_runs", "agent_runs", "agent_evidence", "agent_findings",
 )
 
 _duck: DuckDatabase | None = None

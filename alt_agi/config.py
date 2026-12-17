@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
     # occupy the default executor used by API request handlers.
     PIPELINE_EXECUTOR_WORKERS: int = 4
+    # Trading environments whose CANDIDATES snapshots the pipeline polls (comma list of
+    # paper|live). Must match the pipeline principal's token environments — a principal
+    # restricted to ["paper"] gets 403 on every live poll otherwise.
+    PIPELINE_ENVIRONMENTS: str = "paper"
 
     # LLM extractors (alt_agi/extractors) — schema-constrained classification of
     # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
@@ -124,6 +128,11 @@ class Settings(BaseSettings):
     # through the typed tools of the in-process MCP server (/mcp), authenticated with its
     # own write-scoped principal. Agent output is advisory: it never supersedes or
     # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
+    # OWNER MANDATE: the agent tier is ON in every deployment (advisory, off the order
+    # path). Unset (default) → required when ENVIRONMENT=production: startup refuses to
+    # run without AGENT_URL, AGENT_API_KEY, MCP and a write-scoped agent principal.
+    # Non-production only warns. See ``agent_required``.
+    AGENT_REQUIRED: bool | None = None
     AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
     AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
     # Provider model the gateway should use for runs. Empty (default) = the agent
@@ -131,12 +140,37 @@ class Settings(BaseSettings):
     AGENT_MODEL: str = ""
     AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
     AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
-    # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).
-    AGENT_DEBRIEF_ENABLED: bool = True
-    AGENT_DEBRIEF_TIME_ET: str = "16:15"
-    AGENT_DEBRIEF_STRATEGY_ID: str = "ALT-ORB-01"
-    AGENT_DEBRIEF_ENVIRONMENT: str = "paper"
+    # Post-close schedule: comma list of ``skill@HH:MM`` (US/Eastern). Each entry runs once
+    # per NYSE trading day at/after its time, sequentially (one active run), deduped via
+    # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
+    # Empty = no scheduled runs (refused in production while the tier is required).
+    AGENT_SCHEDULE: str = "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25"
+    # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
+    AGENT_SCHEDULE_STRATEGY_ID: str = Field(
+        default="ALT-ORB-01",
+        validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID", "ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID"),
+    )
+    AGENT_SCHEDULE_ENVIRONMENT: str = Field(
+        default="paper",
+        validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT", "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT"),
+    )
     AGENT_POLL_INTERVAL_SECONDS: int = 60
+    # Cost controls. A run (scheduled or on demand) starts only while a full per-run cap
+    # still fits in what is left of today's (ET) budget; scheduled entries that do not fit
+    # are recorded as skipped. Runs whose usage exceeds the per-run cap are flagged
+    # (runtime.over_token_cap) — verification is unaffected. Live reference: a
+    # regime-review run used ~72k tokens.
+    # Token usage is always measured and reported (agent_runs, /v1/agent/value, metrics).
+    # Owner decision (2026-12-16): quality over cost — by default nothing limits a run.
+    # 0 = unlimited. Set >0 only to opt in to a daily budget (skips runs once exhausted)
+    # or a per-run review flag (never stops a run).
+    AGENT_DAILY_TOKEN_BUDGET: int = 0
+    AGENT_MAX_TOKENS_PER_RUN: int = 0
+    # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
+    # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
+    # liveness (/health) never depends on it.
+    AGENT_GATEWAY_PROBE_TTL_SECONDS: int = 60
+    AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS: float = 5.0
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
     AGENT_PRINCIPALS: str = "hermes"
@@ -159,15 +193,32 @@ class Settings(BaseSettings):
     # "*" permits any origin (acceptable for local dev only).
     CORS_ORIGINS: str = ""
 
-    @field_validator("MCP_ENABLED", mode="before")
+    @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
-    def _empty_mcp_is_unset(cls, v):
+    def _empty_bool_is_unset(cls, v):
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def agent_required(self) -> bool:
+        """AGENT_REQUIRED when set, else true exactly when ENVIRONMENT=production."""
+        if self.AGENT_REQUIRED is not None:
+            return self.AGENT_REQUIRED
+        return self.ENVIRONMENT == "production"
 
     @property
     def mcp_enabled(self) -> bool:
         """/mcp is served when MCP_ENABLED is true, or when it is unset and AGENT_URL is set."""
         return self.MCP_ENABLED if self.MCP_ENABLED is not None else bool(self.AGENT_URL)
+
+    @property
+    def pipeline_environments(self) -> tuple[str, ...]:
+        """PIPELINE_ENVIRONMENTS parsed (order kept, duplicates dropped). Raises ValueError."""
+        envs = [e.strip().lower() for e in self.PIPELINE_ENVIRONMENTS.split(",") if e.strip()]
+        bad = [e for e in envs if e not in ("paper", "live")]
+        if bad or not envs:
+            raise ValueError(f"ALT_AGI_PIPELINE_ENVIRONMENTS must be a comma list of paper|live, "
+                             f"got {self.PIPELINE_ENVIRONMENTS!r}")
+        return tuple(dict.fromkeys(envs))
 
     @property
     def require_auth(self) -> bool:

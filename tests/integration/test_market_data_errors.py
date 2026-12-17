@@ -203,3 +203,22 @@ async def test_tickertrace_negative_cache_honours_retry_after(client, monkeypatc
     await tt._get("/etf/flows", {"ticker": "SPY"})
     assert len(hits) == 3
     tt._CACHE.clear()
+
+
+async def test_regime_inputs_endpoint_passes_before(client, monkeypatch):
+    from datetime import date
+
+    from alt_agi.adapters import yahoo_finance as yf
+    yf._CACHE.clear()
+    seen = []
+
+    def fetch(symbol, days, before=None):
+        seen.append((symbol, before))
+        return {"available": True, "symbol": symbol, "closes": ["1"], "returns": [],
+                "latest_close": "1", "latest_date": "2026-12-15", "limitations": []}
+    monkeypatch.setattr(yf, "_fetch_bars_sync", fetch)
+    body = (await client.get("/v1/market-data/regime-inputs",
+                             params={"days": "10", "before": "2026-12-16"})).json()
+    assert body["spy_latest_date"] == "2026-12-15"
+    assert {b for _, b in seen} == {date(2026, 12, 16)}
+    yf._CACHE.clear()

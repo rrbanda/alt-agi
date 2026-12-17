@@ -32,12 +32,23 @@ async def health() -> dict:
             schema_version = await asyncio.wait_for(db.current_schema_version(), timeout=2.0)
         except asyncio.TimeoutError:
             db_ok = False
+    # Agent tier: cached gateway probe only — /health never calls the gateway, and the
+    # tier's state never changes alt-agi's own status.
+    from alt_agi.agent_tier import gateway  # noqa: PLC0415
+    gw = gateway.cached()
+    agent_tier = {
+        "required": settings.agent_required,
+        "configured": bool(settings.AGENT_URL),
+        "gateway_up": gw.get("up") if gw else None,
+        "gateway_checked_at": gw.get("checked_at") if gw else None,
+    }
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ready" if db_ok else "unavailable",
         "schema_version": schema_version,  # DuckDB metadata.schema_version (migrations applied)
         "contract_version": CONTRACT_SCHEMA_VERSION,
         "db_engine": "duckdb",
+        "agent_tier": agent_tier,
     }
 
 

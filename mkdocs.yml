@@ -63,6 +63,7 @@ nav:
     - Intelligence Lifecycle: concepts/intelligence-lifecycle.md
     - Source Isolation: concepts/source-isolation.md
     - Typed Outputs: concepts/typed-outputs.md
+    - Agent Value Measurement: concepts/agent-value.md
   - Guides:
     - Overview: guides/index.md
     - Strategy Integration: guides/strategy-integration.md

@@ -13,7 +13,9 @@ Source of truth: Hermes gateway/platforms/api_server_runs.py (main @ 4ff69a6e):
 A scenario is a list of steps:
   ("event", name, fields) | ("keepalive",) | ("sleep", seconds) | ("hang",) | ("close",)
 "hang" emits keepalives forever (the stream never ends on its own). "close" ends the
-stream with ": stream closed" even without a terminal event.
+stream with ": stream closed" even without a terminal event; ("close", status) also sets
+the run's GET /v1/runs/{id} status (e.g. "completed") as the stream drops.
+``submit_status`` (int) makes POST /v1/runs fail with that HTTP status.
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ class FakeHermes:
         self.approvals: list[tuple[str, dict]] = []
         self.statuses: dict[str, str] = {}
         self.keepalive_interval = 0.05
+        self.submit_status: int | None = None
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         self.base_url = ""
@@ -55,6 +58,8 @@ class FakeHermes:
         if not self._authorized(request):
             return JSONResponse({"error": {"message": "unauthorized"}}, status_code=401)
         body = await request.json()
+        if self.submit_status:
+            return JSONResponse({"error": {"message": "unavailable"}}, status_code=self.submit_status)
         self.submissions.append(body)
         self.submit_headers.append(dict(request.headers))
         run_id = f"run_{uuid.uuid4().hex}"
@@ -100,6 +105,13 @@ class FakeHermes:
                     yield b": stream closed\n\n"
                     return
                 elif kind == "close":
+                    # ("close", status) — the stream drops, then the gateway's status
+                    # endpoint reports `status` (e.g. completed): exercises status polling.
+                    # ("close", "forget") — the gateway forgets the run (GET → 404).
+                    if len(step) > 1 and step[1] == "forget":
+                        self.statuses.pop(run_id, None)
+                    elif len(step) > 1:
+                        self.statuses[run_id] = step[1]
                     yield b": stream closed\n\n"
                     return
             # scenario exhausted: idle with keepalives until stopped

@@ -25,7 +25,7 @@ Read `skills/_shared/context.md` first.
 ## Procedure
 
 1. `list_intelligence(typed_output_type="AdvisoryAnalysis", include_expired=true,
-   limit=50)` — earlier debriefs and analyses (yours; advisory).
+   limit=25)` — summaries of earlier debriefs and analyses (yours; advisory); `get_intelligence` for the ones you build on.
 2. `list_experiments` and `get_experiment` for the relevant ones — what was already
    proposed, tested, accepted or rejected.
 3. Recent `PERFORMANCE` snapshots via `list_snapshots` + `get_performance` for the
@@ -42,7 +42,7 @@ Read `skills/_shared/context.md` first.
    with pre-registered `acceptance_criteria`, `invalidation_conditions` and the
    thesis-challenge fields.
 7. `publish_advisory_analysis(skill_name="strategy-optimization",
-   analysis_kind="STRATEGY_PROPOSAL", data_scope=<environment>, ...)` listing the
+   analysis_kind="STRATEGY_PROPOSAL", ...)` listing the
    prioritised hypotheses with their `experiment_id`s and the evidence trail.
 
 ## Pitfalls

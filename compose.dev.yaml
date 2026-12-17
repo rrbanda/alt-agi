@@ -211,7 +211,7 @@ services:
   # Requires LLM_BASE_URL / LLM_API_KEY / LLM_MODEL, and ALT_AGI_AGENT_URL=http://agent:8642
   # on alt-agi. Start: podman compose -f compose.dev.yaml --profile agent up -d agent
   agent:
-    image: nousresearch/hermes-agent:stable
+    image: docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a  # v1.0.5 (profile _config_version 59)
     container_name: agent
     restart: unless-stopped
     command: ["gateway", "run"]     # image ENTRYPOINT (s6 dispatcher) is kept

@@ -16,7 +16,7 @@ import asyncio
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -77,8 +77,14 @@ def _sma(prices: list[Decimal], window: int) -> Decimal | None:
     return sum(subset) / _d(window)
 
 
-def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
-    """Synchronous yfinance fetch — called in a thread executor to avoid blocking the event loop."""
+def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict[str, Any]:
+    """Synchronous yfinance fetch — called in a thread executor to avoid blocking the event loop.
+
+    ``before`` (an ET session date) keeps only bars dated strictly before it, so every
+    derived value (returns, realized vol, SMAs, ``latest_close``) is a *prior-session*
+    feature for that session — independent of the wall clock. Without it, today's
+    in-progress bar is dropped only while the regular session is open.
+    """
     try:
         import yfinance as yf  # noqa: PLC0415
     except ImportError:
@@ -112,11 +118,16 @@ def _fetch_bars_sync(symbol: str, days: int) -> dict[str, Any]:
                            absence="price bars", symbol=symbol)])
 
         df = df.sort_index()
-        # Drop today's in-progress daily bar: during the session yfinance returns
-        # a partial row for today, which is not a confirmed close.
-        now_et = datetime.now(_ET)
-        if len(df) and df.index[-1].date() == now_et.date() and now_et.hour < 16:
-            df = df.iloc[:-1]
+        if before is not None:
+            # Prior-session features for `before`: drop that session's own (partial or
+            # final) bar and anything later.
+            df = df[[d.date() < before for d in df.index]]
+        else:
+            # Drop today's in-progress daily bar: during the session yfinance returns
+            # a partial row for today, which is not a confirmed close.
+            now_et = datetime.now(_ET)
+            if len(df) and df.index[-1].date() == now_et.date() and now_et.hour < 16:
+                df = df.iloc[:-1]
         if df.empty:
             return {
                 "available": False,
@@ -317,6 +328,10 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
         }, [error_from_exception(_PROVIDER, exc, absence="scheduled earnings", symbol=symbol)])
 
 
+def _bars_key(symbol: str, days: int, before: date | None) -> str:
+    return f"yahoo_bars:{symbol}:{days}" + (f":<{before.isoformat()}" if before else "")
+
+
 class YahooFinanceAdapter:
     """Public market data via yfinance — no auth required.
 
@@ -330,12 +345,15 @@ class YahooFinanceAdapter:
         symbols: list[str] | None = None,
         *,
         days: int = 10,
+        before: date | None = None,
     ) -> dict[str, Any]:
         """Fetch daily OHLCV bars and derived metrics for given symbols.
 
         Args:
             symbols: Ticker symbols. Defaults to ["SPY", "QQQ", "IWM", "VIX"].
             days: Number of trading days to return (5–252).
+            before: Only bars dated strictly before this ET session date (prior-session
+                features for that session). None = latest confirmed closes.
 
         Returns dict keyed by:
             symbols: {SYMBOL: {available, bar_count, dates, closes, opens, highs, lows,
@@ -357,7 +375,7 @@ class YahooFinanceAdapter:
         ages: list[int] = []
         missing: list[str] = []
         for symbol in symbols:
-            cached = cache_get(_CACHE, f"yahoo_bars:{symbol}:{days}", now, _CACHE_TTL)
+            cached = cache_get(_CACHE, _bars_key(symbol, days, before), now, _CACHE_TTL)
             if cached is None:
                 missing.append(symbol)
             else:
@@ -366,7 +384,9 @@ class YahooFinanceAdapter:
 
         if missing:
             loop = asyncio.get_event_loop()
-            tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days) for symbol in missing]
+            extra = (before,) if before is not None else ()
+            tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days, *extra)
+                     for symbol in missing]
             raw_results = await asyncio.gather(*tasks, return_exceptions=True)
             for symbol, result in zip(missing, raw_results):
                 if isinstance(result, Exception):
@@ -375,7 +395,7 @@ class YahooFinanceAdapter:
                         "symbol": symbol,
                         "limitations": [f"{symbol}: GATHER_ERROR: {result}"],
                     }, [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)])
-                cache_put(_CACHE, f"yahoo_bars:{symbol}:{days}", now, result, _CACHE_TTL)
+                cache_put(_CACHE, _bars_key(symbol, days, before), now, result, _CACHE_TTL)
                 symbol_data[symbol] = result
                 ages.append(0)
 
@@ -397,7 +417,7 @@ class YahooFinanceAdapter:
         }
         return {**output, "cache_age_seconds": max(ages, default=0)}
 
-    async def spy_regime_inputs(self, *, days: int = 10) -> dict[str, Any]:
+    async def spy_regime_inputs(self, *, days: int = 10, before: date | None = None) -> dict[str, Any]:
         """SPY + QQQ + VIX returns pre-formatted for direct use by the market-regime skill.
 
         Returns spy_returns, qqq_returns, spy_realized_vol_annualized, spy_sma_50,
@@ -408,7 +428,7 @@ class YahooFinanceAdapter:
         SPY data without waiting for the ORB worker to submit a MARKET snapshot.
         source_type=PUBLIC_OBSERVATION — confirmed daily closes, not intraday quotes.
         """
-        data = await self.daily_bars(symbols=["SPY", "QQQ", "^VIX"], days=days)
+        data = await self.daily_bars(symbols=["SPY", "QQQ", "^VIX"], days=days, before=before)
         spy = data["symbols"].get("SPY", {})
         qqq = data["symbols"].get("QQQ", {})
         vix = data["symbols"].get("^VIX", {})
