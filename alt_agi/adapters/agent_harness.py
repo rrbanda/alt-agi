@@ -28,6 +28,17 @@ Timeouts: httpx timeouts are per-read and the gateway sends keepalives, so a hun
 would never time out on its own. The whole run is wrapped in a wall-clock
 ``asyncio.timeout``; on expiry the harness calls ``POST /v1/runs/{id}/stop``.
 
+Stream drops (M1): when the SSE stream ends or breaks without a terminal event, the
+harness polls ``GET /v1/runs/{id}`` (every ``STATUS_POLL_SECONDS``) until the gateway
+reports a terminal status or the wall-clock budget expires — a dropped connection is
+not a failed run. ``runtime.terminal_via = "status_poll"`` records that path.
+
+Attribution (H3): ``on_submitted(harness_run_id)`` is awaited right after the gateway
+accepts the run, so alt-agi persists the Hermes run id before following the stream (a
+crash afterwards still leaves a stoppable id). If the task following the run is
+cancelled (shutdown), the harness still sends ``POST /v1/runs/{id}/stop`` — shielded,
+with a short timeout — before re-raising.
+
 Approvals: alt-agi never approves tool calls on the agent's behalf. An
 ``approval.request`` event is answered with ``deny``, the run is stopped and the result
 status is ``approval_denied``. (With the checked-in profile — terminal/code/file
@@ -42,7 +53,7 @@ import json
 import logging
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -57,6 +68,11 @@ TERMINAL_EVENTS = {
 }
 _MAX_TOOL_EVENTS = 200
 _SUBMIT_TIMEOUT = 30.0
+STATUS_POLL_SECONDS = 2.0
+_CANCEL_STOP_TIMEOUT = 5.0
+# Gateway run statuses (GET /v1/runs/{id}) that are final.
+TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "interrupted"})
+ACTIVE_GATEWAY_STATUSES = frozenset({"queued", "running", "waiting_for_approval", "started"})
 
 
 @dataclass
@@ -211,6 +227,7 @@ async def run_skill(
     instructions: str = SYSTEM_INSTRUCTIONS,
     transport: httpx.AsyncBaseTransport | None = None,
     skill_text: str | None = None,
+    on_submitted: Callable[[str], Awaitable[None]] | None = None,
 ) -> RunResult:
     """Submit one skill run and follow its event stream to a terminal state.
 
@@ -253,17 +270,39 @@ async def run_skill(
             return _finish(result, started)
 
         run_url = f"{base}{runs_path}/{result.run_id}"
+        if on_submitted is not None:
+            try:
+                await on_submitted(result.run_id)
+            except Exception as exc:  # persistence is best-effort; never abort the run
+                logger.warning("agent_harness: on_submitted failed for %s: %s", result.run_id, exc)
 
-        # 2. Follow the event stream under a wall-clock budget
+        # 2. Follow the event stream under a wall-clock budget; on a drop, poll status.
+        stream_error: str | None = None
         try:
             remaining = max(1.0, total_timeout - (time.monotonic() - started))
             async with asyncio.timeout(remaining):
-                await _follow_events(client, f"{run_url}/events", api_key, observer, run_url)
+                try:
+                    await _follow_events(client, f"{run_url}/events", api_key, observer, run_url)
+                except (httpx.HTTPError, RuntimeError) as exc:
+                    stream_error = f"event stream failed: {exc}"
+                if not observer.terminal and observer.approval is None:
+                    await _poll_until_terminal(client, run_url, api_key, result, stream_error)
+                    observer.terminal = result.status in TERMINAL_STATUSES
         except TimeoutError:
             result.status = "timeout"
-            result.error = f"run exceeded {total_timeout:.0f}s wall-clock budget"
+            result.error = f"run exceeded {total_timeout:.0f}s wall-clock budget" + (
+                f" ({stream_error}; status polling did not reach a terminal state)" if stream_error else "")
             result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
             return _finish(result, started)
+        except asyncio.CancelledError:
+            # Shutdown / cancellation: never leave the gateway run going unattended.
+            try:
+                result.stopped = await asyncio.wait_for(
+                    asyncio.shield(_post_quiet(client, f"{run_url}/stop", api_key, {})),
+                    _CANCEL_STOP_TIMEOUT)
+            except (asyncio.CancelledError, TimeoutError, Exception):
+                logger.warning("agent_harness: stop on cancel failed for %s", result.run_id)
+            raise
         except Exception as exc:
             result.status = "error"
             result.error = f"event stream failed: {exc}"
@@ -314,6 +353,31 @@ async def _follow_events(client: httpx.AsyncClient, url: str, api_key: str,
             payload, _ = _parse_sse_block(block)
             if payload is not None:
                 observer.handle(payload)
+
+
+async def _poll_until_terminal(client: httpx.AsyncClient, run_url: str, api_key: str,
+                               result: RunResult, stream_error: str | None) -> None:
+    """The stream ended/broke without a terminal event: poll GET /v1/runs/{id} until the
+    gateway reports a terminal status (the caller's wall-clock timeout bounds this)."""
+    result.runtime["terminal_via"] = "status_poll"
+    if stream_error:
+        result.runtime["stream_error"] = stream_error[:300]
+    while True:
+        try:
+            resp = await client.get(run_url, headers=_headers(api_key), timeout=10.0)
+            data = resp.json() if resp.status_code == 200 else {}
+        except Exception as exc:  # transient: keep polling until the budget expires
+            logger.info("agent_harness: status poll failed for %s: %s", run_url, exc)
+            data = {}
+        status = str(data.get("status") or "") if isinstance(data, dict) else ""
+        if status in TERMINAL_STATUSES:
+            result.status = status
+            if isinstance(data.get("usage"), dict) and not result.usage:
+                result.usage = data["usage"]
+            if status != "completed":
+                result.error = str(data.get("error") or f"gateway reports {status}")
+            return
+        await asyncio.sleep(STATUS_POLL_SECONDS)
 
 
 def _finish(result: RunResult, started: float) -> RunResult:

@@ -96,13 +96,63 @@ async def test_timeout_stops_run(hermes):
     assert hermes.stops == [res.run_id]
 
 
-async def test_stream_closed_without_terminal_event_is_error(hermes):
+async def test_stream_drop_without_terminal_polls_status_until_timeout(hermes, monkeypatch):
+    """A drop is not a failure: the harness polls GET /v1/runs/{id}; a run that stays
+    'running' past the wall-clock budget is stopped as a timeout."""
+    monkeypatch.setattr(agent_harness, "STATUS_POLL_SECONDS", 0.05)
     hermes.scenario = [("event", "tool.started", {"tool": "skill_view", "preview": "session-debrief"}),
                        ("close",)]
-    res = await _run(hermes)
-    assert res.status == "error"
-    assert "without a terminal" in res.error
+    res = await _run(hermes, timeout=1.0)
+    assert res.status == "timeout"
+    assert res.runtime["terminal_via"] == "status_poll"
     assert hermes.stops == [res.run_id]
+
+
+async def test_stream_drop_then_gateway_completes_is_completed(hermes, monkeypatch):
+    monkeypatch.setattr(agent_harness, "STATUS_POLL_SECONDS", 0.05)
+    hermes.scenario = [("event", "tool.started", {"tool": "mcp_altagi_list_intelligence", "preview": ""}),
+                       ("close", "completed")]
+    res = await _run(hermes, timeout=5.0)
+    assert res.status == "completed", res.error
+    assert res.runtime["terminal_via"] == "status_poll"
+    assert res.tools_called == ["mcp_altagi_list_intelligence"]
+    assert not hermes.stops
+
+
+async def test_stream_drop_then_gateway_failed_is_failed(hermes, monkeypatch):
+    monkeypatch.setattr(agent_harness, "STATUS_POLL_SECONDS", 0.05)
+    hermes.scenario = [("close", "failed")]
+    res = await _run(hermes, timeout=5.0)
+    assert res.status == "failed" and "failed" in res.error
+
+
+async def test_harness_run_id_reported_right_after_submit(hermes):
+    seen = []
+
+    async def on_submitted(hid):
+        seen.append((hid, len(hermes.stops)))
+    hermes.scenario = completed_scenario("session-debrief")
+    res = await agent_harness.run_skill(hermes.base_url, API_KEY, "session-debrief", {}, session_ref="agr_s",
+                                        total_timeout=5, on_submitted=on_submitted)
+    assert seen == [(res.run_id, 0)]
+
+
+async def test_cancelled_run_is_stopped_on_the_gateway(hermes):
+    import asyncio
+    hermes.scenario = [("hang",)]
+    submitted = asyncio.Event()
+
+    async def on_submitted(_hid):
+        submitted.set()
+    task = asyncio.create_task(agent_harness.run_skill(
+        hermes.base_url, API_KEY, "session-debrief", {}, session_ref="agr_c", total_timeout=30,
+        on_submitted=on_submitted))
+    await asyncio.wait_for(submitted.wait(), 5)
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(hermes.stops) == 1
 
 
 async def test_approval_request_is_denied_and_run_stopped(hermes):
