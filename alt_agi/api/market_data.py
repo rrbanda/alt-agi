@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Query
 
 from fastapi import HTTPException
 
+from alt_agi.adapters.data_errors import data_error, error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
 from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
 from alt_agi.adapters.sec_edgar import SecEdgarAdapter
@@ -65,7 +66,7 @@ async def daily_bars(
         _TICKER_MAP.get(s.strip().upper(), s.strip().upper())
         for s in symbols.split(",") if s.strip()
     ]
-    return await _yahoo.daily_bars(symbols=symbol_list, days=days)
+    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days), nested_key="symbols")
 
 
 @router.get("/regime-inputs")
@@ -91,7 +92,7 @@ async def regime_inputs(
     Example:
         GET /v1/market-data/regime-inputs?days=10
     """
-    return await _yahoo.spy_regime_inputs(days=days)
+    return finalize(await _yahoo.spy_regime_inputs(days=days))
 
 
 @router.get("/sec-filings")
@@ -117,25 +118,32 @@ async def sec_filings(
         GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
     """
     form_list = [f.strip() for f in forms.split(",") if f.strip()]
-    cik = await _edgar.cik_for_ticker(symbol)
+    cik, cik_error = await _edgar.lookup_cik(symbol)
+    if cik_error:
+        # The lookup failed: that says nothing about whether the company files.
+        return with_errors({
+            "available": False, "symbol": symbol, "cik": None, "filings": [],
+            "limitations": [], "source_type": "PUBLIC_OBSERVATION",
+        }, [cik_error])
     if not cik:
-        return {
+        return finalize({
             "available": False,
             "symbol": symbol,
             "cik": None,
             "filings": [],
             "limitations": [f"CIK_NOT_FOUND: SEC EDGAR has no CIK for {symbol!r}"],
             "source_type": "PUBLIC_OBSERVATION",
-        }
-    filings = await _edgar.recent_filings(cik, forms=form_list, max_results=max_results)
-    return {
-        "available": True,
+        })
+    filings, fetch_error = await _edgar.fetch_filings(cik, forms=form_list, max_results=max_results)
+    resp = {
+        "available": fetch_error is None,
         "symbol": symbol,
         "cik": cik,
         "filings": filings,
         "limitations": [],
         "source_type": "PUBLIC_OBSERVATION",
     }
+    return with_errors(resp, [fetch_error]) if fetch_error else finalize(resp)
 
 
 @router.get("/news")
@@ -154,7 +162,7 @@ async def financial_news(
         GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
     """
     symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-    return await _marketaux.news_for_symbols(symbol_list, max_articles=max_articles)
+    return finalize(await _marketaux.news_for_symbols(symbol_list, max_articles=max_articles))
 
 
 @router.get("/etf-flow")
@@ -177,8 +185,8 @@ async def etf_flow(
         GET /v1/market-data/etf-flow?period=daily&limit=25  — top 25 institutional moves today
     """
     if symbol:
-        return await _tickertrace.stock_activity(symbol.strip().upper())
-    return await _tickertrace.institutional_flow(period=period, limit=limit)  # type: ignore[arg-type]
+        return finalize(await _tickertrace.stock_activity(symbol.strip().upper()))
+    return finalize(await _tickertrace.institutional_flow(period=period, limit=limit))  # type: ignore[arg-type]
 
 
 @router.get("/gap-scanner")
@@ -207,7 +215,7 @@ async def gap_scanner(
     Example:
         GET /v1/market-data/gap-scanner?min_gap_pct=3&min_rvol=2&limit=20
     """
-    return await _tv_screener.gap_scanner(
+    return finalize(await _tv_screener.gap_scanner(
         min_gap_pct=min_gap_pct,
         min_rvol=min_rvol,
         min_price=min_price,
@@ -215,7 +223,7 @@ async def gap_scanner(
         limit=limit,
         phase=None if phase == "auto" else phase,  # type: ignore[arg-type]
         min_premarket_volume=min_premarket_volume,
-    )
+    ))
 
 
 @router.get("/sector-uptrend")
@@ -241,7 +249,8 @@ async def sector_uptrend(_auth=Depends(require_token)) -> dict:
     result["retrieved_at"] = sector_data_resp.get("retrieved_at")
     result["limitations"] = sector_data_resp.get("limitations", [])
     result["cache_age_seconds"] = sector_data_resp.get("cache_age_seconds", 0)
-    return result
+    result["data_errors"] = list(sector_data_resp.get("data_errors") or [])
+    return finalize(result)
 
 
 @router.get("/intraday")
@@ -265,7 +274,7 @@ async def intraday_bars(
             status_code=422,
             detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}"
         )
-    return await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days)
+    return finalize(await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days))
 
 
 @router.get("/earnings-calendar")
@@ -292,19 +301,19 @@ async def earnings_calendar(
     output: list[dict] = []
     for sym, res in zip(symbol_list, results):
         if isinstance(res, Exception):
-            output.append({
+            output.append(with_errors({
                 "available": False, "symbol": sym,
                 "limitations": [f"FETCH_ERROR: {res}"],
                 "source_type": "PUBLIC_OBSERVATION",
-            })
+            }, [error_from_exception("yahoo-finance", res, absence="scheduled earnings", symbol=sym)]))
         else:
-            output.append(res)
+            output.append(finalize(res))
 
-    return {
+    return finalize({
         "results": output,
         "symbol_count": len(output),
         "source_type": "PUBLIC_OBSERVATION",
-    }
+    }, nested_key="results")
 
 
 @router.get("/economic-calendar")
@@ -345,5 +354,6 @@ async def economic_calendar(
         ],
         "sources": [src for r in results for src in r.get("sources", [])],
         "limitations": [err for r in results for err in r.get("errors", [])],
+        "data_errors": [e for r in results for e in r.get("data_errors", [])],
         "source_type": "PUBLIC_OBSERVATION",
-    }
+    } | {"data_status": "partial" if any(r.get("data_errors") for r in results) else "ok"}

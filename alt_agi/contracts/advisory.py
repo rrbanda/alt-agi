@@ -32,7 +32,9 @@ class Observation(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     statement: str = Field(min_length=1, max_length=2000)
-    # IDs of records/snapshots/evidence the statement is grounded in.
+    # Server-minted evidence ids (``ev_…``) from the producing run's evidence ledger.
+    # Agent-principal writes with an empty list, or ids the ledger does not hold for
+    # the run, are rejected (api/provenance.py rule 7).
     grounded_in: list[str] = Field(default_factory=list, max_length=50)
     # "observation" = directly visible in the data; "inference" = interpretation.
     kind: Literal["observation", "inference"] = "observation"
@@ -42,6 +44,8 @@ class Hypothesis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     statement: str = Field(min_length=1, max_length=2000)
+    # Evidence ids (``ev_…``) that motivated the hypothesis; required for agent writes.
+    grounded_in: list[str] = Field(default_factory=list, max_length=50)
     # How the hypothesis would be tested (experiment design sketch).
     test_plan: str = Field(default="", max_length=2000)
     experiment_id: str | None = None  # set when an experiment was created for it

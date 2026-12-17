@@ -13,6 +13,12 @@ from typing import Any
 
 import httpx
 
+from alt_agi.adapters.data_errors import (
+    ProviderInvalidData,
+    data_error,
+    error_from_exception,
+    with_errors,
+)
 from alt_agi.config import settings
 
 logger = logging.getLogger(__name__)
@@ -20,6 +26,48 @@ logger = logging.getLogger(__name__)
 _BASE = "https://api.marketaux.com/v1"
 _CACHE: dict[str, tuple[float, Any]] = {}  # key → (timestamp, data)
 _CACHE_TTL = 300.0  # 5 minutes
+_PROVIDER = "marketaux"
+_ABSENCE = "news articles"
+
+
+def _failed(legacy: str, error: dict[str, Any]) -> dict[str, Any]:
+    """available=False + typed data error: provider trouble is not 'no news'."""
+    return with_errors({"available": False, "stale": False, "articles": [], "limitations": [legacy]},
+                       [error])
+
+
+def _not_configured() -> dict[str, Any]:
+    return _failed("MARKETAUX_API_TOKEN not configured — news unavailable",
+                   data_error(_PROVIDER, "unavailable", "MARKETAUX_API_TOKEN is not configured",
+                              retryable=False, absence=_ABSENCE, reason="not_configured"))
+
+
+def _rate_limited() -> dict[str, Any]:
+    return _failed("MARKETAUX_RATE_LIMITED — free-tier quota exceeded",
+                   data_error(_PROVIDER, "rate_limited", "free-tier quota exceeded (HTTP 429)",
+                              absence=_ABSENCE))
+
+
+def _parse_articles(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise ProviderInvalidData("response has no 'data' list")
+    articles = []
+    for item in data["data"]:
+        if not isinstance(item, dict):
+            raise ProviderInvalidData("article entry is not an object")
+        entities = item.get("entities") if isinstance(item.get("entities"), list) else []
+        articles.append({
+            "uuid": item.get("uuid"),
+            "title": item.get("title"),
+            "description": item.get("description"),
+            "published_at": item.get("published_at"),
+            "source": item.get("source"),
+            "url": item.get("url"),
+            "symbols": [e.get("symbol") for e in entities if isinstance(e, dict)],
+            "relevance_score": entities[0].get("relevance_score")
+            if entities and isinstance(entities[0], dict) else None,
+        })
+    return articles
 
 
 class MarketauxAdapter:
@@ -49,12 +97,7 @@ class MarketauxAdapter:
             }
         """
         if not self._available():
-            return {
-                "available": False,
-                "stale": False,
-                "articles": [],
-                "limitations": ["MARKETAUX_API_TOKEN not configured — news unavailable"],
-            }
+            return _not_configured()
 
         symbols_str = ",".join(symbols[:10])  # limit to prevent oversized requests
         cache_key = f"news:{symbols_str}"
@@ -80,41 +123,18 @@ class MarketauxAdapter:
             async with httpx.AsyncClient(timeout=settings.HTTP_TIMEOUT_SECONDS) as client:
                 resp = await client.get(f"{_BASE}/news/all", params=params)
             if resp.status_code == 429:
-                lims = ["MARKETAUX_RATE_LIMITED — free-tier quota exceeded"]
-                return {"available": False, "stale": False, "articles": [], "limitations": lims}
+                return _rate_limited()
             if resp.status_code >= 500:
                 raise RuntimeError(f"Marketaux server error {resp.status_code}")
             resp.raise_for_status()
-            data = resp.json()
+            articles = _parse_articles(resp.json())
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             logger.debug("Marketaux timeout/network: %s", exc)
-            return {
-                "available": False,
-                "stale": "old" in dir(),
-                "articles": [],
-                "limitations": [f"MARKETAUX_UNAVAILABLE: {exc}"],
-            }
+            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}",
+                           error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
         except Exception as exc:
             logger.debug("Marketaux error: %s", exc)
-            return {
-                "available": False,
-                "stale": False,
-                "articles": [],
-                "limitations": [f"MARKETAUX_ERROR: {exc}"],
-            }
-
-        articles = []
-        for item in data.get("data", []):
-            articles.append({
-                "uuid": item.get("uuid"),
-                "title": item.get("title"),
-                "description": item.get("description"),
-                "published_at": item.get("published_at"),
-                "source": item.get("source"),
-                "url": item.get("url"),
-                "symbols": [e.get("symbol") for e in item.get("entities", [])],
-                "relevance_score": item.get("entities", [{}])[0].get("relevance_score") if item.get("entities") else None,
-            })
+            return _failed(f"MARKETAUX_ERROR: {exc}", error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
 
         result = {
             "available": True,
@@ -138,12 +158,7 @@ class MarketauxAdapter:
         Returns the same shape as the async version.
         """
         if not self._available():
-            return {
-                "available": False,
-                "stale": False,
-                "articles": [],
-                "limitations": ["MARKETAUX_API_TOKEN not configured — news unavailable"],
-            }
+            return _not_configured()
 
         symbols_str = ",".join(symbols[:10])
         cache_key = f"news:{symbols_str}"
@@ -166,32 +181,15 @@ class MarketauxAdapter:
             with httpx.Client(timeout=10.0) as client:
                 resp = client.get(f"{_BASE}/news/all", params=params)
             if resp.status_code == 429:
-                return {"available": False, "stale": False, "articles": [],
-                        "limitations": ["MARKETAUX_RATE_LIMITED — free-tier quota exceeded"]}
+                return _rate_limited()
             if resp.status_code >= 500:
                 raise RuntimeError(f"Marketaux server error {resp.status_code}")
             resp.raise_for_status()
-            data = resp.json()
+            articles = _parse_articles(resp.json())
         except Exception as exc:
             logger.debug("Marketaux sync error: %s", exc)
-            return {"available": False, "stale": False, "articles": [],
-                    "limitations": [f"MARKETAUX_UNAVAILABLE: {exc}"]}
-
-        articles = []
-        for item in data.get("data", []):
-            articles.append({
-                "uuid": item.get("uuid"),
-                "title": item.get("title"),
-                "description": item.get("description"),
-                "published_at": item.get("published_at"),
-                "source": item.get("source"),
-                "url": item.get("url"),
-                "symbols": [e.get("symbol") for e in item.get("entities", [])],
-                "relevance_score": (
-                    item.get("entities", [{}])[0].get("relevance_score")
-                    if item.get("entities") else None
-                ),
-            })
+            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}",
+                           error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
 
         result = {"available": True, "stale": False, "articles": articles, "limitations": []}
         _CACHE[cache_key] = (time.monotonic(), result)

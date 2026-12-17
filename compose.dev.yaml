@@ -99,7 +99,7 @@ services:
       # Set ALT_AGI_AGENT_URL=http://agent:8642 when the agent profile runs.
       ALT_AGI_AGENT_URL: ${ALT_AGI_AGENT_URL:-}
       ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-altagi-dev-hermes-gateway-key}
-      ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-hermes-agent}
+      ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-}   # empty = agent profile model (not an alias)
       # Unset/empty → /mcp served only when ALT_AGI_AGENT_URL is set; true/false forces it.
       ALT_AGI_MCP_ENABLED: ${ALT_AGI_MCP_ENABLED:-}
       ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}

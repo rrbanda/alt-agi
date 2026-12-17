@@ -35,9 +35,9 @@ and notes where a human should look again. It never publishes a
    - `get_market_data(kind="sec-filings", symbols=[SYMBOL], forms="8-K")`
    - `get_market_data(kind="news", symbols=[SYMBOL], max_results=5)`
 3. Compare what the filings/headlines actually say with the record's classification
-   for that symbol. Quote only short factual fragments as evidence (source = the
-   provider, source_reference = accession number or article URL, observed_at = the
-   item's published time).
+   for that symbol. Quote only short factual fragments, and ground each statement in
+   the `evidence_id` of the filings/news read it came from (alt-agi records the
+   provider, query and payload digest for you).
 4. Record possible misclassifications in `disagreements`, uncertain cases in
    `open_questions`. If a pattern repeats (e.g. administrative 8-Ks counted as
    catalysts), propose an experiment with `create_experiment`.

@@ -538,6 +538,9 @@ async def _run_pipeline_for_snapshot(
     snap_id = snap.get("snapshot_id", "unknown")
     context = snap.get("context", {})
     strategy_id = context.get("strategy_id", "unknown")
+    # Every SSE event about this (account-scoped) snapshot carries its scope, so
+    # /v1/session/stream can drop it for principals restricted to other environments.
+    scope = {"environment": context.get("environment"), "source_type": context.get("source_type")}
 
     _pipeline_status["running"] = True
     start = time.monotonic()
@@ -649,17 +652,17 @@ async def _run_pipeline_for_snapshot(
         try:
             event_bus.publish_nowait(
                 "pipeline_started",
-                {"snapshot_id": snap_id, "symbol_count": len(symbols)},
+                {**scope, "snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
             )
             event_bus.publish_nowait(
                 "pipeline_step_started",
-                {"step": "market-regime", "snapshot_id": snap_id},
+                {**scope, "step": "market-regime", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
             )
             event_bus.publish_nowait(
                 "pipeline_step_started",
-                {"step": "catalyst-research", "snapshot_id": snap_id, "symbol_count": len(symbols)},
+                {**scope, "step": "catalyst-research", "snapshot_id": snap_id, "symbol_count": len(symbols)},
                 strategy_id=strategy_id,
             )
         except Exception:
@@ -691,19 +694,19 @@ async def _run_pipeline_for_snapshot(
         try:
             event_bus.publish_nowait(
                 "pipeline_step_complete",
-                {"step": "market-regime", "snapshot_id": snap_id,
+                {**scope, "step": "market-regime", "snapshot_id": snap_id,
                  "status": "error" if isinstance(regime_result, Exception) else "ok"},
                 strategy_id=strategy_id,
             )
             event_bus.publish_nowait(
                 "pipeline_step_complete",
-                {"step": "catalyst-research", "snapshot_id": snap_id,
+                {**scope, "step": "catalyst-research", "snapshot_id": snap_id,
                  "status": "error" if isinstance(catalyst_result, Exception) else "ok"},
                 strategy_id=strategy_id,
             )
             event_bus.publish_nowait(
                 "pipeline_step_started",
-                {"step": "opportunity-ranking", "snapshot_id": snap_id},
+                {**scope, "step": "opportunity-ranking", "snapshot_id": snap_id},
                 strategy_id=strategy_id,
             )
         except Exception:
@@ -813,14 +816,14 @@ async def _run_pipeline_for_snapshot(
         try:
             event_bus.publish_nowait(
                 "pipeline_step_complete",
-                {"step": "opportunity-ranking", "snapshot_id": snap_id,
+                {**scope, "step": "opportunity-ranking", "snapshot_id": snap_id,
                  "status": run_entry["steps"].get("opportunity_ranking", {}).get("status"),
                  "completeness": run_entry["steps"].get("opportunity_ranking", {}).get("completeness")},
                 strategy_id=strategy_id,
             )
             event_bus.publish_nowait(
                 "pipeline_complete",
-                {"snapshot_id": snap_id, "session_date": session_date,
+                {**scope, "snapshot_id": snap_id, "session_date": session_date,
                  "elapsed_seconds": round(elapsed, 1), "steps": run_entry["steps"]},
                 strategy_id=strategy_id,
             )
@@ -837,7 +840,7 @@ async def _run_pipeline_for_snapshot(
         try:
             event_bus.publish_nowait(
                 "pipeline_error",
-                {"snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
+                {**scope, "snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
                 strategy_id=strategy_id,
             )
         except Exception:

@@ -281,6 +281,12 @@ def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_producer_run ON intelligence (producer_run_id)")
 
 
+def _migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_evidence — per-run evidence ledger (DDL owned by storage/evidence_ledger.py)."""
+    from alt_agi.storage.evidence_ledger import migration_9_agent_evidence  # noqa: PLC0415
+    migration_9_agent_evidence(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -292,6 +298,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
     (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
     (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
+    (9, "agent_evidence — per-run evidence ledger (server-minted evidence ids)", _migration_9_agent_evidence),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -460,10 +467,7 @@ class DuckDatabase:
 
     async def table_stats(self) -> dict[str, Any]:
         """Return row counts per table and database file size."""
-        tables = [
-            "snapshots", "intelligence", "experiments",
-            "experiment_results", "quarantine_log", "metadata",
-        ]
+        tables = [*MONITORED_TABLES, "metadata"]
 
         def _do() -> dict[str, int]:
             counts: dict[str, int] = {}
@@ -492,6 +496,13 @@ class DuckDatabase:
             "path": self._path,
         }
 
+
+# Tables covered by /v1/db/stats, the row-threshold alert and the altagi_db_table_rows
+# gauge (metadata is reported by table_stats but never alerted on).
+MONITORED_TABLES = (
+    "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
+    "extractor_runs", "agent_runs", "agent_evidence",
+)
 
 _duck: DuckDatabase | None = None
 

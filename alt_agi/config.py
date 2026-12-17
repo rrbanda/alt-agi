@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # details. Used for the BLS release-schedule iCal (CPI/PPI/NFP dates in EventCalendar).
     # Falls back to SEC_EDGAR_USER_AGENT; when both are empty the BLS source is skipped.
     BLS_USER_AGENT: str = ""
+    # Polymarket macro odds for the EventCalendar — LOG-ONLY (no decision reads them).
+    # JSON list of FIXED markets: [{"event_type": "FOMC_DECISION"|"CPI", "date": "YYYY-MM-DD",
+    # "slug": "<gamma market slug>"}]. Empty (default) = disabled; no free-text search.
+    POLYMARKET_MARKETS: str = ""
     YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
 
     # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated
@@ -84,6 +88,7 @@ class Settings(BaseSettings):
     INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
     SNAPSHOT_RETENTION_DAYS: int = 90    # operational snapshots eligible for purge after this
     FIXTURE_RETENTION_DAYS: int = 7      # SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE purge window
+    AGENT_AUDIT_RETENTION_DAYS: int = 90 # finished agent_runs (+ their agent_evidence) and extractor_runs
     DB_ALERT_ROW_THRESHOLD: int = 100000 # log WARNING when any single table exceeds this count
 
     # Autonomous pre-session pipeline
@@ -121,7 +126,9 @@ class Settings(BaseSettings):
     # replaces deterministic operational records. See contracts/agent-harness-api.yaml.
     AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
     AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
-    AGENT_MODEL: str = "hermes-agent"         # model name the gateway advertises
+    # Provider model the gateway should use for runs. Empty (default) = the agent
+    # profile's own configured model; Hermes does NOT treat this as an alias.
+    AGENT_MODEL: str = ""
     AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
     AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
     # Post-close debrief: once per NYSE trading day, at/after this ET time (after the 16:00 close).
@@ -133,6 +140,12 @@ class Settings(BaseSettings):
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
     AGENT_PRINCIPALS: str = "hermes"
+    # Evidence ledger bounds (agent_evidence, per run). Past any cap a read is still
+    # returned to the agent but recorded digest-only (payload_kept=false): it can be
+    # cited, not referenced by path.
+    EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144          # kept payload per entry (256 KB)
+    EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000          # entries per run that keep their payload
+    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 50_000_000   # total kept payload per run (50 MB)
     # In-process MCP server (streamable HTTP) at /mcp — the agent's only interface.
     # Unset (default) → served only when the agent tier is on (AGENT_URL set);
     # true/false forces it on/off. See ``mcp_enabled``.

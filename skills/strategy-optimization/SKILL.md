@@ -31,9 +31,17 @@ Read `skills/_shared/context.md` first.
 3. Recent `PERFORMANCE` snapshots via `list_snapshots` + `get_performance` for the
    current baseline (copy numbers, cite ids).
 4. Identify at most three recurring issues supported by evidence from several
-   sessions. For each, `create_experiment` (or reference an existing one) with
-   pre-registered acceptance criteria.
-5. `publish_advisory_analysis(skill_name="strategy-optimization",
+   sessions. Mark each statement as observation or inference; a data gap in any
+   session is named as a gap, not counted as evidence.
+5. **Thesis challenge** (see `_shared/context.md`) for every candidate change before
+   it becomes an experiment: devil's-advocate case from the same evidence ids, a
+   pre-mortem ("deployed, lost money over 3 months — most likely why?"), what the
+   published ORB evidence (RVOL-led selection, SSRN 4729284) says versus the change,
+   and `invalidation_conditions`. Drop candidates that do not survive it.
+6. For each surviving candidate, `create_experiment` (or reference an existing one)
+   with pre-registered `acceptance_criteria`, `invalidation_conditions` and the
+   thesis-challenge fields.
+7. `publish_advisory_analysis(skill_name="strategy-optimization",
    analysis_kind="STRATEGY_PROPOSAL", data_scope=<environment>, ...)` listing the
    prioritised hypotheses with their `experiment_id`s and the evidence trail.
 
@@ -41,6 +49,9 @@ Read `skills/_shared/context.md` first.
 
 - Proposing parameter values tuned to the same sessions used as evidence.
 - Re-proposing experiments that were already rejected without new evidence.
+- Treating indicator readings (RSI, ATR, moving averages) as signals; they describe
+  past price behaviour.
+- Skipping the thesis challenge because a hypothesis "looks obvious".
 
 ## Limitations
 

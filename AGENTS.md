@@ -52,14 +52,19 @@ alt_agi/
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
 ├── agent_tier/
-│   └── service.py        # start_run (one active run), verification, post-close debrief scheduler, AGENT_SKILLS allowlist
+│   ├── service.py        # start_run (one active run), verification, post-close debrief scheduler, AGENT_SKILLS allowlist
+│   ├── evidence.py       # evidence grounding: render_evidence() from the ledger, check_write() (REST rule 7), run_grounding_problems()
+│   ├── refs.py           # compute by reference: InputRef {ref, path} | {given}, resolve_path(), resolve_inputs() (same-step refusal)
+│   └── safe_calc.py      # AST-whitelist arithmetic evaluator for the `calc` MCP tool (no eval/exec, bounded)
 ├── mcp_server/
 │   ├── server.py         # FastMCP (official `mcp` SDK 1.x) typed tools — thin wrappers over REST, provenance stamped
 │   └── asgi.py           # /mcp route: bearer auth in front of the stateless streamable-HTTP transport; lifespan
 ├── adapters/
 │   ├── agent_harness.py        # Hermes /v1/runs client: SSE (event key, comments, terminal set), timeout+stop, approvals denied, RunResult
 │   ├── backend.py              # BackendAdapter — HTTP client for alt-backend intelligence-export API
+│   ├── data_errors.py          # typed provider errors {provider, kind, retryable, message} + finalize()/is_unavailable()
 │   ├── econ_calendar.py        # Fed (calendar.json + FOMC page), BLS/BEA iCal, Census — macro release dates (12h cache)
+│   ├── polymarket.py           # LOG-ONLY Polymarket odds (FOMC/CPI) for fixed configured gamma slugs
 │   ├── nasdaq_public.py        # Nasdaq earnings calendar (BMO/AMC), split calendar, Nasdaq Trader halts RSS
 │   ├── public_http.py          # fetch() with timeout + per-provider Prometheus counters; TTLCache (short fail TTL)
 │   ├── yahoo_events.py         # yfinance earnings timing fallback + recent splits/dividends
@@ -67,9 +72,9 @@ alt_agi/
 │   ├── marketaux.py            # MarketauxAdapter — optional financial news (requires MARKETAUX_API_TOKEN)
 │   ├── nemotron_decision.py    # NemotronDecisionAdapter — Nemotron 3.5 Decision 8B POST /v1/systemone (optional)
 │   ├── sec_edgar.py            # SecEdgarAdapter — SEC filing retrieval (rate-throttled, 100ms between requests)
-│   ├── tickertrace.py          # TickerTraceAdapter — ETF institutional flow (free, no key, 5-min cache)
-│   ├── tradingview_screener.py # TradingViewAdapter — gap scanner + sector uptrend (vendored v3.2.2, 5-min cache)
-│   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache)
+│   ├── tickertrace.py          # TickerTraceAdapter — ETF institutional flow (free, no key, 5-min cache; failures negative-cached)
+│   ├── tradingview_screener.py # TradingViewAdapter — gap scanner + sector uptrend (vendored v3.2.2, 5-min cache; failures negative-cached)
+│   └── yahoo_finance.py        # YahooFinanceAdapter — public daily bars for SPY/QQQ/IWM/VIX (yfinance, 5-min cache per symbol; failures negative-cached)
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
@@ -80,6 +85,7 @@ alt_agi/
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
 │   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
+│   ├── evidence_ledger.py    # EvidenceLedgerRepo — agent_evidence per-run evidence ledger (migration 9)
 │   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
 │   └── verify_migration.py   # Field-by-field migration verification
@@ -137,6 +143,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_DETERMINISTIC_PRODUCERS` | `"pipeline,legacy-api-token,anonymous-test"` | No (principals that may claim `model_id=deterministic`, write operational typed outputs and supersede legacy/other-deterministic records) |
 | `ALT_AGI_METRICS_PUBLIC` | `false` | No (`/metrics` requires read scope unless true) |
 | `ALT_AGI_DOCS_ENABLED` | `true` | No (`/docs`, `/redoc`, `/openapi.json`) |
+| `ALT_AGI_POLYMARKET_MARKETS` | `""` | No (JSON list of fixed markets `[{"event_type":"FOMC_DECISION"\|"CPI","date":"YYYY-MM-DD","slug":"…"}]` → log-only `EventCalendar.event_odds`; empty = disabled, no request) |
 | `ALT_AGI_RATE_LIMIT_ENABLED` | `true` | No (upstream-provider protection; off switch) |
 | `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `300/minute` | No (per principal, `/v1/market-data/*`) |
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | No (per principal, `POST /v1/analytics/performance`) |
@@ -158,6 +165,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | No (purge eligibility window for intelligence records) |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | No (purge eligibility window for snapshots) |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | No (purge window for SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE) |
+| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `90` | No (purge window for finished `agent_runs` + their `agent_evidence`, and `extractor_runs`; 0 disables) |
 | `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | `100000` | No (WARNING logged when any table exceeds this count) |
 | `yfinance` | Python dependency | No (market-data/daily degrades gracefully if absent) |
 | `ALT_AGI_PIPELINE_ENABLED` | `false` | No (must explicitly opt in) |
@@ -173,7 +181,10 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_DEBRIEF_TIME_ET` | `"16:15"` | No (clamped to ≥ 16:00 ET) |
 | `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | No |
-| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs) |
+| `ALT_AGI_AGENT_PRINCIPALS` | `"hermes"` | No (principals treated as LLM agents: active-run producer_run_id + advisory-only outputs; only their /mcp reads are recorded as evidence) |
+| `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | No (kept payload per evidence entry, 256 KB; larger → digest-only) |
+| `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | No (entries per run that keep their payload; later reads digest-only) |
+| `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
 | `ALT_AGI_MCP_ENABLED` | unset | No (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
@@ -190,7 +201,8 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   `produced_by` on every intelligence record is the authenticated principal (never the body).
 - **Deterministic producers** (`DETERMINISTIC_PRODUCERS`) alone may: claim `model_id=deterministic`
   (403); write the operational typed outputs `MarketRegimeAssessment`, `CatalystAssessment`,
-  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment` (403 for anyone else,
+  `CandidateRanking`, `PremktScanResult`, `EventCalendar`, `EligibilityAssessment`, `TradeSignal`,
+  `PositionSizeRecommendation` (403 for anyone else,
   admin included, whatever model_id — correct a bad record by quarantining it); supersede records whose
   `produced_by` is NULL, `legacy-api-token` or another deterministic producer (deploy-day refresh of
   legacy-token rows). Everyone else may supersede only its own records (admin: any).
@@ -200,6 +212,18 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   `producer_run_id`, advisory typed outputs only, never `POST /v1/snapshots` or
   `POST /v1/extractors/runs` (403 `AGENT_WRITE_FORBIDDEN`). Conversely a non-agent principal may not cite
   an agent run id (`agr_…` or the active run) as `producer_run_id` (422).
+- **Evidence grounding (agent principals, `api/provenance.py` rule 7):** agent writes cite evidence only
+  by the server-minted ids of their run's evidence ledger (`agent_evidence`, `ev_<run>_<n>_<nonce>`).
+  422 for: unknown ids; ids recorded by another run; observations / disagreements / hypotheses with
+  empty `grounded_in`; intelligence records with no evidence; `evidence[]` entries that differ from the
+  server rendering of the ledger entry (source, source_reference, `content_digest = sha256:<payload>`);
+  `reviewed_record_ids` that exist in neither `intelligence` nor `snapshots`; experiments without
+  `supporting_evidence`, `invalidation_conditions` or a complete `thesis_challenge` (whose
+  `challenge_evidence` must be a subset of `supporting_evidence`); experiment results without
+  `evidence_ids`. The MCP tools render evidence from the ledger; agents never write evidence text.
+  Only reads by an agent principal are recorded, and only into its own active run (the first agent
+  principal to read binds the run): a dashboard / researcher token reading /mcp during a run creates
+  no ledger entry, gets no evidence id and cannot reference the run's evidence.
 - **Environment access**: a token entry with `environments` (e.g. `["paper"]`) gets 403
   `ENVIRONMENT_FORBIDDEN` for any `environment=` query outside the list (session/health endpoints that
   default to `paper` are checked too), for `exclude_fixtures=false` without an `environment`, and for
@@ -226,9 +250,16 @@ COLUMN IF NOT EXISTS` + backfill), applied at connect inside a transaction. Exis
 a file with a newer version than the code refuses to start. Never edit `_SCHEMA` — add a migration.
 Migrations: 2 content digests, 3 `produced_by`, 4 market-wide public records re-stamped `__market__`
 (digest recomputed) + point-in-time indexes (`idx_quarantine_type_id`, `idx_intel_strategy_type_recorded`),
-6 `extractor_runs`, 7 `agent_runs`, 8 `EventCalendar`/`EligibilityAssessment` public rows re-stamped `__market__`.
+6 `extractor_runs`, 7 `agent_runs`, 8 `EventCalendar`/`EligibilityAssessment` public rows re-stamped `__market__`,
+9 `agent_evidence` (per-run evidence ledger).
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids. Runs left active by a crashed process are marked `error` at startup.
+
+Evidence ledger (migration 9): `agent_evidence` — evidence_id (server-minted `ev_<run12>_<seq>_<nonce>`), run_id (→ `agent_runs.run_id`), seq, tool, args, payload (exact read result shown to the agent, kept only within the bounds below), payload_sha256, payload_bytes, payload_kept, source, source_reference, as_of (data time), known_at (when the server knew/retrieved it), derived_from, inputs, recorded_at. One row per agent-principal MCP read tool call made while a run is active; nothing is recorded outside a run. Evidence ids carry a 64-bit nonce (`secrets.token_hex(8)`). Bounds: a payload is kept only if ≤ 256 KB (`EVIDENCE_MAX_PAYLOAD_BYTES`), the run has < 2,000 entries (`EVIDENCE_MAX_ENTRIES_PER_RUN`) and its kept total stays ≤ 50 MB (`EVIDENCE_MAX_RUN_PAYLOAD_BYTES`); otherwise the read is still returned to the agent (flagged `evidence_payload_kept: false` + `evidence_note`) but recorded digest-only — citable, while path references into it are refused with the reason. Run verification reports `runtime.evidence_digest_only`.
+
+Purge / stats coverage: `/v1/db/stats`, the `DB_ALERT_ROW_THRESHOLD` alert and the `altagi_db_table_rows` gauge include `extractor_runs`, `agent_runs` and `agent_evidence`. `POST /v1/db/purge` has an `agent_audit` category (`AGENT_AUDIT_RETENTION_DAYS`, override `agent_audit_retention_days>=1`): finished runs started and finished before the window are deleted together with their evidence (evidence of a younger or still-active run is never purged; orphaned evidence older than the window goes too), `extractor_runs` by `created_at`; dry_run reports eligible counts and reference breaks.
+
+Rollback of migration 9: back up (`POST /v1/db/backup`) before deploying; an older build refuses a v9 file, so roll back by restoring that backup with the old image (`docs/deployment/production.md`, "Rollback note"). Do not hand-edit `metadata.schema_version` unless restoring is impossible.
 
 Ops tables (`storage/ops_store.py`, created by `DuckDatabase.connect()`): `risk_halt_state` (current kill-switch state, restored at startup — a halted system stays halted), `risk_halt_events` and `admin_audit_log` (append-only; never updated, deleted or purged).
 
@@ -359,6 +390,7 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 23. Supersession ownership: own records; deterministic producers also NULL / `legacy-api-token` / other deterministic owners; admin any (422) — checked after the idempotent-replay short-circuit
 24. Non-agent principals may not cite an agent run id as `producer_run_id` (422); agents may not write snapshots or extractor runs (403)
 25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
+26. Agent-principal writes must be grounded in the run's evidence ledger (see Security model, rule 7): unknown / other-run evidence ids, ungrounded claims, evidence not matching the ledger, non-existent `reviewed_record_ids`, experiments without thesis challenge + invalidation conditions, results without `evidence_ids` → 422
 
 ---
 
@@ -403,6 +435,15 @@ GET /v1/market-data/daily?symbols=SPY,QQQ,IWM,VIX&days=10
 GET /v1/market-data/regime-inputs?days=10
 GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
 GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
+# Every /v1/market-data/* response also carries data_errors [{provider, kind: unavailable|timeout|
+# invalid|rate_limited, retryable, message}] and data_status (ok|partial|unavailable). A provider
+# failure is NOT a fact about the market: treat it as unavailable (a limitation), never as
+# "no news / no filings / no movers". The pipeline's catalyst-research marks a symbol NONE_FOUND
+# only when every source answered; with a failed source it is UNKNOWN with the gap named.
+# Failures are negative-cached under the success key (Yahoo per symbol, TradingView,
+# TickerTrace): 45 s for timeout/unavailable/invalid, 5 min or the provider's Retry-After
+# (max 1 h) for rate_limited — at most one provider attempt per window. A cached failure keeps
+# data_errors/data_status and adds cached_failure + backoff_remaining_seconds.
 ```
 
 **All endpoints:**
@@ -442,7 +483,7 @@ GET    /v1/pipeline/status                   ← pipeline enabled/running state,
 POST   /v1/pipeline/trigger                  ← manually trigger skill chain for a session date
 GET    /v1/pipeline/runs                     ← full run history (last 100, in-memory)
 GET    /v1/session/today                     ← single-call session dashboard (skills + pipeline + db)
-GET    /v1/session/stream                    ← SSE push stream, documented in OpenAPI spec
+GET    /v1/session/stream                    ← SSE push stream; intelligence + pipeline_* events carry source_type/environment and are filtered by token environments
 GET    /v1/session/events/stats              ← active SSE subscribers, ring buffer state
 GET    /v1/session/history                   ← session history (past N sessions, intelligence coverage)
 GET    /v1/session/dates                     ← list of session dates with intelligence records
@@ -492,9 +533,33 @@ provenance is stamped by the tool, not trusted from the model.
 `get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
 (analytics take a snapshot id — numbers come from stored data, never typed by the model),
 `list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
-sec-filings); write — `publish_session_debrief`, `publish_advisory_analysis`,
+sec-filings), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`,
 `publish_execution_analysis`, `create_experiment`, `publish_experiment_result`. No raw
 SQL, no generic HTTP tool, no operational typed outputs.
+
+**Evidence ledger:** during an active run every read result is recorded in `agent_evidence`
+and returned with `evidence_id` + `evidence_payload_sha256`. Publish tools take ids only
+(`grounded_in`, `evidence_ids`, `supporting_evidence`, `challenge_evidence`); the stored
+`evidence[]` is rendered by the server (source, reference, observed/available time, payload
+digest, derived-from ids, agent-given inputs flagged).
+
+**Compute by reference:** numeric inputs of `get_performance` (`returns`, `benchmark_returns`),
+`calc` (`variables`) and `publish_experiment_result` (metric values) are
+`{"ref": "ev_…", "path": "payload.daily_returns[-20:]"}` (fields, `[N]`, `[a:b]`, `[*]`),
+resolved server-side from the recorded payload. Refused: unknown ids, ids of another run,
+ids recorded after the current call started (same-step results), digest-only entries
+(over the per-entry or per-run ledger caps — still citable), and any reference from a
+principal that is not the run's agent principal. Literals must be `{"given": …}` and are recorded `from="given"`, flagged in the output
+(`given_inputs`), the ledger, rendered evidence and experiment-result limitations. Outputs
+carry `inputs: [{name, ref|value, path, from: ref|given|snapshot}]`. `calc` evaluates an AST
+whitelist (numbers, bound names, + - * / // % **≤16, constant subscripts, abs sqrt round len
+sum min max mean median stdev; bounded length/nodes/list size); non-unit constants are
+recorded as given.
+
+**Thesis challenge:** `create_experiment` requires `invalidation_conditions` and a
+`thesis_challenge` (`devils_advocate` from the same evidence ids, `pre_mortem`,
+`prior_evidence` vs consensus / the published ORB evidence — RVOL-led selection, SSRN
+4729284); stored on `ExperimentSpecification`.
 
 **Provenance flow:** `agent_tier.service.start_run` mints `agr_<hex>` and inserts an
 `agent_runs` row *before* calling the gateway; that run becomes the single active run
@@ -503,8 +568,9 @@ SQL, no generic HTTP tool, no operational typed outputs.
 active. The harness sends the run id as Hermes `session_id` (fresh conversation) and
 `Idempotency-Key`. After the terminal event the run is **verified** only if the stream
 ended `run.completed`, Hermes `GET /v1/runs/{id}` confirms `completed`, a `skill_view`
-call naming the skill was observed, and ≥ 1 record carries the run id; otherwise it is
-stored with `verified=false` and the reason.
+call naming the skill was observed, ≥ 1 record carries the run id, and every produced
+record is grounded in the run's ledger (`run_grounding_problems`; problems are listed in
+`runtime.grounding_problems`); otherwise it is stored with `verified=false` and the reason.
 
 **Triggers:** (1) post-close debrief — `session-debrief`, once per NYSE trading day at
 ≥ `AGENT_DEBRIEF_TIME_ET` (16:15), deduplicated through `agent_runs`; (2) on demand —
@@ -632,6 +698,13 @@ supersedes it only if the late re-scan added symbols.
   `affects_session_open` = BMO/UNKNOWN today or AMC on the previous trading day.
 - Flags: `is_early_close`, `session_close_et`, `high_importance_in_session`,
   `high_importance_premarket`; `sources[]` lists every source with `available` / `error`.
+- `event_odds[]` (**log-only**): Polymarket odds snapshots for the day's FOMC decision / CPI
+  release — `event_type`, `market_slug`, `market_id`, `question`, `outcomes[{name, price∈[0,1]}]`,
+  `closed`, `end_date`, `volume`, `source_url`, `retrieved_at`, `log_only: true`. Queried only for
+  fixed slugs in `ALT_AGI_POLYMARKET_MARKETS` (keyless gamma API, no search; disabled when empty).
+  Malformed markets are dropped as typed `invalid` errors. The source keeps no history, so
+  `retrieved_at` is the point-in-time stamp. No flag, eligibility, ranking or worker decision reads
+  these odds until enough history exists to evaluate them offline.
 - Sources: federalreserve.gov `json/calendar.json` + FOMC calendar page, BLS release
   iCal (needs `ALT_AGI_BLS_USER_AGENT`), BEA release iCal, Census indicator calendar,
   Nasdaq earnings calendar (yfinance fallback), computed NYSE rules (`market_calendar.py`).
@@ -679,7 +752,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 782 passed: 401 unit, 89 contract, 238 integration, 42 workflows, 12 eval
+# 908 passed: 488 unit, 102 contract, 264 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

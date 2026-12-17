@@ -29,13 +29,21 @@ Read `skills/_shared/context.md` first.
 
 1. `list_experiments` — do not duplicate an existing proposal; reference it instead.
 2. Gather evidence with read tools (`list_intelligence`, `list_snapshots`,
-   `get_performance`, `get_execution_analytics`, `get_market_data`). Every claim
-   must cite a record/snapshot id.
-3. `create_experiment` with: `hypothesis`, `observed_problem`, `proposed_change`,
+   `get_performance`, `get_execution_analytics`, `get_market_data`, `calc`). Every
+   claim cites the `evidence_id`s those reads returned; mark observations vs
+   inferences, write "cause unreported" when no news/filing record explains a move,
+   and name data gaps as gaps.
+3. **Thesis challenge** (see `_shared/context.md`): devil's-advocate case from the
+   same evidence ids, pre-mortem ("deployed, lost money over 3 months — most likely
+   why?"), what consensus / the published ORB evidence (RVOL-led selection,
+   SSRN 4729284) says versus the hypothesis, and `invalidation_conditions`. If the
+   challenge wins, stop here and publish the analysis without an experiment.
+4. `create_experiment` with: `hypothesis`, `observed_problem`, `proposed_change`,
    `expected_mechanism`, `evaluation_metrics`, `acceptance_criteria` (decided
-   *before* any results), `supporting_evidence` (ids), `required_datasets`,
-   `out_of_sample_methodology`.
-4. `publish_advisory_analysis(skill_name="quantitative-research",
+   *before* any results), `supporting_evidence` (evidence ids), `required_datasets`,
+   `out_of_sample_methodology`, `invalidation_conditions`, `devils_advocate`,
+   `challenge_evidence`, `pre_mortem`, `prior_evidence`.
+5. `publish_advisory_analysis(skill_name="quantitative-research",
    analysis_kind="RESEARCH", ...)` with the hypothesis (and its `experiment_id`).
 
 **B. Evaluate an experiment** (`experiment_id` given)
@@ -45,14 +53,17 @@ Read `skills/_shared/context.md` first.
    produced and that you can read via tools. If there is none, say the experiment
    cannot be evaluated yet; never fabricate metrics.
 3. If evaluation output is available, `publish_experiment_result` with the metrics
-   exactly as read, the true `sample_size`, `source_type`, `is_bar_modeled` and
-   `acceptance_met` judged against the pre-registered criteria only.
+   as references (`{"ref": <evidence id of the evaluation output>, "path": …}`),
+   `evidence_ids`, the true `sample_size`, `source_type`, `is_bar_modeled` and
+   `acceptance_met` judged against the pre-registered criteria only. Check the
+   pre-registered `invalidation_conditions` too and say which, if any, were met.
 4. `publish_advisory_analysis(... analysis_kind="RESEARCH", ...)` summarising the
    evaluation and its limitations.
 
 ## Pitfalls
 
-- Changing acceptance criteria after seeing results.
+- Changing acceptance criteria or invalidation conditions after seeing results.
+- Explaining a move without a cited news/filing record ("cause unreported" instead).
 - In-sample "evaluation" on the sessions that motivated the hypothesis.
 
 ## Limitations

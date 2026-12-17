@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 import httpx
 
+from alt_agi.adapters.data_errors import cache_get, cache_put, error_from_exception, with_errors
 from alt_agi.config import settings
 
 logger = logging.getLogger(__name__)
@@ -36,10 +37,9 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
     """GET from TickerTrace with 5-min cache. Never raises — returns available=False on error."""
     cache_key = f"tt:{path}:{sorted((params or {}).items())}"
     now = time.monotonic()
-    if cache_key in _CACHE:
-        ts, cached = _CACHE[cache_key]
-        if now - ts < _CACHE_TTL:
-            return {**cached, "cache_age_seconds": int(now - ts)}
+    cached = cache_get(_CACHE, cache_key, now, _CACHE_TTL)
+    if cached is not None:
+        return cached
 
     clean = {k: v for k, v in (params or {}).items() if v is not None}
     try:
@@ -50,28 +50,29 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
                     "available": False,
                     "limitations": [f"TickerTrace: not found {path}"],
                 }
-                _CACHE[cache_key] = (now, result)
+                cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)
                 return {**result, "cache_age_seconds": 0}
             resp.raise_for_status()
             try:
                 data = resp.json()
             except ValueError as parse_exc:
                 logger.warning("TickerTrace %s returned non-JSON: %s", path, parse_exc)
-                result = {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]}
-                _CACHE[cache_key] = (now, result)
-                return {**result, "cache_age_seconds": 0}
+                # a malformed answer is a provider fault: cached only for the backoff window
+                return _failure(cache_key, now, with_errors(
+                    {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]},
+                    [error_from_exception("tickertrace", parse_exc, absence="institutional flows")]))
     except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
         logger.debug("TickerTrace %s failed: %s", path, exc)
-        return {
+        return _failure(cache_key, now, with_errors({
             "available": False,
             "limitations": [f"TICKERTRACE_UNAVAILABLE: {type(exc).__name__}: {exc}"],
-        }
+        }, [error_from_exception("tickertrace", exc, absence="institutional flows")]))
     except Exception as exc:
         logger.debug("TickerTrace %s error: %s", path, exc)
-        return {
+        return _failure(cache_key, now, with_errors({
             "available": False,
             "limitations": [f"TICKERTRACE_ERROR: {exc}"],
-        }
+        }, [error_from_exception("tickertrace", exc, absence="institutional flows")]))
 
     result = {
         "available": True,
@@ -80,7 +81,13 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
         "retrieved_at": _now_utc_str(),
         "source_type": "PUBLIC_OBSERVATION",
     }
-    _CACHE[cache_key] = (now, result)
+    cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)
+    return {**result, "cache_age_seconds": 0}
+
+
+def _failure(cache_key: str, now: float, result: dict[str, Any]) -> dict[str, Any]:
+    """Negative-cache a typed failure for its backoff window (45 s / 5 min / Retry-After)."""
+    cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)
     return {**result, "cache_age_seconds": 0}
 
 

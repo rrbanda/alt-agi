@@ -17,10 +17,14 @@ Provenance flow
    and follows the SSE stream to a terminal event under a wall-clock budget.
 4. Verification: the run is ``verified`` only if the stream ended ``run.completed``,
    ``GET /v1/runs/{id}`` on the gateway confirms ``completed``, the skill was loaded
-   via ``skill_view``, and at least one record stamped with the run id exists.
+   via ``skill_view``, at least one record stamped with the run id exists, and every
+   record the run produced is grounded in the run's evidence ledger (every claim cites
+   server-minted evidence ids of this run — agent_tier/evidence.py).
    Anything else is stored with ``verified=false`` and an explanatory ``error``.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import asyncio
 import logging
@@ -82,6 +86,28 @@ _lock = asyncio.Lock()
 _tasks: set[asyncio.Task] = set()
 
 
+# (run_id, principal) — the agent principal whose reads are recorded in that run's ledger.
+_ledger_owner: tuple[str, str] | None = None
+
+
+def ledger_run_for(principal: str | None) -> ActiveRun | None:
+    """The active run whose evidence ledger ``principal``'s reads are recorded in, or None.
+
+    Only agent principals (ALT_AGI_AGENT_PRINCIPALS) record evidence, and only into their
+    own active run: the first agent principal to read during a run binds it; reads by any
+    other principal (dashboards, researchers, a second agent identity) are never recorded
+    and so can never be cited.
+    """
+    global _ledger_owner
+    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    run = _active
+    if run is None or not is_agent_principal(principal):
+        return None
+    if _ledger_owner is None or _ledger_owner[0] != run.run_id:
+        _ledger_owner = (run.run_id, str(principal))
+    return run if _ledger_owner[1] == principal else None
+
+
 def current_run() -> ActiveRun | None:
     """The run that agent writes are attributed to (None → agent writes are refused).
 
@@ -99,6 +125,25 @@ def new_run_id() -> str:
     return f"agr_{uuid.uuid4().hex}"
 
 
+_SKILLS_ROOT = Path(__file__).resolve().parent.parent.parent / "skills"
+
+
+def load_skill_text(skill: str) -> str | None:
+    """Reviewed skill procedure delivered inline to the agent: the skill's SKILL.md plus
+    the shared context, read from alt-agi's own repository (never from the agent).
+    Returns None if the skill file is missing (the harness then falls back to skill_view)."""
+    if not skill or "/" in skill or skill.startswith(("_", ".")):
+        return None
+    path = _SKILLS_ROOT / skill / "SKILL.md"
+    if not path.is_file():
+        return None
+    parts = [path.read_text()]
+    shared = _SKILLS_ROOT / "_shared" / "context.md"
+    if shared.is_file():
+        parts.append("\n\n<!-- shared context: skills/_shared/context.md -->\n" + shared.read_text())
+    return "".join(parts)
+
+
 async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
                     session_date: str | None = None) -> str:
     """Register and launch a run (fire-and-forget). Returns the alt-agi run id."""
@@ -113,7 +158,7 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         run_id = new_run_id()
         await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
                              session_date=session_date, requested_by=requested_by)
-        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL}", session_date)
+        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL or 'gateway-default'}", session_date)
     task = asyncio.create_task(_execute(run_id, skill, args))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -128,8 +173,9 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
         _publish("agent_run_started", {"run_id": run_id, "skill": skill})
         result = await agent_harness.run_skill(
             settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
-            session_ref=run_id, model=settings.AGENT_MODEL,
+            session_ref=run_id, model=settings.AGENT_MODEL or None,
             total_timeout=settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
+            skill_text=load_skill_text(skill),
         )
         fields = await _verify(run_id, result)
     except Exception as exc:  # never let a run crash the loop
@@ -156,7 +202,8 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         "usage": result.usage,
         "runtime": {**result.runtime, "elapsed_seconds": result.elapsed_seconds,
                     "events_seen": result.events_seen, "stopped": result.stopped,
-                    "tool_errors": result.tool_errors},
+                    "tool_errors": result.tool_errors,
+                    "skill_sha256": result.skill_sha256},
         "tools_called": result.tools_called,
         "skill_loaded": result.skill_loaded,
         "produced_record_ids": produced,
@@ -176,9 +223,20 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     except Exception as exc:
         problems.append(f"gateway status check failed: {exc}")
     if not result.skill_loaded:
-        problems.append("skill_view for the skill was not observed")
+        problems.append("the skill was not delivered inline and skill_view was not observed")
     if not produced:
         problems.append("no records carry this producer_run_id")
+    try:
+        from alt_agi.agent_tier.evidence import ledger, run_grounding_problems  # noqa: PLC0415
+        grounding = await run_grounding_problems(run_id)
+        rows = await ledger().list_for_run(run_id)
+        fields["runtime"]["evidence_entries"] = len(rows)
+        fields["runtime"]["evidence_digest_only"] = sum(1 for r in rows if not r["payload_kept"])
+    except Exception as exc:
+        grounding = [f"grounding check failed: {exc}"]
+    if grounding:
+        fields["runtime"]["grounding_problems"] = grounding[:50]
+        problems.append(f"{len(grounding)} ungrounded claim/evidence problem(s): {grounding[0]}")
     if problems:
         fields["error"] = "unverified: " + "; ".join(problems)
     else:

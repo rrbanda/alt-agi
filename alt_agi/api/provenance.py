@@ -9,7 +9,7 @@
 3. Agent principals may only publish advisory typed outputs — never the operational
    records the ORB worker consumes (regime, catalysts, ranking, signals, sizing).
 4. The operational typed outputs in ``OPERATIONAL_TYPED_OUTPUTS`` (regime, catalysts,
-   ranking, premarket scan, event calendar, eligibility) may only be written by a
+   ranking, premarket scan, event calendar, eligibility, trade signal, position size) may only be written by a
    ``ALT_AGI_DETERMINISTIC_PRODUCERS`` principal — whatever model_id it declares. Any
    other principal (worker, researcher, agent, even admin) gets 403: these records are
    shared with every strategy / consumed by the ORB worker, so they must come from the
@@ -19,6 +19,12 @@
    inputs are read from snapshots the backend / pipeline recorded.
 6. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
    active run) as producer_run_id — another principal cannot borrow the agent's run.
+7. Evidence grounding (``grounding_errors``): agent-principal writes cite evidence only
+   by the server-minted ids of their run's evidence ledger (agent_tier/evidence.py).
+   Unknown ids, ids from another run, claims (observations / disagreements /
+   hypotheses) with empty grounded_in, evidence entries that differ from the ledger
+   rendering, and reviewed_record_ids that exist in neither intelligence nor snapshots
+   are rejected with 422.
 
 The "deterministic" claim itself is restricted to DETERMINISTIC_PRODUCERS in
 api/intelligence.py.
@@ -52,6 +58,10 @@ OPERATIONAL_TYPED_OUTPUTS = frozenset({
     "PremktScanResult",
     "EventCalendar",
     "EligibilityAssessment",
+    # Nothing produces these today; reserving them stops any other writer from
+    # publishing sizing / signal-like records the order path might come to trust.
+    "TradeSignal",
+    "PositionSizeRecommendation",
 })
 
 AGENT_RUN_ID_PREFIX = "agr_"
@@ -118,6 +128,16 @@ async def provenance_errors(
                 f"producer_run_id {run_ref!r} is not an active alt-agi agent run"
             )
     return errors
+
+
+async def grounding_errors(*, producer: str | None, producer_run_id: str | None,
+                           kind: str, body: dict[str, Any]) -> list[str]:
+    """Rule 7 — only for agent principals with a run reference (rule 2 covers the rest)."""
+    run_ref = (producer_run_id or "").strip()
+    if not is_agent_principal(producer) or not run_ref:
+        return []
+    from alt_agi.agent_tier.evidence import check_write  # noqa: PLC0415
+    return await check_write(kind, body, run_ref)
 
 
 def _cites_agent_run(run_ref: str) -> bool:

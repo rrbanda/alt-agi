@@ -1,0 +1,33 @@
+[
+  {
+    "id": "612345",
+    "question": "Fed decision in December? — No change",
+    "slug": "fed-decision-in-december-no-change",
+    "endDate": "2026-12-16T19:00:00Z",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.875\", \"0.125\"]",
+    "volumeNum": 1834567.25,
+    "active": true,
+    "closed": false
+  },
+  {
+    "id": "612346",
+    "question": "Fed decision in December? — 25 bps cut",
+    "slug": "fed-decision-in-december-25-bps-cut",
+    "endDate": "2026-12-16T19:00:00Z",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"1.4\", \"-0.4\"]",
+    "active": true,
+    "closed": false
+  },
+  {
+    "id": "612400",
+    "question": "November CPI YoY above 2.9%?",
+    "slug": "november-cpi-yoy-above-2pt9",
+    "endDate": "2026-12-16T13:30:00Z",
+    "outcomes": "[\"Yes\", \"No\"]",
+    "outcomePrices": "[\"0.41\"]",
+    "active": true,
+    "closed": false
+  }
+]

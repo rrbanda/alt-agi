@@ -16,6 +16,11 @@ from typing import Any
 
 import httpx
 
+from alt_agi.adapters.data_errors import (
+    ProviderInvalidData,
+    ProviderRateLimited,
+    error_from_exception,
+)
 from alt_agi.config import settings
 
 logger = logging.getLogger(__name__)
@@ -55,33 +60,52 @@ class SecEdgarAdapter:
         _last_request_time = time.monotonic()
 
         if resp.status_code == 429:
-            raise RuntimeError("EDGAR rate-limited — retry later")
+            raise ProviderRateLimited("EDGAR rate-limited — retry later")
         if resp.status_code >= 500:
             raise RuntimeError(f"EDGAR server error {resp.status_code}")
         resp.raise_for_status()
         return resp.json()
 
-    async def cik_for_ticker(self, symbol: str) -> str | None:
-        """Look up CIK for a ticker using EDGAR company tickers JSON."""
+    async def lookup_cik(self, symbol: str) -> tuple[str | None, dict[str, Any] | None]:
+        """(cik, data_error). ``(None, None)`` means EDGAR answered and has no such ticker;
+        ``(None, error)`` means the lookup itself failed — not a fact about the company."""
         if symbol in self._cik_cache:
-            return self._cik_cache[symbol]
+            return self._cik_cache[symbol], None
         try:
-            data = await self._get(f"{_COMPANY_BASE}/submissions/", {"q": symbol})
-        except Exception:
-            # Fallback: company tickers JSON
-            try:
-                data = await self._get(
-                    "https://www.sec.gov/files/company_tickers.json"
-                )
-                for entry in data.values():
-                    if entry.get("ticker", "").upper() == symbol.upper():
-                        cik = str(entry["cik_str"]).zfill(10)
-                        self._cik_cache[symbol] = cik
-                        return cik
-            except Exception as e:
-                logger.debug("CIK lookup failed for %s: %s", symbol, e)
-            return None
-        return None
+            data = await self._get("https://www.sec.gov/files/company_tickers.json")
+            if not isinstance(data, dict):
+                raise ProviderInvalidData("company_tickers.json is not an object")
+            for entry in data.values():
+                if isinstance(entry, dict) and str(entry.get("ticker", "")).upper() == symbol.upper():
+                    cik = str(entry["cik_str"]).zfill(10)
+                    self._cik_cache[symbol] = cik
+                    return cik, None
+        except Exception as exc:
+            logger.debug("CIK lookup failed for %s: %s", symbol, exc)
+            return None, error_from_exception("sec-edgar", exc, absence="filings", symbol=symbol)
+        return None, None
+
+    async def cik_for_ticker(self, symbol: str) -> str | None:
+        """Look up CIK for a ticker using EDGAR company tickers JSON (None on any failure)."""
+        cik, _err = await self.lookup_cik(symbol)
+        return cik
+
+    async def fetch_filings(
+        self, cik: str, *, forms: list[str] | None = None, max_results: int = 10
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+        """(filings, data_error). A failed or malformed fetch returns an error, never a
+        silent empty list that would read as "no filings"."""
+        try:
+            data = await self._get(f"{_COMPANY_BASE}/submissions/CIK{cik.zfill(10)}.json")
+            if not isinstance(data, dict):
+                raise ProviderInvalidData("submissions response is not an object")
+            recent = (data.get("filings") or {}).get("recent", {})
+            if not isinstance(recent, dict) or not isinstance(recent.get("form", []), list):
+                raise ProviderInvalidData("submissions response has no filings.recent.form list")
+        except Exception as exc:
+            logger.debug("EDGAR submissions fetch failed cik=%s: %s", cik, exc)
+            return [], error_from_exception("sec-edgar", exc, absence="filings")
+        return self._parse_recent(recent, cik, forms, max_results), None
 
     async def recent_filings(
         self, cik: str, *, forms: list[str] | None = None, max_results: int = 10
@@ -91,15 +115,15 @@ class SecEdgarAdapter:
         Returns list of filing dicts with: accession_no, form, filed_at, description,
         items (8-K item numbers; 2.02 = Results of Operations, i.e. earnings),
         accepted_at (EDGAR acceptance timestamp — when the filing became public).
+        Prefer ``fetch_filings``: this wrapper cannot tell "no filings" from a failure.
         """
-        try:
-            data = await self._get(f"{_COMPANY_BASE}/submissions/CIK{cik.zfill(10)}.json")
-        except Exception as exc:
-            logger.debug("EDGAR submissions fetch failed cik=%s: %s", cik, exc)
-            return []
+        filings, _err = await self.fetch_filings(cik, forms=forms, max_results=max_results)
+        return filings
 
+    @staticmethod
+    def _parse_recent(recent: dict, cik: str, forms: list[str] | None,
+                      max_results: int) -> list[dict[str, Any]]:
         filings: list[dict] = []
-        recent = data.get("filings", {}).get("recent", {})
         forms_field = recent.get("form", [])
         dates_field = recent.get("filingDate", [])
         accessions = recent.get("accessionNumber", [])

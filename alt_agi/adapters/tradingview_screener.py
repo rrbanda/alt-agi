@@ -17,6 +17,14 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from alt_agi.adapters.data_errors import (
+    cache_get,
+    cache_put,
+    data_error,
+    error_from_exception,
+    with_errors,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,11 +108,12 @@ def _run_scan_sync(
     try:
         from tradingview_screener import Query, col  # noqa: PLC0415
     except ImportError:
-        return {
+        return with_errors({
             "available": False,
             "results": [],
             "limitations": ["TRADINGVIEW_SCREENER_NOT_INSTALLED: pip install tradingview-screener"],
-        }
+        }, [data_error("tradingview", "unavailable", "tradingview-screener is not installed",
+                       retryable=False, absence="gappers or movers", reason="not_installed")])
 
     phase = phase or current_session_phase()
     gap_field = "premarket_change" if phase == "premarket" else "gap"
@@ -203,11 +212,11 @@ def _run_scan_sync(
 
     except Exception as exc:
         logger.debug("TradingView scan failed: %s", exc)
-        return {
+        return with_errors({
             "available": False,
             "results": [],
             "limitations": [f"TRADINGVIEW_SCREENER_ERROR: {type(exc).__name__}: {exc}"],
-        }
+        }, [error_from_exception("tradingview", exc, absence="gappers or movers")])
 
 
 def clean_scan_rows(
@@ -291,10 +300,9 @@ class TradingViewScreenerAdapter:
             f"{min_premarket_volume}:{limit}:{sorted(exchanges)}"
         )
         now = time.monotonic()
-        if cache_key in _CACHE:
-            ts, cached = _CACHE[cache_key]
-            if now - ts < _CACHE_TTL:
-                return {**cached, "cache_age_seconds": int(now - ts)}
+        cached = cache_get(_CACHE, cache_key, now, _CACHE_TTL)
+        if cached is not None:
+            return cached
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
@@ -317,5 +325,8 @@ class TradingViewScreenerAdapter:
             result["returned"] = len(kept)
             result.setdefault("limitations", []).append(f"SCAN_ROWS_DROPPED: {dropped}")
 
-        _CACHE[cache_key] = (now, result)
+        if result.get("available", True) or result.get("data_errors"):
+            # a typed failure is cached only for its backoff window and keeps its
+            # data_errors — it is never served as "no movers"
+            cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)
         return {**result, "cache_age_seconds": 0}

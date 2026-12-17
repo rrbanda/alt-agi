@@ -186,3 +186,55 @@ def test_sse_visibility_filters_account_events_for_restricted_principals():
     assert paper_only.can_access_record(paper_ev["data"]["source_type"], paper_ev["data"]["environment"])
     assert paper_only.can_access_record(public_ev["data"]["source_type"], public_ev["data"]["environment"])
     assert unrestricted.can_access_record("LIVE_ACTUAL", "live")
+
+
+def test_sse_pipeline_events_filtered_by_token_environments():
+    from alt_agi.api.auth import Principal
+    from alt_agi.api.session import sse_event_visible
+
+    paper_only = Principal("alt-ui", frozenset({"read"}), environments=frozenset({"paper"}))
+    unrestricted = Principal("dash", frozenset({"read"}))
+    live_pipe = {"type": "pipeline_started",
+                 "data": {"snapshot_id": "s", "environment": "live", "source_type": "LIVE_ACTUAL"}}
+    paper_pipe = {"type": "pipeline_complete",
+                  "data": {"snapshot_id": "s", "environment": "paper", "source_type": "PAPER_ACTUAL"}}
+    env_only = {"type": "pipeline_error", "data": {"snapshot_id": "s", "environment": "live"}}
+    hb = {"type": "heartbeat", "data": {}}
+    assert not sse_event_visible(paper_only, live_pipe)
+    assert not sse_event_visible(paper_only, env_only)
+    assert sse_event_visible(paper_only, paper_pipe) and sse_event_visible(paper_only, hb)
+    assert all(sse_event_visible(unrestricted, e) for e in (live_pipe, paper_pipe, env_only, hb))
+
+
+@pytest.mark.asyncio
+async def test_pipeline_events_carry_snapshot_environment(monkeypatch):
+    from unittest.mock import patch
+
+    import alt_agi.pipeline.runner as runner_mod
+    from alt_agi import events as event_bus
+    from alt_agi.config import settings
+    from alt_agi.pipeline.deterministic import DeterministicSkillRunner
+
+    monkeypatch.setattr(settings, "AGENT_URL", "")
+    monkeypatch.setattr(settings, "PIPELINE_NEMOTRON_URL", "")
+    runner_mod.shutdown_executor()
+    snap = {"snapshot_id": "snap-live-1", "content_digest": "abcdef0123456789",
+            "context": {"strategy_id": "ALT-ORB-LIVE", "environment": "live", "source_type": "LIVE_ACTUAL"},
+            "payload": {"candidates": [{"symbol": "NVDA", "baseline_rank": 1}]}}
+    published: list[tuple[str, dict]] = []
+    real = event_bus.publish_nowait
+
+    def spy(event_type, data, strategy_id=None):
+        published.append((event_type, data))
+        return real(event_type, data, strategy_id)
+    monkeypatch.setattr(runner_mod.event_bus, "publish_nowait", spy)
+    with patch.object(DeterministicSkillRunner, "run_market_regime", lambda self: {"created": True}), \
+         patch.object(DeterministicSkillRunner, "run_catalyst_research", lambda self, s: {"created": True}), \
+         patch.object(DeterministicSkillRunner, "run_opportunity_ranking",
+                      lambda self, *a, **k: {"created": True, "typed_output": {"completeness": "COMPLETE"}}):
+        await runner_mod._run_pipeline_for_snapshot(snap, "http://unused", "t", "2026-12-16")
+    runner_mod.shutdown_executor()
+    pipe = [(t, d) for t, d in published if t.startswith("pipeline_")]
+    assert {t for t, _ in pipe} >= {"pipeline_started", "pipeline_step_started",
+                                     "pipeline_step_complete", "pipeline_complete"}
+    assert all(d["environment"] == "live" and d["source_type"] == "LIVE_ACTUAL" for _, d in pipe)
