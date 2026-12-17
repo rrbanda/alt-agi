@@ -69,7 +69,8 @@ def test_resolve_inputs_refs_given_and_refusals(ledger_db):
              "x": InputRef(given=[1.0, 2.0])}
     values, inputs, derived = asyncio.run(resolve_inputs(named, run_id="agr_aaaa", floor_seq=1))
     assert values == {"r": [0.03, 0.005], "x": [1.0, 2.0]}
-    assert inputs[0] == {"name": "r", "ref": entry["evidence_id"], "path": "payload.returns[-2:]", "from": "ref"}
+    assert inputs[0] == {"name": "r", "ref": entry["evidence_id"], "path": "payload.returns[-2:]", "from": "ref",
+                         "value": None}   # lists are not repeated; scalars are recorded
     assert inputs[1]["from"] == "given" and "not derived" in inputs[1]["flag"]
     assert derived == [entry["evidence_id"]]
 

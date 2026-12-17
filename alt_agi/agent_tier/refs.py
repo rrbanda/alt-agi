@@ -136,9 +136,22 @@ async def resolve_inputs(named: dict[str, InputRef | None], *, run_id: str | Non
             raise RefError(f"{name}: {item.ref!r} cannot be referenced by path — its payload was not "
                            f"kept: {drop_reason(entry)}. It can still be cited (grounded_in / evidence_ids)")
         values[name] = resolve_path(entry["payload"], item.path)
-        inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref"})
+        # The resolved scalar is recorded so a cited calc credits its operands in numeric
+        # grounding (they came from referenced evidence); lists are not repeated here.
+        inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref",
+                       "value": _scalar(values[name])})
         derived.append(item.ref)
     return values, inputs, list(dict.fromkeys(derived))
+
+
+def _scalar(value: Any) -> float | int | str | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str) and re.fullmatch(r"-?\d+(?:\.\d+)?", value.strip()):
+        return value.strip()
+    return None
 
 
 def given_flags(inputs: list[dict[str, Any]]) -> list[str]:

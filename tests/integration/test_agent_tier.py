@@ -785,7 +785,7 @@ async def test_get_performance_resolves_returns_by_reference(db, client):
         assert not res.isError, res.content
         out = res.structuredContent
         assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
-                "from": "ref"} in out["inputs"]
+                "from": "ref", "value": None} in out["inputs"]
         assert any(i["name"] == "trades" and i["from"] == "snapshot" for i in out["inputs"])
         assert out["given_inputs"] == []
         # the same returns given as literals are accepted but flagged as NOT derived
@@ -807,7 +807,7 @@ async def test_get_performance_resolves_returns_by_reference(db, client):
     assert perf["tool"] == "get_performance"
     assert perf["derived_from"] == ["snap-perf-1", snap["evidence_id"]]
     assert {"name": "returns", "ref": snap["evidence_id"], "path": "payload.daily_returns[-4:]",
-            "from": "ref"} in perf["inputs"]
+            "from": "ref", "value": None} in perf["inputs"]
     # a debrief citing the literal-input result renders that flag into its evidence
     from alt_agi.agent_tier.evidence import render_evidence
     from datetime import timezone
@@ -868,7 +868,7 @@ async def test_experiment_result_metrics_by_reference(db, client):
     result = exp["results"][0]["result"] if "result" in exp["results"][0] else exp["results"][0]
     assert result["baseline_metrics"] == {"net_pnl": -82.0}          # resolved server-side
     assert {"name": "baseline_metrics.net_pnl", "ref": ev, "path": "payload.closed_trades[1].net_pnl",
-            "from": "ref"} in result["inputs"]
+            "from": "ref", "value": "-82"} in result["inputs"]
     assert any(i["name"] == "variant_metrics.net_pnl" and i["from"] == "given" for i in result["inputs"])
     assert any("agent-supplied literals" in lim and "variant_metrics.net_pnl" in lim
                for lim in result["limitations"])
