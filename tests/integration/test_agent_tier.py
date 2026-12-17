@@ -985,7 +985,11 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     from alt_agi.mcp_server.server import TOOL_NAMES
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
     altagi = cfg["mcp_servers"]["altagi"]
-    assert set(altagi["tools"]["include"]) == set(TOOL_NAMES)
+    include = altagi["tools"]["include"]
+    assert set(include) == set(TOOL_NAMES) and len(include) == len(set(include))   # drift is caught
+    assert "report_no_op" in include
+    assert cfg["_config_version"] == 59                       # Hermes v1.0.5
+    assert "connect_timeout" not in altagi                    # deprecated in Hermes v1.0.5
     assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]
     assert cfg["model"]["default"] == "${LLM_MODEL}"
     assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}

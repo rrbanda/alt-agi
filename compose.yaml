@@ -117,7 +117,7 @@ services:
   # container command (Hermes docs user-guide/docker.md).
   # Started with the stack: podman compose up -d alt-agi hermes
   hermes:
-    image: nousresearch/hermes-agent:stable
+    image: docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a  # v1.0.5 (profile _config_version 59)
     container_name: hermes
     restart: unless-stopped
     command: ["gateway", "run"]
