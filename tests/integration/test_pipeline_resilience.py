@@ -466,3 +466,27 @@ def test_trade_outcome_with_empty_account_ref_gets_clear_422(client):
     assert len(errors) == 1
     assert errors[0].startswith("context.account_ref required: must be a non-empty string, got ''")
     assert "TRADE_OUTCOME" in errors[0]
+
+
+async def test_halt_refresh_timeout_frees_the_slot(monkeypatch):
+    """A hung halts feed times out, the executor is replaced, and the next slot can run."""
+    import threading
+
+    from alt_agi.pipeline import runner as r
+
+    release = threading.Event()
+
+    class _Hung:
+        def __init__(self, **_kw):
+            pass
+
+        def run_eligibility_halt_refresh(self):
+            release.wait(5)
+            return {"created": False}
+
+    monkeypatch.setattr(r, "DeterministicSkillRunner", _Hung)
+    monkeypatch.setattr(r, "HALT_REFRESH_TIMEOUT_SECONDS", 0.2)
+    first = r._get_halt_executor()
+    await r._eligibility_halt_refresh_job("2026-12-17", "http://x", "t", "10:00")
+    assert r._get_halt_executor() is not first      # stale executor abandoned
+    release.set()

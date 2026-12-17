@@ -419,9 +419,19 @@ async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
 
 ELIGIBILITY_HALT_REFRESH_MINUTES = 5
 _last_eligibility_halt_slot: str | None = None   # "<date>:<HH:MM>" of the last 5-min slot run
+HALT_REFRESH_TIMEOUT_SECONDS = 240   # < the 5-min halt slot
 _halt_refresh_task: asyncio.Task | None = None   # in-flight background re-check, if any
 # Own single thread: the re-check never takes a worker from the CANDIDATES chain's pool.
 _halt_executor: ThreadPoolExecutor | None = None
+
+
+def _abandon_halt_executor() -> None:
+    """Drop the (possibly hung) single-thread halts executor; the next slot gets a fresh one."""
+    global _halt_executor
+    with _executor_lock:
+        stale, _halt_executor = _halt_executor, None
+    if stale is not None:
+        stale.shutdown(wait=False, cancel_futures=True)
 
 
 def _get_halt_executor() -> ThreadPoolExecutor:
@@ -476,12 +486,20 @@ async def _eligibility_halt_refresh_job(today: str, base: str, token: str, slot:
             session_date=today, timeout=30.0,
         )
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(_get_halt_executor(), runner.run_eligibility_halt_refresh)
+        # Bounded under the 5-min slot: a hung feed must not block every later slot.
+        result = await asyncio.wait_for(
+            loop.run_in_executor(_get_halt_executor(), runner.run_eligibility_halt_refresh),
+            timeout=HALT_REFRESH_TIMEOUT_SECONDS)
         _last_eligibility_halt_slot = slot
         observability.mark_job_success("eligibility_halt_refresh")
         if result.get("created") is True:
             logger.info("pipeline: eligibility republished (halt change) session=%s changes=%s",
                         today, result.get("halt_changes"))
+    except TimeoutError:
+        _abandon_halt_executor()   # the hung thread can't be killed; don't queue behind it
+        observability.mark_job_failure("eligibility_halt_refresh")
+        logger.warning("pipeline: eligibility halt refresh timed out after %ss (retry next slot)",
+                       HALT_REFRESH_TIMEOUT_SECONDS)
     except Exception as exc:
         observability.mark_job_failure("eligibility_halt_refresh")
         logger.warning("pipeline: eligibility halt refresh failed (retry next poll): %s", exc)
