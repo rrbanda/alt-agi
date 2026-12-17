@@ -1,0 +1,192 @@
+{
+  "$defs": {
+    "ArmMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "full": {
+          "$ref": "#/$defs/ArmPeriodMetrics"
+        },
+        "in_sample": {
+          "$ref": "#/$defs/ArmPeriodMetrics"
+        },
+        "out_of_sample": {
+          "$ref": "#/$defs/ArmPeriodMetrics"
+        }
+      },
+      "required": [
+        "full",
+        "in_sample",
+        "out_of_sample"
+      ],
+      "title": "ArmMetrics",
+      "type": "object"
+    },
+    "ArmPeriodMetrics": {
+      "additionalProperties": false,
+      "description": "Metrics of one arm over one period, computed from the trades' R values.\n``std_r`` is the sample standard deviation (ddof=1); ``max_drawdown`` is a negative\nfraction (0 = no drawdown).",
+      "properties": {
+        "expectancy_r": {
+          "title": "Expectancy R",
+          "type": "number"
+        },
+        "hit_ratio": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Hit Ratio",
+          "type": "number"
+        },
+        "max_drawdown": {
+          "maximum": 0,
+          "minimum": -1,
+          "title": "Max Drawdown",
+          "type": "number"
+        },
+        "mean_r": {
+          "title": "Mean R",
+          "type": "number"
+        },
+        "n_trades": {
+          "minimum": 0,
+          "title": "N Trades",
+          "type": "integer"
+        },
+        "profit_factor": {
+          "minimum": 0,
+          "title": "Profit Factor",
+          "type": "number"
+        },
+        "sharpe": {
+          "title": "Sharpe",
+          "type": "number"
+        },
+        "std_r": {
+          "minimum": 0,
+          "title": "Std R",
+          "type": "number"
+        },
+        "total_return": {
+          "title": "Total Return",
+          "type": "number"
+        }
+      },
+      "required": [
+        "n_trades",
+        "mean_r",
+        "std_r",
+        "hit_ratio",
+        "expectancy_r",
+        "profit_factor",
+        "sharpe",
+        "max_drawdown",
+        "total_return"
+      ],
+      "title": "ArmPeriodMetrics",
+      "type": "object"
+    },
+    "BacktestArms": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/ArmMetrics"
+        },
+        "variant": {
+          "$ref": "#/$defs/ArmMetrics"
+        }
+      },
+      "required": [
+        "baseline",
+        "variant"
+      ],
+      "title": "BacktestArms",
+      "type": "object"
+    },
+    "ExperimentPhase": {
+      "enum": [
+        "primary",
+        "replication"
+      ],
+      "title": "ExperimentPhase",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "POST /v1/experiments/{id}/runner-result body.",
+  "properties": {
+    "arms": {
+      "$ref": "#/$defs/BacktestArms"
+    },
+    "baseline_config_hash": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Baseline Config Hash",
+      "type": "string"
+    },
+    "catalog_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Catalog Version",
+      "type": "string"
+    },
+    "claim_id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Claim Id",
+      "type": "string"
+    },
+    "engine_ref": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Engine Ref",
+      "type": "string"
+    },
+    "label": {
+      "default": "BAR_MODELED",
+      "maxLength": 64,
+      "title": "Label",
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Notes",
+      "type": "array"
+    },
+    "phase": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExperimentPhase"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "runtime_seconds": {
+      "minimum": 0,
+      "title": "Runtime Seconds",
+      "type": "number"
+    },
+    "variant_config_hash": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Variant Config Hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "claim_id",
+    "engine_ref",
+    "catalog_version",
+    "baseline_config_hash",
+    "variant_config_hash",
+    "arms",
+    "runtime_seconds"
+  ],
+  "title": "RunnerResult",
+  "type": "object",
+  "x_schema_version": "v1"
+}

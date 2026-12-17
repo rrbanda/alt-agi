@@ -12,6 +12,11 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
   (``paper``/``live`` from the run args); ``public``: a review of public data, labelled
   ``public`` (PUBLIC_OBSERVATION) only when every cited evidence entry is public —
   otherwise it falls back to the run's account environment. The agent never chooses.
+* ``experiments`` — a runnable experiment created by the run (QUEUED variant; not a
+  duplicate, not NOT_RUNNABLE) counts as the skill's expected output.
+* ``no_op_rule`` — a named alternative no-op justification instead of ``no_op_reads``:
+  ``experiment_queue`` (agent_tier/experiment_no_op.py) — the run's ledger shows the
+  experiment queue full, no catalog published, or a deduplicated (identical) proposal.
 * ``no_op_reads`` — the zero-row reads that justify a legitimate "nothing to review"
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
@@ -28,12 +33,18 @@ class SkillSpec:
     scope: str = "account"                 # account | public
     typed: tuple[str, ...] = ()
     no_op_reads: tuple[tuple[str, dict[str, Any]], ...] = field(default_factory=tuple)
+    experiments: bool = False
+    no_op_rule: str | None = None
 
     @property
     def default_kind(self) -> str:
         return self.kinds[0]
 
     def describe_no_op(self) -> str:
+        if self.no_op_rule == "experiment_queue":
+            return ("cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
+                    "or of a get_experiment_catalog / list_experiments read showing queue.full=true or "
+                    "catalog=null")
         if not self.no_op_reads:
             return "this skill has no no-op outcome — publish its analysis"
         parts = []
@@ -65,7 +76,9 @@ SKILL_SPECS: dict[str, SkillSpec] = {
         kinds=("PORTFOLIO_ANALYSIS",),
         no_op_reads=(("list_snapshots", {"snapshot_type": "PORTFOLIO"}),)),
     "quantitative-research": SkillSpec(kinds=("RESEARCH",)),
-    "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",)),
+    # Scheduled research slot: one runnable experiment variant, or a justified no-op.
+    "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",), experiments=True,
+                                       no_op_rule="experiment_queue"),
 }
 
 

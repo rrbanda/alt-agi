@@ -27,7 +27,9 @@ Read `skills/_shared/context.md` first.
 
 **A. New hypothesis**
 
-1. `list_experiments` — do not duplicate an existing proposal; reference it instead.
+1. `get_experiment_catalog` (what is backtestable, and the queue) and
+   `list_experiments` (status, overrides, verdicts) — do not duplicate an existing
+   variant; reference it instead.
 2. Gather evidence with read tools (`list_intelligence`, `list_snapshots`,
    `get_performance`, `get_execution_analytics`, `get_market_data`, `calc`). Every
    claim cites the `evidence_id`s those reads returned; mark observations vs
@@ -38,7 +40,10 @@ Read `skills/_shared/context.md` first.
    why?"), what consensus / the published ORB evidence (RVOL-led selection,
    SSRN 4729284) says versus the hypothesis, and `invalidation_conditions`. If the
    challenge wins, stop here and publish the analysis without an experiment.
-4. `create_experiment` with: `hypothesis`, `observed_problem`, `proposed_change`,
+4. If the change maps onto 1–3 catalog parameters, `create_experiment` with a `variant`
+   (see "Runnable experiments" in `_shared/context.md`; the hypothesis states the
+   expected direction of `expectancy_r`). If it does not, say it is not backtestable and
+   publish the analysis without an experiment. Fields: `variant`, `hypothesis`, `observed_problem`, `proposed_change`,
    `expected_mechanism`, `evaluation_metrics`, `acceptance_criteria` (decided
    *before* any results), `supporting_evidence` (evidence ids), `required_datasets`,
    `out_of_sample_methodology`, `invalidation_conditions`, `devils_advocate`,
@@ -48,7 +53,10 @@ Read `skills/_shared/context.md` first.
 
 **B. Evaluate an experiment** (`experiment_id` given)
 
-1. `get_experiment(experiment_id)` — read its acceptance criteria and any results.
+1. `get_experiment(experiment_id)` — read its acceptance criteria and any results. A
+   backtest-loop experiment (it has a `variant` and an `evaluation_plan`) is evaluated
+   by alt-agi itself: explain its stored verdict and reasons, never publish a result
+   for it.
 2. Results must come from a replay / shadow / paper evaluation that alt-agi or a human
    produced and that you can read via tools. If there is none, say the experiment
    cannot be evaluated yet; never fabricate metrics.

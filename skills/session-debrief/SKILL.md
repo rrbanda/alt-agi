@@ -70,8 +70,11 @@ alt-agi starts this skill automatically once per trading day after the close
    any hypothesis becomes an experiment, run the **thesis challenge** from
    `_shared/context.md` (devil's advocate from the same evidence ids, a pre-mortem —
    "deployed, lost money over 3 months: most likely why?" —, published ORB evidence such as RVOL-led selection vs the hypothesis,
-   `invalidation_conditions`). Only if it survives, call `create_experiment` with
-   those fields and put the returned `experiment_id` on the hypothesis.
+   `invalidation_conditions`). Keep surviving hypotheses on the debrief with their
+   `test_plan`, naming the catalog parameters they would change (or saying they are not
+   backtestable). Do not call `create_experiment` here: the scheduled
+   strategy-optimization run reads the debriefs and turns the best-grounded hypothesis
+   into one runnable variant (see "Runnable experiments" in `_shared/context.md`).
 6. **Publish.** Call `publish_session_debrief` once with a concise `summary`,
    `reviewed_record_ids`, `observations`, `hypotheses`, `disagreements`,
    `open_questions`, `evidence_ids`, `input_snapshot_ids` and `limitations`
@@ -102,5 +105,6 @@ the run. Verified means attributable and grounded — not that the analysis is r
 ## Limitations
 
 - Advisory only: the debrief never supersedes a deterministic record or changes
-  trading behaviour; promotion happens through experiments reviewed by a human.
+  trading behaviour; changes are proposed as backtest experiments and promoted only
+  through an alt-backend PR a human merges.
 - Outcome data depends on the backend import; missing snapshots limit the review.

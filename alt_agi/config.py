@@ -144,7 +144,8 @@ class Settings(BaseSettings):
     # per NYSE trading day at/after its time, sequentially (one active run), deduped via
     # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
     # Empty = no scheduled runs (refused in production while the tier is required).
-    AGENT_SCHEDULE: str = "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25"
+    AGENT_SCHEDULE: str = ("session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,"
+                           "strategy-optimization@16:40")
     # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
     AGENT_SCHEDULE_STRATEGY_ID: str = Field(
         default="ALT-ORB-01",
@@ -186,6 +187,31 @@ class Settings(BaseSettings):
     MCP_ENABLED: bool | None = None
     # Per-principal rate limit on /mcp (same moving-window syntax as the market-data limit).
     RATE_LIMIT_MCP: str = "300/minute"
+
+    # Experiment loop (docs/concepts/experiment-loop.md). Principals (from API_TOKENS)
+    # that act as the alt-backend backtest runner (publish catalog, claim, post results)
+    # and as the host-side promoter (records the alt-backend PR and its merge/close).
+    # Neither may be an agent principal or a deterministic producer.
+    EXPERIMENT_RUNNER_PRINCIPALS: str = "experiment-runner"
+    EXPERIMENT_PROMOTER_PRINCIPALS: str = "experiment-promoter"
+    # Pre-registered evaluation plan, stamped on each experiment at creation (later
+    # changes never alter an existing plan).
+    EXPERIMENT_WINDOW_YEARS: int = 3
+    EXPERIMENT_SPLIT_FRACTION: float = 0.7
+    EXPERIMENT_MIN_REPLICATION_DAYS: int = 250
+    EXPERIMENT_MIN_TRADES: int = 1000
+    EXPERIMENT_MIN_OOS_TRADES: int = 300
+    EXPERIMENT_MIN_DELTA_R: float = 0.02
+    EXPERIMENT_MAX_P: float = 0.05
+    EXPERIMENT_MAX_DD_WORSENING: float = 0.02
+    EXPERIMENT_SHARPE_TOLERANCE: float = 0.05
+    # Runner claims expire after this many hours (back to QUEUED, attempts+1).
+    EXPERIMENT_CLAIM_TTL_HOURS: float = 24.0
+    EXPERIMENT_MAX_ATTEMPTS: int = 3
+    # Agent principals: at most this many experiments QUEUED/RUNNING (409 queue full)
+    # and at most EXPERIMENT_MAX_PER_RUN new runnable experiments per agent run.
+    EXPERIMENT_MAX_QUEUED: int = 3
+    EXPERIMENT_MAX_PER_RUN: int = 1
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

@@ -41,7 +41,9 @@ and notes where a human should look again. It never publishes a
    provider, query and payload digest for you).
 4. Record possible misclassifications in `disagreements`, uncertain cases in
    `open_questions`. If a pattern repeats (e.g. administrative 8-Ks counted as
-   catalysts), propose an experiment with `create_experiment`.
+   catalysts), record it as an open question: catalyst classification is deterministic
+   pipeline logic, not a backtest catalog parameter, so it is not a runnable experiment
+   (fixes go through maintainers).
 5. `publish_advisory_analysis(summary=..., reviewed_record_ids=[<record id>], ...)`.
    alt-agi sets the kind (CATALYST_REVIEW), session date, strategy and data scope.
 

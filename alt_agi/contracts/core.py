@@ -15,6 +15,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from alt_agi.contracts.experiments import (
+    BacktestArms,
+    EvaluationPlan,
+    EvaluationWindow,
+    ExperimentEvaluation,
+    ExperimentPhase,
+    ExperimentVariant,
+)
+
 SCHEMA_VERSION = "v1"
 
 # Reserved strategy_id for strategy-neutral, market-wide PUBLIC_OBSERVATION records
@@ -577,6 +586,11 @@ class ExperimentSpecification(BaseModel):
     # (pre-registered, like acceptance_criteria). Required for agent proposals.
     invalidation_conditions: list[str] = Field(default_factory=list, max_length=20)
     thesis_challenge: ThesisChallenge | None = None
+    # Experiment loop: a backtestable change = 1–3 overrides of the runner's parameter
+    # catalog. Absent → free-text proposal (stored NOT_RUNNABLE).
+    variant: ExperimentVariant | None = None
+    # Server-stamped at creation (never accepted from a client); immutable.
+    evaluation_plan: EvaluationPlan | None = None
 
     @field_validator("created_at")
     @classmethod
@@ -598,6 +612,21 @@ class ExperimentResult(BaseModel):
     limitations: list[str]
     acceptance_met: bool | None
     recorded_at: datetime
+    # Experiment-loop backtest results (runner-result): per-arm metrics for the full
+    # window, in-sample and out-of-sample, and the verdict alt-agi computed from them.
+    phase: ExperimentPhase | None = None
+    window: EvaluationWindow | None = None
+    arms: BacktestArms | None = None
+    evaluation: ExperimentEvaluation | None = None
+    engine_ref: str | None = None
+    catalog_version: str | None = None
+    baseline_config_hash: str | None = None
+    variant_config_hash: str | None = None
+    runtime_seconds: float | None = None
+    label: str | None = None
+    # Engine fidelity at claim time; partial → provisional (never replicated / PROMOTABLE).
+    provisional: bool | None = None
+    fidelity: dict[str, Any] | None = None
 
     @field_validator("recorded_at")
     @classmethod

@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent` v1.0.5 pinned by digest, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent` v1.0.5 pinned by digest, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review, then the strategy-optimization research slot after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -28,7 +28,7 @@ alt_agi/
 │   ├── backup.py         # POST /v1/db/backup, GET /v1/db/backups (EXPORT DATABASE, retention)
 │   ├── ratelimit.py      # Per-principal limits on /v1/market-data/* and analytics/performance
 │   ├── risk.py           # Persisted kill switch (/v1/risk/status|halt|reinstate|halt-events), position sizing
-│   ├── experiments.py    # POST/GET /v1/experiments and /{id}/results
+│   ├── experiments.py    # /v1/experiments (+ ?status=), /{id}/results, experiment loop: /catalog, /claim, /{id}/runner-result|runner-failure, /promotions, /{id}/promotion-pr|promotion-status (promoter), /{id}/promotion (admin override)
 │   ├── health.py         # GET /health → {status, database, schema_version (int, DuckDB migrations), contract_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
@@ -50,11 +50,13 @@ alt_agi/
 │   ├── portfolio.py      # gross_exposure(), net_exposure(), position_weights(), sector_weights(), max_concentration(), return_correlation()
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
-│   └── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
+│   ├── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
+│   └── experiment_eval.py # experiment loop (pure): Student t / Welch (incomplete beta, no scipy), evaluate_arms() verdict, build_evaluation_plan(), validate_variant(), variant_digest()
 ├── agent_tier/
 │   ├── service.py        # start_run (one active run, token budget, stray-gateway check), verification, AGENT_SCHEDULE scheduler
 │   │                     # (bounded retries, debrief waits for the import), no-op outcome, orphan stop, AGENT_SKILLS allowlist
-│   ├── skill_outputs.py  # per-skill expected outputs (analysis_kind / typed), data scope (account|public), no-op reads
+│   ├── skill_outputs.py  # per-skill expected outputs (analysis_kind / typed / runnable experiments), data scope (account|public), no-op reads / rules
+│   ├── experiment_no_op.py # research-slot no-op rule: ledger shows queue full / no catalog / duplicate variant
 │   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend (close+10m, SESSION_COMPLETE, once per session)
 │   ├── gateway.py        # cached GET {AGENT_URL}/v1/models probe (agent tier liveness; never gates /health)
 │   ├── value.py          # GET /v1/agent/value report + agent alert gauges
@@ -83,6 +85,7 @@ alt_agi/
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
+│   ├── experiments.py    # experiment loop: ExperimentCatalog, ExperimentVariant, EvaluationPlan, BacktestArms, ExperimentEvaluation, RunnerResult, statuses
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
 │   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
@@ -90,6 +93,8 @@ alt_agi/
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
 │   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
+│   ├── experiment_loop.py    # ExperimentLoopRepo — experiment_catalogs + experiment_lifecycle (migration 13): create/dedupe/caps, FIFO claim, results, promotion
+│   ├── experiments_eval.py   # experiment_outcome_counts(db) — value-report hook
 │   ├── evidence_ledger.py    # EvidenceLedgerRepo — agent_evidence per-run evidence ledger (migration 9)
 │   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
 │   ├── migrate_sqlite.py     # One-way migration from old SQLite format to DuckDB
@@ -112,7 +117,7 @@ alt_agi/
 ├── main.py       # FastAPI lifespan — DuckDatabase, CORS, X-Request-ID middleware, pipeline task
 └── cli.py        # `alt-agi serve` CLI entry point
 
-contracts/v1/        # 12 exported JSON Schemas + index.json with SHA-256 hashes
+contracts/v1/        # 22 exported JSON Schemas (incl. experiment_catalog, experiment_runner_result) + index.json with SHA-256 hashes
 skills/              # 8 advisory agent skills (SKILL.md) using the MCP tools — session-debrief, regime-review,
                      # catalyst-review, performance-evaluation, execution-analysis, portfolio-analysis,
                      # quantitative-research, strategy-optimization. market-regime / catalyst-research /
@@ -184,7 +189,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_MODEL` | `""` | No (empty = the agent profile's configured model; a value is sent as the provider model — Hermes does not treat it as an alias) |
 | `ALT_AGI_AGENT_RUNS_PATH` | `"/v1/runs"` | No |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900` | No (wall-clock budget per run; on expiry the run is stopped) |
-| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
+| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,strategy-optimization@16:40` | No (ET, trading days, each once per day, sequential; times must be ≥ 16:00; empty → no schedule, refused in production) |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | No (scope args of scheduled runs; old `AGENT_DEBRIEF_*` names accepted) |
 | `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `0` (unlimited) | No (owner decision: quality over cost — usage is always measured; set >0 only to opt in to a daily budget that skips runs once exhausted) |
 | `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `0` (no flag) | No (>0 flags runs as `runtime.over_token_cap` for cost review; never stops a run) |
@@ -195,6 +200,12 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | No (entries per run that keep their payload; later reads digest-only) |
 | `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `50000000` | No (total kept evidence payload per run, 50 MB) |
 | `ALT_AGI_MCP_ENABLED` | unset | **Must not be `false` in production** (unset → `/mcp` served only when `AGENT_URL` is set; `true`/`false` forces it; when off `/mcp` → 404) |
+| `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `"experiment-runner"` | No (only these may PUT the catalog, claim, post runner-result/-failure; never an agent principal or deterministic producer — production refuses an overlap) |
+| `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `"experiment-promoter"` | No (only these may record promotion PRs / merged-closed state) |
+| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` / `_SPLIT_FRACTION` / `_MIN_REPLICATION_DAYS` | `3` / `0.7` / `250` | No (pre-registered windows, stamped per experiment) |
+| `ALT_AGI_EXPERIMENT_MIN_TRADES` / `_MIN_OOS_TRADES` / `_MIN_DELTA_R` / `_MAX_P` / `_MAX_DD_WORSENING` / `_SHARPE_TOLERANCE` | `1000` / `300` / `0.02` / `0.05` / `0.02` / `0.05` | No (verdict thresholds, stamped per experiment) |
+| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` / `_MAX_ATTEMPTS` | `24` / `3` | No |
+| `ALT_AGI_EXPERIMENT_MAX_QUEUED` / `_MAX_PER_RUN` | `3` / `1` | No (agent guards: QUEUED+RUNNING cap → 409 queue full; runnable proposals per agent run)|
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | No (minimum confidence for Nemotron decisions to override keyword matching) |
 | `ALT_AGI_CORS_ORIGINS` | `""` | No (empty blocks all CORS; comma-separated origins; `"*"` for local dev only — **production refuses to start with `*`**) |
@@ -217,6 +228,10 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   legacy-token rows). Everyone else may supersede only its own records (admin: any).
 - An idempotent replay (same id + same content digest) returns `created: false` before the ownership
   rule is evaluated.
+- **Experiment principals**: `experiment-runner` (alt-backend backtest runner: catalog, claim, results)
+  and `experiment-promoter` (records the alt-backend PR and its merge/close), both write scope, no
+  environments list needed. Named-principal checks in `api/experiments.py` (403 for anyone else, admin
+  included); neither may also be an agent principal or deterministic producer (403 `ROLE_CONFLICT`).
 - **Agent principals** (`AGENT_PRINCIPALS`): writes must cite the active agent run's
   `producer_run_id`, advisory typed outputs only, never `POST /v1/snapshots` or
   `POST /v1/extractors/runs` (403 `AGENT_WRITE_FORBIDDEN`). Conversely a non-agent principal may not cite
@@ -285,6 +300,8 @@ Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`
 DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, `ThreadPoolExecutor(max_workers=1)` serializes all database operations to a single thread. **Never run more than one uvicorn worker** (`--workers 1`); additional workers will fail with a DuckDB IOException on startup.
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
+(+ `experiment_catalogs`, `experiment_lifecycle` — migration 13; `experiments` stays immutable, the mutable
+lifecycle lives in its own table because DuckDB cannot UPDATE a row referenced by an FK once indexed)
 
 Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_database.py` is the frozen
 version-1 DDL; every change is an ordered, idempotent entry in `MIGRATIONS` (e.g. `ALTER TABLE ... ADD
@@ -301,6 +318,9 @@ because DuckDB refuses CREATE INDEX after UPDATEs in the same transaction): NULL
 NULL environment → the producing run's `args.environment`, else `paper`; legacy unique (kind, statement_hash)
 index dropped; (kind, strategy_id, skill, statement_hash) dedupe key created. Verified on v8 (d462c69),
 v10 (cb5625e) and v11 (272d075) files.
+13 experiment loop: `experiment_catalogs` + `experiment_lifecycle` (legacy experiments backfilled NOT_RUNNABLE).
+Self-contained/idempotent (`storage/experiment_loop.migration_experiment_loop`); if another branch also
+claims 13, renumber the single MIGRATIONS entry on rebase.
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -451,6 +471,9 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
 26. Agent-principal writes must be grounded in the run's evidence ledger (see Security model, rule 7): unknown / other-run evidence ids, ungrounded claims, evidence not matching the ledger, non-existent `reviewed_record_ids`, experiments without thesis challenge + invalidation conditions, results without `evidence_ids` → 422
 27. Agent records must match the run's scope (skill, expected analysis_kind / typed output, session_date, strategy, environment; public only with all-public evidence) and their numbers must appear in the cited evidence (see Security model, "Run scope") → 422
+29. Experiments: `status`, `evaluation_plan`, verdicts, `pr_url` are server-assigned (422 if sent); a `variant` is validated against the current catalog (names, types, bounds, choices, 1–3 overrides, ≠ current, catalog_version current or omitted) → QUEUED, otherwise NOT_RUNNABLE with reasons; identical variant → 200 `duplicate`; agent queue cap / one runnable per run → 409
+30. Runner results: active claim + matching catalog_version/phase; per-arm metrics finite, IS+OOS trades = full; a runner verdict is never accepted (computed server-side from the plan's thresholds); `<id>-primary|replication` result ids are reserved
+31. Promotion: PROMOTED only via a merged PR recorded by the promoter; admin override is REJECTED only
 28. `POST /v1/snapshots` / backend import: without `context.session_date`, a valid ISO `payload.session_date` is stored as the session date — for TRADE_OUTCOME, EXECUTIONS and PERFORMANCE only (CANDIDATES and other types are never inferred); the inferred date is not part of the canonical digest, and a replay that sends the same date in context is the same snapshot (not 409)
 
 ---
@@ -572,6 +595,15 @@ GET    /v1/agent/findings                    ← agent findings (status/kind/win
 GET    /v1/agent/findings/{finding_id}
 POST   /v1/agent/findings/{finding_id}/review ← admin (audited); verdict + note (+ actioned_ref)
 GET    /v1/agent/value                       ← value report (?window_days=30) with plain assessment
+PUT    /v1/experiments/catalog               ← runner principal; backtest parameter catalog (idempotent, versioned)
+GET    /v1/experiments/catalog               ← latest catalog (catalog=null when none) + queue state
+POST   /v1/experiments/claim                 ← runner; oldest QUEUED (FIFO) → claim + phase/window, or 204
+POST   /v1/experiments/{id}/runner-result    ← runner; per-arm metrics → server verdict, next status
+POST   /v1/experiments/{id}/runner-failure   ← runner; back to QUEUED or FAILED by attempts
+GET    /v1/experiments/promotions            ← PROMOTABLE / PR_OPENED with overrides, current values, results
+POST   /v1/experiments/{id}/promotion-pr     ← promoter; PROMOTABLE → PR_OPENED
+POST   /v1/experiments/{id}/promotion-status ← promoter; PR merged → PROMOTED, closed → REJECTED
+POST   /v1/experiments/{id}/promotion        ← admin override (REJECTED only, audited)
 POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
 
@@ -598,12 +630,13 @@ provenance is stamped by the tool, not trusted from the model.
 `list_intelligence` (with `known_at` passthrough), `get_intelligence`, `list_snapshots`,
 `get_snapshot`, `get_performance`, `get_execution_analytics`, `get_portfolio_analytics`
 (analytics take a snapshot id — numbers come from stored data, never typed by the model),
-`list_experiments`, `get_experiment`, `get_market_data` (daily | regime-inputs | news |
+`list_experiments` (status filter, verdicts, queue state), `get_experiment`, `get_experiment_catalog`, `get_market_data` (daily | regime-inputs | news |
 sec-filings; news/filings items are tagged `after_session_date` relative to the run's session date because
 the providers take no upper date bound), `calc`; write — `publish_session_debrief`, `publish_advisory_analysis`,
 `publish_execution_analysis` (takes `analytics_evidence_id`; numbers copied server-side),
 `create_experiment`, `publish_experiment_result`, `report_no_op` (legitimate "nothing to review" — accepted
-only when the skill's list read for the run's date returned zero rows). Publish tools take no scope
+only when the skill's list read for the run's date returned zero rows; for `strategy-optimization` only when the
+ledger shows a full queue, no catalog, or a duplicate variant after `list_experiments`). Publish tools take no scope
 arguments that matter: skill, kind, session date, strategy and environment come from the run. No raw
 SQL, no generic HTTP tool, no operational typed outputs.
 
@@ -644,7 +677,8 @@ active. The harness sends the run id as Hermes `session_id` (fresh conversation)
 `skill_view` naming it was observed); (c) the run published ≥ 1 record of its skill's expected kind
 (`skill_outputs.py`; `outcome=published`) — or it reported a justified no-op and published nothing
 (`outcome=no_op`, re-checked against the ledger); a run that published only unrelated records (e.g. just an
-experiment) is unverified; (d) every produced record passes the REST checks again
+experiment) is unverified — except `strategy-optimization`, whose expected output includes one runnable (QUEUED)
+experiment; (d) every produced record passes the REST checks again
 (`run_grounding_problems`: grounding, evidence rendering, numbers, run scope; listed in
 `runtime.grounding_problems`). Verified means attributable, grounded and of the expected kind — not that the
 analysis is correct (human review of findings measures that). Otherwise `verified=false` with the reason.
@@ -688,6 +722,31 @@ on alt-agi. Hermes docs: reference/mcp-config-reference.md (url/headers, streama
 default, `trust`, `tools.include`), user-guide/features/api-server.md (`/v1/runs`,
 `API_SERVER_*`), user-guide/docker.md (`gateway run`), reference/toolsets-reference.md.
 
+### Experiment loop — agent proposes, deterministic code decides
+
+Full description: `docs/concepts/experiment-loop.md`. The alt-backend runner publishes a parameter
+catalog; the 16:40 `strategy-optimization` run (Hermes — the only judgment step) proposes at most one
+variant (1–3 catalog overrides) grounded in cited evidence; alt-agi validates it, stamps an immutable
+evaluation plan (primary = last 3 years of the data window, replication = earliest 3 years without overlap,
+70/30 IS/OOS by NYSE trading days), dedupes identical variants and caps the queue. The runner claims (FIFO,
+24 h expiry, 3 attempts), backtests baseline + variant, posts per-arm metrics; alt-agi computes the verdict
+(IMPROVED / WORSE / NO_EFFECT / INCONCLUSIVE: ≥1000 trades/arm, ≥300 OOS, Δexpectancy ≥ +0.02R and > 0 IS
+and OOS, Welch p < 0.05, drawdown ≤ 2pp worse, Sharpe ≥ −0.05). IMPROVED → automatic replication →
+PROMOTABLE | NOT_REPLICATED. PROMOTABLE → the promoter opens an alt-backend PR (never merged by automation)
+→ PR_OPENED → PROMOTED (merged) | REJECTED (closed). **Not Hermes, deterministic only:** verdicts,
+replication scheduling, the PR content and the parameter-to-file mapping. Caveats: BAR_MODELED, SIP history
+vs IEX live data, 2016–2023 window; with a small production expectancy many experiments end INCONCLUSIVE or
+NO_EFFECT — expected. **Engine fidelity:** the catalog's `fidelity` (`matched|partial`, gaps; absent = partial)
+is stamped into `evaluation_plan.fidelity` at claim; under `partial` the verdict is stored but the experiment
+ends EVALUATED `provisional: true` (no replication, never PROMOTABLE) — an experiment can only reach PROMOTABLE
+once the engine models the live entry rules (today it does not: stop-at-OR-boundary entries vs live
+confirm-limit + 600 s retest, rs/range filters missing, dead zone backtest-only). A new `catalog_version`
+re-stamps QUEUED experiments unless an overridden param disappeared or changed type/bounds/choices (or now
+equals `current`); wording/fidelity changes never invalidate queued work. Dedupe identity = base preset +
+overrides + baseline current values + overridden specs + data window + fidelity status (not the wording-
+sensitive catalog_version). Value-report hook: `storage/experiments_eval.experiment_outcome_counts(db)`
+(`provisional`, `provisional_improved` counted separately, never as value).
+
 ### Autonomous pipeline vs agent — which runs when
 
 | Mode | What runs | When |
@@ -711,7 +770,7 @@ state in `agent_tier` but never probes and never changes `status` — alt-agi's 
 does not depend on the gateway.
 
 **Schedule.** `AGENT_SCHEDULE` (default `session-debrief@16:15,regime-review@16:20,
-catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One active run at a
+catalyst-review@16:25,strategy-optimization@16:40` ET) on NYSE trading days (`market_calendar.py`). One active run at a
 time; entries start in time order on the agent loop (every 60 s); every attempt is
 persisted (`trigger=schedule`, `session_date`). A slot is done once an attempt is active or
 finished in a way that is final (the agent worked on it, or it was skipped); only attempts
@@ -920,7 +979,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1096 passed: 569 unit, 103 contract, 370 integration, 42 workflows, 12 eval
+# 1203 passed: 629 unit, 107 contract, 413 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

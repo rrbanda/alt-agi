@@ -157,6 +157,20 @@ def _agent_tier_problems(tokens) -> list[str]:
     return problems
 
 
+def _experiment_role_problems() -> list[str]:
+    """Experiment runner / promoter principals must be dedicated identities: never an agent
+    principal (the agent would grade its own proposals) nor a deterministic producer."""
+    from alt_agi.api.experiments import promoter_principals, runner_principals  # noqa: PLC0415
+    from alt_agi.api.provenance import agent_principals, deterministic_producers  # noqa: PLC0415
+    problems = []
+    for role, names in (("EXPERIMENT_RUNNER_PRINCIPALS", runner_principals()),
+                        ("EXPERIMENT_PROMOTER_PRINCIPALS", promoter_principals())):
+        clash = sorted(names & (agent_principals() | deterministic_producers()))
+        if clash:
+            problems.append(f"ALT_AGI_{role} {clash} overlap agent principals / deterministic producers")
+    return problems
+
+
 def _pipeline_environment_problem() -> str | None:
     """PIPELINE_ENVIRONMENTS the pipeline principal may not read (every poll would 403)."""
     from alt_agi.api.auth import authenticate  # noqa: PLC0415
@@ -208,6 +222,7 @@ def _validate_startup_config() -> None:
             pipeline_problem = _pipeline_token_problem()
             if pipeline_problem:
                 problems.append(pipeline_problem)
+        problems += _experiment_role_problems()
         if settings.agent_required:
             problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
         else:
@@ -224,6 +239,9 @@ def _validate_startup_config() -> None:
         pipeline_problem = _pipeline_token_problem()
         if pipeline_problem:
             logger.warning("config: %s — pipeline publishes will fail", pipeline_problem)
+    if settings.ENVIRONMENT != "production":
+        for problem in _experiment_role_problems():
+            logger.warning("config: %s — those principals get 403 on experiment-loop endpoints", problem)
     if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
         logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
     if not settings.SEC_EDGAR_USER_AGENT:

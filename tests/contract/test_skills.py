@@ -177,3 +177,28 @@ def test_create_experiment_tool_schema_carries_thesis_challenge():
         assert field in props, field
     assert "evidence" not in tools["publish_session_debrief"].inputSchema["properties"]
     assert "evidence_ids" in tools["publish_session_debrief"].inputSchema["properties"]
+
+
+@pytest.mark.parametrize("skill_name", ["strategy-optimization", "quantitative-research"])
+def test_experiment_proposing_skills_read_catalog_first(skill_name):
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    assert "get_experiment_catalog" in content and "variant" in content
+    assert content.index("get_experiment_catalog") < content.rindex("create_experiment")
+    assert "not backtestable" in content
+    assert "expected direction" in content
+
+
+def test_shared_context_documents_runnable_experiments_and_caveats():
+    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    assert "## Runnable experiments (the backtest loop)" in content
+    for fragment in ("BAR_MODELED", "SIP", "IEX", "INCONCLUSIVE", "NO_EFFECT", "not_backtestable",
+                     "never `publish_experiment_result`"):
+        assert fragment in content, fragment
+
+
+def test_research_slot_is_scheduled_with_experiment_no_op_rule():
+    from alt_agi.agent_tier.service import parse_schedule
+    from alt_agi.agent_tier.skill_outputs import spec_for
+    assert "strategy-optimization" in [e.skill for e in parse_schedule()]
+    spec = spec_for("strategy-optimization")
+    assert spec.experiments and spec.no_op_rule == "experiment_queue"

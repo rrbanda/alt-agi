@@ -144,7 +144,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_MODEL` | `str` | `""` | Empty = the agent profile's configured model; a value is sent as the provider model id. | Rarely. |
 | `ALT_AGI_AGENT_RUNS_PATH` | `str` | `/v1/runs` | Runs path on the gateway. | Rarely. |
 | `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `float` | `900` | Wall-clock budget per run; on expiry the run is stopped. | Long research runs. |
-| `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
+| `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,strategy-optimization@16:40` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
 | `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
 | `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `0` | 0 = unlimited (default; owner decision: quality over cost). If >0: a run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Usage is always reported in `/v1/agent/value`. |
@@ -154,6 +154,12 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
 | `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
 | `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. `false` is refused in production while the tier is required. | `true` only for an external agent without `AGENT_URL`. |
+| `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `str` | `experiment-runner` | Principals allowed to publish the backtest catalog, claim experiments and post runner results/failures (403 for anyone else). Must not be agent principals or deterministic producers. | Match the runner's `ALT_AGI_API_TOKENS` name (`scopes: ["write"]`). |
+| `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `str` | `experiment-promoter` | Principals allowed to record promotion PRs and their merged/closed state. | Match the promoter's token name. |
+| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` / `_SPLIT_FRACTION` / `_MIN_REPLICATION_DAYS` | `int` / `float` / `int` | `3` / `0.7` / `250` | Pre-registered evaluation windows (primary = last N years, replication = earliest N years without overlap, 70/30 IS/OOS). Stamped per experiment at creation. | |
+| `ALT_AGI_EXPERIMENT_MIN_TRADES` / `_MIN_OOS_TRADES` / `_MIN_DELTA_R` / `_MAX_P` / `_MAX_DD_WORSENING` / `_SHARPE_TOLERANCE` | numbers | `1000` / `300` / `0.02` / `0.05` / `0.02` / `0.05` | Verdict thresholds (see concepts/experiment-loop.md). Stamped per experiment at creation. | |
+| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` / `_MAX_ATTEMPTS` | `float` / `int` | `24` / `3` | Runner claim expiry and attempts before FAILED. | |
+| `ALT_AGI_EXPERIMENT_MAX_QUEUED` / `_MAX_PER_RUN` | `int` | `3` / `1` | Agent guards: max QUEUED/RUNNING experiments (409 queue full) and runnable proposals per agent run. | |
 
 ---
 
