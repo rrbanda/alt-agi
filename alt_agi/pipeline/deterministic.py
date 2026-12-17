@@ -274,6 +274,41 @@ def _filing_age_days(filing: dict[str, Any], session_dt: datetime) -> int | None
     return (session_dt - filed).days
 
 
+FILING_WINDOW_SESSIONS = 5          # catalyst filing look-back, NYSE trading days
+SINGLE_LEG_NONE_CONFIDENCE = 0.5    # NONE_FOUND when only SEC EDGAR was searched
+
+
+def _filing_age_sessions(filing: dict[str, Any], session_date: str) -> int | None:
+    """NYSE trading days from the filing date to ``session_date``.
+
+    0 = filed on the session date (or on the non-trading days just before it, e.g. a
+    Saturday filing for a Monday session); 1 = filed on the previous trading day, and
+    so on. Negative = filed after the session date (look-ahead). None = no/bad date.
+    """
+    from datetime import date as _date  # noqa: PLC0415
+
+    from alt_agi.market_calendar import is_trading_day  # noqa: PLC0415
+    try:
+        filed = datetime.strptime(str(filing["filed_at"])[:10], _SESSION_DATE_FMT).date()
+        session = _date.fromisoformat(session_date)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if filed > session:
+        return -1
+    if (session - filed).days > 60:     # far outside any window — skip the walk
+        return 999
+    n, d = 0, filed + timedelta(days=1)
+    while d <= session:
+        if is_trading_day(d) and d != session:
+            n += 1
+        d += timedelta(days=1)
+    # Trading days strictly between filing and session, plus one if the filing day itself
+    # was a trading day before the session (it is then a whole session back).
+    if filed < session and is_trading_day(filed):
+        n += 1
+    return n
+
+
 def _is_earnings_8k(filing: dict[str, Any]) -> bool | None:
     """True if an 8-K reports Item 2.02 (Results of Operations), False if its
     items are known and exclude 2.02, None if items are unknown."""
@@ -642,13 +677,21 @@ class DeterministicSkillRunner:
             if (prev.get("context") or {}).get("environment") == record_ctx["environment"]:
                 regime_supersedes_id = prev.get("intelligence_id")
 
-        # Fetch SPY regime inputs from Yahoo Finance
-        regime_inputs = self._get("/v1/market-data/regime-inputs", params={"days": "10"})
+        # Every daily-bar feature (returns, realized vol, SMA50/200, ADX, EMA20 and the
+        # previous close for the opening gap) is a PRIOR-SESSION feature: bars dated on
+        # or after the session date are excluded at the source (`before=`), so a run
+        # after the open — when yfinance carries today's partial bar — or a re-run for
+        # a past session never mixes the session's own prices into "previous" values.
+        # Only the opening gap / intraday structure use today's prices, and they come
+        # from the 1-minute session bars below, explicitly.
+        regime_inputs = self._get("/v1/market-data/regime-inputs",
+                                  params={"days": "10", "before": self._session_date})
         # Daily SPY bars for trend strength (ADX) and short-term trend (EMA20)
         try:
-            daily = self._get("/v1/market-data/daily", params={"symbols": "SPY", "days": "60"})
+            daily = self._get("/v1/market-data/daily",
+                              params={"symbols": "SPY", "days": "60", "before": self._session_date})
             spy_d = (daily.get("symbols") or {}).get("SPY") or {}
-            highs, lows, closes = spy_d.get("highs", []), spy_d.get("lows", []), spy_d.get("closes", [])
+            highs, lows, closes = _prior_bars(spy_d, self._session_date)
             if len(closes) >= 28:
                 from alt_agi.analytics.technical import adx as _adx, ema as _ema  # noqa: PLC0415
                 adx_val = _adx(highs, lows, closes, 14)[-1]
@@ -687,7 +730,10 @@ class DeterministicSkillRunner:
             except Exception as exc:
                 today_bars = []
                 limitations.append(f"SPY intraday bars unavailable: {type(exc).__name__}")
-            prev_close = regime_inputs.get("spy_latest_close")
+            prev_close = _prior_close(regime_inputs, self._session_date)
+            if today_bars and not prev_close:
+                limitations.append("OPENING_GAP_UNAVAILABLE: no confirmed close dated before "
+                                   f"{self._session_date}")
             if today_bars and prev_close:
                 payload["prev_close"] = prev_close
                 payload["or_open"] = today_bars[0]["o"]
@@ -792,9 +838,10 @@ class DeterministicSkillRunner:
                 f"These are observations; whether regime persists into today's session is an inference."
             ),
             "limitations": limitations + [
-                "DETERMINISTIC: math-only — agent tier may supersede with qualitative synthesis",
+                "DETERMINISTIC: math-only (no qualitative synthesis); this record is the "
+                "decision of record — agent-tier reviews are advisory and never supersede it",
                 "WINDOW: 10-day realized vol; intraday conditions may differ from daily regime",
-                "TIMING: pre-session estimate — opening gap not yet confirmed from live OR data",
+                _regime_timing_note(now, self._session_date, "opening_gap" in analytics),
             ],
         }
 
@@ -903,6 +950,7 @@ class DeterministicSkillRunner:
                     news_by_symbol.setdefault(art_sym, []).append(article)
 
         extractor_inputs: dict[str, tuple[list[dict], list[dict]]] = {}
+        none_found_single_leg: list[str] = []
         for sym in symbols:
             data = symbol_data.get(sym, {})
             filings = data.get("filings", [])
@@ -937,13 +985,12 @@ class DeterministicSkillRunner:
             # Note: upcoming earnings (after today's close or later) are deliberately not
             # penalised — the strategy is flat 15 minutes before the close.
 
+            # Filings in the last FILING_WINDOW_SESSIONS NYSE trading days (0 = filed on
+            # the session date itself) — the window the record's text states.
             recent_filings = [
                 f for f in filings
-                if f.get("filed_at")
-                and 0 <= (
-                    session_dt
-                    - datetime.strptime(f["filed_at"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                ).days <= 5
+                if (age := _filing_age_sessions(f, self._session_date)) is not None
+                and 0 <= age <= FILING_WINDOW_SESSIONS
             ]
 
             # Classify catalyst type using both EDGAR filings and news articles.
@@ -1030,13 +1077,26 @@ class DeterministicSkillRunner:
                     "unavailable — a data gap, not evidence that there was no catalyst",
                 ))
             else:
+                # Absence is only as certain as the legs that were actually searched: with
+                # the news leg not assessed (provider not configured) a NONE_FOUND rests on
+                # SEC EDGAR alone, so its confidence is capped.
                 news_note = "" if news_available else " (news provider not configured — news not assessed)"
+                if not news_available:
+                    none_found_single_leg.append(sym)
                 catalysts.append(_catalyst_item(
                     sym, "NONE_FOUND", None, [],
-                    "No SEC filings in past 5 trading days and no confirming news" + news_note,
+                    f"No SEC filings in past {FILING_WINDOW_SESSIONS} trading days and no "
+                    f"confirming news" + news_note,
                     catalyst_type="NONE",
-                    catalyst_confidence=1.0,
+                    catalyst_confidence=1.0 if news_available else SINGLE_LEG_NONE_CONFIDENCE,
                 ))
+
+        if none_found_single_leg:
+            limitations.append(
+                f"NEWS_NOT_ASSESSED: NONE_FOUND for {', '.join(sorted(none_found_single_leg))} rests "
+                f"on SEC EDGAR only (no news provider) — catalyst_confidence capped at "
+                f"{SINGLE_LEG_NONE_CONFIDENCE}"
+            )
 
         symbols_digest = hashlib.sha256(",".join(sorted(symbols)).encode()).hexdigest()[:12]
         intel_id = _intel_id("catalyst-research", self._session_date,
@@ -1098,8 +1158,8 @@ class DeterministicSkillRunner:
                 f"CONFIRMED: {n_confirmed}, "
                 f"CONFLICTING (earnings proximity): {n_conflicting}, "
                 f"NONE_FOUND: {n_none}. "
-                f"Source: SEC EDGAR 8-K/10-Q (past 5 days). "
-                f"Keyword classification — agent tier may supersede with text reasoning."
+                f"Source: SEC EDGAR 8-K/10-Q (past {FILING_WINDOW_SESSIONS} trading days). "
+                f"Keyword classification (deterministic; agent-tier reviews are advisory only)."
             ),
             "limitations": limitations + [
                 "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
@@ -2060,6 +2120,58 @@ def _volatility_rule(rv: Any, vix: Any, volatility: str) -> str:
     if volatility == "HIGH" and band != "HIGH" and vix_d is not None and vix_d > Decimal("25"):
         return f"VIX override (VIX {vix_d} > 25; realized-vol band {band})"
     return f"realized-vol band {band}"
+
+
+def _regime_timing_note(now: datetime, session_date: str, gap_used: bool) -> str:
+    """TIMING limitation that states when the regime was actually computed."""
+    from alt_agi.market_calendar import session_close_et  # noqa: PLC0415
+
+    now_et = now.astimezone(_ET_TZ)
+    day = now_et.date().isoformat()
+    try:
+        close = session_close_et(session_date)
+    except Exception:   # noqa: BLE001 — an unparseable date has no close
+        close = None
+    after_close = day > session_date or (
+        day == session_date and close is not None and now_et >= close)
+    gap = ("opening gap included from the session's 1-minute bars" if gap_used
+           else "opening gap not included (no session bars or previous close)")
+    if after_close:
+        return (f"TIMING: post-close computation for {session_date} — {gap}; this is a "
+                f"retrospective view, not what a pre-open consumer saw")
+    if now_et.time() < datetime.strptime("09:30", "%H:%M").time() and day == session_date:
+        return ("TIMING: pre-open estimate — prior-session daily features only; opening "
+                "gap not yet available (refreshed at the open)")
+    if day < session_date:
+        return (f"TIMING: computed before {session_date} — prior-session daily features only; "
+                f"opening gap not yet available")
+    return f"TIMING: open refresh during the regular session — {gap}"
+
+
+def _prior_bars(sym: dict[str, Any], session_date: str) -> tuple[list, list, list]:
+    """(highs, lows, closes) of daily bars dated strictly before ``session_date``.
+
+    The endpoint already applies ``before=``; this is the belt-and-braces check for a
+    response that carries ``dates`` (an older/cached payload must not leak the
+    session's own partial bar into prior-session features).
+    """
+    highs, lows, closes = sym.get("highs", []), sym.get("lows", []), sym.get("closes", [])
+    dates = sym.get("dates") or []
+    if dates and len(dates) == len(closes):
+        keep = [i for i, d in enumerate(dates) if str(d)[:10] < session_date]
+        highs = [highs[i] for i in keep if i < len(highs)]
+        lows = [lows[i] for i in keep if i < len(lows)]
+        closes = [closes[i] for i in keep]
+    return highs, lows, closes
+
+
+def _prior_close(regime_inputs: dict[str, Any], session_date: str) -> Any:
+    """Previous session close for the opening gap — never a bar dated ≥ session_date."""
+    close = regime_inputs.get("spy_latest_close")
+    latest = regime_inputs.get("spy_latest_date")
+    if close is None or (latest and str(latest)[:10] >= session_date):
+        return None
+    return close
 
 
 def _classify_regime(

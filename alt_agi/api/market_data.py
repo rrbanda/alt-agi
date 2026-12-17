@@ -9,6 +9,7 @@ shareable across paper, live, and test environments.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -47,6 +48,11 @@ async def daily_bars(
         le=252,
         description="Number of trading days to return (5–252)",
     ),
+    before: date | None = Query(
+        None,
+        description="Only bars dated strictly before this ET session date (YYYY-MM-DD): "
+                    "prior-session features for that session, never its own partial bar.",
+    ),
     _auth=Depends(require_token),
 ) -> dict:
     """Daily OHLCV bars from Yahoo Finance for market regime inputs.
@@ -66,7 +72,8 @@ async def daily_bars(
         _TICKER_MAP.get(s.strip().upper(), s.strip().upper())
         for s in symbols.split(",") if s.strip()
     ]
-    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days), nested_key="symbols")
+    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days, before=before),
+                    nested_key="symbols")
 
 
 @router.get("/regime-inputs")
@@ -76,6 +83,11 @@ async def regime_inputs(
         ge=5,
         le=252,
         description="Number of trading days of history",
+    ),
+    before: date | None = Query(
+        None,
+        description="Only bars dated strictly before this ET session date (YYYY-MM-DD); "
+                    "spy_latest_close is then that session's previous close.",
     ),
     _auth=Depends(require_token),
 ) -> dict:
@@ -92,7 +104,7 @@ async def regime_inputs(
     Example:
         GET /v1/market-data/regime-inputs?days=10
     """
-    return finalize(await _yahoo.spy_regime_inputs(days=days))
+    return finalize(await _yahoo.spy_regime_inputs(days=days, before=before))
 
 
 @router.get("/sec-filings")

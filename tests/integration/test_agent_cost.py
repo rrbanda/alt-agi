@@ -197,7 +197,7 @@ async def test_daily_market_data_drops_unused_columns(db, monkeypatch):
 
     seen = {}
 
-    async def _bars(symbols, days):
+    async def _bars(symbols, days, before=None):
         seen["days"] = days
         n = days
         return {"symbols": {s: {"available": True, "symbol": s, "bar_count": n,
