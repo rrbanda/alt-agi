@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -43,6 +44,9 @@ from pydantic import BaseModel, Field, field_validator
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
 from alt_agi.contracts.advisory import AdvisoryKind, Hypothesis, Observation
 from alt_agi.contracts.core import SnapshotType
+
+logger = logging.getLogger(__name__)
+_REJECTION_LOG_CHARS = 500
 
 DATE = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD (US/Eastern)")]
 STRATEGY = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")]
@@ -100,9 +104,23 @@ async def _call(ctx: Context, method: str, path: str, *, params: dict | None = N
         data = {"raw": resp.text[:2000]}
     if resp.status_code >= 400:
         detail = data.get("detail", data) if isinstance(data, dict) else data
+        if method != "GET":
+            _log_write_rejection(method, path, resp.status_code, detail)
         raise ToolError(f"alt-agi {method} {path} → HTTP {resp.status_code}: "
                         f"{json.dumps(detail, default=str)[:1500]}")
     return data
+
+
+def _log_write_rejection(method: str, path: str, status: int, detail: Any) -> None:
+    """INFO log of a refused agent write (422 grounding / validation, 403 scope, 409):
+    run id, endpoint, status and the reason, truncated. Never headers or tokens."""
+    from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
+    run = current_run()
+    reason = json.dumps(detail, default=str)
+    if len(reason) > _REJECTION_LOG_CHARS:
+        reason = reason[:_REJECTION_LOG_CHARS] + f"… (+{len(reason) - _REJECTION_LOG_CHARS} chars)"
+    logger.info("mcp: agent write rejected run=%s skill=%s %s %s -> HTTP %d: %s",
+                run.run_id if run else None, run.skill if run else None, method, path, status, reason)
 
 
 def _active_run():

@@ -372,8 +372,10 @@ async def test_mcp_refuses_mismatched_scope_and_stamps_run_values(db, client):
             "session-debrief", "2026-12-15", "ALT-ORB-01", "paper")
 
 
-async def test_numbers_must_come_from_cited_evidence(db, client):
-    await _activate()
+async def test_numbers_must_come_from_cited_evidence(db, client, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="alt_agi.mcp_server.server")
+    run_id = await _activate()
     r = await client.post("/v1/snapshots", json=_snap("snap-perf-n", snapshot_type="PERFORMANCE",
                                                        payload={"win_rate": "0.5234", "trades": 4, "pnl": "-182.40"}),
                           headers=H(PIPE_TOK))
@@ -385,6 +387,11 @@ async def test_numbers_must_come_from_cited_evidence(db, client):
         res = await sess.call_tool("publish_session_debrief", {
             "summary": "Win rate 61% on 4 trades.", "evidence_ids": [perf]})
         assert res.isError and "summary: number(s) ['61%']" in res.content[0].text
+        # the rejection is logged at INFO with the run id and the reason (A8)
+        logged = [r for r in caplog.records if "agent write rejected" in r.getMessage()]
+        assert logged and logged[-1].levelno == logging.INFO
+        assert run_id in logged[-1].getMessage() and "61%" in logged[-1].getMessage()
+        assert HERMES_TOK not in caplog.text
         # a claim must cite the evidence its numbers come from (not just any evidence of the record)
         res = await sess.call_tool("publish_session_debrief", {
             "summary": "Win rate 52% on 4 trades; P&L -$182.40 on 2026-12-15.",
