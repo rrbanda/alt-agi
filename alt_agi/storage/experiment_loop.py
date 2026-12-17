@@ -19,13 +19,25 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import duckdb
 
-from alt_agi.analytics.experiment_eval import baseline_changes, restamp_variant, variant_digest
-from alt_agi.contracts.experiments import effective_fidelity
+from alt_agi.analytics.experiment_eval import (
+    baseline_changes,
+    restamp_variant,
+    split_window,
+    trading_days,
+    variant_digest,
+)
+from alt_agi.contracts.experiments import (
+    FORWARD_STATUSES,
+    POST_PROMOTION_STATUSES,
+    effective_fidelity,
+    param_fidelity,
+)
+from alt_agi.market_calendar import ET, next_trading_day, previous_trading_day, session_close_et
 from alt_agi.storage.digests import experiment_digest, experiment_result_digest
 from alt_agi.storage.duckdb_database import DuckDatabase
 from alt_agi.storage.duckdb_repositories import ConflictError
@@ -105,6 +117,30 @@ def migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS replication_mode_verdicts JSON")
 
 
+_FORWARD_COLUMNS = (
+    ("promoted_at", "TIMESTAMPTZ"),            # promotion PR synced merged (forward window starts next session)
+    ("sensitivity", "VARCHAR"),                # primary corners disagreed: ambiguity- / fidelity-bracket-sensitive
+    ("forward_state", "JSON"),                 # old/new values, active forward claim, checked_through, history
+    ("forward_verdict", "VARCHAR"),            # latest forward result's combined verdict
+    ("forward_mode_verdicts", "JSON"),
+    ("forward_result_id", "VARCHAR"),
+    ("forward_days", "INTEGER"),
+    ("forward_confirmed_at", "TIMESTAMPTZ"),
+    ("reversal_pr_url", "VARCHAR"),
+    ("reverted_at", "TIMESTAMPTZ"),
+)
+
+
+def migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
+    """v1.6 corner sensitivity + v1.7 forward confirmation columns. Experiments already
+    PROMOTED (merged before v1.7) enter MONITORING with ``promoted_at`` = their decision
+    time. Idempotent (ADD COLUMN IF NOT EXISTS; the backfill only touches PROMOTED rows)."""
+    for col, typ in _FORWARD_COLUMNS:
+        conn.execute(f"ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS {col} {typ}")
+    conn.execute("UPDATE experiment_lifecycle SET status='MONITORING', "
+                 "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE status='PROMOTED'")
+
+
 class QueueFull(Exception):
     def __init__(self, active: int, limit: int):
         super().__init__(f"experiment queue full: {active} QUEUED/RUNNING (max {limit})")
@@ -127,6 +163,15 @@ class LifecycleError(Exception):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def last_completed_session(now: datetime) -> date:
+    """The latest NYSE trading day whose regular session has closed at ``now``."""
+    today = now.astimezone(ET).date()
+    close = session_close_et(today)
+    if close is not None and now >= close:
+        return today
+    return previous_trading_day(today)
 
 
 def _j(value: Any) -> Any:
@@ -156,9 +201,9 @@ _LC_COLS = ["status", "phase", "status_reasons", "variant", "variant_digest", "c
             "claim_expires_at", "attempts", "last_error", "verdict", "primary_result_id",
             "replication_verdict", "replication_result_id", "provisional", "provisional_gaps", "mode_verdicts",
             "replication_mode_verdicts", "pr_url", "decided_by",
-            "decision_reference", "decided_at", "updated_at"]
+            "decision_reference", "decided_at", "updated_at", *(c for c, _ in _FORWARD_COLUMNS)]
 _JSON_COLS = {"status_reasons", "variant", "evaluation_plan", "provisional_gaps", "mode_verdicts",
-              "replication_mode_verdicts"}
+              "replication_mode_verdicts", "forward_state", "forward_mode_verdicts"}
 _SELECT = ("SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "
            + ", ".join(f"l.{c}" for c in _LC_COLS)
            + " FROM experiments e LEFT JOIN experiment_lifecycle l USING (experiment_id)")
@@ -184,7 +229,11 @@ class ExperimentLoopRepo:
 
     async def put_catalog(self, catalog: dict[str, Any], published_by: str | None) -> dict[str, Any]:
         digest = _sha(catalog)
-        params_digest = _sha({"base_preset": catalog["base_preset"], "params": catalog["params"]})
+        # fidelity_ok (v1.6) is fidelity metadata, not a parameter spec: excluded so a catalog
+        # published before v1.6 keeps its params digest (no false 409 on re-publish).
+        params_digest = _sha({"base_preset": catalog["base_preset"],
+                              "params": [{k: v for k, v in p.items() if k != "fidelity_ok"}
+                                         for p in catalog["params"]]})
         version = catalog["catalog_version"]
 
         def _do():
@@ -384,10 +433,12 @@ class ExperimentLoopRepo:
 
     # ── runner ───────────────────────────────────────────────────────────────
 
-    async def claim(self, *, principal: str, ttl: timedelta, max_attempts: int) -> dict[str, Any] | None:
-        """Expire stale claims, then claim the oldest QUEUED experiment (FIFO by creation).
-        A QUEUED experiment proposed against a catalog that is no longer current is set
-        NOT_RUNNABLE instead of being handed out."""
+    async def claim(self, *, principal: str, ttl: timedelta, max_attempts: int,
+                    forward: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Expire stale claims, then hand out (1) the oldest-promoted experiment whose FORWARD
+        window is due (v1.7, only when ``forward`` config is given), else (2) the oldest
+        QUEUED experiment (FIFO by creation). A QUEUED experiment proposed against a catalog
+        that is no longer current is set NOT_RUNNABLE instead of being handed out."""
         def _do():
             db = self._db._db
             now = _now()
@@ -396,15 +447,20 @@ class ExperimentLoopRepo:
                 self._expire_sync(db, now, max_attempts)
                 latest = self._latest_catalog_sync(db)
                 claimed = None
-                if latest is not None:
+                if latest is not None and forward is not None:
+                    claimed = self._claim_forward_sync(db, latest, principal, now, ttl, forward)
+                if latest is not None and claimed is None:
                     self._restamp_queued_sync(db, latest, now)
                     r = db.execute(
-                        "SELECT l.experiment_id, l.evaluation_plan FROM experiment_lifecycle l "
+                        "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "
                         "JOIN experiments e USING (experiment_id) WHERE l.status='QUEUED' "
                         "ORDER BY e.recorded_at, l.experiment_id LIMIT 1").fetchone()
                     if r is not None:
                         plan = _j(r[1]) or {}
+                        overrides = (_j(r[2]) or {}).get("overrides") or {}
                         plan["fidelity"] = effective_fidelity(latest["catalog"])   # engine at claim time
+                        pf = param_fidelity(latest["catalog"])
+                        plan["param_fidelity"] = {n: pf.get(n, False) for n in sorted(overrides)}
                         claim_id = f"clm_{uuid.uuid4().hex}"
                         db.execute(
                             "UPDATE experiment_lifecycle SET status='RUNNING', claim_id=?, claimed_by=?, "
@@ -421,6 +477,162 @@ class ExperimentLoopRepo:
         exp_id = await self._db.run_async(_do)
         return await self.get(exp_id, include_claim=True) if exp_id else None
 
+    # ── v1.7 forward confirmation ────────────────────────────────────────────
+
+    @staticmethod
+    def _claim_forward_sync(db, latest: dict[str, Any], principal: str, now: datetime, ttl: timedelta,
+                            cfg: dict[str, Any]) -> str | None:
+        """Claim the first due MONITORING / FORWARD_CONFIRMED experiment (oldest promoted).
+
+        Due: at least ``every_days`` (``confirmed_every_days`` once FORWARD_CONFIRMED) NYSE
+        trading days completed since the last checked forward window end (or since the
+        promotion). Window = every trading day after the ET date of ``promoted_at`` up to the
+        last completed session; split like the plan (in-sample / out-of-sample) so the result
+        has the usual shape. Baseline = the old values, variant = the promoted values, run with
+        the CURRENT catalog / engine."""
+        last = last_completed_session(now)
+        rows = db.execute(
+            "SELECT experiment_id, status, promoted_at, forward_state, variant, evaluation_plan "
+            "FROM experiment_lifecycle WHERE status IN ('MONITORING','FORWARD_CONFIRMED') "
+            "AND promoted_at IS NOT NULL AND claim_id IS NULL ORDER BY promoted_at, experiment_id").fetchall()
+        catalog = latest["catalog"]
+        params = {p["name"]: p for p in catalog.get("params") or []}
+        for exp_id, status, promoted_at, fstate, variant, plan in rows:
+            fstate, variant, plan = _j(fstate) or {}, _j(variant) or {}, _j(plan) or {}
+            start = next_trading_day(promoted_at.astimezone(ET).date())
+            if start > last:
+                continue
+            every = cfg["confirmed_every_days"] if status == "FORWARD_CONFIRMED" else cfg["every_days"]
+            checked = fstate.get("checked_through")
+            since = date.fromisoformat(checked) if checked else start - timedelta(days=1)
+            new_days = trading_days(since + timedelta(days=1), last)
+            if len(new_days) < max(2, int(every)):
+                continue
+            new_values = dict(fstate.get("new_values") or variant.get("overrides") or {})
+            missing = sorted(n for n in new_values if n not in params)
+            if missing:
+                # Cannot run against this catalog: skip this cycle, keep the reason visible.
+                fstate.update(checked_through=last.isoformat(),
+                              last_error=f"forward window {start}..{last} skipped: {missing} not in catalog "
+                                         f"{latest['catalog_version']!r}")
+                db.execute("UPDATE experiment_lifecycle SET forward_state=?, updated_at=? WHERE experiment_id=?",
+                           [_dump(fstate), now, exp_id])
+                continue
+            window = split_window(trading_days(start, last), float(plan.get("split_fraction") or 0.7))
+            if window is None:
+                continue
+            thresholds = {**(plan.get("thresholds") or {}), "min_trades": int(cfg["min_trades"]),
+                          "min_oos_trades": int(cfg["min_oos_trades"])}
+            pf = param_fidelity(catalog)
+            fstate["claim"] = {
+                "window": {k: v.isoformat() if isinstance(v, date) else v for k, v in window.items()},
+                "catalog_version": latest["catalog_version"],
+                "engine_ref": catalog.get("engine_ref"),
+                "fidelity": effective_fidelity(catalog),
+                "param_fidelity": {n: pf.get(n, False) for n in sorted(new_values)},
+                "thresholds": thresholds,
+                "min_days": int(cfg["min_days"]),
+                "baseline_overrides": dict(fstate.get("old_values") or {}),
+                "variant_overrides": new_values,
+                "catalog_current": {n: params[n].get("current") for n in sorted(new_values)},
+            }
+            claim_id = f"clm_{uuid.uuid4().hex}"
+            db.execute("UPDATE experiment_lifecycle SET phase='forward', claim_id=?, claimed_by=?, claimed_at=?, "
+                       "claim_expires_at=?, forward_state=?, updated_at=? WHERE experiment_id=?",
+                       [claim_id, principal, now, now + ttl, _dump(fstate), now, exp_id])
+            return exp_id
+        return None
+
+    @staticmethod
+    def _forward_fail_sync(db, exp_id: str, error: str, now: datetime, max_attempts: int) -> str:
+        """A forward claim failed / expired: the experiment keeps its status; after
+        ``max_attempts`` the window is skipped (checked_through = its end) until the next cycle."""
+        r = db.execute("SELECT status, forward_state FROM experiment_lifecycle WHERE experiment_id=?",
+                       [exp_id]).fetchone()
+        fstate = _j(r[1]) or {}
+        claim = fstate.pop("claim", None) or {}
+        attempts = int(fstate.get("attempts") or 0) + 1
+        fstate["last_error"] = error[:1000]
+        if attempts >= max_attempts:
+            fstate["checked_through"] = (claim.get("window") or {}).get("end") or fstate.get("checked_through")
+            fstate["attempts"] = 0
+            fstate["last_error"] = f"forward attempts exhausted ({attempts}/{max_attempts}), window skipped: " \
+                                   + error[:900]
+        else:
+            fstate["attempts"] = attempts
+        db.execute("UPDATE experiment_lifecycle SET forward_state=?, claim_id=NULL, claimed_by=NULL, "
+                   "claimed_at=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE experiment_id=?",
+                   [_dump(fstate), error[:4000], now, exp_id])
+        return r[0]
+
+    async def record_forward_result(self, experiment_id: str, *, claim_id: str, result: dict[str, Any],
+                                    verdict: str, mode_verdicts: dict[str, str] | None,
+                                    transition: str | None, days: int) -> dict[str, Any]:
+        """Store a forward ExperimentResult and apply the forward verdict rule in one
+        transaction. ``transition``: REVERSAL_PROPOSED | FORWARD_CONFIRMED | None (keep)."""
+        result_id = result["result_id"]
+        digest = experiment_result_digest(experiment_id, result)
+
+        def _do():
+            db = self._db._db
+            now = _now()
+            db.execute("BEGIN")
+            try:
+                prev = db.execute("SELECT content_digest FROM experiment_results WHERE result_id=?",
+                                  [result_id]).fetchone()
+                if prev is not None:
+                    db.execute("ROLLBACK")
+                    if prev[0] == digest:
+                        st = db.execute("SELECT status FROM experiment_lifecycle WHERE experiment_id=?",
+                                        [experiment_id]).fetchone()
+                        return {"created": False, "status": st[0] if st else None}
+                    raise ConflictError(result_id, f"result {result_id!r} already recorded with different content")
+                r = db.execute("SELECT status, claim_id, phase, claim_expires_at, forward_state, forward_confirmed_at "
+                               "FROM experiment_lifecycle WHERE experiment_id=?", [experiment_id]).fetchone()
+                if r is None or r[0] not in FORWARD_STATUSES or r[2] != "forward" or r[1] != claim_id:
+                    raise LifecycleError("no active forward claim with this claim_id (expired, already reported "
+                                         "or never claimed)")
+                if r[3] is not None and r[3] <= now:
+                    raise LifecycleError("the claim expired at " + _iso(r[3]) + " — the result is not accepted")
+                fstate = _j(r[4]) or {}
+                claim = fstate.pop("claim", None) or {}
+                db.execute(
+                    "INSERT INTO experiment_results (result_id, experiment_id, source_type, result, "
+                    "recorded_at, content_digest) VALUES (?,?,?,?,?,?)",
+                    [result_id, experiment_id, result["source_type"], _dump(result), now, digest])
+                status = transition or r[0]
+                fwd = result.get("evaluation", {}).get("forward") or {}
+                history = list(fstate.get("history") or [])
+                history.append({"result_id": result_id, "window_end": (claim.get("window") or {}).get("end"),
+                                "days": days, "verdict": verdict, "mode_verdicts": mode_verdicts,
+                                "actionable": fwd.get("actionable"), "transition": transition,
+                                "recorded_at": now.isoformat()})
+                fstate.update(checked_through=(claim.get("window") or {}).get("end"), attempts=0,
+                              last_error=None, history=history[-50:])
+                sets = ("status=?, forward_state=?, forward_verdict=?, forward_mode_verdicts=?, forward_result_id=?, "
+                        "forward_days=?")
+                vals: list[Any] = [status, _dump(fstate), verdict, _dump(mode_verdicts), result_id, days]
+                if transition == "FORWARD_CONFIRMED" and r[5] is None:
+                    sets += ", forward_confirmed_at=?"
+                    vals.append(now)
+                if transition == "REVERSAL_PROPOSED":
+                    sets += ", status_reasons=?"
+                    vals.append(_dump([f"forward verdict WORSE at every corner over {days} trading days after "
+                                       f"promotion ({result_id}) — revert PR proposed"]))
+                db.execute(f"UPDATE experiment_lifecycle SET {sets}, claim_id=NULL, claimed_by=NULL, claimed_at=NULL, "
+                           "claim_expires_at=NULL, last_error=NULL, updated_at=? WHERE experiment_id=?",
+                           vals + [now, experiment_id])
+                db.execute("COMMIT")
+                return {"created": True, "status": status}
+            except Exception:
+                try:
+                    db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        return await self._db.run_async(_do)
+
     @staticmethod
     def _expire_sync(db, now: datetime, max_attempts: int) -> None:
         rows = db.execute("SELECT experiment_id, attempts FROM experiment_lifecycle "
@@ -428,6 +640,11 @@ class ExperimentLoopRepo:
         for exp_id, attempts in rows:
             ExperimentLoopRepo._fail_attempt_sync(db, exp_id, int(attempts or 0), "claim expired", now,
                                                   max_attempts)
+        rows = db.execute("SELECT experiment_id FROM experiment_lifecycle WHERE phase='forward' "
+                          "AND claim_id IS NOT NULL AND status IN ('MONITORING','FORWARD_CONFIRMED') "
+                          "AND claim_expires_at <= ?", [now]).fetchall()
+        for (exp_id,) in rows:
+            ExperimentLoopRepo._forward_fail_sync(db, exp_id, "forward claim expired", now, max_attempts)
 
     @staticmethod
     def _fail_attempt_sync(db, exp_id: str, attempts: int, error: str, now: datetime,
@@ -461,8 +678,13 @@ class ExperimentLoopRepo:
             db.execute("BEGIN")
             try:
                 self._expire_sync(db, _now(), max_attempts)
-                r = db.execute("SELECT status, claim_id, attempts FROM experiment_lifecycle "
+                r = db.execute("SELECT status, claim_id, attempts, phase FROM experiment_lifecycle "
                                "WHERE experiment_id=?", [experiment_id]).fetchone()
+                if (r is not None and r[3] == "forward" and r[0] in FORWARD_STATUSES and r[1] == claim_id
+                        and claim_id):
+                    status = self._forward_fail_sync(db, experiment_id, error, _now(), max_attempts)
+                    db.execute("COMMIT")
+                    return {"experiment_id": experiment_id, "status": status, "phase": "forward"}
                 if r is None or r[0] != "RUNNING" or r[1] != claim_id:
                     raise LifecycleError("no active claim with this claim_id (expired, already reported "
                                          "or never claimed)")
@@ -479,7 +701,8 @@ class ExperimentLoopRepo:
                             provisional_gaps: list[str] | None = None,
                             replication_blockers: list[str] | None = None,
                             mode_verdicts: dict[str, str] | None = None,
-                            plan_pins: dict[str, Any] | None = None) -> dict[str, Any]:
+                            plan_pins: dict[str, Any] | None = None,
+                            sensitivity: str | None = None) -> dict[str, Any]:
         """Store the ExperimentResult and advance the lifecycle in one transaction.
 
         primary:     IMPROVED → QUEUED(replication) (or NOT_REPLICATED without a
@@ -494,8 +717,10 @@ class ExperimentLoopRepo:
         plan_pins (primary only): primary_engine_digest + baseline_digest (+ primary_engine_ref
                      for provenance) written into the
                      evaluation plan for the replication check.
-        mode_verdicts (v1.5): per-ambiguity-mode verdicts stored next to the combined
+        mode_verdicts (v1.5/v1.6): per-corner verdicts stored next to the combined
                      ``verdict`` (``mode_verdicts`` / ``replication_mode_verdicts``).
+        sensitivity (primary only): "ambiguity-sensitive" / "fidelity-bracket-sensitive" when
+                     the corners disagreed (value-hook counts).
         A retried post of the identical result for a claim already recorded → "exists".
         """
         result_id = result["result_id"]
@@ -572,6 +797,9 @@ class ExperimentLoopRepo:
                         vals.append(_dump([f"replication verdict {verdict} (primary was IMPROVED)"]))
                 sets += ", mode_verdicts=?" if phase == "primary" else ", replication_mode_verdicts=?"
                 vals.append(_dump(mode_verdicts))
+                if phase == "primary":
+                    sets += ", sensitivity=?"
+                    vals.append(sensitivity)
                 db.execute(f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",
                            vals + [now, experiment_id])
                 db.execute("COMMIT")
@@ -592,11 +820,14 @@ class ExperimentLoopRepo:
             db = self._db._db
             db.execute("BEGIN")
             try:
-                r = db.execute("SELECT status, pr_url, decision_reference FROM experiment_lifecycle "
-                               "WHERE experiment_id=?", [experiment_id]).fetchone()
+                r = db.execute("SELECT status, pr_url, decision_reference, variant, catalog_version, forward_state, "
+                               "reversal_pr_url FROM experiment_lifecycle WHERE experiment_id=?",
+                               [experiment_id]).fetchone()
                 if r is None:
                     raise KeyError(experiment_id)
-                out = fn(db, {"status": r[0], "pr_url": r[1], "decision_reference": r[2]}, _now())
+                cur = {"status": r[0], "pr_url": r[1], "decision_reference": r[2], "variant": _j(r[3]) or {},
+                       "catalog_version": r[4], "forward_state": _j(r[5]) or {}, "reversal_pr_url": r[6]}
+                out = fn(db, cur, _now())
                 db.execute("COMMIT")
                 return out
             except Exception:
@@ -604,14 +835,21 @@ class ExperimentLoopRepo:
                 raise
         return await self._db.run_async(_do)
 
+    @staticmethod
+    def _url_taken_sync(db, url: str, experiment_id: str, *, own_pr: str | None = None) -> None:
+        other = db.execute("SELECT experiment_id FROM experiment_lifecycle WHERE (pr_url=? OR reversal_pr_url=?) "
+                           "AND experiment_id<>? LIMIT 1", [url, url, experiment_id]).fetchone()
+        if other:
+            raise LifecycleError(f"pr_url is already recorded for experiment {other[0]!r}")
+        if own_pr is not None and own_pr == url:
+            raise LifecycleError("the revert PR cannot be the promotion PR")
+
     async def set_pr(self, experiment_id: str, pr_url: str, principal: str) -> dict[str, Any]:
         def fn(db, cur, now):
-            if cur["pr_url"] == pr_url and cur["status"] in ("PR_OPENED", "PROMOTED", "REJECTED"):
+            if cur["pr_url"] == pr_url and cur["status"] in ("PR_OPENED", "PROMOTED", "REJECTED",
+                                                             *POST_PROMOTION_STATUSES):
                 return {"created": False, "status": cur["status"]}
-            other = db.execute("SELECT experiment_id FROM experiment_lifecycle WHERE pr_url=? "
-                               "AND experiment_id<>? LIMIT 1", [pr_url, experiment_id]).fetchone()
-            if other:
-                raise LifecycleError(f"pr_url is already recorded for experiment {other[0]!r}")
+            self._url_taken_sync(db, pr_url, experiment_id)
             if cur["status"] != "PROMOTABLE":
                 raise LifecycleError(f"status is {cur['status']}, a PR can only be recorded for PROMOTABLE"
                                      + (f" (already {cur['pr_url']})" if cur["pr_url"] else ""))
@@ -622,27 +860,88 @@ class ExperimentLoopRepo:
 
     async def set_pr_state(self, experiment_id: str, pr_url: str, state: str,
                            principal: str) -> dict[str, Any]:
-        target = "PROMOTED" if state == "merged" else "REJECTED"
-
+        """Promotion PR synced: merged → MONITORING (v1.7: ``promoted_at`` stamped, old / new
+        values captured for the forward window); closed unmerged → REJECTED."""
         def fn(db, cur, now):
             if cur["pr_url"] != pr_url:
                 raise LifecycleError(f"pr_url does not match the recorded PR {cur['pr_url']!r}")
-            if cur["status"] == target:
-                return {"created": False, "status": target}
+            if state == "merged" and cur["status"] in ("PROMOTED", *POST_PROMOTION_STATUSES):
+                return {"created": False, "status": cur["status"], "promoted": True}
+            if state == "closed" and cur["status"] == "REJECTED":
+                return {"created": False, "status": "REJECTED", "promoted": False}
             if cur["status"] != "PR_OPENED":
                 raise LifecycleError(f"status is {cur['status']}, expected PR_OPENED")
-            db.execute("UPDATE experiment_lifecycle SET status=?, decided_by=?, decided_at=?, "
-                       "decision_reference=?, updated_at=? WHERE experiment_id=?",
-                       [target, principal, now, f"PR {state}: {pr_url}", now, experiment_id])
-            return {"created": True, "status": target}
+            if state == "closed":
+                db.execute("UPDATE experiment_lifecycle SET status='REJECTED', decided_by=?, decided_at=?, "
+                           "decision_reference=?, updated_at=? WHERE experiment_id=?",
+                           [principal, now, f"PR closed: {pr_url}", now, experiment_id])
+                return {"created": True, "status": "REJECTED", "promoted": False}
+            overrides = (cur["variant"] or {}).get("overrides") or {}
+            catalog = self._catalog_by_version_sync(db, cur["catalog_version"]) or {}
+            params = {p["name"]: p for p in catalog.get("params") or []}
+            fstate = {"old_values": {n: params.get(n, {}).get("current") for n in sorted(overrides)},
+                      "new_values": dict(overrides), "checked_through": None, "attempts": 0,
+                      "history": [], "reversal_prs": []}
+            db.execute("UPDATE experiment_lifecycle SET status='MONITORING', promoted_at=?, forward_state=?, "
+                       "decided_by=?, decided_at=?, decision_reference=?, updated_at=? WHERE experiment_id=?",
+                       [now, _dump(fstate), principal, now, f"PR merged: {pr_url}", now, experiment_id])
+            return {"created": True, "status": "MONITORING", "promoted": True, "promoted_at": now.isoformat()}
+        return await self._transition(experiment_id, fn)
+
+    async def set_reversal_pr(self, experiment_id: str, pr_url: str, principal: str) -> dict[str, Any]:
+        """REVERSAL_PROPOSED → REVERSAL_PR_OPENED (the promoter opened the revert PR)."""
+        def fn(db, cur, now):
+            if cur["reversal_pr_url"] == pr_url and cur["status"] in ("REVERSAL_PR_OPENED", "REVERTED"):
+                return {"created": False, "status": cur["status"]}
+            self._url_taken_sync(db, pr_url, experiment_id, own_pr=cur["pr_url"])
+            if cur["status"] != "REVERSAL_PROPOSED":
+                raise LifecycleError(f"status is {cur['status']}, a revert PR can only be recorded for "
+                                     "REVERSAL_PROPOSED"
+                                     + (f" (already {cur['reversal_pr_url']})" if cur["reversal_pr_url"] else ""))
+            db.execute("UPDATE experiment_lifecycle SET status='REVERSAL_PR_OPENED', reversal_pr_url=?, "
+                       "updated_at=? WHERE experiment_id=?", [pr_url, now, experiment_id])
+            return {"created": True, "status": "REVERSAL_PR_OPENED"}
+        return await self._transition(experiment_id, fn)
+
+    async def set_reversal_state(self, experiment_id: str, pr_url: str, state: str,
+                                 principal: str) -> dict[str, Any]:
+        """Revert PR synced: merged → REVERTED; closed unmerged → MONITORING resumes."""
+        def fn(db, cur, now):
+            fstate = cur["forward_state"]
+            closed_before = any(p.get("pr_url") == pr_url and p.get("state") == "closed"
+                                for p in fstate.get("reversal_prs") or [])
+            if state == "closed" and closed_before and cur["reversal_pr_url"] != pr_url:
+                return {"created": False, "status": cur["status"]}
+            if cur["reversal_pr_url"] != pr_url:
+                raise LifecycleError(f"pr_url does not match the recorded revert PR {cur['reversal_pr_url']!r}")
+            if state == "merged" and cur["status"] == "REVERTED":
+                return {"created": False, "status": "REVERTED"}
+            if cur["status"] != "REVERSAL_PR_OPENED":
+                raise LifecycleError(f"status is {cur['status']}, expected REVERSAL_PR_OPENED")
+            prs = list(fstate.get("reversal_prs") or [])
+            prs.append({"pr_url": pr_url, "state": state, "synced_at": now.isoformat(), "by": principal})
+            fstate["reversal_prs"] = prs
+            if state == "merged":
+                db.execute("UPDATE experiment_lifecycle SET status='REVERTED', reverted_at=?, forward_state=?, "
+                           "status_reasons=?, updated_at=? WHERE experiment_id=?",
+                           [now, _dump(fstate), _dump([f"reverted: revert PR merged ({pr_url})"]), now,
+                            experiment_id])
+                return {"created": True, "status": "REVERTED"}
+            db.execute("UPDATE experiment_lifecycle SET status='MONITORING', reversal_pr_url=NULL, forward_state=?, "
+                       "status_reasons=?, updated_at=? WHERE experiment_id=?",
+                       [_dump(fstate), _dump([f"revert PR closed unmerged ({pr_url}) — monitoring resumes"]), now,
+                        experiment_id])
+            return {"created": True, "status": "MONITORING"}
         return await self._transition(experiment_id, fn)
 
     async def admin_reject(self, experiment_id: str, reference: str, principal: str) -> dict[str, Any]:
         def fn(db, cur, now):
             if cur["status"] == "REJECTED" and cur["decision_reference"] == reference:
                 return {"created": False, "status": "REJECTED"}
-            if cur["status"] in ("RUNNING", *FINAL_STATUSES):
-                raise LifecycleError(f"status is {cur['status']} — cannot reject")
+            if cur["status"] in ("RUNNING", *FINAL_STATUSES, *POST_PROMOTION_STATUSES):
+                raise LifecycleError(f"status is {cur['status']} — cannot reject"
+                                     + (" (the change is merged; a revert goes through the forward "
+                                        "reversal PR)" if cur["status"] in POST_PROMOTION_STATUSES else ""))
             db.execute("UPDATE experiment_lifecycle SET status='REJECTED', decided_by=?, decided_at=?, "
                        "decision_reference=?, updated_at=? WHERE experiment_id=?",
                        [principal, now, reference, now, experiment_id])

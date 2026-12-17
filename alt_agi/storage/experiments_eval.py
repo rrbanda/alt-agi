@@ -10,14 +10,22 @@
                  ``improved`` additionally requires per-ambiguity-mode verdicts (v1.5: robust
                  under both the conservative and optimistic intra-bar readings)
 * ambiguity_sensitive  — primary verdicts INCONCLUSIVE because the two ambiguity modes disagreed
+* fidelity_bracket_sensitive — primary verdicts INCONCLUSIVE because v1.6 fidelity bracket corners
+                         disagreed
 * provisional          — evaluated while the engine's fidelity was partial (any verdict)
 * provisional_improved — provisional IMPROVED verdicts; never counted as value
 * promotable     — replication verdict IMPROVED, robust and non-provisional (reached PROMOTABLE,
                    whatever happened after)
 * not_replicated — currently NOT_REPLICATED
 * pr_opened      — a promotion PR was recorded (PR_OPENED or later)
-* promoted       — PR merged
+* promoted       — promotion PR merged (``promoted_at`` set; legacy status PROMOTED)
 * rejected       — PR closed unmerged or admin override
+* monitoring     — currently MONITORING (merged, awaiting / collecting forward evidence)
+* forward_confirmed — promoted changes confirmed by a forward window (IMPROVED or NO_EFFECT
+                   with Δ >= 0 at every corner after the minimum days) and not reverted —
+                   the STRONGEST value evidence
+* reversal_proposed — currently REVERSAL_PROPOSED / REVERSAL_PR_OPENED
+* reverted       — revert PR merged: a promoted change that was WORSE forward (counts AGAINST value)
 * no_ops                — accepted "nothing to propose" outcomes of experiment-proposing runs
 * duplicate_no_ops      — of those, justified only by re-submitting an existing variant
                           (LOW-QUALITY: capped, see agent_tier/experiment_no_op.py; a value
@@ -29,7 +37,8 @@ from alt_agi.storage.duckdb_database import DuckDatabase
 
 OUTCOME_KEYS = ("proposed", "queued", "not_runnable", "evaluated", "improved", "no_effect", "worse",
                 "inconclusive", "provisional", "provisional_improved", "promotable", "not_replicated",
-                "pr_opened", "promoted", "rejected", "ambiguity_sensitive", "no_ops", "duplicate_no_ops")
+                "pr_opened", "promoted", "rejected", "ambiguity_sensitive", "fidelity_bracket_sensitive",
+                "monitoring", "forward_confirmed", "reversal_proposed", "reverted", "no_ops", "duplicate_no_ops")
 
 
 async def experiment_outcome_counts(db: DuckDatabase) -> dict[str, int]:
@@ -51,11 +60,17 @@ async def experiment_outcome_counts(db: DuckDatabase) -> dict[str, int]:
                                 AND replication_mode_verdicts IS NOT NULL),
               count(*) FILTER (WHERE status = 'NOT_REPLICATED'),
               count(*) FILTER (WHERE pr_url IS NOT NULL),
-              count(*) FILTER (WHERE status = 'PROMOTED'),
+              count(*) FILTER (WHERE promoted_at IS NOT NULL OR status = 'PROMOTED'),
               count(*) FILTER (WHERE status = 'REJECTED'),
-              count(*) FILTER (WHERE verdict = 'INCONCLUSIVE' AND mode_verdicts IS NOT NULL
-                                AND json_extract_string(mode_verdicts, '$.conservative')
-                                    <> json_extract_string(mode_verdicts, '$.optimistic'))
+              count(*) FILTER (WHERE sensitivity = 'ambiguity-sensitive'
+                                OR (sensitivity IS NULL AND verdict = 'INCONCLUSIVE' AND mode_verdicts IS NOT NULL
+                                    AND json_extract_string(mode_verdicts, '$.conservative')
+                                        <> json_extract_string(mode_verdicts, '$.optimistic'))),
+              count(*) FILTER (WHERE sensitivity = 'fidelity-bracket-sensitive'),
+              count(*) FILTER (WHERE status = 'MONITORING'),
+              count(*) FILTER (WHERE forward_confirmed_at IS NOT NULL AND status <> 'REVERTED'),
+              count(*) FILTER (WHERE status IN ('REVERSAL_PROPOSED', 'REVERSAL_PR_OPENED')),
+              count(*) FILTER (WHERE status = 'REVERTED')
             FROM experiment_lifecycle
         """).fetchone()
     def _no_ops():

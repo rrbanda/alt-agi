@@ -407,7 +407,7 @@ async def test_full_lifecycle_replication_promotion(client):  # noqa: F811
                               headers=H(PROMOTER_TOK))).status_code == 409
     r = await client.post("/v1/experiments/e-win/promotion-status", json={"pr_url": pr, "state": "merged"},
                           headers=H(PROMOTER_TOK))
-    assert r.json()["status"] == "PROMOTED"
+    assert r.json()["status"] == "MONITORING" and r.json()["promoted"] is True      # v1.7
     assert (await client.get("/v1/experiments/promotions", headers=H(READ_TOK))).json()["items"] == []
     counts = await experiment_outcome_counts(__import__("alt_agi.storage.duckdb_database",
                                                         fromlist=["get_duck"]).get_duck())
@@ -511,7 +511,10 @@ async def test_partial_fidelity_verdict_is_provisional(client, db):  # noqa: F81
     await client.post("/v1/experiments", json=_exp("e-prov", {"overrides": {"rvol_min": 1.5}}),
                       headers=H(RESEARCH_TOK))
     claim = await _claim(client)
-    assert claim["experiment"]["evaluation_plan"]["fidelity"] == PARTIAL      # stamped at claim
+    stamped = claim["experiment"]["evaluation_plan"]["fidelity"]               # stamped at claim
+    # legacy string gaps (v1.2) are accepted and normalised: each affects "all" (v1.6)
+    assert stamped["status"] == "partial" and [g["description"] for g in stamped["gaps"]] == PARTIAL["gaps"]
+    assert {g["affects"] for g in stamped["gaps"]} == {"all"}
     r = await client.post("/v1/experiments/e-prov/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
     body = r.json()
     assert body["verdict"] == "IMPROVED" and body["provisional"] is True
@@ -903,7 +906,7 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
 
     from alt_agi.storage import duckdb_database as dd
     versions = [m[0] for m in dd.MIGRATIONS]
-    assert dd.LATEST_SCHEMA_VERSION == 15 and versions[-3:] == [13, 14, 15]
+    assert dd.LATEST_SCHEMA_VERSION == 16 and versions[-4:] == [13, 14, 15, 16]
 
     def _tables(conn):
         return {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
@@ -920,16 +923,16 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
                          "filed_at) VALUES ('f1', 'https://github.com/o/r/issues/1', 1, 'p', now())")
         conn.execute("INSERT INTO experiments VALUES ('legacy-x', 'h', '{}', now(), now(), 'd')")
         assert "experiment_lifecycle" not in _tables(conn)
-        assert dd.apply_schema(conn) == 15
+        assert dd.apply_schema(conn) == 16
         tables = _tables(conn)
         assert {"agent_finding_issues", "experiment_catalogs", "experiment_lifecycle"} <= tables
         if start == 13:
             assert conn.execute("SELECT count(*) FROM agent_finding_issues").fetchone()[0] == 1
         assert conn.execute("SELECT status FROM experiment_lifecycle WHERE experiment_id='legacy-x'"
                             ).fetchone()[0] == "NOT_RUNNABLE"
-        for _, _, fn in dd.MIGRATIONS[-3:]:                 # all entries idempotent
+        for _, _, fn in dd.MIGRATIONS[-4:]:                 # all entries idempotent
             fn(conn)
-        assert dd.apply_schema(conn) == 15                  # idempotent re-open
+        assert dd.apply_schema(conn) == 16                  # idempotent re-open
         conn.close()
 
 
@@ -1112,7 +1115,7 @@ async def test_invalid_modes_payload_422(client):  # noqa: F811
              for a, e, p in (("baseline", 0.05, 0), ("variant", 0.10, 1))}
     cases = [
         {"conservative": arms},                                     # optimistic missing
-        {"conservative": arms, "optimistic": arms, "neutral": arms},  # unknown mode
+        {"conservative": arms, "bad name!": arms},                  # corner name not allowed
         {"conservative": arms, "optimistic": {"baseline": arms["baseline"]}},  # one arm
         {"conservative": arms, "optimistic": bad_sum},              # daily sums do not add up
         {"conservative": arms, "optimistic": short},                # daily coverage ≠ plan window
@@ -1125,3 +1128,431 @@ async def test_invalid_modes_payload_422(client):  # noqa: F811
     # the claim is still open: a valid result is accepted afterwards
     r = await client.post("/v1/experiments/e-badmodes/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
     assert r.status_code == 201
+
+
+# ── v1.6 bracketed fidelity corners + per-parameter fidelity gating ──────────
+
+CORNERS = ("amb=conservative|fill=through|exit=stop_first", "amb=optimistic|fill=touch|exit=target_first",
+           "amb=conservative|fill=through|exit=target_first")
+PER_PARAM = {"status": "partial", "gaps": [
+    {"id": "entry-confirm-limit", "description": "live confirm-limit entry not modelled",
+     "affects": ["entry_mode"]},
+    {"id": "rs-filter", "description": "rs_filter applied live only", "affects": ["rs_filter"]}]}
+
+
+def _per_param_catalog(version: str = "sha256-cat-pp01", fidelity=PER_PARAM, **param_flags) -> dict:
+    params = [{**p, **({"fidelity_ok": param_flags[p["name"]]} if p["name"] in param_flags else {})}
+              for p in CATALOG["params"]]
+    return {**CATALOG, "catalog_version": version, "params": params, "fidelity": fidelity}
+
+
+def _corner_result(claim: dict, corners: dict | None = None, **kw) -> dict:
+    body = _result(claim, modes=None, **kw)
+    body["modes"] = corners or {c: body["arms"] for c in CORNERS}
+    return body
+
+
+async def test_per_param_fidelity_gates_only_affected_overrides(client, db):  # noqa: F811
+    await _publish_catalog(client, _per_param_catalog(rvol_min=True, entry_mode=False))
+    cat = (await client.get("/v1/experiments/catalog", headers=H(READ_TOK))).json()
+    assert cat["param_fidelity"] == {"rvol_min": True, "dead_zone": True, "entry_mode": False}
+    # rvol_min is not affected by any gap → eligible for replication despite status=partial
+    await client.post("/v1/experiments", json=_exp("e-pp-ok", {"overrides": {"rvol_min": 1.5}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    assert claim["experiment"]["evaluation_plan"]["param_fidelity"] == {"rvol_min": True}
+    r = await client.post("/v1/experiments/e-pp-ok/runner-result", json=_corner_result(claim), headers=H(RUNNER_TOK))
+    assert r.json()["provisional"] is False and r.json()["status"] == "QUEUED", r.text
+    rep = await _claim(client)
+    r = await client.post("/v1/experiments/e-pp-ok/runner-result", json=_corner_result(rep), headers=H(RUNNER_TOK))
+    assert r.json()["status"] == "PROMOTABLE"
+    # entry_mode has fidelity_ok=false → provisional, reason names the parameter and the gap
+    await client.post("/v1/experiments", json=_exp("e-pp-bad", {"overrides": {"entry_mode": "market_on_break"}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    r = await client.post("/v1/experiments/e-pp-bad/runner-result", json=_corner_result(claim),
+                          headers=H(RUNNER_TOK))
+    body = r.json()
+    assert body["provisional"] is True and body["status"] == "EVALUATED"
+    assert body["provisional_reasons"] == ["entry_mode: fidelity_ok=false (live confirm-limit entry not modelled)"]
+    # a mixed variant is provisional too (any overridden param not fidelity_ok)
+    await client.post("/v1/experiments", json=_exp("e-pp-mix", {"overrides": {"rvol_min": 2.5,
+                                                                              "entry_mode": "market_on_break"}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    r = await client.post("/v1/experiments/e-pp-mix/runner-result", json=_corner_result(claim),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["provisional"] is True
+    counts = await experiment_outcome_counts(db)
+    assert counts["promotable"] == 1 and counts["provisional"] == 2
+
+
+async def test_gap_affecting_all_and_derived_flags(client):  # noqa: F811
+    # fidelity_ok absent → derived: a gap naming the parameter blocks it
+    await _publish_catalog(client, _per_param_catalog(
+        "sha256-cat-pp02", {"status": "partial", "gaps": [
+            {"id": "g1", "description": "rvol computed on SIP", "affects": ["rvol_min"]}]}))
+    await client.post("/v1/experiments", json=_exp("e-der", {"overrides": {"rvol_min": 1.5}}), headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    r = await client.post("/v1/experiments/e-der/runner-result", json=_corner_result(claim), headers=H(RUNNER_TOK))
+    assert r.json()["provisional_reasons"] == ["rvol_min: fidelity_ok=false (rvol computed on SIP)"]
+    # a gap with affects="all" makes every experiment provisional
+    await _publish_catalog(client, _per_param_catalog(
+        "sha256-cat-pp03", {"status": "partial", "gaps": [
+            {"id": "g-all", "description": "fills modelled from bars", "affects": "all"}]}))
+    await client.post("/v1/experiments", json=_exp("e-all", {"overrides": {"dead_zone": None}}),
+                      headers=H(RESEARCH_TOK))
+    claim = await _claim(client)
+    r = await client.post("/v1/experiments/e-all/runner-result", json=_corner_result(claim), headers=H(RUNNER_TOK))
+    assert r.json()["provisional"] is True and r.json()["provisional_reasons"] == ["fills modelled from bars"]
+
+
+@pytest.mark.parametrize("fidelity, flags", [
+    (PER_PARAM, {"entry_mode": True}),                                       # flag contradicts a gap
+    ({"status": "partial", "gaps": [{"id": "a", "description": "x", "affects": "all"}]}, {"rvol_min": True}),
+    ({"status": "matched", "gaps": [{"id": "a", "description": "x", "affects": "all"}]}, {}),
+    ({"status": "partial", "gaps": [{"id": "a", "description": "x", "affects": ["rvol_min"]},
+                                    {"id": "a", "description": "y", "affects": ["dead_zone"]}]}, {}),
+])
+async def test_inconsistent_fidelity_catalog_422(client, fidelity, flags):  # noqa: F811
+    r = await client.put("/v1/experiments/catalog", json=_per_param_catalog("sha256-cat-bad1", fidelity, **flags),
+                         headers=H(RUNNER_TOK))
+    assert r.status_code == 422, r.text
+
+
+def test_legacy_fidelity_shape_and_dedupe_identity_unchanged():
+    from alt_agi.analytics.experiment_eval import fidelity_token
+    from alt_agi.contracts.experiments import (
+        ExperimentCatalog,
+        fidelity_provisional_reasons,
+        normalize_fidelity,
+    )
+    legacy = normalize_fidelity(PARTIAL)
+    assert [g["affects"] for g in legacy["gaps"]] == ["all", "all"]
+    assert fidelity_provisional_reasons(PARTIAL, None, {"rvol_min": 2}) == PARTIAL["gaps"]
+    # the dedupe token equals the v1.2 catalog-level status for legacy catalogs
+    v = {"base_preset": "production", "overrides": {"rvol_min": 1.5}}
+    assert fidelity_token(v, {**CATALOG, "fidelity": PARTIAL}) == "partial"
+    assert fidelity_token(v, CATALOG) == "matched"
+    assert fidelity_token(v, {k: x for k, x in CATALOG.items() if k != "fidelity"}) == "partial"
+    assert fidelity_token(v, _per_param_catalog(rvol_min=True)) == "matched"
+    assert fidelity_token({**v, "overrides": {"entry_mode": "market_on_break"}}, _per_param_catalog()) == "partial"
+    # a legacy matched catalog with informational string gaps stays matched
+    cat = ExperimentCatalog.model_validate({**CATALOG, "fidelity": {"status": "matched", "gaps": ["note"]}})
+    assert cat.fidelity.gaps[0].affects == []
+
+
+async def test_legacy_catalog_republish_keeps_params_digest(client):  # noqa: F811
+    """fidelity_ok is excluded from the params digest: re-publishing the same version with
+    the flags added is not a 409."""
+    await _publish_catalog(client)
+    flagged = {**CATALOG, "params": [{**p, "fidelity_ok": True} for p in CATALOG["params"]]}
+    assert (await _publish_catalog(client, flagged)).status_code == 201
+
+
+async def test_fidelity_bracket_corners_all_agree_or_inconclusive(client, db):  # noqa: F811
+    claim = await _queued_claim(client, "e-corners")
+    arms_worse = _arms_for(claim, var=0.05)
+    corners = {CORNERS[0]: _arms_for(claim), CORNERS[1]: _arms_for(claim), CORNERS[2]: arms_worse}
+    r = await client.post("/v1/experiments/e-corners/runner-result", json=_corner_result(claim, corners),
+                          headers=H(RUNNER_TOK))
+    body = r.json()
+    assert r.status_code == 201, body
+    assert body["verdict"] == "INCONCLUSIVE" and body["status"] == "EVALUATED"
+    assert body["evaluation"]["reasons"][0].startswith("fidelity-bracket-sensitive: ")
+    assert body["evaluation"]["corner_sensitivity"] == "fidelity-bracket-sensitive"
+    assert set(body["mode_verdicts"]) == set(CORNERS)
+    counts = await experiment_outcome_counts(db)
+    assert counts["fidelity_bracket_sensitive"] == 1 and counts["ambiguity_sensitive"] == 0
+    item = (await client.get("/v1/experiments", headers=H(READ_TOK))).json()["items"][0]
+    assert item["sensitivity"] == "fidelity-bracket-sensitive"
+
+
+async def test_corner_payload_rules(client):  # noqa: F811
+    claim = await _queued_claim(client, "e-corner-rules")
+    arms = _arms_for(claim)
+    for modes in ({CORNERS[0]: arms},                                        # < 2 corners
+                  {CORNERS[0]: _arms_for(claim, var=0.2), CORNERS[1]: _arms_for(claim, var=0.3)},  # arms not a corner
+                  {f"c{i}": arms for i in range(17)}):                         # > 16 corners
+        r = await client.post("/v1/experiments/e-corner-rules/runner-result",
+                              json=_corner_result(claim, modes), headers=H(RUNNER_TOK))
+        assert r.status_code == 422, r.text
+    r = await client.post("/v1/experiments/e-corner-rules/runner-result", json=_corner_result(claim),
+                          headers=H(RUNNER_TOK))
+    assert r.status_code == 201 and r.json()["verdict"] == "IMPROVED"
+    assert r.json()["evaluation"]["corner_sensitivity"] is None
+
+
+# ── v1.7 forward confirmation ────────────────────────────────────────────────
+
+class _Clock:
+    def __init__(self, start: datetime):
+        self.now = start
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, days: int) -> None:
+        self.now += timedelta(days=days)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    from alt_agi.storage import experiment_loop
+    c = _Clock(datetime(2027, 1, 4, 22, 0, tzinfo=timezone.utc))          # Monday after the close
+    monkeypatch.setattr(experiment_loop, "_now", c)
+    return c
+
+
+def _fwd_result(claim: dict, *, base: float, var: float, n: int = 1500, n_oos: int = 450,
+                corners: dict | None = None) -> dict:
+    dates = claim["trading_dates"]
+    ins, oos = dates["in_sample"], dates["out_of_sample"]
+    arms = {"baseline": arm(ins, oos, n, n_oos, is_exp=base, oos_exp=base, std=0.2, pattern=0),
+            "variant": arm(ins, oos, n, n_oos, is_exp=var, oos_exp=var, std=0.2, pattern=1)}
+    return {"claim_id": claim["claim_id"], "engine_ref": ENGINE, "engine_digest": ENGINE_DIGEST,
+            "catalog_version": claim["catalog_version"], "baseline_config_hash": "cfg-old",
+            "variant_config_hash": "cfg-new", "baseline_digest": BASELINE_DIGEST, "arms": arms,
+            "modes": corners or {c: arms for c in CORNERS}, "runtime_seconds": 60.0, "label": "BAR_MODELED",
+            "phase": "forward", "live_trades": {"count": 40, "mean_r": 0.01, "source": "alt-backend reader"}}
+
+
+async def _promoted(client, db, exp_id: str, value: float = 1.5) -> str:  # noqa: F811
+    """A merged promotion (PR_OPENED → merged) without running the backtests again."""
+    await _publish_catalog(client)
+    r = await client.post("/v1/experiments", json=_exp(exp_id, {"overrides": {"rvol_min": value}}),
+                          headers=H(RESEARCH_TOK))
+    assert r.status_code == 201, r.text
+    pr = f"https://github.com/o/alt-backend/pull/{abs(hash(exp_id)) % 10000}"
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE experiment_lifecycle SET status='PR_OPENED', pr_url=? WHERE experiment_id=?", [pr, exp_id]))
+    r = await client.post(f"/v1/experiments/{exp_id}/promotion-status", json={"pr_url": pr, "state": "merged"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["status"] == "MONITORING" and r.json()["promoted"] is True
+    return pr
+
+
+async def test_forward_full_cycle_to_reverted(client, db, clock):  # noqa: F811
+    """promote → merged → MONITORING → forward claim (informational before min days) → WORSE
+    at every corner after >= 60 trading days → REVERSAL_PROPOSED → revert PR → merged → REVERTED."""
+    claim = await _queued_claim(client, "e-fwd")
+    r = await client.post("/v1/experiments/e-fwd/runner-result", json=_corner_result(claim), headers=H(RUNNER_TOK))
+    rep = await _claim(client)
+    r = await client.post("/v1/experiments/e-fwd/runner-result", json=_corner_result(rep), headers=H(RUNNER_TOK))
+    assert r.json()["status"] == "PROMOTABLE"
+    pr = "https://github.com/rrbanda/alt-backend/pull/77"
+    await client.post("/v1/experiments/e-fwd/promotion-pr", json={"pr_url": pr}, headers=H(PROMOTER_TOK))
+    r = await client.post("/v1/experiments/e-fwd/promotion-status", json={"pr_url": pr, "state": "merged"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["status"] == "MONITORING"
+    r = await client.post("/v1/experiments/e-fwd/promotion-status", json={"pr_url": pr, "state": "merged"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json() == {"created": False, "status": "MONITORING", "promoted": True, "experiment_id": "e-fwd"}
+    spec = (await client.get("/v1/experiments/e-fwd", headers=H(READ_TOK))).json()["spec"]
+    assert spec["promoted_at"].startswith("2027-01-04")
+    assert spec["forward_state"]["old_values"] == {"rvol_min": 1.0}
+    assert spec["forward_state"]["new_values"] == {"rvol_min": 1.5}
+    # the admin override can no longer reject a merged change
+    r = await client.post("/v1/experiments/e-fwd/promotion", json={"decision": "REJECTED", "reference": "x"},
+                          headers=H(ADMIN_TOK))
+    assert r.status_code == 409
+    assert await _claim(client) is None                       # window starts the next session
+
+    # ~30 trading days later: forward claim, informational only (< 60 days)
+    clock.advance(45)
+    fwd = await _claim(client)
+    assert fwd["phase"] == "forward" and fwd["window"]["start"] == "2027-01-05"
+    assert fwd["baseline"]["overrides"] == {"rvol_min": 1.0} and fwd["variant"]["overrides"] == {"rvol_min": 1.5}
+    assert fwd["catalog_version"] == CATALOG["catalog_version"] and fwd["forward"]["informational"] is True
+    days1 = fwd["window"]["trading_days"]
+    assert 20 <= days1 < 60
+    assert await _claim(client) is None                       # one active forward claim at a time
+    r = await client.post("/v1/experiments/e-fwd/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
+                          headers=H(RUNNER_TOK))
+    body = r.json()
+    assert r.status_code == 201, body
+    assert body["verdict"] == "WORSE" and body["status"] == "MONITORING"
+    assert body["forward"]["actionable"] is False and body["forward"]["transition"] is None
+    assert body["result_id"] == f"e-fwd-forward-{fwd['window']['end']}"
+
+    # cadence: fewer than 20 new trading days → nothing due
+    clock.advance(20)
+    assert await _claim(client) is None
+    # >= 60 trading days since promotion: WORSE at every corner → REVERSAL_PROPOSED
+    clock.advance(35)
+    fwd = await _claim(client)
+    assert fwd["phase"] == "forward" and fwd["window"]["trading_days"] >= 60
+    assert fwd["window"]["start"] == "2027-01-05"             # cumulative since the promotion
+    r = await client.post("/v1/experiments/e-fwd/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
+                          headers=H(RUNNER_TOK))
+    body = r.json()
+    assert body["status"] == "REVERSAL_PROPOSED" and body["forward"]["transition"] == "REVERSAL_PROPOSED"
+    assert set(body["mode_verdicts"].values()) == {"WORSE"}
+    res = (await client.get("/v1/experiments/e-fwd", headers=H(READ_TOK))).json()["results"]
+    fwd_res = [x["result"] for x in res if x["result"].get("phase") == "forward"]
+    assert len(fwd_res) == 2 and fwd_res[0]["live_trades"]["count"] == 40
+    ExperimentResult.model_validate({**fwd_res[0], "recorded_at": "2027-01-01T00:00:00Z"})
+
+    rev = (await client.get("/v1/experiments/reversals", headers=H(READ_TOK))).json()["items"]
+    assert [i["experiment_id"] for i in rev] == ["e-fwd"]
+    item = rev[0]
+    assert item["revert_to"] == {"rvol_min": 1.0} and item["promoted_values"] == {"rvol_min": 1.5}
+    assert item["marker"] == "alt-agi-experiment-revert: e-fwd" and item["promotion_pr_url"] == pr
+    assert item["forward_result"]["evaluation"]["verdict"] == "WORSE" and len(item["forward_history"]) == 2
+
+    # revert PR: promoter only, distinct from the promotion PR, idempotent
+    revert = "https://github.com/rrbanda/alt-backend/pull/91"
+    for tok in (RUNNER_TOK, HERMES_TOK, ADMIN_TOK):
+        assert (await client.post("/v1/experiments/e-fwd/reversal-pr", json={"pr_url": revert},
+                                  headers=H(tok))).status_code == 403
+    assert (await client.post("/v1/experiments/e-fwd/reversal-pr", json={"pr_url": pr},
+                              headers=H(PROMOTER_TOK))).status_code == 409
+    assert (await client.post("/v1/experiments/e-fwd/reversal-pr", json={"pr_url": revert},
+                              headers=H(PROMOTER_TOK))).status_code == 201
+    assert (await client.post("/v1/experiments/e-fwd/reversal-pr", json={"pr_url": revert},
+                              headers=H(PROMOTER_TOK))).status_code == 200
+    r = await client.post("/v1/experiments/e-fwd/reversal-status", json={"pr_url": revert, "state": "merged"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["status"] == "REVERTED"
+    r = await client.post("/v1/experiments/e-fwd/reversal-status", json={"pr_url": revert, "state": "merged"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["created"] is False
+    assert (await client.get("/v1/experiments/reversals", headers=H(READ_TOK))).json()["items"] == []
+    clock.advance(60)
+    assert await _claim(client) is None                       # REVERTED is never monitored again
+    counts = await experiment_outcome_counts(db)
+    assert counts["promoted"] == 1 and counts["reverted"] == 1 and counts["forward_confirmed"] == 0
+    assert counts["monitoring"] == 0
+
+
+async def test_forward_confirmed_lower_cadence_and_value(client, db, clock, monkeypatch):  # noqa: F811
+    from alt_agi.agent_tier.value import experiment_outcomes
+    await _promoted(client, db, "e-fc")
+    clock.advance(100)
+    fwd = await _claim(client)
+    assert fwd["window"]["trading_days"] >= 60
+    r = await client.post("/v1/experiments/e-fc/runner-result", json=_fwd_result(fwd, base=0.0, var=0.3),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "IMPROVED" and r.json()["status"] == "FORWARD_CONFIRMED", r.text
+    clock.advance(30)                                         # ~20 trading days < confirmed cadence (60)
+    assert await _claim(client) is None
+    clock.advance(70)
+    fwd = await _claim(client)
+    assert fwd is not None and fwd["phase"] == "forward"
+    # a later NO_EFFECT keeps it confirmed
+    r = await client.post("/v1/experiments/e-fc/runner-result", json=_fwd_result(fwd, base=0.1, var=0.1),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "NO_EFFECT" and r.json()["status"] == "FORWARD_CONFIRMED", r.text
+    out = await experiment_outcomes(db)
+    assert out["experiments_forward_confirmed"] == 1 and out["experiments_reverted"] == 0
+
+
+async def test_forward_no_effect_negative_delta_keeps_monitoring(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-ne")
+    clock.advance(100)
+    fwd = await _claim(client)
+    r = await client.post("/v1/experiments/e-ne/runner-result", json=_fwd_result(fwd, base=0.11, var=0.10),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "NO_EFFECT" and r.json()["status"] == "MONITORING", r.text
+    assert r.json()["forward"]["transition"] is None
+
+
+async def test_forward_corner_disagreement_or_provisional_never_reverses(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-fp")
+    clock.advance(100)
+    fwd = await _claim(client)
+    body = _fwd_result(fwd, base=0.3, var=0.0)
+    flat = _fwd_result(fwd, base=0.1, var=0.1)["arms"]
+    body["modes"] = {CORNERS[0]: body["arms"], CORNERS[1]: flat}
+    r = await client.post("/v1/experiments/e-fp/runner-result", json=body, headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "INCONCLUSIVE" and r.json()["status"] == "MONITORING"
+    clock.advance(30)
+    fwd = await _claim(client)
+    r = await client.post("/v1/experiments/e-fp/runner-result",
+                          json={**_fwd_result(fwd, base=0.3, var=0.0), "engine_digest": None},
+                          headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "WORSE" and r.json()["provisional"] is True
+    assert r.json()["status"] == "MONITORING" and r.json()["forward"]["actionable"] is False
+
+
+async def test_reversal_closed_resumes_monitoring(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-rc")
+    clock.advance(100)
+    fwd = await _claim(client)
+    await client.post("/v1/experiments/e-rc/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
+                      headers=H(RUNNER_TOK))
+    revert = "https://github.com/o/alt-backend/pull/501"
+    r = await client.post("/v1/experiments/e-rc/reversal-status", json={"pr_url": revert, "state": "closed"},
+                          headers=H(PROMOTER_TOK))
+    assert r.status_code == 409                                # no revert PR recorded yet
+    await client.post("/v1/experiments/e-rc/reversal-pr", json={"pr_url": revert}, headers=H(PROMOTER_TOK))
+    r = await client.post("/v1/experiments/e-rc/reversal-status", json={"pr_url": revert, "state": "closed"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["status"] == "MONITORING"
+    r = await client.post("/v1/experiments/e-rc/reversal-status", json={"pr_url": revert, "state": "closed"},
+                          headers=H(PROMOTER_TOK))
+    assert r.json()["created"] is False and r.json()["status"] == "MONITORING"
+    clock.advance(30)
+    assert (await _claim(client))["phase"] == "forward"       # monitoring resumed
+
+
+async def test_forward_failures_skip_the_window_after_max_attempts(client, db, clock):  # noqa: F811
+    await _promoted(client, db, "e-ff")
+    clock.advance(100)
+    for attempt in range(settings.EXPERIMENT_MAX_ATTEMPTS):
+        fwd = await _claim(client)
+        assert fwd["phase"] == "forward" and fwd["attempt"] == attempt + 1
+        r = await client.post("/v1/experiments/e-ff/runner-failure",
+                              json={"claim_id": fwd["claim_id"], "error": "bars download failed"},
+                              headers=H(RUNNER_TOK))
+        assert r.json()["status"] == "MONITORING" and r.json()["phase"] == "forward"
+    assert await _claim(client) is None                       # window skipped until the next cycle
+    spec = (await client.get("/v1/experiments/e-ff", headers=H(READ_TOK))).json()["spec"]
+    assert "exhausted" in spec["forward_state"]["last_error"]
+    # an expired forward claim is swept the same way (status unchanged)
+    clock.advance(30)
+    fwd = await _claim(client)
+    clock.advance(2)
+    r = await client.post("/v1/experiments/e-ff/runner-result", json=_fwd_result(fwd, base=0.3, var=0.0),
+                          headers=H(RUNNER_TOK))
+    assert r.status_code == 409
+    spec = (await client.get("/v1/experiments/e-ff", headers=H(READ_TOK))).json()["spec"]
+    assert spec["status"] == "MONITORING"
+
+
+async def test_client_cannot_squat_forward_result_ids(client):  # noqa: F811
+    await _publish_catalog(client)
+    await client.post("/v1/experiments", json=_exp("e-sq"), headers=H(RESEARCH_TOK))
+    r = await client.post("/v1/experiments/e-sq/results",
+                          json={"result_id": "x-forward-2027-01-04", "source_type": "HISTORICAL_REPLAY"},
+                          headers=H(RESEARCH_TOK))
+    assert r.status_code == 422 and "reserved" in r.text
+
+
+async def test_migration_16_upgrades_a_version_15_file(monkeypatch):
+    """A real version-15 file with a PROMOTED experiment upgrades to 16: forward columns added,
+    PROMOTED → MONITORING with promoted_at = the decision time; idempotent."""
+    import duckdb
+
+    from alt_agi.storage import duckdb_database as dd
+    conn = duckdb.connect(":memory:")
+    with monkeypatch.context() as m:
+        m.setattr(dd, "MIGRATIONS", [x for x in dd.MIGRATIONS if x[0] <= 15])
+        m.setattr(dd, "LATEST_SCHEMA_VERSION", 15)
+        assert dd.apply_schema(conn) == 15
+    for eid, status in (("p1", "PROMOTED"), ("q1", "NOT_RUNNABLE")):
+        conn.execute("INSERT INTO experiments VALUES (?, 'h', '{}', now(), now(), ?)", [eid, "d-" + eid])
+        conn.execute("INSERT INTO experiment_lifecycle (experiment_id, status, attempts, decided_at, created_at, "
+                     "updated_at) VALUES (?, ?, 0, TIMESTAMPTZ '2026-12-10 21:00:00+00', now(), now())",
+                     [eid, status])
+    cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns "
+                                       "WHERE table_name='experiment_lifecycle'").fetchall()}
+    assert "promoted_at" not in cols
+    assert dd.apply_schema(conn) == 16
+    rows = dict(conn.execute("SELECT experiment_id, status FROM experiment_lifecycle").fetchall())
+    assert rows == {"p1": "MONITORING", "q1": "NOT_RUNNABLE"}
+    promoted_at = conn.execute("SELECT promoted_at FROM experiment_lifecycle WHERE experiment_id='p1'").fetchone()[0]
+    assert promoted_at.astimezone(timezone.utc) == datetime(2026, 12, 10, 21, 0, tzinfo=timezone.utc)
+    dd.MIGRATIONS[-1][2](conn)                                 # idempotent
+    assert dd.apply_schema(conn) == 16
+    conn.close()

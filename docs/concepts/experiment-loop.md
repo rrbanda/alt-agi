@@ -1,6 +1,6 @@
 ---
 title: Experiment Loop
-description: How agent-proposed strategy experiments become deterministic backtests, pre-registered verdicts, independent replications and — at most — an open PR.
+description: How agent-proposed strategy experiments become deterministic backtests, pre-registered verdicts, independent replications, at most an open PR — and, once merged, forward confirmation or a proposed revert.
 ---
 
 # Experiment loop
@@ -21,6 +21,8 @@ an independent window, and — only if both windows pass — turned into an alt-
 | Schedule the replication | alt-agi | No |
 | PR content, parameter → file mapping, opening the PR | alt-backend promoter | No |
 | Merge | A human | Yes |
+| Forward confirmation after the merge, revert proposal | alt-agi (verdict) + runner + promoter | No |
+| Merge of a revert PR | A human | Yes |
 
 ## Parameter catalog
 
@@ -47,21 +49,38 @@ changes never invalidate queued work.
 ## Engine fidelity — provisional verdicts
 
 The catalog carries `"fidelity": {"status": "matched"|"partial", "gaps": [...]}`: does
-the backtest engine model the live production rules? Today it does not (`partial`):
-every entry is modelled as a stop at the opening-range boundary while live uses a
-confirm-limit with a 600 s retest at `entry_limit` and no chasing; `rs_filter` /
-`range_filter` are applied live but not in the engine; the dead zone is applied in the
-backtest but not live; the macro blackout and the SPY<SMA200 haircut never trigger over
-2016–2023. A catalog without `fidelity` is treated as `partial` (fail closed).
+the backtest engine model the live production rules? Since contract v1.6 each gap is
+`{"id", "description", "affects": [parameter names] | "all"}` and every parameter carries
+`fidelity_ok: bool` — true iff no unbracketed engine-vs-live gap affects it. Differences
+that have an optimistic and a pessimistic resolution are **bracketed** instead (fill mode,
+exit order, intra-bar ambiguity — see "Robustness corners" below) and are not gaps.
 
-Fidelity is stamped into `evaluation_plan.fidelity` at each claim. If it is `partial`
-the verdict is still computed and stored, but the experiment ends `EVALUATED` with
-`provisional: true` and the gaps listed — no replication is queued and it can never
-become PROMOTABLE. **An experiment can only reach PROMOTABLE once the engine models the
-live entry rules.** Provisional improvements are counted separately
-(`provisional_improved` in the value hook) and never as value. Once the engine matches,
-the same overrides form a new experiment (the dedupe identity includes the fidelity
-status) and can be re-proposed.
+An experiment is **provisional iff a gap affects `"all"` or an overridden parameter has
+`fidelity_ok: false`**; otherwise it is eligible for replication and PROMOTABLE even while
+`status` is `partial` (the remaining gaps affect other parameters). Rules:
+
+* Legacy (v1.2) gaps are plain strings: accepted, normalised to `affects: "all"` under
+  `partial` (every verdict provisional, exactly as before) and to informational
+  (`affects: []`) under `matched`.
+* A catalog without `fidelity` is treated as `partial` with one gap affecting `"all"`
+  (fail closed).
+* A missing `fidelity_ok` is derived from the gaps; a `fidelity_ok: true` contradicted by a
+  gap naming the parameter (or an `"all"` gap), `matched` with an `"all"` gap, or duplicate
+  gap ids → 422. `fidelity_ok` is fidelity metadata: it is excluded from the catalog's params
+  digest, so re-publishing a pre-v1.6 catalog version with the flags added is not a conflict.
+* `GET /v1/experiments/catalog` returns `fidelity` (normalised) and `param_fidelity`
+  (`{param: fidelity_ok}`).
+
+Fidelity is stamped into `evaluation_plan.fidelity` and `evaluation_plan.param_fidelity`
+(overridden parameters) at each claim. A provisional verdict is still computed and stored,
+but the experiment ends `EVALUATED` with `provisional: true` and the reasons listed (the
+`"all"` gap descriptions and `"<param>: fidelity_ok=false (<gap descriptions>)"`) — no
+replication is queued and it can never become PROMOTABLE (also if fidelity regressed between
+the primary and the replication claim). Provisional improvements are counted separately
+(`provisional_improved` in the value hook) and never as value. When a gap is closed, the
+same overrides form a new experiment (the dedupe identity includes whether fidelity blocks
+the variant — for legacy catalogs exactly the v1.2 status, so stored identities still
+dedupe) and can be re-proposed.
 
 ## Proposal and validation
 
@@ -192,36 +211,108 @@ The value hook counts `improved` / `promotable` only for robust, non-provisional
 and reports `ambiguity_sensitive` (primary INCONCLUSIVE because the modes disagreed)
 separately. Runner runtime roughly doubles; its baseline cache key includes the mode.
 
+**Robustness corners (v1.6).** The ambiguity rule generalises to every bracketed
+engine-vs-live difference: `fill_mode` (`touch` vs `through` — a limit fills only when price
+trades through it by ≥ 1 tick), `exit_order` (`stop_first` vs `target_first` when stop and
+target / breakeven trigger are inside one bar) and `ambiguity_mode`. The live daily-loss
+flatten is modelled exactly (no bracket). `modes` is keyed by **opaque corner names** (alt-agi
+never parses them), e.g. `"amb=conservative|fill=through|exit=stop_first"`. To bound runtime
+the runner posts the two extreme corners per arm (all-pessimistic, all-optimistic) plus, for
+exit parameters (`profit_target_r`, `breakeven_at_r`, `eod_exit_min_before_close`), the two
+`exit_order` variants with entry settings pessimistic. alt-agi requires **2–16 corners**
+(fewer → 422), validates each exactly like `arms`, and requires top-level `arms` to equal
+`modes.conservative` when that corner exists, otherwise one of the posted corners.
+IMPROVED / WORSE / NO_EFFECT only when **every** posted corner gives that verdict, otherwise
+INCONCLUSIVE with first reason `ambiguity-sensitive: …` (exactly the two v1.5 modes) or
+`fidelity-bracket-sensitive: <corner> <verdict>, …` (any other corner set). The label is
+stored (`experiment_lifecycle.sensitivity`, `evaluation.corner_sensitivity`) and counted
+(`ambiguity_sensitive` / `fidelity_bracket_sensitive`). v1.5 two-mode results behave exactly
+as before.
+
 ## Lifecycle
 
 ```
 QUEUED(primary) → RUNNING → NO_EFFECT | WORSE | INCONCLUSIVE → EVALUATED (terminal)
-                          → any verdict under partial fidelity / without modes → EVALUATED, provisional=true (terminal)
+                          → any verdict while provisional (fidelity gap on an override / "all", no corners,
+                            engine provenance) → EVALUATED, provisional=true (terminal)
                           → IMPROVED → QUEUED(replication) → RUNNING → IMPROVED → PROMOTABLE
                                                                      → otherwise → NOT_REPLICATED
-PROMOTABLE → PR_OPENED → PROMOTED (PR merged) | REJECTED (PR closed unmerged)
+PROMOTABLE → PR_OPENED → MONITORING (PR merged; promoted_at) | REJECTED (PR closed unmerged)
+MONITORING ⇄ FORWARD claims → FORWARD_CONFIRMED (still monitored, lower cadence)
+                            → REVERSAL_PROPOSED → REVERSAL_PR_OPENED → REVERTED (revert PR merged)
+                                                                     → MONITORING (revert PR closed)
 NOT_RUNNABLE (at creation, or catalog changed before the claim)
 FAILED (3 attempts: runner-failure or 24 h claim expiry)
-admin override: REJECTED from any status except RUNNING / PROMOTED / REJECTED
+admin override: REJECTED from any status except RUNNING / REJECTED and the post-merge statuses
 ```
 
-Runner endpoints (principal `experiment-runner`): `POST /v1/experiments/claim` (oldest
-QUEUED first; 204 when empty; returns claim id, phase, window and split dates, variant,
-catalog version), `POST /v1/experiments/{id}/runner-result`,
+Runner endpoints (principal `experiment-runner`): `POST /v1/experiments/claim` (a due
+FORWARD claim first, else the oldest QUEUED; 204 when empty; returns claim id, phase,
+window and split dates, variant, catalog version), `POST /v1/experiments/{id}/runner-result`,
 `POST /v1/experiments/{id}/runner-failure`. Results are stored as `ExperimentResult`
-rows `<id>-primary` / `<id>-replication` (`HISTORICAL_REPLAY`) with per-arm metrics for
-full / in-sample / out-of-sample and the computed `evaluation`.
+rows `<id>-primary` / `<id>-replication` / `<id>-forward-<window end>` (`HISTORICAL_REPLAY`)
+with per-arm metrics for full / in-sample / out-of-sample and the computed `evaluation`.
 
 Promotion (principal `experiment-promoter`): `GET /v1/experiments/promotions` lists
 PROMOTABLE / PR_OPENED experiments with the overrides, the catalog's current values, the
 plan, both results and the caveats — everything the PR body needs.
 `POST /v1/experiments/{id}/promotion-pr {pr_url}` records the opened PR;
 `POST /v1/experiments/{id}/promotion-status {pr_url, state: merged|closed}` syncs the
-outcome. `POST /v1/experiments/{id}/promotion {"decision": "REJECTED", "reference"}` is
-the admin-only override (audited in `admin_audit_log`); nobody can mark an experiment
-PROMOTED except through a merged PR.
+outcome (merged → `MONITORING`, response `promoted: true`; experiments PROMOTED before v1.7
+were moved to MONITORING by migration 16). `POST /v1/experiments/{id}/promotion
+{"decision": "REJECTED", "reference"}` is the admin-only override (audited in
+`admin_audit_log`); nobody can promote except through a merged PR, and nothing is rejected
+after the merge (a revert goes through the forward reversal below).
 
 `GET /v1/experiments?status=QUEUED,RUNNING` filters by lifecycle status.
+
+## Forward confirmation (v1.7)
+
+A merged promotion is not the end: the live paper worker now trades the new value, and
+alt-agi keeps checking that the change holds up on data the backtests never saw.
+
+* **MONITORING.** When the promotion PR syncs `merged`, alt-agi stamps `promoted_at` and
+  captures `forward_state.old_values` (the catalog `current` values the experiment was
+  evaluated against) and `new_values` (the overrides).
+* **FORWARD claims.** Every `EXPERIMENT_FORWARD_EVERY_DAYS` (20) NYSE trading days completed
+  since the last checked forward window (or the promotion) — `EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS`
+  (60) once FORWARD_CONFIRMED — `POST /v1/experiments/claim` hands out a claim with
+  `phase: "forward"` (before QUEUED work). Window = every trading day after the ET date of
+  `promoted_at` up to the last completed session (cumulative), split in-sample /
+  out-of-sample like the plan so the result has the usual shape; `trading_dates` lists the
+  exact days. `baseline.overrides` = the old values and `variant.overrides` = the new values,
+  both applied to the current base preset, with the **current** catalog / engine
+  (`catalog_version` = the latest catalog; `forward.catalog_current` shows the catalog's
+  current values). The runner downloads the window's bars into its own `FORWARD_DATA_DIR`
+  (never `backtest_data/`), runs both arms at all corners and posts the usual runner-result
+  with `phase: "forward"` and optionally `live_trades {count, mean_r, source}` (backtest-vs-live
+  drift, informational). If an overridden parameter is no longer in the catalog the window is
+  skipped (reason in `forward_state.last_error`).
+* **Forward verdict.** The plan's thresholds with `EXPERIMENT_FORWARD_MIN_TRADES` (200) /
+  `EXPERIMENT_FORWARD_MIN_OOS_TRADES` (50) as trade-count minimums (a forward window is far
+  shorter than a backtest window), the same corner rule. Before
+  `EXPERIMENT_FORWARD_MIN_DAYS` (60) trading days, or when provisional (fidelity gap on a
+  promoted parameter, unclean engine provenance, no corners): informational only. After it:
+  **WORSE at every corner** (Δ ≤ −0.02R, mean daily difference < 0, paired p < 0.05 at each)
+  → `REVERSAL_PROPOSED`; **IMPROVED, or NO_EFFECT with Δexpectancy ≥ 0 at every corner** →
+  `FORWARD_CONFIRMED` (`forward_confirmed_at`; still monitored at the lower cadence, and a
+  later all-corner WORSE still proposes a revert); anything else keeps the status.
+  The latest verdict is on the experiment (`forward_verdict`, `forward_mode_verdicts`,
+  `forward_days`, `forward_result_id`, `forward_state.history`).
+* **Failures.** A forward runner-failure or an expired forward claim keeps the status; after
+  `EXPERIMENT_MAX_ATTEMPTS` the window is skipped until the next cycle.
+* **Reversal.** `GET /v1/experiments/reversals` (read) lists REVERSAL_PROPOSED /
+  REVERSAL_PR_OPENED experiments with `revert_to` (old values), `promoted_values`, the
+  promotion PR, the triggering forward result, the forward history and the PR marker
+  `alt-agi-experiment-revert: <id>`. The promoter opens a revert PR (never merged by
+  automation) and records it with `POST /v1/experiments/{id}/reversal-pr {pr_url}` (→
+  REVERSAL_PR_OPENED; the URL must differ from every other recorded PR); `POST
+  /v1/experiments/{id}/reversal-status {pr_url, state}` syncs it: merged → `REVERTED`
+  (terminal, never monitored again), closed unmerged → `MONITORING` resumes.
+* **Value.** `experiment_outcome_counts` reports `monitoring`, `forward_confirmed` (confirmed
+  and not reverted), `reversal_proposed` and `reverted`; the value verdict adds one point per
+  forward-confirmed promoted change (the strongest value evidence) and subtracts one per
+  reverted change.
 
 ## Honest caveats
 
@@ -233,13 +324,15 @@ PROMOTED except through a merged PR.
 * **Small expectancy**: production expectancy is small, so detecting a +0.02R change
   needs thousands of trades. Many experiments will end **INCONCLUSIVE** or **NO_EFFECT**
   — that is the expected outcome, not a malfunction.
-* **Fidelity**: until the engine models the live entry rules, every verdict is
-  provisional and nothing is promotable.
+* **Fidelity**: an experiment overriding a parameter an unbracketed gap affects (or any
+  experiment while a gap affects "all") is provisional and never promotable.
 * **Intra-bar ambiguity**: a verdict counts only if it holds under both the conservative
   and the optimistic reading of ambiguous 1-minute bars; many otherwise-IMPROVED variants
   will end INCONCLUSIVE (ambiguity-sensitive).
 * Nothing here proves a change will make money live. PROMOTABLE means "passed two
   independent pre-registered backtests", and the PR is still reviewed by a human.
+  FORWARD_CONFIRMED means the change also held up in a bar-modeled backtest over the
+  post-merge window — still a model, not the live fills (`live_trades` shows the drift).
 
 ## Configuration
 
@@ -262,6 +355,11 @@ PROMOTED except through a merged PR.
 | `ALT_AGI_EXPERIMENT_MAX_PER_RUN` | `1` |
 | `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` | `2` |
 | `ALT_AGI_EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS` | `7` |
+| `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` | `20` |
+| `ALT_AGI_EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS` | `60` |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_DAYS` | `60` |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` | `200` |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_OOS_TRADES` | `50` |
 
 Token entries the operator adds to `ALT_AGI_API_TOKENS` (dedicated identities — neither
 may be an agent principal or a deterministic producer; production refuses to start on

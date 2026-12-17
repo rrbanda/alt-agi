@@ -199,10 +199,11 @@ lists it for an alt-backend PR that a human merges.
   queue is refused. Both come with an `evidence_id` that `report_no_op` accepts in the
   research slot (a duplicate only after reading the catalog, `list_experiments` and a
   recent session-debrief / pipeline-audit record; capped, counted as low quality).
-- `fidelity.status = partial` in the catalog means the engine does not yet model the live
-  rules: verdicts are stored as `provisional` and nothing can become PROMOTABLE. A
-  provisional IMPROVED is not evidence of value; once fidelity is `matched` the same
-  overrides may be proposed again.
+- Catalog `fidelity.gaps` list the engine-vs-live differences the engine cannot bracket,
+  each with `affects` (parameter names or "all"), and every parameter carries
+  `fidelity_ok`. A variant overriding a parameter with `fidelity_ok: false` (or any gap
+  affecting "all") ends `provisional` and can never become PROMOTABLE; prefer parameters
+  with `fidelity_ok: true`. A provisional IMPROVED is not evidence of value.
 - Caveats to carry into any discussion of results: backtests are BAR_MODELED (bar-modeled
   fills), use SIP historical data while the paper worker trades on IEX data, and cover
   only the catalog data window; with a small production expectancy most variants end

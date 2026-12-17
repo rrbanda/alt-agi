@@ -285,7 +285,10 @@ async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
     evaluated = counts.get("evaluated")
     improved = counts.get("improved")
     return {"experiments_evaluated": evaluated, "experiments_improved": improved,
-            "counts": counts, "note": "counted from experiment evaluation verdicts (experiment_lifecycle)"}
+            "experiments_forward_confirmed": counts.get("forward_confirmed"),
+            "experiments_reverted": counts.get("reverted"),
+            "counts": counts, "note": "counted from experiment evaluation verdicts (experiment_lifecycle); "
+                                      "forward-confirmed promoted changes add a point, reverted ones subtract one"}
 
 
 def _blank_skill() -> dict[str, Any]:
@@ -416,7 +419,11 @@ async def value_verdict(now: datetime | None = None, *,
     outcomes = await experiment_outcomes(db)
     confirmed = f_overall["defects"]["confirmed"]
     improved = outcomes["experiments_improved"] or 0
-    value_points = confirmed + improved
+    # v1.7: a promoted change confirmed on forward (post-deploy) data is the strongest evidence
+    # (+1 on top of its improved verdict); a reverted one counts against (-1).
+    forward_confirmed = outcomes.get("experiments_forward_confirmed") or 0
+    reverted = outcomes.get("experiments_reverted") or 0
+    value_points = max(0, confirmed + improved + forward_confirmed - reverted)
     overall["experiments"] = {"proposed": len(exp_rows), "by_status": exp_status, **outcomes}
     overall["confirmed_defects"] = confirmed
     overall["value_points"] = value_points
@@ -430,17 +437,25 @@ async def value_verdict(now: datetime | None = None, *,
         reason = f"{trading_days} of {min_days} trading days elapsed since {start.isoformat()} ({source})"
     elif value_points >= min_confirmed and vr is not None and vr >= VERDICT_MIN_VERIFIED_RATE:
         verdict = "VALUE_SHOWN"
-        reason = (f"{confirmed} confirmed defect(s) + {improved} improved experiment(s) = {value_points} "
+        reason = (f"{confirmed} confirmed defect(s) + {improved} improved experiment(s)"
+                  f"{_forward_note(forward_confirmed, reverted)} = {value_points} "
                   f">= {min_confirmed}; verified rate {_pct(vr)}")
     else:
         verdict = "NO_VALUE_YET"
         reason = (f"after {trading_days} trading days: {confirmed} confirmed defect(s) + {improved} improved "
-                  f"experiment(s) = {value_points} (need {min_confirmed}); verified rate {_pct(vr)} "
+                  f"experiment(s){_forward_note(forward_confirmed, reverted)} = {value_points} (need "
+                  f"{min_confirmed}); verified rate {_pct(vr)} "
                   f"(need {_pct(VERDICT_MIN_VERIFIED_RATE)})")
         recommendation = ("No automatically confirmed value yet — consider ALT_AGI_AGENT_REQUIRED=false "
                           "(owner decision; alt-agi never changes configuration itself).")
     return {**base, "trading_days": trading_days, "verdict": verdict, "reason": reason,
             "recommendation": recommendation, "per_skill": per_skill, "overall": overall}
+
+
+def _forward_note(forward_confirmed: int, reverted: int) -> str:
+    if not forward_confirmed and not reverted:
+        return ""
+    return f" + {forward_confirmed} forward-confirmed - {reverted} reverted"
 
 
 def _et():

@@ -28,7 +28,7 @@ alt_agi/
 │   ├── backup.py         # POST /v1/db/backup, GET /v1/db/backups (EXPORT DATABASE, retention)
 │   ├── ratelimit.py      # Per-principal limits on /v1/market-data/* and analytics/performance
 │   ├── risk.py           # Persisted kill switch (/v1/risk/status|halt|reinstate|halt-events), position sizing
-│   ├── experiments.py    # /v1/experiments (+ ?status=), /{id}/results, experiment loop: /catalog, /claim, /{id}/runner-result|runner-failure, /promotions, /{id}/promotion-pr|promotion-status (promoter), /{id}/promotion (admin override)
+│   ├── experiments.py    # /v1/experiments (+ ?status=), /{id}/results, experiment loop: /catalog, /claim, /{id}/runner-result|runner-failure, /promotions, /{id}/promotion-pr|promotion-status (promoter), /reversals, /{id}/reversal-pr|reversal-status (promoter, v1.7), /{id}/promotion (admin override)
 │   ├── health.py         # GET /health → {status, database, schema_version (int, DuckDB migrations), contract_version, db_engine}
 │   ├── imports.py        # POST /v1/import/backend (provenance-verified, fail-closed)
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /history, /skill-coverage
@@ -86,7 +86,7 @@ alt_agi/
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
-│   ├── experiments.py    # experiment loop: ExperimentCatalog, ExperimentVariant, EvaluationPlan, BacktestArms, ExperimentEvaluation, RunnerResult (+ AmbiguityModes, combine_mode_verdicts — v1.5), statuses
+│   ├── experiments.py    # experiment loop: ExperimentCatalog, ExperimentVariant, EvaluationPlan, BacktestArms, ExperimentEvaluation, RunnerResult (corner `modes` + combine_mode_verdicts — v1.5/v1.6), FidelityGap / per-param fidelity_ok (v1.6), statuses incl. MONITORING…REVERTED (v1.7)
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
 │   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
@@ -94,7 +94,7 @@ alt_agi/
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
 │   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
-│   ├── experiment_loop.py    # ExperimentLoopRepo — experiment_catalogs + experiment_lifecycle (migration 14): create/dedupe/caps, FIFO claim, results, promotion
+│   ├── experiment_loop.py    # ExperimentLoopRepo — experiment_catalogs + experiment_lifecycle (migrations 14–16): create/dedupe/caps, FIFO claim, results, promotion, forward claims / reversal (v1.7)
 │   ├── experiments_eval.py   # experiment_outcome_counts(db) — value-report hook
 │   ├── evidence_ledger.py    # EvidenceLedgerRepo — agent_evidence per-run evidence ledger (migration 9)
 │   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
@@ -212,6 +212,8 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `"experiment-promoter"` | No (only these may record promotion PRs / merged-closed state) |
 | `ALT_AGI_EXPERIMENT_WINDOW_YEARS` / `_SPLIT_FRACTION` / `_MIN_REPLICATION_DAYS` | `3` / `0.7` / `250` | No (pre-registered windows, stamped per experiment) |
 | `ALT_AGI_EXPERIMENT_MIN_TRADES` / `_MIN_OOS_TRADES` / `_MIN_DELTA_R` / `_MAX_P` / `_MAX_DD_WORSENING` / `_SHARPE_TOLERANCE` | `1000` / `300` / `0.02` / `0.05` / `0.02` / `0.05` | No (verdict thresholds, stamped per experiment) |
+| `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` / `_FORWARD_CONFIRMED_EVERY_DAYS` / `_FORWARD_MIN_DAYS` | `20` / `60` / `60` | No (v1.7 forward claims after a merged promotion; verdicts act only after MIN_DAYS trading days) |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` / `_FORWARD_MIN_OOS_TRADES` | `200` / `50` | No (forward trade-count minimums; other thresholds = the plan's) |
 | `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` / `_MAX_ATTEMPTS` | `24` / `3` | No |
 | `ALT_AGI_EXPERIMENT_MAX_QUEUED` / `_MAX_PER_RUN` | `3` / `1` | No (agent guards: QUEUED+RUNNING cap → 409 queue full; runnable proposals per agent run)|
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | No (Decision model for catalyst classification; keyword fallback when unset) |
@@ -334,6 +336,10 @@ ADD COLUMN on an indexed table; never purged.
 version-13 file upgrades to 14 (tested in `tests/integration/test_experiment_loop.py`).
 15 `experiment_lifecycle.mode_verdicts` / `replication_mode_verdicts` JSON (v1.5 per-ambiguity-mode
 verdicts; `ADD COLUMN IF NOT EXISTS`).
+16 `experiment_lifecycle` v1.6/v1.7 columns (`sensitivity`, `promoted_at`, `forward_state`, `forward_verdict`,
+`forward_mode_verdicts`, `forward_result_id`, `forward_days`, `forward_confirmed_at`, `reversal_pr_url`,
+`reverted_at`; `ADD COLUMN IF NOT EXISTS`); experiments already PROMOTED become MONITORING with
+`promoted_at = decided_at` (`storage/experiment_loop.migration_forward_confirmation`; upgrade from 15 tested).
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -485,8 +491,8 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 26. Agent-principal writes must be grounded in the run's evidence ledger (see Security model, rule 7): unknown / other-run evidence ids, ungrounded claims, evidence not matching the ledger, non-existent `reviewed_record_ids`, experiments without thesis challenge + invalidation conditions, results without `evidence_ids` → 422
 27. Agent records must match the run's scope (skill, expected analysis_kind / typed output, session_date, strategy, environment; public only with all-public evidence) and their numbers must appear in the cited evidence (see Security model, "Run scope") → 422
 29. Experiments: `status`, `evaluation_plan`, verdicts, `pr_url` are server-assigned (422 if sent); a `variant` is validated against the current catalog (names, types, bounds, choices, 1–3 overrides, ≠ current, catalog_version current or omitted) → QUEUED, otherwise NOT_RUNNABLE with reasons; identical variant → 200 `duplicate`; agent queue cap / one runnable per run → 409
-30. Runner results: active claim + matching catalog_version/phase; per-arm metrics finite, IS+OOS trades = full; a runner verdict is never accepted (computed server-side from the plan's thresholds); `<id>-primary|replication` result ids are reserved
-31. Promotion: PROMOTED only via a merged PR recorded by the promoter; admin override is REJECTED only
+30. Runner results: active claim + matching catalog_version/phase; per-arm metrics finite, IS+OOS trades = full; a runner verdict is never accepted (computed server-side from the plan's thresholds); `<id>-primary|replication` and `-forward-<date>` result ids are reserved; `modes` needs 2–16 corners (v1.6)
+31. Promotion: MONITORING (promoted) only via a merged PR recorded by the promoter; admin override is REJECTED only and never after the merge; REVERTED only via a merged revert PR recorded by the promoter (v1.7)
 28. `POST /v1/snapshots` / backend import: without `context.session_date`, a valid ISO `payload.session_date` is stored as the session date — for TRADE_OUTCOME, EXECUTIONS and PERFORMANCE only (CANDIDATES and other types are never inferred); the inferred date is not part of the canonical digest, and a replay that sends the same date in context is the same snapshot (not 409)
 
 ---
@@ -618,7 +624,10 @@ POST   /v1/experiments/{id}/runner-result    ← runner; per-arm metrics → ser
 POST   /v1/experiments/{id}/runner-failure   ← runner; back to QUEUED or FAILED by attempts
 GET    /v1/experiments/promotions            ← PROMOTABLE / PR_OPENED with overrides, current values, results
 POST   /v1/experiments/{id}/promotion-pr     ← promoter; PROMOTABLE → PR_OPENED
-POST   /v1/experiments/{id}/promotion-status ← promoter; PR merged → PROMOTED, closed → REJECTED
+POST   /v1/experiments/{id}/promotion-status ← promoter; PR merged → MONITORING (promoted_at), closed → REJECTED
+GET    /v1/experiments/reversals             ← REVERSAL_PROPOSED / REVERSAL_PR_OPENED: values to restore, forward results, marker
+POST   /v1/experiments/{id}/reversal-pr      ← promoter; REVERSAL_PROPOSED → REVERSAL_PR_OPENED (revert PR, never merged by automation)
+POST   /v1/experiments/{id}/reversal-status  ← promoter; revert PR merged → REVERTED, closed → MONITORING
 POST   /v1/experiments/{id}/promotion        ← admin override (REJECTED only, audited)
 POST   /mcp                                  ← MCP streamable HTTP (agent tools); bearer auth, not in OpenAPI
 ```
@@ -756,7 +765,7 @@ engine's result-affecting source files + uv.lock + data manifest — must be 64 
 must match the primary's pinned engine_digest + baseline_digest else NOT_REPLICATED ("engine changed" /
 "baseline changed"); engine_ref equality is not required). IMPROVED → automatic replication →
 PROMOTABLE | NOT_REPLICATED. PROMOTABLE → the promoter opens an alt-backend PR (never merged by automation)
-→ PR_OPENED → PROMOTED (merged) | REJECTED (closed). **Not Hermes, deterministic only:** verdicts,
+→ PR_OPENED → MONITORING (merged, v1.7 forward confirmation below) | REJECTED (closed). **Not Hermes, deterministic only:** verdicts,
 replication scheduling, the PR content and the parameter-to-file mapping. Caveats: BAR_MODELED, SIP history
 vs IEX live data, 2016–2023 window; with a small production expectancy many experiments end INCONCLUSIVE or
 NO_EFFECT — expected. **Engine fidelity:** the catalog's `fidelity` (`matched|partial`, gaps; absent = partial)
@@ -778,6 +787,30 @@ replicated/promotable). Per-mode verdicts: `experiment_lifecycle.mode_verdicts` 
 `replication_mode_verdicts` (migration 15; GET /v1/experiments, MCP list/get) and the result's
 `mode_verdicts` / `mode_evaluations` / `mode_arms` / `mode_daily_digests`. `improved` / `promotable`
 counts require robust, non-provisional verdicts; `ambiguity_sensitive` is counted separately.
+**Bracketed fidelity + per-parameter gating (contract v1.6):** `modes` is keyed by opaque corner names
+(v1.5 `conservative`/`optimistic`, or fidelity-bracket corners such as
+`amb=conservative|fill=through|exit=stop_first`); 2–16 corners, each validated like `arms`; top-level `arms`
+must equal `modes.conservative` if present, else one of the corners. IMPROVED / WORSE / NO_EFFECT only when
+every corner agrees, else INCONCLUSIVE (`ambiguity-sensitive` for exactly the two v1.5 modes, otherwise
+`fidelity-bracket-sensitive`; stored in `experiment_lifecycle.sensitivity`, counted as
+`fidelity_bracket_sensitive`). Catalog `fidelity.gaps` are `{id, description, affects: [params] | "all"}` and
+params carry `fidelity_ok` (legacy string gaps accepted → affects "all" under partial; a `fidelity_ok: true`
+contradicted by a gap → 422; fidelity_ok is excluded from the catalog params digest). Provisional iff a gap
+affects "all" or an overridden param is not fidelity_ok (`evaluation_plan.param_fidelity` stamped at claim);
+otherwise eligible for replication / PROMOTABLE even under `status: partial`.
+**Forward confirmation (contract v1.7):** a merged promotion PR → MONITORING (`promoted_at`; old / new values
+captured). Every `EXPERIMENT_FORWARD_EVERY_DAYS` (20) trading days (`_CONFIRMED_EVERY_DAYS` 60 once confirmed)
+`POST /v1/experiments/claim` hands out a FORWARD claim first (`phase: "forward"`, window = trading days after
+the ET date of `promoted_at` up to the last completed session, split like the plan; `baseline.overrides` = old
+values, `variant.overrides` = new values; current catalog / engine; thresholds = the plan's with
+`EXPERIMENT_FORWARD_MIN_TRADES` / `_MIN_OOS_TRADES`). Results `<id>-forward-<window end>`. Before
+`EXPERIMENT_FORWARD_MIN_DAYS` (60) trading days, or provisional: informational. Then WORSE at every corner →
+REVERSAL_PROPOSED; IMPROVED or NO_EFFECT with Δexpectancy ≥ 0 at every corner → FORWARD_CONFIRMED (still
+monitored); otherwise MONITORING. `GET /v1/experiments/reversals` → the promoter opens a revert PR (marker
+`alt-agi-experiment-revert: <id>`, never merged by automation) → `reversal-pr` → `reversal-status` merged →
+REVERTED / closed → MONITORING. Forward failures / expiry keep the status; after max attempts the window is
+skipped until the next cycle. Value: `forward_confirmed` (+1 value point, strongest evidence) and `reverted`
+(−1) in `experiment_outcome_counts` / the value verdict.
 
 ### Autonomous pipeline vs agent — which runs when
 

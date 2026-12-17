@@ -407,7 +407,6 @@ def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
     wording (descriptions, caveats), which must not let an agent repeat a variant. A real
     change of baseline, bounds, data window or engine fidelity makes it a new experiment.
     """
-    from alt_agi.contracts.experiments import effective_fidelity  # noqa: PLC0415
     params = {p["name"]: p for p in catalog["params"]}
     canonical = json.dumps({
         "base_preset": variant["base_preset"],
@@ -415,9 +414,23 @@ def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
         "baseline": {n: p.get("current") for n, p in sorted(params.items())},
         "specs": {n: _spec(params[n]) for n in sorted(variant["overrides"]) if n in params},
         "data_window": catalog.get("data_window"),
-        "fidelity": effective_fidelity(catalog)["status"],
+        "fidelity": fidelity_token(variant, catalog),
     }, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def fidelity_token(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
+    """"matched" when the catalog's fidelity does not make this variant provisional (v1.6:
+    no gap affects "all" and every overridden parameter is fidelity_ok), else "partial".
+    Equals the v1.2 catalog-level status for legacy catalogs, so stored digests still dedupe."""
+    from alt_agi.contracts.experiments import (  # noqa: PLC0415
+        effective_fidelity,
+        fidelity_provisional_reasons,
+        param_fidelity,
+    )
+    blocked = fidelity_provisional_reasons(effective_fidelity(catalog), param_fidelity(catalog),
+                                           (variant or {}).get("overrides") or {})
+    return "partial" if blocked else "matched"
 
 
 def _spec(param: dict[str, Any] | None) -> dict[str, Any] | None:
