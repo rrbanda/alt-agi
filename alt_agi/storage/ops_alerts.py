@@ -118,16 +118,18 @@ class OpsAlertRepo:
             try:
                 for a in alerts:
                     cur = conn.execute(
-                        "SELECT status, severity, starts_at, ends_at FROM ops_alerts WHERE fingerprint = ?",
+                        "SELECT status, severity, starts_at, ends_at, annotations FROM ops_alerts WHERE fingerprint = ?",
                         [a["fingerprint"]]).fetchone()
                     labels = json.dumps(a.get("labels") or {})
                     annotations = json.dumps(a.get("annotations") or {})
                     duplicate = ignored = replay = False
                     if cur is not None and refresh_window is None:
-                        prev_status, _, prev_starts, prev_ends = cur
-                        # Exact idempotent replay (Alertmanager repeat_interval re-send).
+                        prev_status, _, prev_starts, prev_ends, prev_ann = cur
+                        # Exact idempotent replay (Alertmanager repeat_interval re-send): same
+                        # occurrence AND same annotations — changed annotations are an update.
                         replay = (prev_status == a["status"] and prev_starts == a.get("starts_at")
-                                  and prev_ends == a.get("ends_at"))
+                                  and prev_ends == a.get("ends_at")
+                                  and (_loads(prev_ann) or {}) == (a.get("annotations") or {}))
                         # Out-of-order delivery: a firing notification for an occurrence that
                         # already resolved (startsAt <= stored endsAt) must not re-open it.
                         ignored = (prev_status == "resolved" and a["status"] == "firing"
@@ -157,7 +159,7 @@ class OpsAlertRepo:
                                      "notification_count = notification_count + 1 WHERE fingerprint = ?",
                                      [now, a["fingerprint"]])
                     else:
-                        prev_status, prev_sev, _, prev_ends = cur
+                        prev_status, prev_sev, _, prev_ends, _ = cur
                         duplicate = (refresh_window is not None and prev_status == "firing"
                                      and a["status"] == "firing" and prev_ends is not None
                                      and prev_ends > now)

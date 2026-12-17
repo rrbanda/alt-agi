@@ -67,8 +67,8 @@ async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(requ
     auto-resolves ALT_AGI_WORKER_ALERT_TTL_MINUTES after its last notification; a repeat
     inside that window is deduplicated (``deduplicated: true``) and extends it.
 
-    Note: alt-backend's sender currently posts without an Authorization header; it must
-    send ``Authorization: Bearer <orb-worker token>`` (401 otherwise).
+    alt-backend's sender (app/alerting.py) sends ``Authorization: Bearer <its alt-agi token>``
+    when the webhook is alt-agi itself (same origin); requests without a bearer get 401.
     """
     require_named_principal(principal, settings.worker_alert_principals, "WORKER_ALERT_PRINCIPALS")
     env = alerts_mod._account_env(payload.environment)

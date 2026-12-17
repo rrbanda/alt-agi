@@ -487,3 +487,21 @@ def test_migration_18_upgrades_from_17(tmp_path):
         migration_18_ops_alerts(db3._db)
     finally:
         db3.close()
+
+
+async def test_same_occurrence_with_changed_annotations_updates_summary(client):
+    r = await client.post("/v1/ops/alerts/webhook", json=am_payload(), headers=H(MON_TOK))
+    assert r.status_code == 200, r.text
+    p = am_payload()
+    p["alerts"][0]["annotations"]["summary"] = "updated summary"
+    r = await client.post("/v1/ops/alerts/webhook", json=p, headers=H(MON_TOK))
+    assert r.status_code == 200, r.text
+    body = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()
+    assert body["alerts"][0]["summary"] == "updated summary"
+
+
+async def test_oversized_label_value_rejected(client):
+    p = am_payload()
+    p["alerts"][0]["labels"]["huge"] = "x" * 5000
+    r = await client.post("/v1/ops/alerts/webhook", json=p, headers=H(MON_TOK))
+    assert r.status_code == 422
