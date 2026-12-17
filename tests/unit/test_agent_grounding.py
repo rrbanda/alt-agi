@@ -79,11 +79,21 @@ def test_mark_after_session_uses_et_dates():
 
 
 def test_resolve_session_date():
-    assert resolve_session_date({"context": {"session_date": "2026-12-14"},
+    to = {"snapshot_type": "TRADE_OUTCOME"}
+    assert resolve_session_date({**to, "context": {"session_date": "2026-12-14"},
                                  "payload": {"session_date": "2026-12-15"}}) == ("2026-12-14", False)
-    assert resolve_session_date({"context": {}, "payload": {"session_date": "2026-12-15"}}) == ("2026-12-15", True)
-    assert resolve_session_date({"context": {}, "payload": {"session_date": "2026-02-30"}}) == (None, False)
-    assert resolve_session_date({"context": {}, "payload": []}) == (None, False)
+    assert resolve_session_date({**to, "context": {}, "payload": {"session_date": "2026-12-15"}}) == ("2026-12-15", True)
+    assert resolve_session_date({**to, "context": {}, "payload": {"session_date": "2026-02-30"}}) == (None, False)
+    assert resolve_session_date({**to, "context": {}, "payload": []}) == (None, False)
+
+
+@pytest.mark.parametrize("stype,inferred", [
+    ("TRADE_OUTCOME", True), ("EXECUTIONS", True), ("PERFORMANCE", True),
+    ("CANDIDATES", False), ("MARKET", False), ("UNIVERSE", False), ("PORTFOLIO", False), (None, False),
+])
+def test_session_date_inference_only_for_post_session_types(stype, inferred):
+    body = {"snapshot_type": stype, "context": {}, "payload": {"session_date": "2026-12-15"}}
+    assert resolve_session_date(body) == (("2026-12-15", True) if inferred else (None, False))
 
 
 # ── A1: calc crediting (no laundering of agent-given numbers) ────────────────

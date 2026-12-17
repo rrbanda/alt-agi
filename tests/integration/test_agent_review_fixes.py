@@ -113,6 +113,92 @@ async def test_migration_11_backfills_session_date_without_changing_digest(tmp_p
         database.close()
 
 
+_LEGACY_FINDINGS_DDL = """
+    CREATE TABLE agent_findings (
+        finding_id VARCHAR PRIMARY KEY, run_id VARCHAR NOT NULL, intelligence_id VARCHAR NOT NULL,
+        kind VARCHAR NOT NULL, statement VARCHAR NOT NULL, statement_hash VARCHAR NOT NULL,
+        grounded_in JSON, status VARCHAR NOT NULL DEFAULT 'open', reviewer VARCHAR, review_note VARCHAR,
+        actioned_ref VARCHAR, created_at TIMESTAMPTZ NOT NULL, reviewed_at TIMESTAMPTZ,
+        occurrences INTEGER NOT NULL DEFAULT 1, last_seen_at TIMESTAMPTZ NOT NULL, last_run_id VARCHAR,
+        last_intelligence_id VARCHAR, skill VARCHAR, session_date VARCHAR, strategy_id VARCHAR, details JSON
+    )"""   # migration 10 as built by cb5625e: no environment, unique (kind, statement_hash)
+
+
+async def test_v10_file_with_null_finding_keys_upgrades(tmp_path):
+    """cb5625e-era v10 file: NULL strategy_id/skill findings broke migration 11 with
+    'Cannot create index with outstanding updates'; the rebuild (migration 12) works and
+    fills environment from the producing run, else paper."""
+    path = str(tmp_path / "v10.duckdb")
+    database = DuckDatabase(path)
+    database.connect()
+    c = database._db
+    c.execute("DROP TABLE agent_findings")
+    c.execute(_LEGACY_FINDINGS_DDL)
+    c.execute("CREATE UNIQUE INDEX idx_agent_findings_hash ON agent_findings (kind, statement_hash)")
+    c.execute("INSERT INTO agent_runs (run_id, skill, trigger, args, session_date, status, started_at) "
+              "VALUES ('agr_live1', 'session-debrief', 'schedule', '{\"environment\": \"live\"}', "
+              "'2026-12-15', 'completed', now())")
+    for fid, run, kind in [("fnd_a", "agr_live1", "hypothesis"), ("fnd_b", "agr_gone", "disagreement")]:
+        c.execute("INSERT INTO agent_findings (finding_id, run_id, intelligence_id, kind, statement, "
+                  "statement_hash, status, created_at, last_seen_at, skill, strategy_id) "
+                  "VALUES (?, ?, 'int-1', ?, 's', 'h', 'confirmed', now(), now(), NULL, NULL)", [fid, run, kind])
+    c.execute("UPDATE metadata SET value='10' WHERE key='schema_version'")
+    database.close()
+
+    database = DuckDatabase(path)
+    database.connect()
+    try:
+        from alt_agi.storage.duckdb_database import LATEST_SCHEMA_VERSION
+        assert database.schema_version == LATEST_SCHEMA_VERSION >= 12
+        rows = database._db.execute("SELECT finding_id, strategy_id, skill, environment, status "
+                                    "FROM agent_findings ORDER BY finding_id").fetchall()
+        assert rows == [("fnd_a", "", "", "live", "confirmed"), ("fnd_b", "", "", "paper", "confirmed")]
+        idx = {r[0] for r in database._db.execute(
+            "SELECT index_name FROM duckdb_indexes() WHERE table_name='agent_findings'").fetchall()}
+        assert "idx_agent_findings_key" in idx and "idx_agent_findings_hash" not in idx
+        # the current repo writes into the rebuilt table
+        await AgentFindingsRepo(database).record_from_advisory(
+            intelligence_id="int-2", run_id="agr_live1", skill="session-debrief", session_date="2026-12-16",
+            strategy_id="ALT-ORB-01", environment="paper",
+            typed_output={"hypotheses": [{"statement": "new claim", "grounded_in": ["ev_1"]}]})
+        assert database._db.execute("SELECT count(*) FROM agent_findings").fetchone()[0] == 3
+    finally:
+        database.close()
+
+
+async def test_migration_11_infers_only_post_session_types(tmp_path):
+    path = str(tmp_path / "v10b.duckdb")
+    database = DuckDatabase(path)
+    database.connect()
+    from alt_agi.api.snapshots import snapshot_row
+    from alt_agi.storage.duckdb_repositories import SnapshotRepo
+    for sid, stype in [("to-1", "TRADE_OUTCOME"), ("ex-1", "EXECUTIONS"), ("pf-1", "PERFORMANCE"),
+                       ("cand-1", "CANDIDATES")]:
+        body = _snap(sid, snapshot_type=stype, payload={"session_date": "2026-12-15"})
+        body["context"] = {k: v for k, v in body["context"].items() if k != "session_date"}
+        row = snapshot_row(body)
+        row.update(session_date=None, session_date_inferred=False)
+        assert await SnapshotRepo(database).insert(row) == "created"
+    database._db.execute("UPDATE metadata SET value='10' WHERE key='schema_version'")
+    database.close()
+    database = DuckDatabase(path)
+    database.connect()
+    try:
+        got = dict(database._db.execute("SELECT snapshot_id, session_date FROM snapshots").fetchall())
+        assert got == {"to-1": "2026-12-15", "ex-1": "2026-12-15", "pf-1": "2026-12-15", "cand-1": None}
+    finally:
+        database.close()
+
+
+async def test_candidates_without_context_session_date_are_not_inferred(client):
+    body = _snap("cand-nodate", snapshot_type="CANDIDATES", payload={"session_date": "2026-12-15"})
+    body["context"] = {k: v for k, v in body["context"].items() if k != "session_date"}
+    r = await client.post("/v1/snapshots", json=body, headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
+    got = (await client.get("/v1/snapshots/cand-nodate", headers=H(READ_TOK))).json()
+    assert got["context"]["session_date"] is None
+
+
 # ── H1b: post-close import ───────────────────────────────────────────────────
 
 class FakeBackend:

@@ -46,9 +46,9 @@ _JSON_COLS = ("grounded_in", "details")
 _TS_COLS = ("created_at", "reviewed_at", "last_seen_at")
 
 
-def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_findings (
+def _create_table(conn: duckdb.DuckDBPyConnection, name: str) -> None:
+    conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {name} (
             finding_id           VARCHAR PRIMARY KEY,
             run_id               VARCHAR NOT NULL,
             intelligence_id      VARCHAR NOT NULL,
@@ -73,23 +73,56 @@ def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
             environment          VARCHAR
         )
     """)
+
+
+def _create_indexes(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute(_KEY_INDEX)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_findings_status ON agent_findings (status, created_at)")
+
+
+def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    _create_table(conn, "agent_findings")
+    _create_indexes(conn)
 
 
 _KEY_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_findings_key "
               "ON agent_findings (kind, strategy_id, skill, statement_hash)")
 
 
-def migration_11_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
-    """Bring a file created by the first build of migration 10 to the current shape:
-    ``environment`` column and the (kind, strategy_id, skill, statement_hash) key.
-    Idempotent; existing rows keep their ids and hashes."""
-    conn.execute("ALTER TABLE agent_findings ADD COLUMN IF NOT EXISTS environment VARCHAR")
-    conn.execute("UPDATE agent_findings SET strategy_id = '' WHERE strategy_id IS NULL")
-    conn.execute("UPDATE agent_findings SET skill = '' WHERE skill IS NULL")
-    conn.execute("DROP INDEX IF EXISTS idx_agent_findings_hash")
-    conn.execute(_KEY_INDEX)
+def migration_12_rebuild_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    """Bring agent_findings from any earlier build of migration 10 to the current shape.
+
+    DuckDB refuses CREATE INDEX on a table with outstanding UPDATEs in the same
+    transaction ("Cannot create index with outstanding updates"), which broke the old
+    in-place approach on files whose findings had NULL strategy_id / skill. The table is
+    rebuilt instead: a new table with the current DDL is filled by INSERT … SELECT
+    (strategy_id / skill NULL → '' — the values the finding ids were minted with;
+    environment NULL → the producing run's args.environment, else 'paper'), the old
+    table (and its indexes, e.g. the legacy unique (kind, statement_hash)) is dropped,
+    the new one renamed, and the indexes created. Ids, hashes and review state are kept.
+    Idempotent: on a current-shape table it only backfills NULL environments.
+    """
+    old_cols = {r[0] for r in conn.execute("DESCRIBE agent_findings").fetchall()}
+
+    def col(name: str, fallback: str = "NULL") -> str:
+        return f"f.{name}" if name in old_cols else fallback
+
+    run_env = "NULLIF(json_extract_string(r.args, '$.environment'), '')"
+    exprs = {c: col(c) for c in _COLS}
+    exprs["skill"] = f"COALESCE({col('skill')}, '')"
+    exprs["strategy_id"] = f"COALESCE({col('strategy_id')}, '')"
+    exprs["environment"] = f"COALESCE({col('environment')}, {run_env}, 'paper')"
+    exprs["status"] = f"COALESCE({col('status')}, 'open')"
+    exprs["occurrences"] = f"COALESCE({col('occurrences')}, 1)"
+    conn.execute("DROP TABLE IF EXISTS agent_findings__rebuild")
+    _create_table(conn, "agent_findings__rebuild")
+    conn.execute(
+        f"INSERT INTO agent_findings__rebuild ({', '.join(_COLS)}) "
+        f"SELECT {', '.join(exprs[c] for c in _COLS)} FROM agent_findings f "
+        "LEFT JOIN agent_runs r ON r.run_id = f.run_id")
+    conn.execute("DROP TABLE agent_findings")
+    conn.execute("ALTER TABLE agent_findings__rebuild RENAME TO agent_findings")
+    _create_indexes(conn)
 
 
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")

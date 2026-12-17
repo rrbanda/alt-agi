@@ -195,25 +195,26 @@ curl http://localhost:8090/health
 
 Downgrades are not supported. If a downgrade is needed, restore from a backup taken before the upgrade.
 
-### Rollback note — schema migrations 9–11 (agent tier)
+### Rollback note — schema migrations 9–12 (agent tier)
 
 Production runs schema 8 today. The agent-tier release moves the DuckDB schema to
-version **11** (9 `agent_evidence`, 10 `agent_findings`, 11 snapshot `session_date`
-backfill from payloads + `agent_runs.outcome` + findings key/environment). An older
-build refuses to start on a newer file ("database schema_version 11 is newer than this
+version **12** (9 `agent_evidence`, 10 `agent_findings`, 11 snapshot `session_date`
+backfill from payloads (TRADE_OUTCOME / EXECUTIONS / PERFORMANCE only) +
+`agent_runs.outcome`, 12 `agent_findings` rebuilt with environment + dedupe key). An older
+build refuses to start on a newer file ("database schema_version 12 is newer than this
 code"; `/health` never comes up), so rolling back the image alone does not work —
 **rollback = restore the pre-deploy backup with the old image.**
 
 1. **Before deploying**, take a backup with the running (old) build:
    `curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8090/v1/db/backup`
    and note the backup directory it returns.
-2. Deploy the new image; migrations 9–11 run at startup.
+2. Deploy the new image; migrations 9–12 run at startup.
 3. **To roll back**, stop alt-agi, restore the pre-deploy backup into a new file with the
    **old** image (`python -m alt_agi.cli db-restore`, see
    [Backup and restore](backup-restore.md#restore-procedure-offline)), swap the files and start
    the old image. Records and evidence written after the backup are lost; take a second
    backup with the new build first if you need them for audit.
-4. Do **not** hand-edit `metadata.schema_version` to make an old build start — the v11 file
+4. Do **not** hand-edit `metadata.schema_version` to make an old build start — the v12 file
    has tables and data the old code does not know about. Only consider it if restoring is
    impossible, and then only after a full copy of the file has been taken offline.
 

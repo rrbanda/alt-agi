@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import forbid_agent_principal
 from alt_agi.contracts.core import SnapshotType, SourceSnapshot
-from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.duckdb_database import SESSION_DATE_INFERRED_TYPES, get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
     ConflictError,
@@ -111,7 +111,8 @@ def payload_session_date(payload: Any) -> str | None:
 def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
     """(session_date, inferred) for a snapshot body.
 
-    ``context.session_date`` wins. When it is absent, the payload's own ISO
+    ``context.session_date`` wins. When it is absent and the snapshot is a
+    post-session type (``SESSION_DATE_INFERRED_TYPES``), the payload's own ISO
     ``session_date`` is used (alt-backend's orb_eod published TRADE_OUTCOME without
     context.session_date, which hid every outcome from session-scoped reads). An
     inferred date is stored in the ``session_date`` column but is not client-supplied
@@ -120,6 +121,8 @@ def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
     ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
     if ctx.get("session_date"):
         return ctx.get("session_date"), False
+    if body.get("snapshot_type") not in SESSION_DATE_INFERRED_TYPES:
+        return None, False
     inferred = payload_session_date(body.get("payload"))
     return inferred, inferred is not None
 
