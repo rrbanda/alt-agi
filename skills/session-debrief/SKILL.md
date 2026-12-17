@@ -76,8 +76,11 @@ alt-agi starts this skill automatically once per trading day after the close
    `reviewed_record_ids`, `observations`, `hypotheses`, `disagreements`,
    `open_questions`, `evidence_ids`, `input_snapshot_ids` and `limitations`
    (session date, strategy and environment come from the run). Every number in the
-   summary and in each statement must appear in the evidence it cites — derive values
-   with `calc` and cite its evidence id.
+   summary and in each statement must appear in the evidence it cites. Copy numbers
+   that already appear in a read (analytics, performance) from that read; use `calc`
+   only for genuinely derived values and cite the calc id together with the source
+   evidence ids it references. Keep it to the reads above — one call per tool is
+   usually enough.
 
 ## Pitfalls
 

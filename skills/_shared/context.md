@@ -115,9 +115,18 @@ data gap, not "nothing to review" — publish the analysis with the gap in `limi
 Every number in a `summary` must appear in the payload of an evidence id the record
 cites, and every number in an observation / disagreement / hypothesis statement must
 appear in the evidence that claim cites in `grounded_in` (a value rounded to the
-precision you write matches; `52%` matches `0.52`). Derived numbers (differences,
-averages, rates) come from `calc` — cite its evidence id. Dates, clock times and
-identifiers are not checked.
+precision you write matches; `52%` / `52 %` match `0.52`, `12 bps` matches `0.0012`,
+`1.2 million` matches `1234567`). Small counts (`3 trades`) must equal a count or list
+length in the cited evidence exactly. Dates, clock times and identifiers are not checked.
+
+- Derived numbers (differences, averages, rates) come from `calc` — cite its evidence
+  id **together with the source evidence ids** its variables reference. A calc credits
+  only its result and the values of its `ref` variables; a calc that uses a `given`
+  literal or a number typed into the expression credits no result at all.
+- Copy a number that is already in a payload directly from that read instead of
+  re-deriving it with `calc` — fewer calls, same grounding.
+- If a tool-description tool (e.g. `tool_describe`) is available, ask for at most 10
+  tool names per call.
 
 ## Epistemics
 
