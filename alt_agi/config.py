@@ -242,6 +242,17 @@ class Settings(BaseSettings):
     # accepted at most this many times per rolling window (counted as low-quality no-ops).
     EXPERIMENT_MAX_DUPLICATE_NO_OPS: int = 2
     EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS: int = 7
+    # v1.7 forward confirmation after a promotion PR was merged (MONITORING): a FORWARD
+    # claim every EXPERIMENT_FORWARD_EVERY_DAYS trading days (FORWARD_CONFIRMED experiments
+    # every EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS); forward verdicts act only once the
+    # window has EXPERIMENT_FORWARD_MIN_DAYS trading days (informational before). Forward
+    # thresholds are the plan's with these trade-count minimums (a forward window is far
+    # shorter than a backtest window).
+    EXPERIMENT_FORWARD_EVERY_DAYS: int = 20
+    EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS: int = 60
+    EXPERIMENT_FORWARD_MIN_DAYS: int = 60
+    EXPERIMENT_FORWARD_MIN_TRADES: int = 200
+    EXPERIMENT_FORWARD_MIN_OOS_TRADES: int = 50
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

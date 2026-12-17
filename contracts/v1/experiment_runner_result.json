@@ -1,23 +1,5 @@
 {
   "$defs": {
-    "AmbiguityModes": {
-      "additionalProperties": false,
-      "description": "v1.5: both arms backtested under each intra-bar ambiguity reading. Each mode has\nexactly the shape (and validation) of ``RunnerResult.arms``.",
-      "properties": {
-        "conservative": {
-          "$ref": "#/$defs/BacktestArms"
-        },
-        "optimistic": {
-          "$ref": "#/$defs/BacktestArms"
-        }
-      },
-      "required": [
-        "conservative",
-        "optimistic"
-      ],
-      "title": "AmbiguityModes",
-      "type": "object"
-    },
     "ArmMetrics": {
       "additionalProperties": false,
       "properties": {
@@ -158,10 +140,52 @@
     "ExperimentPhase": {
       "enum": [
         "primary",
-        "replication"
+        "replication",
+        "forward"
       ],
       "title": "ExperimentPhase",
       "type": "string"
+    },
+    "LiveTrades": {
+      "additionalProperties": false,
+      "description": "v1.7 optional live cross-check for a forward window (informational only).",
+      "properties": {
+        "count": {
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "mean_r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean R"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "title": "LiveTrades",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -219,16 +243,31 @@
       "title": "Label",
       "type": "string"
     },
-    "modes": {
+    "live_trades": {
       "anyOf": [
         {
-          "$ref": "#/$defs/AmbiguityModes"
+          "$ref": "#/$defs/LiveTrades"
         },
         {
           "type": "null"
         }
       ],
       "default": null
+    },
+    "modes": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/BacktestArms"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Modes"
     },
     "notes": {
       "items": {

@@ -172,7 +172,9 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     the full window, in-sample and out-of-sample; paired-by-day p < max_p (full window);
     variant max_drawdown not worse than baseline by more than max_dd_worsening; variant
     sharpe >= baseline sharpe − sharpe_tolerance.
-    WORSE iff Δexpectancy_r <= −min_delta_r, mean daily difference < 0 and paired p < max_p.
+    WORSE iff Δexpectancy_r <= −min_delta_r, mean daily difference < 0, paired p < max_p AND
+    the same trade minimums as IMPROVED (min_trades per arm full, min_oos_trades OOS) — a
+    handful of trades never yields WORSE (forward: never a revert proposal).
     NO_EFFECT iff |Δexpectancy_r| < min_delta_r with enough trades. Otherwise INCONCLUSIVE
     (including too few trades).
     """
@@ -206,7 +208,8 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     if all(checks.values()):
         verdict = "IMPROVED"
         reasons.append("all pre-registered IMPROVED conditions met")
-    elif delta["full"] <= -min_delta + _EPS and significant and mean_daily["full"] < -_EPS:
+    elif (delta["full"] <= -min_delta + _EPS and significant and mean_daily["full"] < -_EPS
+          and checks["enough_trades"] and checks["enough_oos_trades"]):
         verdict = "WORSE"
         reasons.append(f"Δexpectancy_r {delta['full']:+.4f}R <= -{min_delta}R, mean daily difference "
                        f"{mean_daily['full']:+.4f}R with paired p={p:.4g}")
@@ -407,7 +410,6 @@ def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
     wording (descriptions, caveats), which must not let an agent repeat a variant. A real
     change of baseline, bounds, data window or engine fidelity makes it a new experiment.
     """
-    from alt_agi.contracts.experiments import effective_fidelity  # noqa: PLC0415
     params = {p["name"]: p for p in catalog["params"]}
     canonical = json.dumps({
         "base_preset": variant["base_preset"],
@@ -415,9 +417,23 @@ def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
         "baseline": {n: p.get("current") for n, p in sorted(params.items())},
         "specs": {n: _spec(params[n]) for n in sorted(variant["overrides"]) if n in params},
         "data_window": catalog.get("data_window"),
-        "fidelity": effective_fidelity(catalog)["status"],
+        "fidelity": fidelity_token(variant, catalog),
     }, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def fidelity_token(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
+    """"matched" when the catalog's fidelity does not make this variant provisional (v1.6:
+    no gap affects "all" and every overridden parameter is fidelity_ok), else "partial".
+    Equals the v1.2 catalog-level status for legacy catalogs, so stored digests still dedupe."""
+    from alt_agi.contracts.experiments import (  # noqa: PLC0415
+        effective_fidelity,
+        fidelity_provisional_reasons,
+        param_fidelity,
+    )
+    blocked = fidelity_provisional_reasons(effective_fidelity(catalog), param_fidelity(catalog),
+                                           (variant or {}).get("overrides") or {})
+    return "partial" if blocked else "matched"
 
 
 def _spec(param: dict[str, Any] | None) -> dict[str, Any] | None:

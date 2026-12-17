@@ -355,6 +355,13 @@ def _migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
     migration_ambiguity_mode_verdicts(conn)
 
 
+def _migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
+    """experiment_lifecycle corner sensitivity (v1.6) + forward confirmation columns (v1.7);
+    PROMOTED → MONITORING (DDL owned by storage/experiment_loop.py)."""
+    from alt_agi.storage.experiment_loop import migration_forward_confirmation  # noqa: PLC0415
+    migration_forward_confirmation(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -376,6 +383,8 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
      _migration_13_agent_finding_issues),
     (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
     (15, "experiment_lifecycle per-ambiguity-mode verdicts (v1.5)", _migration_ambiguity_mode_verdicts),
+    (16, "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
+     _migration_forward_confirmation),
 ]
 
 BASE_SCHEMA_VERSION = 1

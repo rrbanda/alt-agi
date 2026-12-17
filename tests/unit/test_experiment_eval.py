@@ -120,9 +120,16 @@ def test_worse_when_significantly_negative():
     assert ev["verdict"] == "WORSE"
 
 
-def test_worse_does_not_require_min_trades_but_needs_significance():
+def test_worse_requires_min_trades_and_significance():
+    # significant and far below -min_delta, but too few trades → never WORSE (v1.7 review fix)
     ev = evaluate_arms(arms(n=900, n_oos=270, base=0.30, var=0.10, std=0.5), TH)
-    assert not ev["checks"]["enough_trades"] and ev["verdict"] == "WORSE"
+    assert not ev["checks"]["enough_trades"] and ev["checks"]["significant"]
+    assert ev["verdict"] == "INCONCLUSIVE"
+    ev = evaluate_arms(arms(n=1000, n_oos=200, base=0.30, var=0.10, std=0.5), TH)   # OOS short
+    assert ev["checks"]["enough_trades"] and not ev["checks"]["enough_oos_trades"]
+    assert ev["verdict"] == "INCONCLUSIVE"
+    ev = evaluate_arms(arms(n=1000, n_oos=300, base=0.30, var=0.10, std=0.5), TH)
+    assert ev["verdict"] == "WORSE"
     ev = evaluate_arms(arms(n=200, n_oos=60, base=0.10, var=0.07), TH)   # -0.03R, not significant
     assert ev["verdict"] == "INCONCLUSIVE"
 

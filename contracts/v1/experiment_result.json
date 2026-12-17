@@ -190,6 +190,18 @@
           "title": "Checks",
           "type": "object"
         },
+        "corner_sensitivity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Corner Sensitivity"
+        },
         "delta_expectancy_r": {
           "additionalProperties": {
             "type": "number"
@@ -200,6 +212,19 @@
         "drawdown_worsening": {
           "title": "Drawdown Worsening",
           "type": "number"
+        },
+        "forward": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forward"
         },
         "mode_verdicts": {
           "anyOf": [
@@ -257,7 +282,8 @@
     "ExperimentPhase": {
       "enum": [
         "primary",
-        "replication"
+        "replication",
+        "forward"
       ],
       "title": "ExperimentPhase",
       "type": "string"
@@ -584,6 +610,19 @@
       },
       "title": "Limitations",
       "type": "array"
+    },
+    "live_trades": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Live Trades"
     },
     "mode_arms": {
       "anyOf": [

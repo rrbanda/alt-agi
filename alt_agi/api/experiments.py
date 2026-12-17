@@ -12,8 +12,12 @@ Experiment loop (docs/concepts/experiment-loop.md):
   posted per-arm metrics (never trusts a runner verdict). IMPROVED primary → automatic
   replication on a non-overlapping window → PROMOTABLE | NOT_REPLICATED.
 * ``GET /v1/experiments/promotions`` (read), ``{id}/promotion-pr`` and
-  ``{id}/promotion-status`` (promoter) — PROMOTABLE → PR_OPENED → PROMOTED | REJECTED.
-  ``{id}/promotion`` (admin) — REJECTED override only.
+  ``{id}/promotion-status`` (promoter) — PROMOTABLE → PR_OPENED → MONITORING (merged;
+  ``promoted_at``) | REJECTED. ``{id}/promotion`` (admin) — REJECTED override only.
+* v1.7 forward confirmation: FORWARD claims every EXPERIMENT_FORWARD_EVERY_DAYS trading days
+  → FORWARD_CONFIRMED | REVERSAL_PROPOSED; ``GET /v1/experiments/reversals`` (read),
+  ``{id}/reversal-pr`` and ``{id}/reversal-status`` (promoter) — REVERSAL_PR_OPENED →
+  REVERTED (merged) | MONITORING (closed). Never merged by automation.
 
 Verdicts, replication scheduling and promotion state are deterministic server logic;
 the agent only proposes.
@@ -21,10 +25,11 @@ the agent only proposes.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
@@ -48,21 +53,26 @@ from alt_agi.api.provenance import (
 from alt_agi.config import settings
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.experiments import (
-    AMBIGUITY_MODES,
-    AMBIGUITY_SENSITIVE,
     AMBIGUITY_UNAVAILABLE,
     AdminPromotionDecision,
     EvaluationPlan,
     ExperimentCatalog,
+    ExperimentPhase,
+    ExperimentStatus,
     ExperimentVariant,
-    effective_fidelity,
-    is_clean_engine_ref,
-    is_valid_engine_digest,
     PromotionPR,
     PromotionStatusUpdate,
     RunnerFailure,
     RunnerResult,
     combine_mode_verdicts,
+    corner_sensitivity_label,
+    effective_fidelity,
+    fidelity_provisional_reasons,
+    is_clean_engine_ref,
+    is_valid_engine_digest,
+    normalize_fidelity,
+    param_fidelity,
+    reference_corner,
 )
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
@@ -78,10 +88,14 @@ router = APIRouter(prefix="/v1/experiments", tags=["experiments"])
 
 # Fields only the server sets on an experiment (422 when a client sends them).
 SERVER_FIELDS = ("evaluation_plan", "verdict", "replication_verdict", "attempts", "claim_id",
-                 "status_reasons", "pr_url", "replication_result", "primary_result")
+                 "status_reasons", "pr_url", "replication_result", "primary_result", "promoted_at",
+                 "forward_state", "forward_verdict", "reversal_pr_url")
 BACKTEST_CAVEATS = [
-    "an experiment can reach PROMOTABLE only while the engine models the live entry rules "
-    "(catalog fidelity 'matched'); under 'partial' fidelity verdicts are provisional",
+    "an experiment can reach PROMOTABLE only if no unbracketed engine-vs-live fidelity gap affects "
+    "all parameters or one it overrides (catalog fidelity gaps / per-parameter fidelity_ok); otherwise "
+    "its verdicts are provisional",
+    "a verdict counts only if it holds at every posted bracket corner (intra-bar ambiguity, fill and "
+    "exit-order brackets)",
     "BAR_MODELED: fills are modeled from bars, not replayed from the order book",
     "historical bars are SIP (consolidated); the live paper worker trades on IEX data",
     "evaluated only inside the catalog data_window (2016–2023 for the current runner)",
@@ -208,8 +222,8 @@ async def get_catalog(_auth=Depends(require_token)) -> dict:
     if latest is None:
         return {"catalog": None, "queue": queue,
                 "detail": "no catalog published — no experiment is runnable yet"}
-    return {**latest, "fidelity": effective_fidelity(latest["catalog"]), "queue": queue,
-            "caveats": BACKTEST_CAVEATS}
+    return {**latest, "fidelity": effective_fidelity(latest["catalog"]),
+            "param_fidelity": param_fidelity(latest["catalog"]), "queue": queue, "caveats": BACKTEST_CAVEATS}
 
 
 # ── create ───────────────────────────────────────────────────────────────────
@@ -316,15 +330,55 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
 
 # ── runner ───────────────────────────────────────────────────────────────────
 
+def _forward_claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
+    """v1.7 FORWARD claim: baseline = the old values, variant = the promoted values, both
+    applied to the CURRENT base preset / catalog / engine, over the trading days since the
+    promotion (same result shape as primary / replication, ``phase: "forward"``)."""
+    claim = (exp.get("forward_state") or {}).get("claim") or {}
+    window = claim.get("window")
+    variant = exp.get("variant") or {}
+    base_preset = variant.get("base_preset") or "production"
+    return {
+        "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
+        "phase": "forward", "window": window, "catalog_version": claim.get("catalog_version"),
+        "trading_dates": segment_dates(window) if window else None,
+        "required_corners": claim.get("required_corners"),
+        "pinned": None,
+        "variant": {"base_preset": base_preset, "catalog_version": claim.get("catalog_version"),
+                    "overrides": claim.get("variant_overrides") or {}},
+        "baseline": {"base_preset": base_preset, "overrides": claim.get("baseline_overrides") or {}},
+        "forward": {"promoted_at": exp.get("promoted_at"), "days": (window or {}).get("trading_days"),
+                    "min_days": claim.get("min_days"),
+                    "informational": ((window or {}).get("trading_days") or 0) < (claim.get("min_days") or 0),
+                    "catalog_current": claim.get("catalog_current"), "engine_ref": claim.get("engine_ref"),
+                    "thresholds": claim.get("thresholds"), "fidelity": claim.get("fidelity"),
+                    "param_fidelity": claim.get("param_fidelity"),
+                    "data_dir_note": "forward bars go to the runner's FORWARD_DATA_DIR, never backtest_data/"},
+        "attempt": int((exp.get("forward_state") or {}).get("attempts") or 0) + 1,
+        "experiment": {k: v for k, v in exp.items() if k != "claim_id"},
+    }
+
+
+def _forward_cfg() -> dict[str, Any]:
+    return {"every_days": settings.EXPERIMENT_FORWARD_EVERY_DAYS,
+            "confirmed_every_days": settings.EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS,
+            "min_days": settings.EXPERIMENT_FORWARD_MIN_DAYS,
+            "min_trades": settings.EXPERIMENT_FORWARD_MIN_TRADES,
+            "min_oos_trades": settings.EXPERIMENT_FORWARD_MIN_OOS_TRADES}
+
+
 def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     plan = exp.get("evaluation_plan") or {}
     phase = exp.get("phase") or "primary"
+    if phase == "forward":
+        return _forward_claim_payload(exp)
     window = plan.get(phase)
     return {
         "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
         "phase": phase, "window": window, "catalog_version": exp.get("catalog_version"),
         # every ``daily`` series of the result must list exactly these dates
         "trading_dates": segment_dates(window) if window else None,
+        "required_corners": plan.get("required_corners"),
         "pinned": {"engine_digest": plan.get("primary_engine_digest"), "baseline_digest": plan.get("baseline_digest"),
                    "engine_ref": plan.get("primary_engine_ref")}
         if phase == "replication" else None,
@@ -333,14 +387,144 @@ def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+DEFAULT_CLAIM_PHASES = frozenset({"primary", "replication"})
+
+
+def _claim_phases(body: Any) -> frozenset[str]:
+    if body is None or (isinstance(body, dict) and body.get("phases") is None and not set(body) - {"phases"}):
+        return DEFAULT_CLAIM_PHASES
+    known = {p.value for p in ExperimentPhase}
+    phases = body.get("phases") if isinstance(body, dict) else None
+    if (not isinstance(body, dict) or set(body) - {"phases"} or not isinstance(phases, list) or not phases
+            or len(phases) > len(known) or any(not isinstance(p, str) or p not in known for p in phases)):
+        raise HTTPException(status_code=422, detail={"errors": [
+            f'body must be {{"phases": [...]}} with a non-empty subset of {sorted(known)}']})
+    return frozenset(phases)
+
+
 @router.post("/claim")
-async def claim_experiment(principal=Depends(require_token)):
+async def claim_experiment(body: dict[str, Any] | None = Body(default=None), principal=Depends(require_token)):
+    """Optional body ``{"phases": [...]}``: the phases this runner can run. Absent →
+    ["primary", "replication"] (runners predating v1.7). Only claims of a listed phase are
+    handed out, so a forward window is never claimed (and never burns attempts) by a runner
+    that cannot run it."""
     name = _require_role(principal, runner_principals(), "experiment-runner")
+    phases = _claim_phases(body)
     exp = await _loop().claim(principal=name, ttl=timedelta(hours=settings.EXPERIMENT_CLAIM_TTL_HOURS),
-                              max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS)
+                              max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS,
+                              forward=_forward_cfg() if "forward" in phases else None,
+                              phases=sorted(phases - {"forward"}))
     if exp is None:
         return Response(status_code=204)
     return _claim_payload(exp)
+
+
+def _evaluate_posted(posted: RunnerResult, window: dict[str, Any], thresholds: dict[str, Any],
+                     required_corners: list[str] | None = None) -> dict[str, Any]:
+    """Validate the daily coverage of ``arms`` and every posted corner against ``window``
+    (422 on any error), evaluate each corner with the same pure functions and combine them
+    (v1.5 rule generalised in v1.6: a verdict only when every corner agrees). When the
+    catalog declared ``required_corners`` (stamped at claim), every one must be posted (422)."""
+    if required_corners:
+        missing = sorted(set(required_corners) - set(posted.modes or {}))
+        if missing:
+            raise HTTPException(status_code=422, detail={"errors": [
+                f"modes must cover the catalog's required_corners; missing {missing}"]})
+    arms = posted.arms.model_dump(mode="json")
+    coverage = daily_coverage_errors(arms, window)
+    corner_arms = ({name: a.model_dump(mode="json") for name, a in sorted(posted.modes.items())}
+                   if posted.modes is not None else None)
+    for name, c_arms in (corner_arms or {}).items():
+        coverage += [f"modes.{name}: {e}" for e in daily_coverage_errors(c_arms, window)]
+    if coverage:
+        raise HTTPException(status_code=422, detail={"errors": coverage})
+    sensitivity = None
+    if corner_arms is not None:
+        corner_evals = {name: evaluate_arms(a, thresholds) for name, a in corner_arms.items()}
+        mode_verdicts = {name: e["verdict"] for name, e in corner_evals.items()}
+        combined = combine_mode_verdicts(mode_verdicts)
+        ref = reference_corner(posted.modes, posted.arms)
+        evaluation = dict(corner_evals[ref], verdict=combined, mode_verdicts=mode_verdicts)
+        if len(set(mode_verdicts.values())) > 1:
+            sensitivity = corner_sensitivity_label(mode_verdicts)
+            evaluation["reasons"] = [f"{sensitivity}: " + ", ".join(f"{n} {v}" for n, v in mode_verdicts.items())
+                                     ] + list(evaluation["reasons"])
+        evaluation["corner_sensitivity"] = sensitivity
+    else:
+        corner_evals = mode_verdicts = None
+        evaluation = dict(evaluate_arms(arms, thresholds), mode_verdicts=None, corner_sensitivity=None)
+    return {"arms": arms, "corner_arms": corner_arms, "corner_evals": corner_evals,
+            "mode_verdicts": mode_verdicts, "evaluation": evaluation, "sensitivity": sensitivity}
+
+
+def _strip_daily(arms: dict[str, Any]) -> dict[str, Any]:
+    return {arm: {seg: {k: v for k, v in m.items() if k != "daily"} for seg, m in segs.items()}
+            for arm, segs in arms.items()}
+
+
+def _result_body(experiment_id: str, result_id: str, phase: str, window: dict[str, Any], posted: RunnerResult,
+                 ev: dict[str, Any], *, provisional: bool, provisional_reasons: list[str], fidelity: dict[str, Any],
+                 name: str) -> dict[str, Any]:
+    arms, evaluation, corner_arms = ev["arms"], ev["evaluation"], ev["corner_arms"]
+    base_full = {k: v for k, v in arms["baseline"]["full"].items() if k != "daily"}
+    var_full = {k: v for k, v in arms["variant"]["full"].items() if k != "daily"}
+    limitations = assess_limitations(is_bar_modeled=posted.label == "BAR_MODELED", volume_approximated=False,
+                                     no_intraday_capital_reuse=False,
+                                     sample_size=min(base_full["n_trades"], var_full["n_trades"]),
+                                     out_of_sample=True)
+    result = {
+        "result_id": result_id,
+        "experiment_id": experiment_id,
+        "source_type": "HISTORICAL_REPLAY",
+        "baseline_metrics": base_full,
+        "variant_metrics": var_full,
+        "comparison": compare_experiments(base_full, var_full, sorted(base_full)),
+        "limitations": limitations + [c for c in BACKTEST_CAVEATS if c not in limitations],
+        "acceptance_met": evaluation["verdict"] == "IMPROVED" and not provisional,
+        "phase": phase,
+        "window": window,
+        "arms": _strip_daily(arms),
+        "daily_digest": daily_digest(arms),
+        "daily_days": evaluation["paired"]["days"],
+        "evaluation": evaluation,
+        "engine_ref": posted.engine_ref,
+        "engine_ref_clean": is_clean_engine_ref(posted.engine_ref),
+        "engine_digest": posted.engine_digest,
+        "catalog_version": posted.catalog_version,
+        "baseline_config_hash": posted.baseline_config_hash,
+        "variant_config_hash": posted.variant_config_hash,
+        "baseline_digest": posted.baseline_digest,
+        "runtime_seconds": posted.runtime_seconds,
+        "label": posted.label,
+        "notes": list(posted.notes),
+        "provisional": provisional,
+        "provisional_reasons": provisional_reasons,
+        "fidelity": fidelity,
+        "mode_arms": ({m: _strip_daily(a) for m, a in corner_arms.items()} if corner_arms is not None else None),
+        "mode_evaluations": ev["corner_evals"],
+        "mode_verdicts": ev["mode_verdicts"],
+        "mode_daily_digests": ({m: daily_digest(a) for m, a in corner_arms.items()}
+                               if corner_arms is not None else None),
+        "claim_id": posted.claim_id,
+        "model_id": "deterministic",
+        "produced_by": name,
+    }
+    if posted.live_trades is not None:
+        result["live_trades"] = posted.live_trades.model_dump(mode="json")
+    return result
+
+
+def _common_provisional(posted: RunnerResult, fidelity: dict[str, Any], param_ok: dict[str, bool] | None,
+                        overridden: Any, has_corners: bool) -> list[str]:
+    """Fidelity (v1.6 per-parameter gating), engine provenance and corner availability."""
+    reasons = fidelity_provisional_reasons(fidelity, param_ok, overridden)
+    if not is_clean_engine_ref(posted.engine_ref):
+        reasons.append("engine_ref not clean")
+    if not has_corners:
+        reasons.append(AMBIGUITY_UNAVAILABLE)
+    if not is_valid_engine_digest(posted.engine_digest):
+        reasons.append("engine_digest missing")
+    return reasons
 
 
 @router.post("/{experiment_id}/runner-result", status_code=201)
@@ -357,47 +541,24 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     if posted.phase is not None and posted.phase.value != phase:
         raise HTTPException(status_code=422, detail=f"phase {posted.phase.value!r} does not match the "
                                                     f"claimed phase {phase!r}")
+    if phase == "forward":
+        return await _forward_result(experiment_id, exp, posted, name)
     if posted.catalog_version != exp.get("catalog_version"):
         raise HTTPException(status_code=422, detail=f"catalog_version {posted.catalog_version!r} is not the "
                                                     f"experiment's {exp.get('catalog_version')!r}")
     plan = exp.get("evaluation_plan") or {}
     if not plan.get(phase):
         raise HTTPException(status_code=409, detail=f"experiment has no {phase} window in its evaluation plan")
-    arms = posted.arms.model_dump(mode="json")
-    coverage = daily_coverage_errors(arms, plan[phase])
-    # v1.5: each ambiguity mode is validated exactly like `arms` (pydantic shape/sums above,
-    # daily coverage of the plan window here) and evaluated with the same pure functions.
-    mode_arms = ({m: getattr(posted.modes, m).model_dump(mode="json") for m in AMBIGUITY_MODES}
-                 if posted.modes is not None else None)
-    for m, m_arms in (mode_arms or {}).items():
-        coverage += [f"modes.{m}: {e}" for e in daily_coverage_errors(m_arms, plan[phase])]
-    if coverage:
-        raise HTTPException(status_code=422, detail={"errors": coverage})
     # The plan's thresholds, never current config.
-    mode_evaluations = ({m: evaluate_arms(a, plan["thresholds"]) for m, a in mode_arms.items()}
-                        if mode_arms is not None else None)
-    if mode_evaluations is not None:
-        mode_verdicts = {m: e["verdict"] for m, e in mode_evaluations.items()}
-        combined = combine_mode_verdicts(mode_verdicts)
-        evaluation = dict(mode_evaluations["conservative"], verdict=combined, mode_verdicts=mode_verdicts)
-        if len(set(mode_verdicts.values())) > 1:
-            evaluation["reasons"] = [f"{AMBIGUITY_SENSITIVE}: conservative {mode_verdicts['conservative']}, "
-                                     f"optimistic {mode_verdicts['optimistic']}"] + list(evaluation["reasons"])
-    else:
-        mode_verdicts = None
-        evaluation = dict(evaluate_arms(arms, plan["thresholds"]), mode_verdicts=None)
-    # Engine fidelity stamped at claim time; missing → partial (fail closed).
-    fidelity = plan.get("fidelity") or effective_fidelity(None)
-    provisional_reasons: list[str] = []
-    if fidelity.get("status") != "matched":
-        provisional_reasons += list(fidelity.get("gaps") or ["fidelity partial"])
-    if not is_clean_engine_ref(posted.engine_ref):
-        provisional_reasons.append("engine_ref not clean")
-    if mode_arms is None:
-        provisional_reasons.append(AMBIGUITY_UNAVAILABLE)
+    ev = _evaluate_posted(posted, plan[phase], plan["thresholds"], plan.get("required_corners"))
+    evaluation = ev["evaluation"]
+    # Engine fidelity stamped at claim time (missing → partial, fail closed); v1.6: only gaps
+    # affecting "all" or an overridden parameter (fidelity_ok=false) make it provisional.
+    fidelity = normalize_fidelity(plan.get("fidelity"))
+    overridden = (exp.get("variant") or {}).get("overrides") or {}
+    provisional_reasons = _common_provisional(posted, fidelity, plan.get("param_fidelity"), overridden,
+                                              ev["corner_arms"] is not None)
     engine_digest_ok = is_valid_engine_digest(posted.engine_digest)
-    if not engine_digest_ok:
-        provisional_reasons.append("engine_digest missing")
     # Replication must run the same engine code (engine_digest, not engine_ref — v1.4) on the
     # same baseline as the primary.
     replication_blockers: list[str] = []
@@ -407,68 +568,95 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         if posted.baseline_digest != plan.get("baseline_digest"):
             replication_blockers.append("baseline changed (baseline_digest differs from the primary's)")
     provisional = bool(provisional_reasons or replication_blockers)
-    base_full = {k: v for k, v in arms["baseline"]["full"].items() if k != "daily"}
-    var_full = {k: v for k, v in arms["variant"]["full"].items() if k != "daily"}
-    stored_arms = {arm: {seg: {k: v for k, v in m.items() if k != "daily"} for seg, m in segs.items()}
-                   for arm, segs in arms.items()}
-    limitations = assess_limitations(is_bar_modeled=posted.label == "BAR_MODELED", volume_approximated=False,
-                                     no_intraday_capital_reuse=False,
-                                     sample_size=min(base_full["n_trades"], var_full["n_trades"]),
-                                     out_of_sample=True)
-    result = {
-        "result_id": f"{experiment_id}-{phase}",
-        "experiment_id": experiment_id,
-        "source_type": "HISTORICAL_REPLAY",
-        "baseline_metrics": base_full,
-        "variant_metrics": var_full,
-        "comparison": compare_experiments(base_full, var_full, sorted(base_full)),
-        "limitations": limitations + [c for c in BACKTEST_CAVEATS if c not in limitations],
-        "acceptance_met": evaluation["verdict"] == "IMPROVED" and not provisional,
-        "phase": phase,
-        "window": plan[phase],
-        "arms": stored_arms,
-        "daily_digest": daily_digest(arms),
-        "daily_days": evaluation["paired"]["days"],
-        "evaluation": evaluation,
-        "engine_ref": posted.engine_ref,
-        "engine_ref_clean": is_clean_engine_ref(posted.engine_ref),
-        "engine_digest": posted.engine_digest,
-        "catalog_version": posted.catalog_version,
-        "baseline_config_hash": posted.baseline_config_hash,
-        "variant_config_hash": posted.variant_config_hash,
-        "baseline_digest": posted.baseline_digest,
-        "runtime_seconds": posted.runtime_seconds,
-        "label": posted.label,
-        "notes": list(posted.notes),
-        "provisional": provisional,
-        "provisional_reasons": provisional_reasons + replication_blockers,
-        "fidelity": fidelity,
-        "mode_arms": ({m: {arm: {seg: {k: v for k, v in mm.items() if k != "daily"} for seg, mm in segs.items()}
-                           for arm, segs in a.items()} for m, a in mode_arms.items()}
-                      if mode_arms is not None else None),
-        "mode_evaluations": mode_evaluations,
-        "mode_verdicts": mode_verdicts,
-        "mode_daily_digests": ({m: daily_digest(a) for m, a in mode_arms.items()}
-                               if mode_arms is not None else None),
-        "claim_id": posted.claim_id,
-        "model_id": "deterministic",
-        "produced_by": name,
-    }
+    result = _result_body(experiment_id, f"{experiment_id}-{phase}", phase, plan[phase], posted, ev,
+                          provisional=provisional, provisional_reasons=provisional_reasons + replication_blockers,
+                          fidelity=fidelity, name=name)
     try:
         out = await _loop().record_result(
             experiment_id, claim_id=posted.claim_id, phase=phase, result=result, verdict=evaluation["verdict"],
             provisional_gaps=provisional_reasons or None,
             replication_blockers=replication_blockers or None,
-            mode_verdicts=mode_verdicts,
+            mode_verdicts=ev["mode_verdicts"],
             plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest,
                        "primary_engine_digest": posted.engine_digest if engine_digest_ok else None}
-            if phase == "primary" else None)
+            if phase == "primary" else None,
+            sensitivity=ev["sensitivity"])
     except (ConflictError, LifecycleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     payload = {"created": out["created"], "result_id": result["result_id"], "phase": phase,
                "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
                "provisional": provisional, "provisional_reasons": result["provisional_reasons"],
-               "fidelity": fidelity, "mode_verdicts": mode_verdicts}
+               "fidelity": fidelity, "mode_verdicts": ev["mode_verdicts"]}
+    return payload if out["created"] else JSONResponse(status_code=200, content=payload)
+
+
+def forward_transition(evaluation: dict[str, Any], corner_evals: dict[str, Any] | None, *, days: int,
+                       min_days: int, provisional: bool) -> tuple[str | None, str]:
+    """v1.7 forward verdict rule → (transition, reason).
+
+    Before ``min_days`` trading days, or provisional (fidelity gap on a promoted parameter,
+    unclean engine provenance, no corners): informational only (None). Otherwise WORSE at
+    every corner (combined WORSE: Δ <= −min_delta, mean daily difference < 0, paired p <
+    max_p at each corner) → REVERSAL_PROPOSED; IMPROVED, or NO_EFFECT with a non-negative
+    full-window Δexpectancy_r at every corner → FORWARD_CONFIRMED; anything else keeps
+    monitoring (None)."""
+    verdict = evaluation["verdict"]
+    if days < min_days:
+        return None, f"informational: {days} of {min_days} forward trading days"
+    if provisional:
+        return None, f"informational: forward verdict {verdict} is provisional"
+    evals_all = list((corner_evals or {}).values()) or [evaluation]
+    if verdict == "WORSE":
+        # WORSE already requires the trade minimums at each corner; checked again here because a
+        # revert proposal on a handful of trades must be impossible.
+        if not all(e["checks"]["enough_trades"] and e["checks"]["enough_oos_trades"] for e in evals_all):
+            return None, "forward verdict WORSE without enough trades at every corner — monitoring continues"
+        return "REVERSAL_PROPOSED", "WORSE at every corner — revert proposed"
+    if verdict == "IMPROVED":
+        return "FORWARD_CONFIRMED", "IMPROVED at every corner"
+    evals = list((corner_evals or {}).values()) or [evaluation]
+    if verdict == "NO_EFFECT" and all(e["delta_expectancy_r"]["full"] >= 0 for e in evals):
+        return "FORWARD_CONFIRMED", "NO_EFFECT with non-negative Δexpectancy_r at every corner"
+    return None, f"forward verdict {verdict} — monitoring continues"
+
+
+async def _forward_result(experiment_id: str, exp: dict[str, Any], posted: RunnerResult, name: str):
+    fstate = exp.get("forward_state") or {}
+    claim = fstate.get("claim") or {}
+    if exp.get("claim_id") is None or not claim:
+        raise HTTPException(status_code=409, detail="no active forward claim")
+    if posted.catalog_version != claim.get("catalog_version"):
+        raise HTTPException(status_code=422, detail=f"catalog_version {posted.catalog_version!r} is not the "
+                                                    f"forward claim's {claim.get('catalog_version')!r}")
+    window = claim["window"]
+    ev = _evaluate_posted(posted, window, claim["thresholds"], claim.get("required_corners"))
+    evaluation = ev["evaluation"]
+    fidelity = normalize_fidelity(claim.get("fidelity"))
+    provisional_reasons = _common_provisional(posted, fidelity, claim.get("param_fidelity"),
+                                              claim.get("variant_overrides") or {}, ev["corner_arms"] is not None)
+    days = int(window["trading_days"])
+    min_days = int(claim.get("min_days") or settings.EXPERIMENT_FORWARD_MIN_DAYS)
+    transition, reason = forward_transition(evaluation, ev["corner_evals"], days=days, min_days=min_days,
+                                            provisional=bool(provisional_reasons))
+    evaluation["forward"] = {"days": days, "min_days": min_days, "actionable": days >= min_days and not
+                             provisional_reasons, "transition": transition, "reason": reason,
+                             "baseline_overrides": claim.get("baseline_overrides"),
+                             "variant_overrides": claim.get("variant_overrides")}
+    result = _result_body(experiment_id, f"{experiment_id}-forward-{window['end']}", "forward", window, posted, ev,
+                          provisional=bool(provisional_reasons), provisional_reasons=provisional_reasons,
+                          fidelity=fidelity, name=name)
+    result["acceptance_met"] = transition == "FORWARD_CONFIRMED"
+    try:
+        out = await _loop().record_forward_result(
+            experiment_id, claim_id=posted.claim_id, result=result, verdict=evaluation["verdict"],
+            mode_verdicts=ev["mode_verdicts"], transition=transition, days=days)
+    except (ConflictError, LifecycleError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    payload = {"created": out["created"], "result_id": result["result_id"], "phase": "forward",
+               "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
+               "forward": evaluation["forward"], "provisional": bool(provisional_reasons),
+               "provisional_reasons": provisional_reasons, "fidelity": fidelity,
+               "mode_verdicts": ev["mode_verdicts"]}
     return payload if out["created"] else JSONResponse(status_code=200, content=payload)
 
 
@@ -518,6 +706,37 @@ async def list_promotions(_auth=Depends(require_token)) -> dict:
     return {"items": items, "count": len(items)}
 
 
+REVERT_MARKER = "alt-agi-experiment-revert"
+
+
+@router.get("/reversals")
+async def list_reversals(_auth=Depends(require_token)) -> dict:
+    """REVERSAL_PROPOSED / REVERSAL_PR_OPENED experiments (v1.7) with everything a revert PR
+    needs: the promoted values to revert, the old values to restore, the promotion PR, the
+    forward results that triggered it and the PR marker. The promoter opens the PR; nothing
+    is ever merged by automation."""
+    loop = _loop()
+    items = []
+    for exp in await loop.list(statuses=["REVERSAL_PROPOSED", "REVERSAL_PR_OPENED"], limit=200):
+        fstate = exp.get("forward_state") or {}
+        history = fstate.get("history") or []
+        results = await loop.results([exp.get("forward_result_id")])
+        items.append({
+            "experiment_id": exp["experiment_id"], "status": exp["status"], "hypothesis": exp["hypothesis"],
+            "variant": exp.get("variant"),
+            "promoted_values": fstate.get("new_values"), "revert_to": fstate.get("old_values"),
+            "promotion_pr_url": exp.get("pr_url"), "promoted_at": exp.get("promoted_at"),
+            "forward_verdict": exp.get("forward_verdict"), "forward_mode_verdicts": exp.get("forward_mode_verdicts"),
+            "forward_days": exp.get("forward_days"),
+            "forward_result": results.get(exp.get("forward_result_id") or ""),
+            "forward_history": history,
+            "reversal_pr_url": exp.get("reversal_pr_url"),
+            "marker": f"{REVERT_MARKER}: {exp['experiment_id']}",
+            "status_reasons": exp.get("status_reasons"), "caveats": BACKTEST_CAVEATS,
+        })
+    return {"items": items, "count": len(items)}
+
+
 async def _transition(coro):
     try:
         return await coro
@@ -550,6 +769,31 @@ async def record_promotion_status(experiment_id: str, body: dict[str, Any], prin
     return {**out, "experiment_id": experiment_id}
 
 
+@router.post("/{experiment_id}/reversal-pr")
+async def record_reversal_pr(experiment_id: str, body: dict[str, Any], principal=Depends(require_token)):
+    """Promoter only: REVERSAL_PROPOSED → REVERSAL_PR_OPENED (the revert PR it opened)."""
+    name = _require_role(principal, promoter_principals(), "experiment-promoter")
+    try:
+        posted = PromotionPR.model_validate(body)
+    except ValidationError as exc:
+        raise _validation_422(exc) from None
+    out = await _transition(_loop().set_reversal_pr(experiment_id, posted.pr_url, name))
+    return JSONResponse(status_code=201 if out["created"] else 200,
+                        content={**out, "experiment_id": experiment_id, "pr_url": posted.pr_url})
+
+
+@router.post("/{experiment_id}/reversal-status")
+async def record_reversal_status(experiment_id: str, body: dict[str, Any], principal=Depends(require_token)):
+    """Promoter only: revert PR merged → REVERTED; closed unmerged → MONITORING resumes."""
+    name = _require_role(principal, promoter_principals(), "experiment-promoter")
+    try:
+        posted = PromotionStatusUpdate.model_validate(body)
+    except ValidationError as exc:
+        raise _validation_422(exc) from None
+    out = await _transition(_loop().set_reversal_state(experiment_id, posted.pr_url, posted.state, name))
+    return {**out, "experiment_id": experiment_id}
+
+
 @router.post("/{experiment_id}/promotion")
 async def admin_promotion_override(experiment_id: str, body: dict[str, Any],
                                    principal=Depends(require_token)) -> dict:
@@ -577,11 +821,11 @@ async def add_experiment_result(
     result_id = body.get("result_id")
     if not result_id:
         raise HTTPException(status_code=422, detail="result_id required")
-    if str(result_id).endswith(RESERVED_RESULT_SUFFIXES):
+    if str(result_id).endswith(RESERVED_RESULT_SUFFIXES) or _FORWARD_RESULT_ID.search(str(result_id)):
         # Runner results are stored as <experiment_id>-primary / -replication; a client id
         # with that suffix could squat another experiment's slot.
-        raise HTTPException(status_code=422, detail="result ids ending in -primary / -replication are "
-                                                    "reserved for runner results")
+        raise HTTPException(status_code=422, detail="result ids ending in -primary / -replication / "
+                                                    "-forward-<date> are reserved for runner results")
 
     errors: list[str] = []
     source_type = body.get("source_type") or ""
@@ -658,9 +902,9 @@ async def add_experiment_result(
 # ── reads ────────────────────────────────────────────────────────────────────
 
 RESERVED_RESULT_SUFFIXES = ("-primary", "-replication")
+_FORWARD_RESULT_ID = re.compile(r"-forward-\d{4}-\d{2}-\d{2}$")
 
-STATUS_VALUES = frozenset({"QUEUED", "NOT_RUNNABLE", "RUNNING", "EVALUATED", "PROMOTABLE", "NOT_REPLICATED",
-                           "FAILED", "PR_OPENED", "PROMOTED", "REJECTED"})
+STATUS_VALUES = frozenset(s.value for s in ExperimentStatus)
 
 
 @router.get("")
