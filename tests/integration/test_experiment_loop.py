@@ -99,9 +99,25 @@ BASELINE_DIGEST = "b" * 64
 ENGINE_DIGEST = "e" * 64
 
 
-def _result(claim: dict, *, base=0.05, var=0.10, n=5000, n_oos=1500, **over) -> dict:
+_SAME = object()
+
+
+def _result(claim: dict, *, base=0.05, var=0.10, n=5000, n_oos=1500, optimistic=_SAME, **over) -> dict:
+    """Runner result. v1.5: ``modes`` defaults to both ambiguity readings equal to ``arms``
+    (robust); ``optimistic`` overrides that mode's arms; ``modes=None`` omits modes."""
     dates = claim["trading_dates"]
     ins, oos = dates["in_sample"], dates["out_of_sample"]
+    body = _base_result(claim, ins, oos, base, var, n, n_oos)
+    body.update(over)
+    if "modes" not in over:
+        body["modes"] = {"conservative": body["arms"],
+                         "optimistic": body["arms"] if optimistic is _SAME else optimistic}
+    elif over["modes"] is None:
+        body.pop("modes")
+    return body
+
+
+def _base_result(claim, ins, oos, base, var, n, n_oos) -> dict:
     body = {"claim_id": claim["claim_id"], "engine_ref": ENGINE, "engine_digest": ENGINE_DIGEST,
             "catalog_version": claim["catalog_version"],
             "baseline_config_hash": "cfg-base", "variant_config_hash": "cfg-var",
@@ -109,7 +125,6 @@ def _result(claim: dict, *, base=0.05, var=0.10, n=5000, n_oos=1500, **over) -> 
             "arms": {"baseline": arm(ins, oos, n, n_oos, is_exp=base, oos_exp=base, pattern=0),
                      "variant": arm(ins, oos, n, n_oos, is_exp=var, oos_exp=var, pattern=1)},
             "runtime_seconds": 1234.5, "label": "BAR_MODELED", "notes": ["fixture"]}
-    body.update(over)
     return body
 
 
@@ -888,7 +903,7 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
 
     from alt_agi.storage import duckdb_database as dd
     versions = [m[0] for m in dd.MIGRATIONS]
-    assert dd.LATEST_SCHEMA_VERSION == 14 and versions[-2:] == [13, 14]
+    assert dd.LATEST_SCHEMA_VERSION == 15 and versions[-3:] == [13, 14, 15]
 
     def _tables(conn):
         return {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
@@ -905,16 +920,16 @@ async def test_migration_14_upgrades_a_version_13_file(monkeypatch):
                          "filed_at) VALUES ('f1', 'https://github.com/o/r/issues/1', 1, 'p', now())")
         conn.execute("INSERT INTO experiments VALUES ('legacy-x', 'h', '{}', now(), now(), 'd')")
         assert "experiment_lifecycle" not in _tables(conn)
-        assert dd.apply_schema(conn) == 14
+        assert dd.apply_schema(conn) == 15
         tables = _tables(conn)
         assert {"agent_finding_issues", "experiment_catalogs", "experiment_lifecycle"} <= tables
         if start == 13:
             assert conn.execute("SELECT count(*) FROM agent_finding_issues").fetchone()[0] == 1
         assert conn.execute("SELECT status FROM experiment_lifecycle WHERE experiment_id='legacy-x'"
                             ).fetchone()[0] == "NOT_RUNNABLE"
-        for _, _, fn in dd.MIGRATIONS[-2:]:                 # both entries idempotent
+        for _, _, fn in dd.MIGRATIONS[-3:]:                 # all entries idempotent
             fn(conn)
-        assert dd.apply_schema(conn) == 14                  # idempotent re-open
+        assert dd.apply_schema(conn) == 15                  # idempotent re-open
         conn.close()
 
 
@@ -1004,3 +1019,109 @@ async def test_value_verdict_counts_only_non_provisional_improved_experiments(cl
     monkeypatch.setattr(settings, "AGENT_VALUE_MIN_DAYS", 5)
     v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
     assert "1 improved experiment(s)" in v["reason"] and v["overall"]["value_points"] == 1
+
+
+# ── v1.5 intra-bar ambiguity robustness ──────────────────────────────────────
+
+def _arms_for(claim: dict, *, base=0.05, var=0.10, n=5000, n_oos=1500) -> dict:
+    dates = claim["trading_dates"]
+    return _base_result(claim, dates["in_sample"], dates["out_of_sample"], base, var, n, n_oos)["arms"]
+
+
+async def _queued_claim(client, exp_id: str) -> dict:
+    await _publish_catalog(client)
+    r = await client.post("/v1/experiments", json=_exp(exp_id, {"overrides": {"rvol_min": 1.5}}),
+                          headers=H(RESEARCH_TOK))
+    assert r.status_code in (200, 201), r.text
+    return await _claim(client)
+
+
+async def test_ambiguity_both_modes_improved_replicates(client, db):  # noqa: F811
+    from alt_agi.mcp_server.server import summarize_experiment
+    claim = await _queued_claim(client, "e-rob")
+    r = await client.post("/v1/experiments/e-rob/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    body = r.json()
+    both = {"conservative": "IMPROVED", "optimistic": "IMPROVED"}
+    assert body["verdict"] == "IMPROVED" and body["status"] == "QUEUED" and body["provisional"] is False
+    assert body["mode_verdicts"] == both and body["evaluation"]["mode_verdicts"] == both
+    item = (await client.get("/v1/experiments", headers=H(READ_TOK))).json()["items"][0]
+    assert item["mode_verdicts"] == both and item["replication_mode_verdicts"] is None
+    assert summarize_experiment(item)["mode_verdicts"] == both
+    res = (await client.get("/v1/experiments/e-rob", headers=H(READ_TOK))).json()["results"][0]["result"]
+    assert set(res["mode_evaluations"]) == {"conservative", "optimistic"}
+    assert set(res["mode_daily_digests"]) == {"conservative", "optimistic"}
+    assert "daily" not in res["mode_arms"]["optimistic"]["variant"]["full"]
+    ExperimentResult.model_validate({**res, "recorded_at": "2026-12-17T00:00:00Z"})
+    rep = await _claim(client)
+    assert rep["phase"] == "replication"
+    r = await client.post("/v1/experiments/e-rob/runner-result", json=_result(rep, phase="replication"),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["status"] == "PROMOTABLE"
+    item = (await client.get("/v1/experiments", headers=H(READ_TOK))).json()["items"][0]
+    assert item["replication_mode_verdicts"] == both
+    counts = await experiment_outcome_counts(db)
+    assert counts["improved"] == 1 and counts["promotable"] == 1 and counts["ambiguity_sensitive"] == 0
+
+
+async def test_ambiguity_modes_disagree_is_inconclusive(client, db):  # noqa: F811
+    claim = await _queued_claim(client, "e-sens")
+    r = await client.post("/v1/experiments/e-sens/runner-result",
+                          json=_result(claim, optimistic=_arms_for(claim, var=0.05)), headers=H(RUNNER_TOK))
+    body = r.json()
+    assert r.status_code == 201, body
+    assert body["mode_verdicts"] == {"conservative": "IMPROVED", "optimistic": "NO_EFFECT"}
+    assert body["verdict"] == "INCONCLUSIVE" and body["status"] == "EVALUATED"
+    assert body["evaluation"]["reasons"][0].startswith("ambiguity-sensitive")
+    assert await _claim(client) is None                                        # no replication
+    counts = await experiment_outcome_counts(db)
+    assert counts["improved"] == 0 and counts["inconclusive"] == 1 and counts["ambiguity_sensitive"] == 1
+
+
+async def test_ambiguity_sensitive_replication_is_not_replicated(client):  # noqa: F811
+    claim = await _queued_claim(client, "e-rep-sens")
+    await client.post("/v1/experiments/e-rep-sens/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    rep = await _claim(client)
+    r = await client.post("/v1/experiments/e-rep-sens/runner-result",
+                          json=_result(rep, phase="replication", optimistic=_arms_for(rep, var=0.05)),
+                          headers=H(RUNNER_TOK))
+    assert r.json()["verdict"] == "INCONCLUSIVE" and r.json()["status"] == "NOT_REPLICATED"
+
+
+async def test_missing_modes_is_provisional(client, db):  # noqa: F811
+    claim = await _queued_claim(client, "e-nomodes")
+    r = await client.post("/v1/experiments/e-nomodes/runner-result", json=_result(claim, modes=None),
+                          headers=H(RUNNER_TOK))
+    body = r.json()
+    assert body["verdict"] == "IMPROVED" and body["provisional"] is True and body["status"] == "EVALUATED"
+    assert body["provisional_reasons"] == ["ambiguity robustness unavailable"]
+    assert body["mode_verdicts"] is None
+    assert await _claim(client) is None
+    item = (await client.get("/v1/experiments", headers=H(READ_TOK))).json()["items"][0]
+    assert item["provisional"] is True and item["mode_verdicts"] is None
+    counts = await experiment_outcome_counts(db)
+    assert counts["improved"] == 0 and counts["provisional_improved"] == 1
+
+
+async def test_invalid_modes_payload_422(client):  # noqa: F811
+    claim = await _queued_claim(client, "e-badmodes")
+    arms = _arms_for(claim)
+    dates = claim["trading_dates"]
+    bad_sum = json.loads(json.dumps(arms))
+    bad_sum["variant"]["full"]["daily"][0]["sum_r"] += 1.0
+    short = {a: arm(dates["in_sample"][1:], dates["out_of_sample"], 5000, 1500, is_exp=e, oos_exp=e, pattern=p)
+             for a, e, p in (("baseline", 0.05, 0), ("variant", 0.10, 1))}
+    cases = [
+        {"conservative": arms},                                     # optimistic missing
+        {"conservative": arms, "optimistic": arms, "neutral": arms},  # unknown mode
+        {"conservative": arms, "optimistic": {"baseline": arms["baseline"]}},  # one arm
+        {"conservative": arms, "optimistic": bad_sum},              # daily sums do not add up
+        {"conservative": arms, "optimistic": short},                # daily coverage ≠ plan window
+        {"conservative": _arms_for(claim, var=0.2), "optimistic": arms},  # arms ≠ conservative
+    ]
+    for modes in cases:
+        r = await client.post("/v1/experiments/e-badmodes/runner-result", json=_result(claim, modes=modes),
+                              headers=H(RUNNER_TOK))
+        assert r.status_code == 422, (modes.keys(), r.text)
+    # the claim is still open: a valid result is accepted afterwards
+    r = await client.post("/v1/experiments/e-badmodes/runner-result", json=_result(claim), headers=H(RUNNER_TOK))
+    assert r.status_code == 201

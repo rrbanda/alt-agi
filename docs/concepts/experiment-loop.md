@@ -169,11 +169,34 @@ catalog re-stamp that changes any non-overridden `current` while a replication i
 NOT_RUNNABLE ("baseline changed"). Results for an expired claim are refused (409); expired
 claims are swept on every claim, runner-failure and agent poll tick.
 
+**Intra-bar ambiguity robustness (v1.5).** 1-minute bars often cannot tell whether price
+crossed the opening-range level inside a bar (~70% of crossings were ambiguous on a 2022
+sample; reading them conservatively vs optimistically moved a 20-day run from +0.021R to
+−0.004R). A verdict must therefore hold under both readings. An engine with
+`ambiguity_mode` runs every arm twice and posts
+`modes: {"conservative": {baseline, variant}, "optimistic": {baseline, variant}}` — each
+mode has exactly the shape of `arms` (per-arm full / in-sample / OOS metrics with `daily`)
+and is validated exactly like it (sums, partition, both arms, the same trading days, the
+plan window's coverage; any failure → 422). Top-level `arms` must equal
+`modes.conservative` (back-compat). alt-agi computes the verdict for each mode with the
+same functions and combines them: **IMPROVED / WORSE / NO_EFFECT only when both modes give
+that verdict, otherwise INCONCLUSIVE** (first reason `ambiguity-sensitive: conservative X,
+optimistic Y`). Replication applies the same rule, so a replication whose modes disagree is
+NOT_REPLICATED. A result **without `modes`** (engine without `ambiguity_mode`) is stored
+but provisional (`ambiguity robustness unavailable`): never replicated, never PROMOTABLE.
+Per-mode verdicts are stored on the experiment (`mode_verdicts`,
+`replication_mode_verdicts` — `GET /v1/experiments`, MCP `list_experiments` /
+`get_experiment`) and on the result (`mode_verdicts`, `mode_evaluations`, `mode_arms`
+without the daily series, `mode_daily_digests`); `evaluation.verdict` is the combined one.
+The value hook counts `improved` / `promotable` only for robust, non-provisional verdicts
+and reports `ambiguity_sensitive` (primary INCONCLUSIVE because the modes disagreed)
+separately. Runner runtime roughly doubles; its baseline cache key includes the mode.
+
 ## Lifecycle
 
 ```
 QUEUED(primary) → RUNNING → NO_EFFECT | WORSE | INCONCLUSIVE → EVALUATED (terminal)
-                          → any verdict under partial fidelity → EVALUATED, provisional=true (terminal)
+                          → any verdict under partial fidelity / without modes → EVALUATED, provisional=true (terminal)
                           → IMPROVED → QUEUED(replication) → RUNNING → IMPROVED → PROMOTABLE
                                                                      → otherwise → NOT_REPLICATED
 PROMOTABLE → PR_OPENED → PROMOTED (PR merged) | REJECTED (PR closed unmerged)
@@ -212,6 +235,9 @@ PROMOTED except through a merged PR.
   — that is the expected outcome, not a malfunction.
 * **Fidelity**: until the engine models the live entry rules, every verdict is
   provisional and nothing is promotable.
+* **Intra-bar ambiguity**: a verdict counts only if it holds under both the conservative
+  and the optimistic reading of ambiguous 1-minute bars; many otherwise-IMPROVED variants
+  will end INCONCLUSIVE (ambiguity-sensitive).
 * Nothing here proves a change will make money live. PROMOTABLE means "passed two
   independent pre-registered backtests", and the PR is still reviewed by a human.
 

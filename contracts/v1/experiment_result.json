@@ -201,6 +201,21 @@
           "title": "Drawdown Worsening",
           "type": "number"
         },
+        "mode_verdicts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ExperimentVerdict"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode Verdicts"
+        },
         "paired": {
           "$ref": "#/$defs/PairedTest"
         },
@@ -569,6 +584,66 @@
       },
       "title": "Limitations",
       "type": "array"
+    },
+    "mode_arms": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/StoredBacktestArms"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mode Arms"
+    },
+    "mode_daily_digests": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mode Daily Digests"
+    },
+    "mode_evaluations": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/ExperimentEvaluation"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mode Evaluations"
+    },
+    "mode_verdicts": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/ExperimentVerdict"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mode Verdicts"
     },
     "phase": {
       "anyOf": [

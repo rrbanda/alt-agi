@@ -98,6 +98,13 @@ def migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS provisional_gaps JSON")
 
 
+def migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
+    """v1.5: per-ambiguity-mode verdicts ({"conservative", "optimistic"}) of the primary and
+    replication results. NULL = the runner posted no modes (provisional). Idempotent."""
+    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS mode_verdicts JSON")
+    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS replication_mode_verdicts JSON")
+
+
 class QueueFull(Exception):
     def __init__(self, active: int, limit: int):
         super().__init__(f"experiment queue full: {active} QUEUED/RUNNING (max {limit})")
@@ -147,9 +154,11 @@ def _sha(value: Any) -> str:
 _LC_COLS = ["status", "phase", "status_reasons", "variant", "variant_digest", "catalog_version",
             "evaluation_plan", "created_by", "producer_run_id", "claim_id", "claimed_by", "claimed_at",
             "claim_expires_at", "attempts", "last_error", "verdict", "primary_result_id",
-            "replication_verdict", "replication_result_id", "provisional", "provisional_gaps", "pr_url", "decided_by",
+            "replication_verdict", "replication_result_id", "provisional", "provisional_gaps", "mode_verdicts",
+            "replication_mode_verdicts", "pr_url", "decided_by",
             "decision_reference", "decided_at", "updated_at"]
-_JSON_COLS = {"status_reasons", "variant", "evaluation_plan", "provisional_gaps"}
+_JSON_COLS = {"status_reasons", "variant", "evaluation_plan", "provisional_gaps", "mode_verdicts",
+              "replication_mode_verdicts"}
 _SELECT = ("SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "
            + ", ".join(f"l.{c}" for c in _LC_COLS)
            + " FROM experiments e LEFT JOIN experiment_lifecycle l USING (experiment_id)")
@@ -469,6 +478,7 @@ class ExperimentLoopRepo:
                             result: dict[str, Any], verdict: str,
                             provisional_gaps: list[str] | None = None,
                             replication_blockers: list[str] | None = None,
+                            mode_verdicts: dict[str, str] | None = None,
                             plan_pins: dict[str, Any] | None = None) -> dict[str, Any]:
         """Store the ExperimentResult and advance the lifecycle in one transaction.
 
@@ -484,6 +494,8 @@ class ExperimentLoopRepo:
         plan_pins (primary only): primary_engine_digest + baseline_digest (+ primary_engine_ref
                      for provenance) written into the
                      evaluation plan for the replication check.
+        mode_verdicts (v1.5): per-ambiguity-mode verdicts stored next to the combined
+                     ``verdict`` (``mode_verdicts`` / ``replication_mode_verdicts``).
         A retried post of the identical result for a claim already recorded → "exists".
         """
         result_id = result["result_id"]
@@ -558,6 +570,8 @@ class ExperimentLoopRepo:
                     if status == "NOT_REPLICATED":
                         sets += ", status_reasons=?"
                         vals.append(_dump([f"replication verdict {verdict} (primary was IMPROVED)"]))
+                sets += ", mode_verdicts=?" if phase == "primary" else ", replication_mode_verdicts=?"
+                vals.append(_dump(mode_verdicts))
                 db.execute(f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",
                            vals + [now, experiment_id])
                 db.execute("COMMIT")

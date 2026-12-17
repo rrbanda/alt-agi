@@ -21,6 +21,7 @@ from alt_agi.contracts.experiments import (
     ExperimentEvaluation,
     ExperimentPhase,
     ExperimentVariant,
+    ExperimentVerdict,
     StoredBacktestArms,
 )
 
@@ -635,6 +636,14 @@ class ExperimentResult(BaseModel):
     provisional: bool | None = None
     provisional_reasons: list[str] | None = None
     fidelity: dict[str, Any] | None = None
+    # v1.5 intra-bar ambiguity robustness: per-mode (conservative / optimistic) arms summaries,
+    # evaluations, verdicts and daily digests; ``evaluation.verdict`` is the combined verdict
+    # (IMPROVED / WORSE / NO_EFFECT only when both modes agree). Null → provisional
+    # ("ambiguity robustness unavailable").
+    mode_arms: dict[str, StoredBacktestArms] | None = None
+    mode_evaluations: dict[str, ExperimentEvaluation] | None = None
+    mode_verdicts: dict[str, ExperimentVerdict] | None = None
+    mode_daily_digests: dict[str, str] | None = None
 
     @field_validator("recorded_at")
     @classmethod

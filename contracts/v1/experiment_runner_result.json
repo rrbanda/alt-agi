@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "AmbiguityModes": {
+      "additionalProperties": false,
+      "description": "v1.5: both arms backtested under each intra-bar ambiguity reading. Each mode has\nexactly the shape (and validation) of ``RunnerResult.arms``.",
+      "properties": {
+        "conservative": {
+          "$ref": "#/$defs/BacktestArms"
+        },
+        "optimistic": {
+          "$ref": "#/$defs/BacktestArms"
+        }
+      },
+      "required": [
+        "conservative",
+        "optimistic"
+      ],
+      "title": "AmbiguityModes",
+      "type": "object"
+    },
     "ArmMetrics": {
       "additionalProperties": false,
       "properties": {
@@ -200,6 +218,17 @@
       "maxLength": 64,
       "title": "Label",
       "type": "string"
+    },
+    "modes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AmbiguityModes"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "notes": {
       "items": {

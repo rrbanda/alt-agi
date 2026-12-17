@@ -86,7 +86,7 @@ alt_agi/
 ├── contracts/
 │   ├── core.py           # All Pydantic v2 models (see Models section below)
 │   ├── advisory.py       # AdvisoryAnalysis — typed output of agent-tier skills (advisory_only: true)
-│   ├── experiments.py    # experiment loop: ExperimentCatalog, ExperimentVariant, EvaluationPlan, BacktestArms, ExperimentEvaluation, RunnerResult, statuses
+│   ├── experiments.py    # experiment loop: ExperimentCatalog, ExperimentVariant, EvaluationPlan, BacktestArms, ExperimentEvaluation, RunnerResult (+ AmbiguityModes, combine_mode_verdicts — v1.5), statuses
 │   └── export_schemas.py # Generates contracts/v1/*.json from models; run to export
 ├── storage/
 │   ├── digests.py            # Canonical SHA-256 content digests (idempotency / conflict detection)
@@ -332,6 +332,8 @@ ADD COLUMN on an indexed table; never purged.
 (legacy experiments backfilled NOT_RUNNABLE). Self-contained/idempotent
 (`storage/experiment_loop.migration_experiment_loop`); it does not depend on 13, so a version-12 or
 version-13 file upgrades to 14 (tested in `tests/integration/test_experiment_loop.py`).
+15 `experiment_lifecycle.mode_verdicts` / `replication_mode_verdicts` JSON (v1.5 per-ambiguity-mode
+verdicts; `ADD COLUMN IF NOT EXISTS`).
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -767,6 +769,15 @@ equals `current`); wording/fidelity changes never invalidate queued work. Dedupe
 overrides + baseline current values + overridden specs + data window + fidelity status (not the wording-
 sensitive catalog_version). Value-report hook: `storage/experiments_eval.experiment_outcome_counts(db)`
 (`provisional`, `provisional_improved` counted separately, never as value).
+**Intra-bar ambiguity robustness (contract v1.5):** the runner posts `modes: {"conservative": {baseline,
+variant}, "optimistic": {...}}` (each validated exactly like `arms` — sums, partition, both arms, plan-window
+coverage → 422; top-level `arms` must equal `modes.conservative`). The verdict is computed per mode;
+IMPROVED / WORSE / NO_EFFECT only when both modes agree, else INCONCLUSIVE ("ambiguity-sensitive");
+replication uses the same rule. No `modes` → provisional ("ambiguity robustness unavailable"; never
+replicated/promotable). Per-mode verdicts: `experiment_lifecycle.mode_verdicts` /
+`replication_mode_verdicts` (migration 15; GET /v1/experiments, MCP list/get) and the result's
+`mode_verdicts` / `mode_evaluations` / `mode_arms` / `mode_daily_digests`. `improved` / `promotable`
+counts require robust, non-provisional verdicts; `ambiguity_sensitive` is counted separately.
 
 ### Autonomous pipeline vs agent — which runs when
 
@@ -1048,7 +1059,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1274 passed: 655 unit, 114 contract, 451 integration, 42 workflows, 12 eval
+# 1293 passed: 663 unit, 114 contract, 462 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

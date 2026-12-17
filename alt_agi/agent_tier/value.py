@@ -268,7 +268,8 @@ async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
     ``await alt_agi.storage.experiments_eval.experiment_outcome_counts(db)`` (async, runs on
     the single-writer executor). ``experiments_improved`` = NON-provisional IMPROVED primary
     verdicts (a PROMOTABLE / PROMOTED experiment is one of them); provisional verdicts
-    (partial engine fidelity) never count as value. The import stays tolerant so the report
+    (partial engine fidelity, or no per-ambiguity-mode results) never count as value, and an
+    IMPROVED verdict is only ever robust (IMPROVED under both intra-bar ambiguity modes, v1.5). The import stays tolerant so the report
     degrades to null instead of failing if the module is unavailable. Verdicts are never
     inferred from a proposal status, an agent-reported ``acceptance_met`` or a spec field.
     """

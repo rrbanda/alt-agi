@@ -349,6 +349,12 @@ def _migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
     migration_experiment_loop(conn)
 
 
+def _migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
+    """experiment_lifecycle.mode_verdicts / replication_mode_verdicts (v1.5 ambiguity robustness)."""
+    from alt_agi.storage.experiment_loop import migration_ambiguity_mode_verdicts  # noqa: PLC0415
+    migration_ambiguity_mode_verdicts(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -369,6 +375,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (13, "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
      _migration_13_agent_finding_issues),
     (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
+    (15, "experiment_lifecycle per-ambiguity-mode verdicts (v1.5)", _migration_ambiguity_mode_verdicts),
 ]
 
 BASE_SCHEMA_VERSION = 1
