@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,11 +26,13 @@ def _item(fid="fnd_abc"):
 
 
 class FakeWorld:
-    def __init__(self, existing=None, issue_state=("CLOSED", "COMPLETED"), escalations=None, stored_issue=None):
+    def __init__(self, existing=None, issue_state=("CLOSED", "COMPLETED"), escalations=None, stored_issue=None,
+                 issue_author="filer-bot"):
         self.posts: list[tuple[str, dict]] = []
         self.gh_calls: list[list[str]] = []
         self.existing = existing or []
         self.issue_state = issue_state
+        self.issue_author = issue_author
         self.escalations = escalations or {"enabled": True, "items": [_item()]}
         self.stored_issue = stored_issue or {"issue_url": "https://github.com/o/r/issues/9", "issue_number": 9,
                                              "state": "open"}
@@ -47,7 +50,10 @@ class FakeWorld:
 
     def gh(self, args, stdin=None):
         self.gh_calls.append(args)
+        if args[:2] == ["api", "user"]:
+            return "filer-bot\n"
         if args[:2] == ["issue", "list"]:
+            assert args[args.index("--author") + 1] == "@me"
             return json.dumps(self.existing)
         if args[:2] == ["issue", "create"]:
             assert stdin.startswith("<!-- alt-agi-finding: fnd_abc -->")
@@ -55,7 +61,8 @@ class FakeWorld:
         if args[:2] == ["issue", "view"]:
             repo = args[args.index("--repo") + 1]
             return json.dumps({"number": int(args[2]), "url": f"https://github.com/{repo}/issues/{args[2]}",
-                               "state": self.issue_state[0], "stateReason": self.issue_state[1]})
+                               "state": self.issue_state[0], "stateReason": self.issue_state[1],
+                               "author": {"login": self.issue_author}})
         if args[:2] == ["label", "create"]:
             raise RuntimeError("gh label create failed: label already exists")
         raise AssertionError(args)
@@ -86,8 +93,9 @@ def test_creates_issue_with_labels_and_posts_back(mod, monkeypatch, capsys):
 
 def test_existing_issue_with_marker_is_linked_not_recreated(mod, monkeypatch):
     world = FakeWorld(existing=[{"number": 5, "url": "https://github.com/o/r/issues/5",
-                                 "body": "x <!-- alt-agi-finding: fnd_abc --> y"},
-                                {"number": 6, "url": "https://github.com/o/r/issues/6", "body": "mentions fnd_abc"}])
+                                 "body": "x <!-- alt-agi-finding: fnd_abc --> y", "author": {"login": "filer-bot"}},
+                                {"number": 6, "url": "https://github.com/o/r/issues/6", "body": "mentions fnd_abc",
+                                 "author": {"login": "filer-bot"}}])
     assert _run(mod, monkeypatch, world) == 0
     assert not any(c[:2] == ["issue", "create"] for c in world.gh_calls)
     assert ("/v1/agent/findings/fnd_abc/issue-filed",
@@ -178,3 +186,68 @@ def test_one_failing_item_does_not_stop_the_run_and_exits_non_zero(mod, monkeypa
     assert "error: fnd_bad: gh issue list failed" in err.err and "error: fnd_old: gh issue view failed" in err.err
     assert "1 filed/linked, 0 state change(s) synced, 2 failed" in err.out
     assert TOKEN not in err.out + err.err
+
+
+def test_marker_issue_by_another_author_is_never_linked(mod, monkeypatch):
+    # gh ignoring --author must still not let an outsider's planted marker issue be linked
+    world = FakeWorld(existing=[{"number": 5, "url": "https://github.com/o/r/issues/5",
+                                 "body": "<!-- alt-agi-finding: fnd_abc -->", "author": {"login": "outsider"}}])
+    assert _run(mod, monkeypatch, world) == 0
+    assert any(c[:2] == ["issue", "create"] for c in world.gh_calls)
+    assert ("/v1/agent/findings/fnd_abc/issue-filed",
+            {"issue_url": "https://github.com/o/r/issues/17", "issue_number": 17}) in world.posts
+
+
+def test_state_sync_skips_issue_not_authored_by_filer(mod, monkeypatch, capsys):
+    world = FakeWorld(escalations={"enabled": True, "items": []}, issue_author="outsider")
+    assert _run(mod, monkeypatch, world) == 0
+    assert not any(p.endswith("/issue-state") for p, _ in world.posts)
+    err = capsys.readouterr().err
+    assert "warning: skip fnd_old" in err and "outsider" in err
+
+
+def test_state_sync_author_match_is_case_insensitive(mod, monkeypatch):
+    world = FakeWorld(escalations={"enabled": True, "items": []}, issue_author="Filer-Bot")
+    assert _run(mod, monkeypatch, world) == 0
+    assert any(p.endswith("/issue-state") for p, _ in world.posts)
+
+
+def test_unknown_filer_identity_is_fatal(mod, monkeypatch, capsys):
+    world = FakeWorld()
+    real_gh = world.gh
+
+    def gh(args, stdin=None):
+        if args[:2] == ["api", "user"]:
+            return "\n"
+        return real_gh(args, stdin)
+    world.gh = gh
+    assert _run(mod, monkeypatch, world) == 1
+    assert world.posts == [] and "could not determine the gh login" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("exc", [subprocess.TimeoutExpired(["gh"], 60), FileNotFoundError("gh")])
+def test_gh_timeout_or_oserror_fails_only_that_item(mod, monkeypatch, capsys, exc):
+    items = [_item("fnd_bad"), _item("fnd_abc")]
+    items[0]["marker"] = "<!-- alt-agi-finding: fnd_bad -->"
+    world = FakeWorld(escalations={"enabled": True, "items": items})
+    real_gh = world.gh
+
+    def gh(args, stdin=None):
+        if (args[:2] == ["issue", "list"] and "fnd_bad in:body" in args) or args[:2] == ["issue", "view"]:
+            raise exc
+        return real_gh(args, stdin)
+    world.gh = gh
+    assert _run(mod, monkeypatch, world) == 1
+    assert [p for p, _ in world.posts] == ["/v1/agent/findings/fnd_abc/issue-filed"]
+    out = capsys.readouterr()
+    assert "error: fnd_bad:" in out.err and "error: fnd_old:" in out.err
+    assert "1 filed/linked, 0 state change(s) synced, 2 failed" in out.out
+
+
+@pytest.mark.parametrize("exc", [subprocess.TimeoutExpired(["gh"], 60), FileNotFoundError("no gh")])
+def test_real_gh_wrapper_turns_timeout_and_oserror_into_runtime_error(mod, monkeypatch, exc):
+    def run(*_a, **_k):
+        raise exc
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="gh issue view"):
+        mod._gh(["issue", "view", "9"])
