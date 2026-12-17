@@ -68,7 +68,11 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     for ctx_field in ("installation_id", "environment", "account_ref", "strategy_id",
                       "strategy_version", "config_digest", "data_feed", "source_type"):
         if not ctx.get(ctx_field):
-            errors.append(f"context.{ctx_field} required")
+            got = "missing" if ctx_field not in ctx else f"got {ctx.get(ctx_field)!r}"
+            hint = (" (the broker account reference scopes environment isolation and "
+                    "provenance; it is required on every snapshot type, incl. TRADE_OUTCOME)"
+                    if ctx_field == "account_ref" else "")
+            errors.append(f"context.{ctx_field} required: must be a non-empty string, {got}{hint}")
     if ctx.get("source_type") not in _VALID_SOURCE_TYPES and ctx.get("source_type"):
         errors.append(f"context.source_type must be one of {sorted(_VALID_SOURCE_TYPES)}")
     required_env = ENVIRONMENT_BOUND_SOURCE_TYPES.get(ctx.get("source_type") or "")

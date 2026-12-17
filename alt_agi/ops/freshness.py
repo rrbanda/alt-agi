@@ -9,7 +9,12 @@ Expected records (ET deadlines, trading days only):
 | premarket_scan         | PremktScanResult         | 09:28    |
 | premarket_rescan_late  | PremktScanResult (late)  | 09:28    |
 | eligibility            | EligibilityAssessment    | 09:28    |
+| ranking_session        | CandidateRanking (any)   | 09:45    |
 | ranking                | CandidateRanking         | CANDIDATES snapshot recorded_at + 5 min |
+
+``ranking_session`` catches the case the per-snapshot ``ranking`` check cannot: the
+09:35–10:00 CANDIDATES pull never succeeded, so there is no snapshot (``ranking`` stays
+``NOT_EXPECTED``) and no ranking for the session at all.
 
 Status per check:
 - ``OK``        a COMPLETE record was recorded at or before the deadline
@@ -55,6 +60,8 @@ EXPECTATIONS: tuple[Expectation, ...] = (
     Expectation("premarket_scan", "PremktScanResult", (9, 28)),
     Expectation("premarket_rescan_late", "PremktScanResult", (9, 28), scan_slot="late"),
     Expectation("eligibility", "EligibilityAssessment", (9, 28)),
+    # Session-level ranking deadline, independent of whether a CANDIDATES snapshot arrived.
+    Expectation("ranking_session", "CandidateRanking", (9, 45)),
 )
 
 
