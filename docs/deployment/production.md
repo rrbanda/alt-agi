@@ -65,7 +65,7 @@ Verify it started:
 
 ```bash
 curl http://localhost:8090/health
-# → {"status":"ok","database":"connected","schema_version":7,"db_engine":"duckdb"}
+# → {"status":"ok","database":"ready","schema_version":17,"contract_version":"v1","db_engine":"duckdb","agent_tier":{"required":true,"configured":true,"gateway_up":true,...}}
 ```
 
 ---

@@ -18,7 +18,7 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `development` | Yes (if `API_TOKEN` set) | Console | File path OK |
 | `production` | **Yes — raises if empty** | JSON (structlog) | Persistent file on named volume |
 
-**Production startup validation:** If `ENVIRONMENT=production` and `API_TOKEN` is empty, the process raises `RuntimeError` and refuses to start. If `CORS_ORIGINS` is `*` or empty in production, a warning is logged on startup.
+**Production startup validation** (`main.py::_validate_startup_config`): the process refuses to start with no token (`API_TOKENS` / `API_TOKEN`), a known default/placeholder token, `CORS_ORIGINS="*"`, a pipeline token that is not a write-scoped deterministic producer (when `PIPELINE_ENABLED=true`), misconfigured role principals (runner / promoter / issue filer / monitoring overlapping agent principals, deterministic producers or CANDIDATES producers, or not holding exactly `["write"]`; worker-alert principals that are agent or role principals), or — while the agent tier is required — an incomplete agent tier. Empty `CORS_ORIGINS` only logs an info line.
 
 ---
 
@@ -38,6 +38,10 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_API_URL` | `str` | `http://localhost:8090` | Base URL the service uses for self-referential links and pipeline callbacks. | Set to the external URL when behind a reverse proxy. |
 | `ALT_AGI_CORS_ORIGINS` | `str` | `""` | Comma-separated origins allowed for browser requests. `*` = allow all (dev only; **production refuses to start**). Empty = block all cross-origin. | Set to your dashboard origin in production: `https://dashboard.example.com`. |
 
+| `ALT_AGI_MAX_REQUEST_BODY_BYTES` | `int` | `2097152` | Request body cap (413 above) for every request, `/mcp` included. | Rarely. |
+| `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `int` | `33554432` | Cap for bulk endpoints: `POST /v1/snapshots`, `POST /v1/intelligence`, `PUT /v1/experiments/catalog`, `POST /v1/experiments/{id}/runner-result` and `/results`. | Raise only if runner results with many corners exceed 32 MB. |
+| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `str` | `pipeline,legacy-api-token,anonymous-test` | Principals whose CANDIDATES snapshots the pipeline ranks (plus the pipeline principal and admin principals; never role or agent principals). Others' snapshots are stored but never ranked. | Add the principal of any other trusted CANDIDATES producer. |
+
 ---
 
 ## External services
@@ -49,6 +53,8 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `float` | `15.0` | Timeout for all outbound HTTP requests (Marketaux, SEC EDGAR, backend). | Increase if SEC EDGAR or backend is slow. |
 | `ALT_AGI_MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. The unprefixed `MARKETAUX_API_TOKEN` is also accepted. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
 | `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). The unprefixed name is also accepted. | Always set. Without it, SEC EDGAR may throttle or block requests. |
+| `ALT_AGI_BLS_USER_AGENT` | `str` | `""` | Contact User-Agent for the BLS release-schedule iCal (CPI / PPI / employment dates in `EventCalendar`). Falls back to `SEC_EDGAR_USER_AGENT`; both empty → BLS source skipped. | Set in production. |
+| `ALT_AGI_POLYMARKET_MARKETS` | `str` | `""` | JSON list of fixed markets `[{"event_type": "FOMC_DECISION"\|"CPI", "date": "YYYY-MM-DD", "slug": "<gamma slug>"}]` → log-only `EventCalendar.event_odds`. Empty = disabled (no requests, no search). | Only to collect odds history. |
 | `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `float` | `10.0` | Per-request timeout for yfinance `history()` calls. | Raise only if Yahoo is consistently slow. |
 
 ---
@@ -63,6 +69,7 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `str` | `300/minute` | All `/v1/market-data/*` endpoints (responses are cached upstream for 5 minutes). |
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
 | `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
+| `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `str` | `300/minute` | `/v1/ops/alerts*` (webhook, worker, list), per principal. |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 
@@ -76,6 +83,8 @@ When a limit is exceeded the response is `429` with a `Retry-After` header.
 | `ALT_AGI_BACKUP_RETENTION_COUNT` | `int` | `7` | Number of newest backups kept. |
 | `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `bool` | `true` | Run a daily backup on NYSE trading days. |
 | `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `str` | `16:30` | US/Eastern time for the daily backup. |
+| `ALT_AGI_PURGE_SCHEDULE_ENABLED` | `bool` | `true` | Run the retention purge (`dry_run=false`, configured `*_RETENTION_DAYS`) once per NYSE trading day. It runs only after a backup completed today (ET) and never deletes PAPER_ACTUAL / LIVE_ACTUAL rows. |
+| `ALT_AGI_PURGE_SCHEDULE_TIME_ET` | `str` | `16:45` | US/Eastern time (HH:MM) of the scheduled purge; keep it after the backup. |
 
 See [Backup and restore](../deployment/backup-restore.md).
 
@@ -88,6 +97,10 @@ See [Backup and restore](../deployment/backup-restore.md).
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `int` | `90` | Intelligence records older than this are eligible for purge via `POST /v1/db/purge`. | Lower to reduce disk use; raise to extend history. |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `int` | `90` | Snapshots older than this are eligible for purge. | Same as intel retention in most deployments. |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `int` | `7` | `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` records older than this are purged. | Leave at default; fixture data is cheap and short-lived. |
+| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `int` | `90` | Finished `agent_runs` (with their `agent_evidence`) and `extractor_runs` older than this are purged; runs cited by open/escalated findings are kept. `0` disables. | |
+| `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` | `int` | `30` | `ops_alert_events` (every alert notification) older than this are purged. `0` = keep. | |
+| `ALT_AGI_ALERT_RESOLVED_RETENTION_DAYS` | `int` | `30` | Resolved `ops_alerts` older than this are purged (firing alerts and the heartbeat never). `0` = keep. | |
+| `ALT_AGI_DB_VOLUME_SIZE_BYTES` | `int` | `0` | Size of the volume holding `DB_PATH` for `altagi_db_volume_size_bytes` and the "DB file > 80% of volume" alert. `0` = the filesystem's total size. | Set when the DB volume is a quota on a larger filesystem. |
 | `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | `int` | `100000` | Log a `WARNING` when any single table exceeds this row count. | Lower for small deployments; raise for high-frequency systems. |
 
 ---
@@ -100,6 +113,7 @@ See [Backup and restore](../deployment/backup-restore.md).
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `int` | `30` | How often the pipeline checks for unprocessed session snapshots. | Rarely changed. Lower only if sub-30s intelligence latency is required. |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `int` | `90` | Circuit breaker — abort a pipeline run that exceeds this duration. | Raise if analytics are slow; lower to fail fast. |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `str` | `pipeline-runner-01` | `installation_id` stamped on all pipeline-published intelligence records. | Set to a unique ID per deployment so multi-node records are traceable. |
+| `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `int` | `4` | Dedicated thread pool for pipeline skill execution (hung provider calls never block API handlers). | Rarely. |
 | `ALT_AGI_PIPELINE_ENVIRONMENTS` | `str` | `paper` | Comma list (`paper`, `live`) of environments whose CANDIDATES snapshots the pipeline polls. | Add `live` only when the pipeline principal's token may read live. |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `str` | `""` | Base URL for Nemotron 3.5 Decision 8B model (catalyst classification). Empty = keyword fallback. | Set when you have a Nemotron inference endpoint available. |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `float` | `0.75` | Minimum Nemotron confidence for its decision to override keyword classification. | Lower to prefer Nemotron; raise to prefer keyword matching. |
@@ -156,6 +170,9 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `str` | `blocker,high` | PIPELINE_AUDIT defect severities from verified runs that become eligible for a GitHub issue (`GET /v1/agent/findings/escalations`). Empty disables escalation. | |
 | `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `int` | `3` | Hard cap on auto-filed issues per ET day (issues already recorded today count), taken blocker-first then oldest; also at most one per (record_id, check) per day. `0` = none. | Lower while the audit is new. |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `str` | `public` | Finding environments that may be escalated (the tracker may be a public repo). Add `paper`/`live` only for a private tracker. | |
+| `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `int` | `262144` | Kept payload per evidence-ledger entry (256 KB); larger reads are recorded digest-only (citable, not referenceable). | |
+| `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `int` | `2000` | Evidence entries per run that keep their payload. | |
+| `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `int` | `10000000` | Total kept evidence payload per run (10 MB). | |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `str` | `issue-filer` | Principals (write-scoped `ALT_AGI_API_TOKENS` names) that may read escalations and record filed issues / issue state (admin always; agent principals never). | Match the host filer's token name. |
 | `ALT_AGI_AGENT_VALUE_START_DATE` | `str` | `""` | Start of the value assessment window (YYYY-MM-DD ET); empty = the first verified scheduled run (persisted in `metadata.agent_value_start_date` on first use; reset only by deleting that row or setting this). | When re-baselining. |
 | `ALT_AGI_AGENT_VALUE_MIN_DAYS` | `int` | `28` | Trading days the verdict stays `COLLECTING`. | |
@@ -163,10 +180,40 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_MCP_ENABLED` | `bool` (optional) | unset | Serve the MCP server at `/mcp`. Unset → served only when `ALT_AGI_AGENT_URL` is set (agent tier on); `true`/`false` forces it on/off. When off, `/mcp` returns 404. `false` is refused in production while the tier is required. | `true` only for an external agent without `AGENT_URL`. |
 | `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `str` | `experiment-runner` | Principals allowed to publish the backtest catalog, claim experiments and post runner results/failures (403 for anyone else). Must not be agent principals or deterministic producers. | Match the runner's `ALT_AGI_API_TOKENS` name (`scopes: ["write"]`). |
 | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `str` | `experiment-promoter` | Principals allowed to record promotion PRs and their merged/closed state. | Match the promoter's token name. |
-| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` / `_SPLIT_FRACTION` / `_MIN_REPLICATION_DAYS` | `int` / `float` / `int` | `3` / `0.7` / `250` | Pre-registered evaluation windows (primary = last N years, replication = earliest N years without overlap, 70/30 IS/OOS). Stamped per experiment at creation. | |
-| `ALT_AGI_EXPERIMENT_MIN_TRADES` / `_MIN_OOS_TRADES` / `_MIN_DELTA_R` / `_MAX_P` / `_MAX_DD_WORSENING` / `_SHARPE_TOLERANCE` | numbers | `1000` / `300` / `0.02` / `0.05` / `0.02` / `0.05` | Verdict thresholds (see concepts/experiment-loop.md). Stamped per experiment at creation. | |
-| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` / `_MAX_ATTEMPTS` | `float` / `int` | `24` / `3` | Runner claim expiry and attempts before FAILED. | |
-| `ALT_AGI_EXPERIMENT_MAX_QUEUED` / `_MAX_PER_RUN` | `int` | `3` / `1` | Agent guards: max QUEUED/RUNNING experiments (409 queue full) and runnable proposals per agent run. | |
+| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` | `int` | `3` | Primary window = the last N years of the catalog data window. Stamped per experiment at creation. | |
+| `ALT_AGI_EXPERIMENT_SPLIT_FRACTION` | `float` | `0.7` | In-sample share of each window (by NYSE trading days); the rest is out-of-sample. | |
+| `ALT_AGI_EXPERIMENT_MIN_REPLICATION_DAYS` | `int` | `250` | Minimum trading days of the replication window (earliest years, no overlap); fewer → never PROMOTABLE. | |
+| `ALT_AGI_EXPERIMENT_MIN_TRADES` | `int` | `1000` | Trades per arm on the full window for IMPROVED / WORSE. | |
+| `ALT_AGI_EXPERIMENT_MIN_OOS_TRADES` | `int` | `300` | Trades per arm out-of-sample for IMPROVED / WORSE. | |
+| `ALT_AGI_EXPERIMENT_MIN_DELTA_R` | `float` | `0.02` | Minimum Δexpectancy (R per trade); \|Δ\| below it with enough trades is NO_EFFECT. | |
+| `ALT_AGI_EXPERIMENT_MAX_P` | `float` | `0.05` | Paired-by-day t-test significance level. | |
+| `ALT_AGI_EXPERIMENT_MAX_DD_WORSENING` | `float` | `0.02` | Variant max drawdown may be at most this much worse than baseline. | |
+| `ALT_AGI_EXPERIMENT_SHARPE_TOLERANCE` | `float` | `0.05` | Variant Sharpe must be ≥ baseline Sharpe − this. | |
+| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` | `float` | `24` | Runner claims expire after this (back to QUEUED, attempts + 1). | |
+| `ALT_AGI_EXPERIMENT_MAX_ATTEMPTS` | `int` | `3` | Attempts before FAILED. | |
+| `ALT_AGI_EXPERIMENT_MAX_QUEUED` | `int` | `3` | Agent guard: max QUEUED/RUNNING experiments (409 `EXPERIMENT_QUEUE_FULL`). | |
+| `ALT_AGI_EXPERIMENT_MAX_PER_RUN` | `int` | `1` | Agent guard: runnable proposals per agent run (409 `EXPERIMENT_RUN_LIMIT`). | |
+| `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` | `int` | `2` | Research no-ops justified only by a duplicate variant accepted per window (counted as low quality). | |
+| `ALT_AGI_EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS` | `int` | `7` | Rolling window for the duplicate no-op cap. | |
+| `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` | `int` | `20` | Trading days between forward-confirmation claims for MONITORING (merged) experiments. | |
+| `ALT_AGI_EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS` | `int` | `60` | Forward cadence once FORWARD_CONFIRMED. | |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_DAYS` | `int` | `60` | Forward verdicts act (REVERSAL_PROPOSED / FORWARD_CONFIRMED) only after this many trading days; informational before. | |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` | `int` | `200` | Forward trade minimum per arm (full window). | |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_OOS_TRADES` | `int` | `50` | Forward trade minimum per arm out-of-sample. | |
+
+---
+
+## Ops alerts
+
+`POST /v1/ops/alerts/webhook` (Alertmanager), `POST /v1/ops/alerts/worker` (alt-backend worker) and `GET /v1/ops/alerts`.
+
+| Variable | Type | Default | Description | When to set |
+|---|---|---|---|---|
+| `ALT_AGI_MONITORING_PRINCIPALS` | `str` | `monitoring` | Role principals for Alertmanager / Prometheus, confined to `POST /v1/ops/alerts/webhook` and `GET /metrics`; token must hold exactly `["write"]`. | Match the Alertmanager token name. |
+| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `str` | `orb-worker` | The only principals that may `POST /v1/ops/alerts/worker` (read scope suffices; never agent or role principals). An environment-restricted sender gets its single environment stamped. | Match the worker's token name. |
+| `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | `int` | `60` | A worker alert auto-resolves this long after its last notification unless repeated (repeats inside it are deduplicated). | |
+| `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | `int` | `600` | Alertmanager `Watchdog` heartbeat older than this → `monitoring.status=stale`. | |
+| `ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS` | `int` | `14400` | Alertmanager route `repeat_interval`; a firing alert not re-notified within 3× this is resolved `stale`. | Match your Alertmanager route. |
 
 ---
 
@@ -208,7 +255,6 @@ ALT_AGI_API_URL=https://agi.your-domain.example.com
 # Optional — agent tier (requires a running agent gateway)
 # ALT_AGI_AGENT_URL=http://agent:8642
 # ALT_AGI_AGENT_API_KEY=<your agent gateway key>
-# ALT_AGI_AGENT_MODEL=hermes-agent
 ```
 
 > [!CAUTION]

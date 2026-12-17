@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# smoke_test.sh — End-to-end curl coverage for all 43 alt-agi API endpoints.
+# smoke_test.sh — End-to-end curl coverage of the core alt-agi API paths (~50 of 91 operations).
 #
 # Usage:
 #   ALT_AGI_API_TOKEN=<token> ./scripts/smoke_test.sh

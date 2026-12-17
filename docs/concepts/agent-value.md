@@ -236,10 +236,10 @@ only on automatic signals — no human reviews needed:
   issue's closure** (completed / not planned or duplicate); an admin review verdict never
   counts and is reported separately as `admin_reviewed` — informational (non-defect) count,
   findings excluded as from unverified runs; experiments proposed by status and
-  `experiments_evaluated` / `experiments_improved` — **null** (with a note) until the
-  experiment loop (PR #8) is deployed: the hook `experiment_outcomes` tolerantly imports
+  `experiments_evaluated` / `experiments_improved` from
   `alt_agi.storage.experiments_eval.experiment_outcome_counts(db)` (verdicts in
-  `experiment_lifecycle`) and lights up automatically once that module exists; never
+  `experiment_lifecycle`, agent-proposed `agr_…` experiments only; +1 per forward-confirmed and
+  −1 per reverted promotion — see [Experiment loop](experiment-loop.md)); never
   inferred from proposal status, a spec field or an agent-reported `acceptance_met`; `tokens_per_confirmed_defect` (cost proxy);
   `median_hours_to_settle` (defect created → issue closure synced).
 - **Verdict**:
