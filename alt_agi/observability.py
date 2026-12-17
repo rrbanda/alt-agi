@@ -223,6 +223,15 @@ def mark_job_failure(job: str) -> None:
     JOB_CONSECUTIVE_FAILURES.labels(task=job).set(n)
 
 
+def reset_job_failures(job: str) -> None:
+    """Zero a job's consecutive-failure count (session boundary) without faking a success."""
+    with _job_lock:
+        had = job in _job_failures
+        _job_failures[job] = 0
+    if had:
+        JOB_CONSECUTIVE_FAILURES.labels(task=job).set(0)
+
+
 def _iso_to_unix(value: Any) -> float | None:
     if not value:
         return None
@@ -259,14 +268,24 @@ class _StateCollector:
         errors.add_metric([], float(status.get("total_errors") or 0))
         yield errors
 
+        # The error streak is per ET session: runs of an earlier session never count,
+        # so a failing evening cannot keep the alert firing into the next premarket.
+        try:
+            from alt_agi.market_calendar import session_date_et  # noqa: PLC0415
+            today = session_date_et()
+        except Exception:
+            today = None
         streak = 0
         last_ok: float | None = None
+        counting = True
         for entry in reversed(runs):
             st = entry.get("status")
             if st == "complete":
                 last_ok = _iso_to_unix(entry.get("completed_at"))
                 break
-            if st in ("error", "timeout"):
+            if counting and today is not None and entry.get("session_date") != today:
+                counting = False
+            if counting and st in ("error", "timeout"):
                 streak += 1
         g = GaugeMetricFamily(
             "altagi_pipeline_consecutive_errors",

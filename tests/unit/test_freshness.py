@@ -121,14 +121,22 @@ def test_pipeline_error_streak_collector(monkeypatch):
     log = runner._run_log
     saved = list(log)
     log.clear()
+    from alt_agi.market_calendar import session_date_et
+    today = session_date_et()
     log.extend([
-        {"status": "complete", "completed_at": "2026-12-15T14:36:00+00:00"},
-        {"status": "error"}, {"status": "timeout"}, {"status": "skipped"}, {"status": "error"},
+        {"status": "complete", "completed_at": "2026-12-15T14:36:00+00:00", "session_date": today},
+        {"status": "error", "session_date": today}, {"status": "timeout", "session_date": today},
+        {"status": "skipped", "session_date": today}, {"status": "error", "session_date": today},
     ])
     try:
         assert REGISTRY.get_sample_value("altagi_pipeline_consecutive_errors") == 3
         assert REGISTRY.get_sample_value("altagi_pipeline_last_success_timestamp_seconds") == \
             datetime.fromisoformat("2026-12-15T14:36:00+00:00").timestamp()
+        # errors of an earlier session never count toward today's streak
+        log.clear()
+        log.extend([{"status": "error", "session_date": "2000-01-03"}] * 6
+                   + [{"status": "error", "session_date": today}])
+        assert REGISTRY.get_sample_value("altagi_pipeline_consecutive_errors") == 1
     finally:
         log.clear()
         log.extend(saved)

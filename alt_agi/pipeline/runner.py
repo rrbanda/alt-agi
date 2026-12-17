@@ -606,12 +606,51 @@ def _warn_throttled(kind: str, msg: str, *args: Any) -> None:
         logger.debug(msg, *args)
 
 
-async def _poll_and_run() -> None:
+_counters_session: str | None = None   # ET session date the failure counters belong to
+
+# Jobs whose consecutive-failure gauges are reset at each ET session boundary.
+SESSION_SCOPED_JOBS = ("snapshot_chain", "premarket_scan", "premarket_regime", "event_calendar",
+                       "eligibility", "eligibility_halt_refresh")
+
+
+def _roll_session(today: str) -> None:
+    """Reset per-session failure state when the ET session date changes.
+
+    A bad evening (or any failure streak) must never carry into the next premarket:
+    throttled poll-failure counters and the per-job consecutive-failure gauges start
+    from zero each session. (altagi_pipeline_consecutive_errors only counts runs of
+    the current session — see observability._StateCollector._pipeline.)"""
+    global _counters_session
+    if _counters_session == today:
+        return
+    if _counters_session is not None:
+        logger.info("pipeline: new session %s — resetting failure counters (previous %s)",
+                    today, _counters_session)
+        _poll_failures.clear()
+        for job in SESSION_SCOPED_JOBS:
+            observability.reset_job_failures(job)
+    _counters_session = today
+
+
+def _chain_window_open(today: str, now: datetime | None = None) -> bool:
+    """The automatic CANDIDATES → ranking chain runs only before the session close.
+
+    A ranking computed after the close is useless to the worker and would be built
+    from after-hours prices; manual triggers (POST /v1/pipeline/trigger) bypass this."""
+    close = session_close_et(today)
+    if close is None:
+        return False
+    current = now if now is not None else datetime.now(timezone.utc)
+    return current < close
+
+
+async def _poll_and_run(*, manual: bool = False) -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
     _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
 
     # Session dates are US/Eastern trading days, never UTC dates.
     today = session_date_et()
+    _roll_session(today)
     if not is_trading_day(today):
         logger.debug("pipeline: %s is not an NYSE trading day — skipping poll", today)
         return
@@ -624,6 +663,10 @@ async def _poll_and_run() -> None:
     await _run_premarket_regime_if_needed(today, base, token)
     await _run_event_calendar_if_needed(today, base, token)
     await _run_eligibility_if_needed(today, base, token)
+
+    if not manual and not _chain_window_open(today):
+        logger.debug("pipeline: session %s closed — snapshot chain not run automatically", today)
+        return
 
     try:
         snapshots = await _list_candidate_snapshots(base, headers, today)
@@ -639,45 +682,61 @@ async def _poll_and_run() -> None:
 
     for snap in snapshots:
         snap_id = snap.get("snapshot_id", "")
-        content_digest = snap.get("content_digest", "")
-        snap_ctx = snap.get("context") or {}
-        strategy_id = snap_ctx.get("strategy_id", "")
-        environment = snap_ctx.get("environment", settings.ENVIRONMENT)
-
-        # Check if ranking already exists for this exact digest
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(
-                    f"{base}/v1/intelligence",
-                    params={
-                        "typed_output_type": "CandidateRanking",
-                        "strategy_id": strategy_id,
-                        "environment": environment,
-                        "session_date": today,
-                        "exclude_expired": "true",
-                        "limit": "5",
-                    },
-                    headers=headers,
-                )
-                if r.status_code != 200:
-                    raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
-                _poll_failures.pop("ranking-check", None)
-                if r.status_code == 200:
-                    for rec in r.json().get("items", []):
-                        ranked_digest = (rec.get("typed_output") or {}).get(
-                            "candidate_content_digest", ""
-                        )
-                        if ranked_digest == content_digest:
-                            logger.debug(
-                                "pipeline: ranking exists snap=%s digest=%s",
-                                snap_id, content_digest[:12],
-                            )
-                            break
-                    else:
-                        await _run_pipeline_for_snapshot(snap, base, token, today)
+            if await _ranking_exists(snap, base, headers, today):
+                continue
         except Exception as exc:
             _warn_throttled("ranking-check", "pipeline: ranking check failed for snap=%s: %s",
                             snap_id, exc)
+            continue
+        _poll_failures.pop("ranking-check", None)
+        try:
+            await _run_pipeline_for_snapshot(snap, base, token, today)
+        except Exception as exc:  # _run_pipeline_for_snapshot records its own errors
+            logger.error("pipeline: skill chain crashed snap=%s: %s", snap_id, exc, exc_info=True)
+
+
+async def _ranking_exists(snap: dict[str, Any], base: str, headers: dict[str, str],
+                          session_date: str) -> bool:
+    """True when a CandidateRanking for this CANDIDATES snapshot is already stored.
+
+    Derived from the database (survives restarts) and deliberately includes EXPIRED
+    rankings: the ranking expires at 16:30 ET, and checking only unexpired records made
+    every evening poll re-run the chain for the morning's snapshot — whose
+    content-addressed ranking id then 409'd against the stored record on every poll.
+    A snapshot counts as ranked when a ranking cites its snapshot id or its digest.
+    """
+    snap_id = snap.get("snapshot_id", "")
+    content_digest = snap.get("content_digest", "")
+    snap_ctx = snap.get("context") or {}
+    async with httpx.AsyncClient(timeout=10) as client:
+        r = await client.get(
+            f"{base}/v1/intelligence",
+            params={
+                "typed_output_type": "CandidateRanking",
+                "strategy_id": snap_ctx.get("strategy_id", ""),
+                "environment": snap_ctx.get("environment", settings.ENVIRONMENT),
+                "session_date": session_date,
+                "exclude_expired": "false",
+                "limit": "200",
+            },
+            headers=headers,
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
+    for rec in r.json().get("items", []):
+        if _ranking_cites_snapshot(rec, snap_id, content_digest):
+            logger.debug("pipeline: ranking exists snap=%s digest=%s", snap_id, content_digest[:12])
+            return True
+    return False
+
+
+def _ranking_cites_snapshot(rec: dict[str, Any], snap_id: str, content_digest: str) -> bool:
+    to = rec.get("typed_output") or {}
+    if snap_id and (to.get("candidate_snapshot_id") == snap_id
+                    or snap_id in (rec.get("input_snapshot_ids") or [])):
+        return True
+    return bool(content_digest) and to.get("candidate_content_digest") == content_digest
 
 
 async def _run_pipeline_for_snapshot(
@@ -1034,7 +1093,7 @@ async def trigger_now(session_date: str | None = None) -> dict[str, Any]:
             "reason": f"no CANDIDATES snapshots for session={today}",
         }
 
-    event_bus.spawn(_poll_and_run())
+    event_bus.spawn(_poll_and_run(manual=True))
     return {
         "triggered": True,
         "session_date": today,

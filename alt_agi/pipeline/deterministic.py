@@ -573,6 +573,21 @@ class DeterministicSkillRunner:
             )
         return ok
 
+    @staticmethod
+    def _ranking_matches(rec: dict[str, Any], snap_id: str, content_digest: str) -> bool:
+        """A deterministic v2 CandidateRanking of this CANDIDATES snapshot."""
+        to = rec.get("typed_output") or {}
+        if isinstance(to, str):
+            try:
+                to = json.loads(to)
+            except ValueError:
+                return False
+        if to.get("ranking_method_id") != "deterministic-weighted-v2":
+            return False
+        if snap_id and to.get("candidate_snapshot_id") == snap_id:
+            return True
+        return bool(content_digest) and to.get("candidate_content_digest") == content_digest
+
     def _stored(self, post_result: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
         """Return the published record itself (with typed_output), not the POST ack.
 
@@ -1266,21 +1281,26 @@ class DeterministicSkillRunner:
         snap_id = candidates_snapshot["snapshot_id"]
         content_digest = candidates_snapshot.get("content_digest", "")
 
-        # Idempotency: check for existing ranking matching this snapshot digest
-        existing = self._get("/v1/intelligence", params={
+        # Idempotency: one ranking per CANDIDATES snapshot. Expired rankings count too
+        # (they expire at 16:30 ET; a later re-run must not re-rank the same snapshot),
+        # and the environment is required — CandidateRanking is PAPER_ACTUAL/LIVE_ACTUAL
+        # and the list endpoint fails closed to PUBLIC_OBSERVATION without it.
+        params = {
             "typed_output_type": "CandidateRanking",
             "strategy_id": self._ctx["strategy_id"],
             "session_date": self._session_date,
-            "exclude_expired": "true",
-            "limit": "5",
-        })
+            "exclude_expired": "false",
+            "limit": "200",
+        }
+        if self._ctx.get("environment"):
+            params["environment"] = self._ctx["environment"]
+        existing = self._get("/v1/intelligence", params=params)
         for rec in existing.get("items", []):
-            existing_to = rec.get("typed_output") or {}
-            existing_digest = existing_to.get("candidate_content_digest", "")
-            existing_method = existing_to.get("ranking_method_id", "")
-            if existing_digest == content_digest and existing_method == "deterministic-weighted-v2":
-                logger.info("pipeline: v2 ranking already exists for digest=%s", content_digest[:12])
-                return {"created": False, "existing": rec}
+            if self._ranking_matches(rec, snap_id, content_digest):
+                logger.info("pipeline: v2 ranking already exists for snap=%s digest=%s",
+                            snap_id[:12], content_digest[:12])
+                return {"created": False, "existing": rec,
+                        "degraded_inputs": list((rec.get("metrics") or {}).get("degraded_inputs") or [])}
 
         # Extract candidates
         payload = candidates_snapshot.get("payload", {})
@@ -1704,7 +1724,21 @@ class DeterministicSkillRunner:
             ],
         }
 
-        result = self._post("/v1/intelligence", record)
+        try:
+            result = self._post("/v1/intelligence", record)
+        except httpx.HTTPStatusError as exc:
+            if exc.response is None or exc.response.status_code != 409:
+                raise
+            # The ranking id is content-addressed per snapshot: a 409 means this snapshot
+            # was already ranked (by an earlier run, with earlier prices). That stored
+            # ranking is the decision of record — treat as done, never re-publish.
+            prev = self._get(f"/v1/intelligence/{record['intelligence_id']}")
+            if not (isinstance(prev, dict) and self._ranking_matches(prev, snap_id, content_digest)):
+                raise
+            logger.info("pipeline: ranking %s already stored for snap=%s — keeping it",
+                        record["intelligence_id"], snap_id[:12])
+            return {"created": False, "existing": prev, "intelligence_id": record["intelligence_id"],
+                    "degraded_inputs": list((prev.get("metrics") or {}).get("degraded_inputs") or [])}
         result = {**result, "degraded_inputs": degraded_inputs}
         logger.info(
             "pipeline: opportunity-ranking v2 published session=%s created=%s completeness=%s "

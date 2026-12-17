@@ -144,6 +144,7 @@ async def test_snapshot_list_failures_are_logged_at_warning_throttled(monkeypatc
                "_run_event_calendar_if_needed", "_run_eligibility_if_needed"):
         monkeypatch.setattr(runner_mod, fn, _noop)
     monkeypatch.setattr(runner_mod, "_list_candidate_snapshots", _list)
+    monkeypatch.setattr(runner_mod, "_chain_window_open", lambda d: True)
     monkeypatch.setattr(runner_mod, "POLL_FAILURE_WARN_EVERY", 3)
     runner_mod._poll_failures.clear()
     with caplog.at_level(logging.DEBUG, logger="alt_agi.pipeline.runner"):
