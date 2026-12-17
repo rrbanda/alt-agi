@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from alt_agi.api.auth import require_token
-from alt_agi.api.snapshots import _validate_snapshot, _repo as _snap_repo
+from alt_agi.api.snapshots import _validate_snapshot, snapshot_row, _repo as _snap_repo
 from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import get_duck
@@ -86,10 +86,20 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
             detail="Backend returned no snapshots — no data was imported",
         )
 
+    return await store_backend_snapshots(snapshots)
+
+
+async def store_backend_snapshots(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate and store backend snapshots through the canonical snapshot path.
+
+    Shared by POST /v1/import/backend and the post-close import (agent_tier/post_close_import.py).
+    Returns {"imported", "skipped", "rejected", "total", "snapshot_ids"}.
+    """
     repo = _snap_repo()
     imported = 0
     skipped = 0
     rejected: list[dict] = []
+    stored_ids: list[str] = []
 
     for snap in snapshots:
         snap_id = snap.get("snapshot_id")
@@ -104,30 +114,10 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
             skipped += 1
             continue
 
-        context = snap.get("context", {})
-        row = {
-            "snapshot_id": snap_id,
-            "snapshot_type": snap.get("snapshot_type", ""),
-            "installation_id": context.get("installation_id", ""),
-            "environment": context.get("environment", ""),
-            "account_ref": context.get("account_ref", ""),
-            "strategy_id": context.get("strategy_id", ""),
-            "strategy_version": context.get("strategy_version", ""),
-            "config_digest": context.get("config_digest", ""),
-            "session_id": context.get("session_id"),
-            "session_date": context.get("session_date"),
-            "data_feed": context.get("data_feed", ""),
-            "source_type": context.get("source_type", ""),
-            "quality": snap.get("quality", "PARTIAL"),
-            "content_digest": snap.get("content_digest", ""),
-            "observed_at": snap.get("observed_at", ""),
-            "available_at": snap.get("available_at", ""),
-            "payload": snap.get("payload", {}),
-            "limitations": snap.get("limitations", []),
-            "source_ref": snap.get("source_ref", "backend"),
-        }
+        row = snapshot_row(snap, default_source_ref="backend", default_quality="PARTIAL")
         try:
             result = await repo.insert(row)
+            stored_ids.append(snap_id)
             if result == "created":
                 imported += 1
             else:
@@ -147,4 +137,5 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
         "skipped": skipped,
         "rejected": rejected,
         "total": len(snapshots),
+        "snapshot_ids": stored_ids,
     }

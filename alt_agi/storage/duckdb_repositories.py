@@ -221,7 +221,23 @@ class SnapshotRepo:
         identity; any client ``content_digest`` is preserved as the producer digest.
         """
         snap_id = row["snapshot_id"]
-        canonical, content = resolve_snapshot_digests(row, row.get("content_digest"))
+        # A session_date inferred from the payload (api/snapshots.resolve_session_date)
+        # is not client-supplied context: digest the row as the client sent it.
+        digest_row = {**row, "session_date": None} if row.get("session_date_inferred") else row
+        canonical, content = resolve_snapshot_digests(digest_row, row.get("content_digest"))
+        # Equivalent identity: an explicit context.session_date equal to the payload's
+        # own session_date matches a row first stored with that date inferred.
+        alt_canonical = None
+        payload = row.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except ValueError:
+                payload = None
+        if (not row.get("session_date_inferred") and row.get("session_date")
+                and isinstance(payload, dict) and payload.get("session_date") == row.get("session_date")):
+            alt_canonical = resolve_snapshot_digests({**row, "session_date": None},
+                                                     row.get("content_digest"))[0]
 
         def _do():
             db = self._db._db
@@ -232,7 +248,7 @@ class SnapshotRepo:
                 ).fetchone()
                 if existing:
                     db.execute("ROLLBACK")
-                    if existing[0] == canonical:
+                    if existing[0] in (canonical, alt_canonical):
                         return "exists"
                     raise ConflictError(
                         snap_id, f"Snapshot {snap_id!r} exists with different content"

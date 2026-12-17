@@ -660,7 +660,8 @@ async def _record_agent_findings(body: dict[str, Any], producer: str) -> None:
         await AgentFindingsRepo(get_duck()).record_from_advisory(
             intelligence_id=body["intelligence_id"], run_id=body["producer_run_id"],
             typed_output=body.get("typed_output") or {}, skill=body.get("skill_name"),
-            session_date=ctx.get("session_date"), strategy_id=ctx.get("strategy_id"))
+            session_date=ctx.get("session_date"), strategy_id=ctx.get("strategy_id"),
+            environment=ctx.get("environment"))
     except Exception:
         logging.getLogger(__name__).warning(
             "agent findings extraction failed for %s", body.get("intelligence_id"), exc_info=True)

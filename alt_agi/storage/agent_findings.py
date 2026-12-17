@@ -8,9 +8,14 @@ SESSION_DEBRIEF) becomes one finding that a human reviews:
 
 ``actioned`` carries an ``actioned_ref`` (commit, PR, experiment id) — the strongest
 evidence of value. Near-identical statements repeated across days are deduplicated
-by a normalized-text hash per kind: a repeat bumps ``occurrences`` / ``last_seen_at``
+by a normalized-text hash keyed on (kind, strategy_id, skill): a repeat bumps ``occurrences`` / ``last_seen_at``
 on the existing finding instead of creating a new one, so a finding the agent keeps
-restating counts once in the value metrics.
+restating counts once in the value metrics. Normalization ignores only case,
+whitespace, punctuation and ISO dates — numbers are kept, so "VIX closed at 27.4" and
+"VIX closed at 31.0" are different findings.
+
+Open questions carry no evidence (they are plain strings), so they are stored as
+findings (``details.ungrounded = true``) but excluded from the headline value totals.
 
 ``observation_flag`` is reserved for flagged observations (not auto-extracted).
 Findings are the value record and are not purged with the agent-run audit trail.
@@ -35,7 +40,7 @@ _COLS = (
     "finding_id", "run_id", "intelligence_id", "kind", "statement", "statement_hash",
     "grounded_in", "status", "reviewer", "review_note", "actioned_ref", "created_at",
     "reviewed_at", "occurrences", "last_seen_at", "last_run_id", "last_intelligence_id",
-    "skill", "session_date", "strategy_id", "details",
+    "skill", "session_date", "strategy_id", "details", "environment",
 )
 _JSON_COLS = ("grounded_in", "details")
 _TS_COLS = ("created_at", "reviewed_at", "last_seen_at")
@@ -64,27 +69,45 @@ def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
             skill                VARCHAR,
             session_date         VARCHAR,
             strategy_id          VARCHAR,
-            details              JSON
+            details              JSON,
+            environment          VARCHAR
         )
     """)
-    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_findings_hash "
-                 "ON agent_findings (kind, statement_hash)")
+    conn.execute(_KEY_INDEX)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_findings_status ON agent_findings (status, created_at)")
 
 
-_NON_WORD = re.compile(r"[^a-z0-9#\s]+")
-_DIGITS = re.compile(r"\d+(?:[.,]\d+)*")
+_KEY_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_findings_key "
+              "ON agent_findings (kind, strategy_id, skill, statement_hash)")
+
+
+def migration_11_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
+    """Bring a file created by the first build of migration 10 to the current shape:
+    ``environment`` column and the (kind, strategy_id, skill, statement_hash) key.
+    Idempotent; existing rows keep their ids and hashes."""
+    conn.execute("ALTER TABLE agent_findings ADD COLUMN IF NOT EXISTS environment VARCHAR")
+    conn.execute("UPDATE agent_findings SET strategy_id = '' WHERE strategy_id IS NULL")
+    conn.execute("UPDATE agent_findings SET skill = '' WHERE skill IS NULL")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_findings_hash")
+    conn.execute(_KEY_INDEX)
+
+
+_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_NON_WORD = re.compile(r"[^a-z0-9#%.\s]+")
+_STRAY_DOT = re.compile(r"(?<!\d)\.|\.(?!\d)")
 _SPACE = re.compile(r"\s+")
 
 
 def normalize_statement(text: str) -> str:
-    """Lowercase, numbers → ``#``, punctuation dropped, whitespace collapsed.
+    """Lowercase, ISO dates → ``#date``, punctuation dropped (decimal points and ``%``
+    inside numbers kept), whitespace collapsed. Numbers are NOT normalized:
 
-    "VIX closed at 27.4 on 2026-12-15." and "VIX closed at 31.0 on 2026-12-16" normalize
-    identically: the same claim restated on another day counts once.
+    "VIX closed at 27.4 on 2026-12-15." and "vix closed at 27.4 on 2026-12-16" are the same
+    finding; "VIX closed at 31.0" is a different one.
     """
-    t = _DIGITS.sub("#", (text or "").lower())
+    t = _ISO_DATE.sub("#date", (text or "").lower())
     t = _NON_WORD.sub(" ", t)
+    t = _STRAY_DOT.sub(" ", t)
     return _SPACE.sub(" ", t).strip()
 
 
@@ -92,8 +115,9 @@ def statement_hash(text: str) -> str:
     return hashlib.sha256(normalize_statement(text).encode()).hexdigest()
 
 
-def finding_id_for(kind: str, digest: str) -> str:
-    return "fnd_" + hashlib.sha256(f"{kind}|{digest}".encode()).hexdigest()[:20]
+def finding_id_for(kind: str, digest: str, strategy_id: str | None = "", skill: str | None = "") -> str:
+    key = f"{kind}|{strategy_id or ''}|{skill or ''}|{digest}"
+    return "fnd_" + hashlib.sha256(key.encode()).hexdigest()[:20]
 
 
 def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
@@ -110,7 +134,8 @@ def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
                         "details": {k: h[k] for k in ("test_plan", "experiment_id") if h.get(k)}})
     for q in typed_output.get("open_questions") or []:
         if isinstance(q, str) and q.strip():
-            out.append({"kind": "open_question", "statement": q, "grounded_in": [], "details": {}})
+            out.append({"kind": "open_question", "statement": q, "grounded_in": [],
+                        "details": {"ungrounded": True}})
     return out
 
 
@@ -138,7 +163,8 @@ class AgentFindingsRepo:
 
     async def record_from_advisory(self, *, intelligence_id: str, run_id: str,
                                    typed_output: dict[str, Any], skill: str | None,
-                                   session_date: str | None, strategy_id: str | None) -> dict[str, int]:
+                                   session_date: str | None, strategy_id: str | None,
+                                   environment: str | None = None) -> dict[str, int]:
         """Insert new findings / count repeats. Returns {"created": n, "repeated": m}."""
         items = extract_findings(typed_output)
 
@@ -149,7 +175,7 @@ class AgentFindingsRepo:
             seen: set[str] = set()
             for item in items:
                 digest = statement_hash(item["statement"])
-                fid = finding_id_for(item["kind"], digest)
+                fid = finding_id_for(item["kind"], digest, strategy_id, skill)
                 if fid in seen:          # the same claim twice in one record counts once
                     continue
                 seen.add(fid)
@@ -159,11 +185,11 @@ class AgentFindingsRepo:
                     db.execute(
                         "INSERT INTO agent_findings (finding_id, run_id, intelligence_id, kind, statement, "
                         "statement_hash, grounded_in, status, created_at, occurrences, last_seen_at, "
-                        "last_run_id, last_intelligence_id, skill, session_date, strategy_id, details) "
-                        "VALUES (?,?,?,?,?,?,?,'open',?,1,?,?,?,?,?,?,?)",
+                        "last_run_id, last_intelligence_id, skill, session_date, strategy_id, details, "
+                        "environment) VALUES (?,?,?,?,?,?,?,'open',?,1,?,?,?,?,?,?,?,?)",
                         [fid, run_id, intelligence_id, item["kind"], item["statement"][:2000], digest,
-                         json.dumps(item["grounded_in"]), now, now, run_id, intelligence_id, skill,
-                         session_date, strategy_id, json.dumps(item["details"])])
+                         json.dumps(item["grounded_in"]), now, now, run_id, intelligence_id, skill or "",
+                         session_date, strategy_id or "", json.dumps(item["details"]), environment])
                     created += 1
                 elif existing[0] != intelligence_id:
                     db.execute(
@@ -182,8 +208,19 @@ class AgentFindingsRepo:
         return _row(row) if row else None
 
     async def list(self, *, status: str | None = None, kind: str | None = None,
-                   since: datetime | None = None, limit: int = 100) -> list[dict[str, Any]]:
+                   since: datetime | None = None, limit: int = 100,
+                   environments: set[str] | frozenset[str] | None = None,
+                   environment: str | None = None) -> list[dict[str, Any]]:
+        """``environments`` (a token's allowed list): only findings from those account
+        environments or ``public``; ``environment``: one environment exactly."""
         where, params = [], []
+        if environments is not None:
+            allowed = sorted(set(environments) | {"public"})
+            where.append(f"environment IN ({', '.join('?' for _ in allowed)})")
+            params += allowed
+        if environment:
+            where.append("environment=?")
+            params.append(environment)
         if status:
             where.append("status=?")
             params.append(status)
