@@ -547,7 +547,10 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
             resp = await client.get(
                 f"{base}/v1/snapshots",
                 params={"snapshot_type": "CANDIDATES", "session_date": session_date,
-                        "environment": env, "limit": "10"},
+                        "environment": env, "limit": "10",
+                        # producer filter in SQL (before limit): untrusted rows cannot
+                        # crowd trusted ones out of the page
+                        "trusted_candidate_producers": "true"},
                 headers=headers,
             )
             if resp.status_code != 200:

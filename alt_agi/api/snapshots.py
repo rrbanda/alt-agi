@@ -221,6 +221,10 @@ async def list_snapshots(
     ),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    trusted_candidate_producers: bool = Query(
+        False, description="true → only snapshots produced by a trusted CANDIDATES producer "
+                           "(ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS, the pipeline principal, admins; "
+                           "pre-migration legacy rows) — filtered before limit (pipeline polling)."),
     _auth=Depends(require_token),
 ) -> dict:
     """List snapshots (newest recorded first) with environment isolation.
@@ -231,7 +235,14 @@ async def list_snapshots(
 
     known = parse_known_at(known_at)
     repo = _repo()
+    producer_filter: dict[str, Any] = {}
+    if trusted_candidate_producers:
+        from alt_agi.api.provenance import candidate_snapshot_producers  # noqa: PLC0415
+        from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY  # noqa: PLC0415
+        producer_filter = {"produced_by_in": candidate_snapshot_producers(),
+                           "legacy_before": await get_duck().get_metadata(SNAPSHOT_PRODUCED_BY_SINCE_KEY)}
     rows = await repo.list(
+        **producer_filter,
         known_at=known,
         snapshot_type=snapshot_type,
         source_type=source_type,

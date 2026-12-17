@@ -173,13 +173,13 @@ groups:
           description: "Check GET /v1/db/stats and the scheduled purge (log 'purge: scheduled purge'); lower *_RETENTION_DAYS or grow the volume."
 
       - alert: AltAgiPurgeFailing
-        expr: increase(altagi_purge_runs_total{outcome="error"}[1d]) > 0
+        expr: increase(altagi_purge_runs_total{outcome=~"error|skipped_no_backup"}[1d]) > 0
         for: 0m
         labels:
           severity: warning
         annotations:
-          summary: "alt-agi scheduled retention purge failed"
-          description: "Check logs for 'purge: scheduled purge failed'; preview with POST /v1/db/purge?dry_run=true."
+          summary: "alt-agi scheduled retention purge failed or was skipped (no backup today)"
+          description: "Check logs for 'purge: scheduled purge failed|skipped' and the 16:30 ET backup; preview with POST /v1/db/purge?dry_run=true."
 
       - alert: AltAgiKillSwitchHalted
         expr: altagi_kill_switch_halted == 1

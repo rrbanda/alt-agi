@@ -3,7 +3,14 @@
 The scheduled purge (``ALT_AGI_PURGE_SCHEDULE_ENABLED``, default on) runs
 ``dry_run=false`` with the configured ``*_RETENTION_DAYS`` once per NYSE trading day at
 ``ALT_AGI_PURGE_SCHEDULE_TIME_ET`` (16:45 ET, after the 16:30 backup). A retention of 0
-disables that category. Experiments, quarantine_log, QUARANTINED_FIXTURE rows and the
+disables that category. Safeguards of the automatic purge:
+- it runs only when a backup completed today (ET); otherwise it is skipped
+  (``altagi_purge_runs_total{outcome="skipped_no_backup"}``) and retried every
+  ``RETRY_SECONDS`` up to ``MAX_RETRIES`` times;
+- PAPER_ACTUAL / LIVE_ACTUAL snapshots and intelligence are never deleted (``protect_actual``);
+  the manual POST /v1/db/purge keeps its behaviour;
+- (both paths) snapshots cited by an intelligence record and agent runs/evidence cited by
+  an open or escalated finding are kept. Experiments, quarantine_log, QUARANTINED_FIXTURE rows and the
 append-only ops tables are never purged (see PurgeRepo).
 """
 from __future__ import annotations
@@ -33,7 +40,8 @@ def _resolve(override: int | None, configured: int) -> int | None:
 async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = None,
                     snapshot_retention_days: int | None = None,
                     fixture_retention_days: int | None = None,
-                    agent_audit_retention_days: int | None = None) -> dict[str, Any]:
+                    agent_audit_retention_days: int | None = None,
+                    protect_actual: bool = False) -> dict[str, Any]:
     purge_repo = PurgeRepo(db)
     i_ret = _resolve(intel_retention_days, settings.INTEL_RETENTION_DAYS)
     s_ret = _resolve(snapshot_retention_days, settings.SNAPSHOT_RETENTION_DAYS)
@@ -41,9 +49,11 @@ async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = Non
     a_ret = _resolve(agent_audit_retention_days, settings.AGENT_AUDIT_RETENTION_DAYS)
 
     intel_result = await purge_repo.purge_expired_intelligence(
-        intel_retention_days=i_ret, fixture_retention_days=f_ret, dry_run=dry_run)
+        intel_retention_days=i_ret, fixture_retention_days=f_ret, dry_run=dry_run,
+        protect_actual=protect_actual)
     snap_result = await purge_repo.purge_old_snapshots(
-        snapshot_retention_days=s_ret, fixture_retention_days=f_ret, dry_run=dry_run)
+        snapshot_retention_days=s_ret, fixture_retention_days=f_ret, dry_run=dry_run,
+        protect_actual=protect_actual)
     audit_result = await purge_repo.purge_agent_audit(retention_days=a_ret, dry_run=dry_run)
 
     if not dry_run:
@@ -53,6 +63,7 @@ async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = Non
     total_key = "total_eligible" if dry_run else "total_deleted"
     return {
         "dry_run": dry_run,
+        "protect_actual": protect_actual,
         "intelligence": intel_result,
         "snapshots": snap_result,
         "agent_audit": audit_result,
@@ -66,10 +77,31 @@ async def run_purge(db, *, dry_run: bool, intel_retention_days: int | None = Non
     }
 
 
+RETRY_SECONDS = 600
+MAX_RETRIES = 6
+
+
+def backup_completed_today(now: datetime | None = None) -> bool:
+    """True when the newest completed backup was created on today's ET date."""
+    from alt_agi.market_calendar import ET  # noqa: PLC0415
+    from alt_agi.observability import newest_backup_timestamp  # noqa: PLC0415
+    now = now or datetime.now(timezone.utc)
+    newest = newest_backup_timestamp(settings.BACKUP_DIR)
+    if newest is None:
+        return False
+    return datetime.fromtimestamp(newest, timezone.utc).astimezone(ET).date() == now.astimezone(ET).date()
+
+
 async def scheduled_purge(db) -> dict[str, Any]:
-    """One scheduled purge (dry_run=false): logs the counts and updates the metrics."""
+    """One scheduled purge (dry_run=false, *_ACTUAL protected), only after today's backup.
+    Logs the counts and updates the metrics; returns {"skipped": reason} when skipped."""
+    if not backup_completed_today():
+        observability.PURGE_RUNS.labels(outcome="skipped_no_backup").inc()
+        logger.warning("purge: scheduled purge skipped — no backup completed today in %s",
+                       settings.BACKUP_DIR)
+        return {"skipped": "no_backup_today"}
     try:
-        result = await run_purge(db, dry_run=False)
+        result = await run_purge(db, dry_run=False, protect_actual=True)
     except Exception:
         observability.PURGE_RUNS.labels(outcome="error").inc()
         raise
@@ -93,9 +125,14 @@ async def run_purge_schedule(get_db: Callable[[], Any], at_et: str) -> None:
         target = next_backup_at(datetime.now(timezone.utc), at_et)
         logger.info("purge: next scheduled purge at %s", target.isoformat())
         await asyncio.sleep(max((target - datetime.now(timezone.utc)).total_seconds(), 1.0))
-        try:
-            await scheduled_purge(get_db())
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.error("purge: scheduled purge failed: %s", exc, exc_info=True)
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                result = await scheduled_purge(get_db())
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("purge: scheduled purge failed: %s", exc, exc_info=True)
+                break
+            if not result.get("skipped") or attempt == MAX_RETRIES:
+                break
+            await asyncio.sleep(RETRY_SECONDS)   # the backup may still be running

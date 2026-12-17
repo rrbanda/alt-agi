@@ -296,7 +296,9 @@ def test_body_limit_paths():
 
 async def test_scheduled_purge_deletes_and_records_metrics(db, monkeypatch):
     from alt_agi import observability
+    from alt_agi.ops import purge as purge_mod
     from alt_agi.ops.purge import scheduled_purge
+    monkeypatch.setattr(purge_mod, "backup_completed_today", lambda now=None: True)
     from alt_agi.storage.duckdb_repositories import SnapshotRepo
     snap = _snap("fx-old", snapshot_type="MARKET")
     snap["context"]["source_type"] = "SYNTHETIC_FIXTURE"
@@ -336,3 +338,138 @@ def test_db_disk_usage(tmp_path):
     assert u["file_bytes"] == 1024 and u["volume_bytes"] > 0 and u["free_bytes"] > 0
     assert db_disk_usage(str(f), 5000)["volume_bytes"] == 5000
     assert db_disk_usage(":memory:") is None
+
+
+async def _old_snapshot(db, snap_id: str, source_type: str, environment: str = "paper") -> None:
+    from alt_agi.api.snapshots import snapshot_row
+    from alt_agi.storage.duckdb_repositories import SnapshotRepo
+    snap = _snap(snap_id, snapshot_type="TRADE_OUTCOME")
+    snap["context"].update(source_type=source_type, environment=environment)
+    await SnapshotRepo(db).insert(snapshot_row(snap))
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE snapshots SET recorded_at = now() - INTERVAL 200 DAY WHERE snapshot_id=?", [snap_id]))
+
+
+async def _cite(db, intel_id: str, snapshot_ids: list[str], source_type: str = "PUBLIC_OBSERVATION",
+                valid_until: str = "now() + INTERVAL 1 DAY") -> None:
+    await db.run_async(lambda: db._db.execute(
+        "INSERT INTO intelligence (intelligence_id, producer_run_id, skill_name, skill_version, model_id, "
+        "installation_id, environment, account_ref, strategy_id, strategy_version, config_digest, data_feed, "
+        "source_type, input_snapshot_ids, as_of, valid_until, status, recorded_at) VALUES "
+        f"(?, 'r', 's', '1', 'deterministic', 'i', 'paper', 'a', 'ALT-ORB-01', '1', 'c', 'iex', ?, ?, "
+        f"now() - INTERVAL 300 DAY, {valid_until}, 'COMPLETE', now() - INTERVAL 300 DAY)",
+        [intel_id, source_type, json.dumps(snapshot_ids)]))
+
+
+async def _ids(db, table: str, col: str) -> set[str]:
+    rows = await db.run_async(lambda: db._db.execute(f"SELECT {col} FROM {table}").fetchall())
+    return {r[0] for r in rows}
+
+
+async def test_scheduled_purge_keeps_actual_and_cited_snapshots(db, monkeypatch):
+    from alt_agi.ops import purge as purge_mod
+    monkeypatch.setattr(purge_mod, "backup_completed_today", lambda now=None: True)
+    await _old_snapshot(db, "paper-old", "PAPER_ACTUAL")
+    await _old_snapshot(db, "live-old", "LIVE_ACTUAL", "live")
+    await _old_snapshot(db, "replay-old", "HISTORICAL_REPLAY")
+    await _old_snapshot(db, "replay-cited", "HISTORICAL_REPLAY")
+    await _cite(db, "intel-cites", ["replay-cited"])
+    await _cite(db, "intel-actual-stale", [], source_type="PAPER_ACTUAL",
+                valid_until="now() - INTERVAL 200 DAY")
+    await _cite(db, "intel-replay-stale", [], source_type="HISTORICAL_REPLAY",
+                valid_until="now() - INTERVAL 200 DAY")
+    result = await purge_mod.scheduled_purge(db)
+    assert result["protect_actual"] is True
+    assert await _ids(db, "snapshots", "snapshot_id") == {"paper-old", "live-old", "replay-cited"}
+    assert result["snapshots"]["actual_snapshots_retained"] == 2
+    assert result["snapshots"]["cited_snapshots_retained"] == 1
+    assert await _ids(db, "intelligence", "intelligence_id") == {"intel-cites", "intel-actual-stale"}
+
+
+async def test_manual_purge_deletes_old_actual_but_never_cited(db):
+    from alt_agi.ops.purge import run_purge
+    await _old_snapshot(db, "paper-old", "PAPER_ACTUAL")
+    await _old_snapshot(db, "paper-cited", "PAPER_ACTUAL")
+    await _cite(db, "intel-cites", ["paper-cited"])
+    preview = await run_purge(db, dry_run=True)
+    assert preview["snapshots"]["total_eligible"] == 1 and preview["snapshots"]["cited_snapshots_retained"] == 1
+    await run_purge(db, dry_run=False)
+    assert await _ids(db, "snapshots", "snapshot_id") == {"paper-cited"}
+
+
+async def test_scheduled_purge_skipped_without_todays_backup(db, monkeypatch, tmp_path):
+    from alt_agi import observability
+    from alt_agi.ops import purge as purge_mod
+    monkeypatch.setattr(settings, "BACKUP_DIR", str(tmp_path))       # no backups at all
+    await _old_snapshot(db, "replay-old", "HISTORICAL_REPLAY")
+    before = observability.PURGE_RUNS.labels(outcome="skipped_no_backup")._value.get()
+    assert await purge_mod.scheduled_purge(db) == {"skipped": "no_backup_today"}
+    assert observability.PURGE_RUNS.labels(outcome="skipped_no_backup")._value.get() == before + 1
+    assert await _ids(db, "snapshots", "snapshot_id") == {"replay-old"}
+    # a backup from yesterday (ET) does not count; one from today does
+    now = datetime(2026, 12, 17, 22, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("alt_agi.observability.newest_backup_timestamp",
+                        lambda d: datetime(2026, 12, 16, 21, 30, tzinfo=timezone.utc).timestamp())
+    assert purge_mod.backup_completed_today(now) is False
+    monkeypatch.setattr("alt_agi.observability.newest_backup_timestamp",
+                        lambda d: datetime(2026, 12, 17, 21, 30, tzinfo=timezone.utc).timestamp())
+    assert purge_mod.backup_completed_today(now) is True
+
+
+async def test_agent_audit_purge_keeps_runs_cited_by_open_or_escalated_findings(db):
+    from alt_agi.storage.duckdb_repositories import PurgeRepo
+    for run in ("agr_open", "agr_esc", "agr_last", "agr_closed", "agr_plain"):
+        await db.run_async(lambda run=run: db._db.execute(
+            "INSERT INTO agent_runs (run_id, skill, trigger, status, started_at, finished_at) VALUES "
+            "(?, 'session-debrief', 'schedule', 'completed', now() - INTERVAL 200 DAY, "
+            "now() - INTERVAL 200 DAY)", [run]))
+        await db.run_async(lambda run=run: db._db.execute(
+            "INSERT INTO agent_evidence (evidence_id, run_id, seq, tool, payload_sha256, payload_bytes, "
+            "payload_kept, source, source_reference, known_at, recorded_at) VALUES "
+            "(?, ?, 1, 't', 'h', 1, true, 's', 'r', now(), now() - INTERVAL 200 DAY)", [f"ev_{run}", run]))
+    for fid, run, last, status in (("f1", "agr_open", None, "open"), ("f2", "agr_esc", None, "escalated"),
+                                   ("f3", "agr_plain2", "agr_last", "open"),
+                                   ("f4", "agr_closed", None, "rejected")):
+        await db.run_async(lambda a=(fid, run, last, status): db._db.execute(
+            "INSERT INTO agent_findings (finding_id, run_id, intelligence_id, kind, statement, statement_hash, "
+            "status, created_at, last_seen_at, last_run_id) VALUES (?, ?, 'i', 'defect', 's', ?, ?, now(), now(), ?)",
+            [a[0], a[1], a[0], a[3], a[2]]))
+    await PurgeRepo(db).purge_agent_audit(retention_days=90, dry_run=False)
+    kept = {"agr_open", "agr_esc", "agr_last"}
+    assert await _ids(db, "agent_runs", "run_id") == kept
+    assert await _ids(db, "agent_evidence", "run_id") == kept
+
+
+async def test_trusted_candidates_filtered_before_limit(client, db):
+    """12 newer untrusted CANDIDATES cannot push the trusted one off the pipeline's page."""
+    assert (await client.post("/v1/snapshots", json=_snap("c-pipe"), headers=H(PIPE_TOK))).status_code == 201
+    for i in range(12):
+        assert (await client.post("/v1/snapshots", json=_snap(f"c-evil-{i}"),
+                                  headers=H(WRITER_TOK))).status_code == 201
+    params = {"snapshot_type": "CANDIDATES", "session_date": "2026-12-16", "environment": "paper", "limit": "10"}
+    r = await client.get("/v1/snapshots", params=params, headers=H(PIPE_TOK))
+    assert "c-pipe" not in [s["snapshot_id"] for s in r.json()["items"]]
+    r = await client.get("/v1/snapshots", params={**params, "trusted_candidate_producers": "true"},
+                         headers=H(PIPE_TOK))
+    assert [s["snapshot_id"] for s in r.json()["items"]] == ["c-pipe"]
+    # pre-migration legacy row (NULL produced_by, recorded before the cutoff) still counts
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE snapshots SET produced_by=NULL, recorded_at = now() - INTERVAL 400 DAY "
+        "WHERE snapshot_id='c-evil-0'"))
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE metadata SET value=? WHERE key='snapshots_produced_by_since'",
+        [(datetime.now(timezone.utc)).isoformat()]))
+    r = await client.get("/v1/snapshots", params={**params, "trusted_candidate_producers": "true"},
+                         headers=H(PIPE_TOK))
+    assert [s["snapshot_id"] for s in r.json()["items"]] == ["c-pipe", "c-evil-0"]
+
+
+async def test_role_ids_with_encoded_slash_are_forbidden(client):
+    """Documented: paths are matched decoded, so an id containing %2F becomes two segments.
+    The router finds no route (404) before auth runs, and the role allow-list would refuse
+    it anyway (experiment ids never contain '/')."""
+    from alt_agi.api.auth import role_allows
+    r = await client.post("/v1/experiments/a%2Fb/runner-result", json={}, headers=H(RUNNER_TOK))
+    assert r.status_code == 404
+    assert not role_allows(frozenset({"experiment-runner"}), "POST", "/v1/experiments/a/b/runner-result")
+    assert not role_allows(frozenset({"experiment-promoter"}), "GET", "/v1/experiments/a/b")

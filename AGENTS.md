@@ -166,7 +166,7 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_BACKUP_RETENTION_COUNT` | `7` | No |
 | `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | `true` | No (daily backup on NYSE trading days) |
 | `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | `16:30` | No |
-| `ALT_AGI_PURGE_SCHEDULE_ENABLED` / `_TIME_ET` | `true` / `16:45` | No (daily retention purge, `dry_run=false`, NYSE trading days, after the backup) |
+| `ALT_AGI_PURGE_SCHEDULE_ENABLED` / `_TIME_ET` | `true` / `16:45` | No (daily retention purge, `dry_run=false`, NYSE trading days; only after a backup completed today; never deletes `*_ACTUAL` rows) |
 | `ALT_AGI_DB_VOLUME_SIZE_BYTES` | `0` | No (volume size for `altagi_db_volume_size_bytes` / the >80% alert; 0 = filesystem total) |
 | `ALT_AGI_MAX_REQUEST_BODY_BYTES` / `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `2 MB` / `32 MB` | No (413 above; large = snapshots, intelligence, experiment catalog, runner-result, results) |
 | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `"pipeline,legacy-api-token,anonymous-test"` | No (snapshots.produced_by the pipeline ranks; + pipeline principal + admin principals; never role/agent principals) |
@@ -376,7 +376,7 @@ Key invariants enforced by `duckdb_repositories.py`:
 - Intelligence records are immutable; revise by publishing a new id with `supersedes_id`
 - `recorded_at` is always server-assigned (never from client)
 - Timestamps stored as TIMESTAMPTZ (native UTC)
-- Purge never deletes experiments, quarantine_log or QUARANTINED_FIXTURE rows; retention 0 = disabled
+- Purge never deletes experiments, quarantine_log or QUARANTINED_FIXTURE rows, snapshots cited in any `input_snapshot_ids`, or agent runs/evidence cited by open/escalated findings; the scheduled purge also keeps every `*_ACTUAL` row; retention 0 = disabled
 
 ---
 
