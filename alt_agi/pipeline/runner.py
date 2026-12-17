@@ -724,7 +724,11 @@ async def _ranking_exists(snap: dict[str, Any], base: str, headers: dict[str, st
         )
     if r.status_code != 200:
         raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
-    for rec in r.json().get("items", []):
+    items = r.json().get("items", [])
+    if len(items) >= 200:
+        logger.warning("pipeline: ranking lookup returned 200 records for session=%s — list may be "
+                       "truncated; the processed check could miss an older ranking", session_date)
+    for rec in items:
         if _ranking_cites_snapshot(rec, snap_id, content_digest):
             logger.debug("pipeline: ranking exists snap=%s digest=%s", snap_id, content_digest[:12])
             return True

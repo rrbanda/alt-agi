@@ -1295,6 +1295,9 @@ class DeterministicSkillRunner:
         if self._ctx.get("environment"):
             params["environment"] = self._ctx["environment"]
         existing = self._get("/v1/intelligence", params=params)
+        if len(existing.get("items", [])) >= 200:
+            logger.warning("pipeline: ranking dedupe lookup returned 200 records for session=%s — "
+                           "list may be truncated", self._session_date)
         for rec in existing.get("items", []):
             if self._ranking_matches(rec, snap_id, content_digest):
                 logger.info("pipeline: v2 ranking already exists for snap=%s digest=%s",
