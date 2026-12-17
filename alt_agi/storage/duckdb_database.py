@@ -336,6 +336,12 @@ def _migration_12_agent_findings_rebuild(conn: duckdb.DuckDBPyConnection) -> Non
     migration_12_rebuild_agent_findings(conn)
 
 
+def _migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
+    """agent_finding_issues — GitHub issue per escalated finding (DDL in storage/agent_findings.py)."""
+    from alt_agi.storage.agent_findings import migration_13_agent_finding_issues  # noqa: PLC0415
+    migration_13_agent_finding_issues(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -353,6 +359,8 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
      _migration_11_snapshot_session_date),
     (12, "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
      _migration_12_agent_findings_rebuild),
+    (13, "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
+     _migration_13_agent_finding_issues),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -555,7 +563,7 @@ class DuckDatabase:
 # gauge (metadata is reported by table_stats but never alerted on).
 MONITORED_TABLES = (
     "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
-    "extractor_runs", "agent_runs", "agent_evidence", "agent_findings",
+    "extractor_runs", "agent_runs", "agent_evidence", "agent_findings", "agent_finding_issues",
 )
 
 _duck: DuckDatabase | None = None

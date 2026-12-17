@@ -164,11 +164,11 @@ class TestSessionDashboard:
         body = r.json()
         assert "skills" in body or "intelligence" in body or "pipeline" in body
 
-    async def test_skills_endpoint_returns_8_skills(self, api_client: AsyncClient):
+    async def test_skills_endpoint_returns_9_skills(self, api_client: AsyncClient):
         r = await api_client.get("/v1/skills")
         assert r.status_code == 200
         body = r.json()
-        assert body["count"] == 8
+        assert body["count"] == 9
         names = [s["name"] for s in body["skills"]]
         assert "session-debrief" in names
         # order-path skills are deterministic pipeline skills, not agent skills

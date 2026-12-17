@@ -24,6 +24,8 @@ modules only need ``Depends(require_token)``:
   /v1/pipeline/trigger, /v1/risk/{halt,reinstate}, /v1/import/*, POST /v1/agent/runs,
   POST /v1/agent/findings/{id}/review, and reads of
   the admin audit log / backup listing.
+- write (+ endpoint check: ISSUE_FILER_PRINCIPALS or admin, audited explicitly):
+  POST /v1/agent/findings/{id}/issue-filed and /issue-state.
 - read:  every GET/HEAD, plus POST /v1/analytics/* — analytics endpoints are
   pure computations over the request body (no persistence, no side effects),
   so a read-only dashboard or worker may call them. Their only cost is CPU,
@@ -220,6 +222,9 @@ _ADMIN_POST_EXACT = {
 _ADMIN_POST_PREFIX = ("/v1/quarantine/", "/v1/import/",
                       "/v1/agent/findings/")   # finding reviews grade the agent: humans only
 _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")
+# Issue-filer callbacks: write scope at the policy layer; the endpoint additionally
+# requires an ISSUE_FILER_PRINCIPALS name or admin (never an agent) and audits the call.
+_ISSUE_FILER_SUFFIX = ("/issue-filed", "/issue-state")
 _READ_POST_PREFIX = ("/v1/analytics/",)
 
 
@@ -230,6 +235,8 @@ def required_scope(method: str, path: str) -> str:
         if path.startswith(_ADMIN_GET_PREFIX):
             return "admin"
         return "read"
+    if path.startswith("/v1/agent/findings/") and path.endswith(_ISSUE_FILER_SUFFIX):
+        return "write"
     if path in _ADMIN_POST_EXACT or path.startswith(_ADMIN_POST_PREFIX):
         return "admin"
     if path.startswith(_READ_POST_PREFIX):

@@ -83,6 +83,7 @@ graph TB
 | Deterministic pipeline (`market-regime`, `catalyst-research`, `opportunity-ranking`, `premarket-scan`) | Pre-open and at the 09:35 freeze | `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `PremktScanResult` — the decision of record |
 | Agent `session-debrief` | After the close (≥ 16:15 ET, trading days) | `AdvisoryAnalysis` (SESSION_DEBRIEF), experiment proposals |
 | Agent `regime-review`, `catalyst-review` | On demand | `AdvisoryAnalysis` reviewing the deterministic records |
+| Agent `pipeline-audit` | 16:30 ET (schedule) | `AdvisoryAnalysis` PIPELINE_AUDIT: checks + typed defects (severity, record ids, expected vs observed) |
 | Agent `performance-evaluation`, `execution-analysis`, `portfolio-analysis` | On demand | `AdvisoryAnalysis` / `ExecutionAnalysis` |
 | Agent `quantitative-research`, `strategy-optimization` | On demand | `ExperimentSpecification` / `ExperimentResult` proposals |
 

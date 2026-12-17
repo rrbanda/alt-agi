@@ -75,9 +75,18 @@ services:
       ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-}
       ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-}   # empty = agent profile model (not an alias)
       ALT_AGI_AGENT_PRINCIPALS: ${ALT_AGI_AGENT_PRINCIPALS:-hermes}
-      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-session-debrief@16:15,regime-review@16:20,catalyst-review@16:25}
+      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30}
       ALT_AGI_AGENT_DAILY_TOKEN_BUDGET: ${ALT_AGI_AGENT_DAILY_TOKEN_BUDGET:-0}
       ALT_AGI_AGENT_MAX_TOKENS_PER_RUN: ${ALT_AGI_AGENT_MAX_TOKENS_PER_RUN:-0}
+      # Auto-escalation of agent defects (issues filed host-side by scripts/file_agent_issues.py;
+      # no GitHub token in this container) and the autonomous value verdict.
+      ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES: ${ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES:-blocker,high}
+      ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS: ${ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS:-public}
+      ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY: ${ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY:-3}
+      ALT_AGI_ISSUE_FILER_PRINCIPALS: ${ALT_AGI_ISSUE_FILER_PRINCIPALS:-issue-filer}
+      ALT_AGI_AGENT_VALUE_START_DATE: ${ALT_AGI_AGENT_VALUE_START_DATE:-}
+      ALT_AGI_AGENT_VALUE_MIN_DAYS: ${ALT_AGI_AGENT_VALUE_MIN_DAYS:-28}
+      ALT_AGI_AGENT_VALUE_MIN_CONFIRMED: ${ALT_AGI_AGENT_VALUE_MIN_CONFIRMED:-3}
       # Unset/empty → /mcp served only when ALT_AGI_AGENT_URL is set; true/false forces it.
       ALT_AGI_MCP_ENABLED: ${ALT_AGI_MCP_ENABLED:-}
       ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}

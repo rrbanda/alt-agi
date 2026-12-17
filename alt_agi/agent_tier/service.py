@@ -69,6 +69,7 @@ AGENT_SKILLS = frozenset({
     "strategy-optimization",
     "regime-review",
     "catalyst-review",
+    "pipeline-audit",
 })
 
 

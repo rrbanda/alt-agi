@@ -55,6 +55,10 @@ from alt_agi.storage.evidence_ledger import EvidenceLedgerRepo
 
 # AdvisoryAnalysis lists whose items are claims and must cite evidence.
 CLAIM_FIELDS = ("observations", "disagreements", "hypotheses")
+# PIPELINE_AUDIT defects: claims too; these text fields carry numbers that must be grounded.
+DEFECT_TEXT_FIELDS = ("statement", "expected", "observed")
+# Reads that show one record in full (an audit must have read every record it judges).
+RECORD_READ_TOOLS = ("get_intelligence", "get_snapshot")
 
 
 def ledger() -> EvidenceLedgerRepo:
@@ -525,6 +529,35 @@ def number_errors(body: dict[str, Any], entries: dict[str, dict[str, Any]],
                 if isinstance(item, dict):
                     errors += _unsupported(f"{field}[{i}].statement", str(item.get("statement") or ""),
                                            _ids(item.get("grounded_in")), entries, args_values)
+        for i, item in enumerate(typed.get("defects") or []):
+            if isinstance(item, dict):
+                for key in DEFECT_TEXT_FIELDS:
+                    errors += _unsupported(f"defects[{i}].{key}", str(item.get(key) or ""),
+                                           _ids(item.get("grounded_in")), entries, args_values)
+        for i, item in enumerate(typed.get("checks") or []):
+            if isinstance(item, dict) and item.get("outcome") != "not_checked":
+                errors += _unsupported(f"checks[{i}].note", str(item.get("note") or ""),
+                                       _ids(item.get("grounded_in")), entries, args_values)
+    return errors
+
+
+def audit_errors(typed: dict[str, Any], entries: dict[str, dict[str, Any]], run_id: str) -> list[str]:
+    """PIPELINE_AUDIT honesty: a performed check (pass|defect) or a defect may judge a
+    record only if this run read that record in full (get_intelligence / get_snapshot)
+    and the item cites that read in ``grounded_in``. A zero-defect audit therefore
+    proves which records it actually looked at."""
+    errors: list[str] = []
+    for field in ("checks", "defects"):
+        for i, item in enumerate(typed.get(field) or []):
+            if not isinstance(item, dict) or (field == "checks" and item.get("outcome") == "not_checked"):
+                continue
+            reads = {entries[g].get("source_reference") for g in _ids(item.get("grounded_in"))
+                     if g in entries and entries[g].get("run_id") == run_id
+                     and entries[g].get("tool") in RECORD_READ_TOOLS}
+            unread = [r for r in _ids(item.get("record_ids")) if r not in reads]
+            if unread:
+                errors.append(f"{field}[{i}]: records {unread} must be read in this run "
+                              f"(get_intelligence / get_snapshot) and that read cited in grounded_in")
     return errors
 
 
@@ -584,6 +617,18 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
                     errors.append(f"{field}[{i}] has empty grounded_in — every claim must cite "
                                   "evidence ids from this run's ledger")
                 claim_refs.append((f"{field}[{i}].grounded_in", grounded))
+        for i, item in enumerate(typed.get("defects") or []):
+            grounded = _ids((item or {}).get("grounded_in"))
+            if not grounded:
+                errors.append(f"defects[{i}] has empty grounded_in — every defect must cite evidence ids "
+                              "from this run's ledger")
+            claim_refs.append((f"defects[{i}].grounded_in", grounded))
+        for i, item in enumerate(typed.get("checks") or []):
+            grounded = _ids((item or {}).get("grounded_in"))
+            if not grounded and (item or {}).get("outcome") != "not_checked":
+                errors.append(f"checks[{i}] (outcome {(item or {}).get('outcome')!r}) has empty grounded_in — "
+                              "a performed check must cite the evidence it was decided on")
+            claim_refs.append((f"checks[{i}].grounded_in", grounded))
         errors += await _reviewed_errors(_ids(typed.get("reviewed_record_ids")))
     elif tot == "ExecutionAnalysis":
         claim_refs.append(("typed_output.evidence_ids", _ids(typed.get("evidence_ids"))))
@@ -603,6 +648,8 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
     own = {k: v for k, v in entries.items() if v.get("run_id") == run_id}
     if tot == "ExecutionAnalysis":
         errors += execution_number_errors(typed, own, [i for i in ev_ids if isinstance(i, str)])
+    if tot == "AdvisoryAnalysis" and typed.get("analysis_kind") == "PIPELINE_AUDIT":
+        errors += audit_errors(typed, own, run_id)
     scope = await load_run_scope(run_id)
     errors += number_errors(body, own, scope.args if scope is not None else None)
     if scope is not None:

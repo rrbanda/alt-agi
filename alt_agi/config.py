@@ -144,7 +144,8 @@ class Settings(BaseSettings):
     # per NYSE trading day at/after its time, sequentially (one active run), deduped via
     # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
     # Empty = no scheduled runs (refused in production while the tier is required).
-    AGENT_SCHEDULE: str = "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25"
+    AGENT_SCHEDULE: str = ("session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,"
+                           "pipeline-audit@16:30")
     # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
     AGENT_SCHEDULE_STRATEGY_ID: str = Field(
         default="ALT-ORB-01",
@@ -180,6 +181,32 @@ class Settings(BaseSettings):
     EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144          # kept payload per entry (256 KB)
     EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000          # entries per run that keep their payload
     EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 50_000_000   # total kept payload per run (50 MB)
+    # Automatic escalation of agent findings (no human in the loop). A PIPELINE_AUDIT
+    # defect of one of these severities from a verified run becomes eligible for a GitHub
+    # issue (GET /v1/agent/findings/escalations). Empty disables escalation. alt-agi holds
+    # no GitHub token: the host-side scripts/file_agent_issues.py (gh CLI) files the issue
+    # and posts it back as an ISSUE_FILER principal.
+    AGENT_AUTO_ESCALATE_SEVERITIES: str = "blocker,high"
+    # Finding environments that may be filed (the tracker may be a PUBLIC repo): default
+    # only findings about public records; add paper/live only for a private tracker.
+    AGENT_AUTO_ESCALATE_ENVIRONMENTS: str = "public"
+    # Hard cap on auto-filed issues per ET calendar day (issues already recorded today
+    # count), taken blocker-first then oldest; also at most one escalation per
+    # (record_id, check) per day. Severity is the agent's choice and a reworded defect is
+    # a new finding, so this bounds the damage of a grounded-but-wrong audit. 0 = none.
+    AGENT_MAX_ESCALATIONS_PER_DAY: int = Field(default=3, ge=0)
+    # Principals (ALT_AGI_API_TOKENS names, write scope) allowed to read escalations and
+    # record filed issues / their state. Admin is always allowed; agent principals never.
+    ISSUE_FILER_PRINCIPALS: str = "issue-filer"
+    # Value verdict (GET /v1/agent/value → verdict). Assessment window starts at
+    # AGENT_VALUE_START_DATE (YYYY-MM-DD, ET) or, when empty, at the first verified
+    # scheduled run. COLLECTING until AGENT_VALUE_MIN_DAYS NYSE trading days have
+    # elapsed; then VALUE_SHOWN when automatically confirmed defects + improved
+    # experiments >= AGENT_VALUE_MIN_CONFIRMED and the verified-run rate >= 0.8, else
+    # NO_VALUE_YET (a recommendation only — config is never changed automatically).
+    AGENT_VALUE_START_DATE: str = ""
+    AGENT_VALUE_MIN_DAYS: int = 28
+    AGENT_VALUE_MIN_CONFIRMED: int = 3
     # In-process MCP server (streamable HTTP) at /mcp — the agent's only interface.
     # Unset (default) → served only when the agent tier is on (AGENT_URL set);
     # true/false forces it on/off. See ``mcp_enabled``.
@@ -204,6 +231,22 @@ class Settings(BaseSettings):
         if self.AGENT_REQUIRED is not None:
             return self.AGENT_REQUIRED
         return self.ENVIRONMENT == "production"
+
+    @property
+    def auto_escalate_severities(self) -> tuple[str, ...]:
+        """AGENT_AUTO_ESCALATE_SEVERITIES parsed (known severities only, order kept)."""
+        allowed = ("blocker", "high", "medium", "low")
+        vals = [v.strip().lower() for v in (self.AGENT_AUTO_ESCALATE_SEVERITIES or "").split(",") if v.strip()]
+        return tuple(dict.fromkeys(v for v in vals if v in allowed))
+
+    @property
+    def auto_escalate_environments(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in (self.AGENT_AUTO_ESCALATE_ENVIRONMENTS or "").split(",")
+                         if e.strip())
+
+    @property
+    def issue_filer_principals(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in (self.ISSUE_FILER_PRINCIPALS or "").split(",") if p.strip())
 
     @property
     def mcp_enabled(self) -> bool:
