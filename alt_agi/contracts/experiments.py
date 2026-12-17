@@ -434,6 +434,32 @@ class ExperimentEvaluation(BaseModel):
     sharpe_delta: float
     checks: dict[str, bool]
     thresholds: EvaluationThresholds
+    # v1.5: the per-mode verdicts the combined ``verdict`` was derived from
+    # ({"conservative": ..., "optimistic": ...}); null when the runner posted no ``modes``.
+    mode_verdicts: dict[str, ExperimentVerdict] | None = None
+
+
+AMBIGUITY_MODES = ("conservative", "optimistic")
+AMBIGUITY_SENSITIVE = "ambiguity-sensitive"
+AMBIGUITY_UNAVAILABLE = "ambiguity robustness unavailable"
+
+
+class AmbiguityModes(BaseModel):
+    """v1.5: both arms backtested under each intra-bar ambiguity reading. Each mode has
+    exactly the shape (and validation) of ``RunnerResult.arms``."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conservative: BacktestArms
+    optimistic: BacktestArms
+
+
+def combine_mode_verdicts(verdicts: dict[str, str]) -> str:
+    """v1.5 rule: IMPROVED / WORSE / NO_EFFECT only when every ambiguity mode agrees;
+    otherwise INCONCLUSIVE (ambiguity-sensitive)."""
+    values = {verdicts[m] for m in AMBIGUITY_MODES}
+    if len(values) == 1:
+        return values.pop()
+    return ExperimentVerdict.INCONCLUSIVE.value
 
 
 class RunnerResult(BaseModel):
@@ -452,11 +478,23 @@ class RunnerResult(BaseModel):
     variant_config_hash: str = Field(min_length=1, max_length=200)
     # sha256 of the baseline arm's effective params (replication must match the primary).
     baseline_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # Back-compat: the conservative reading when ``modes`` is posted (must equal modes.conservative).
     arms: BacktestArms
+    # v1.5 intra-bar ambiguity robustness: every arm run under ambiguity_mode conservative AND
+    # optimistic. Absent (engine without ambiguity_mode) → the verdict is provisional
+    # ("ambiguity robustness unavailable"): never replicated, never PROMOTABLE.
+    modes: AmbiguityModes | None = None
     runtime_seconds: float = Field(ge=0)
     label: str = Field(default="BAR_MODELED", max_length=64)
     notes: list[str] = Field(default_factory=list, max_length=50)
     phase: ExperimentPhase | None = None
+
+    @model_validator(mode="after")
+    def _arms_are_conservative(self) -> "RunnerResult":
+        if self.modes is not None and self.arms != self.modes.conservative:
+            raise ValueError("arms must equal modes.conservative (top-level arms is the conservative "
+                             "reading, kept for back-compat)")
+        return self
 
 
 class RunnerFailure(BaseModel):

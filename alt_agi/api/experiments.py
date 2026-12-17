@@ -48,6 +48,9 @@ from alt_agi.api.provenance import (
 from alt_agi.config import settings
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.experiments import (
+    AMBIGUITY_MODES,
+    AMBIGUITY_SENSITIVE,
+    AMBIGUITY_UNAVAILABLE,
     AdminPromotionDecision,
     EvaluationPlan,
     ExperimentCatalog,
@@ -59,6 +62,7 @@ from alt_agi.contracts.experiments import (
     PromotionStatusUpdate,
     RunnerFailure,
     RunnerResult,
+    combine_mode_verdicts,
 )
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
@@ -361,9 +365,27 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         raise HTTPException(status_code=409, detail=f"experiment has no {phase} window in its evaluation plan")
     arms = posted.arms.model_dump(mode="json")
     coverage = daily_coverage_errors(arms, plan[phase])
+    # v1.5: each ambiguity mode is validated exactly like `arms` (pydantic shape/sums above,
+    # daily coverage of the plan window here) and evaluated with the same pure functions.
+    mode_arms = ({m: getattr(posted.modes, m).model_dump(mode="json") for m in AMBIGUITY_MODES}
+                 if posted.modes is not None else None)
+    for m, m_arms in (mode_arms or {}).items():
+        coverage += [f"modes.{m}: {e}" for e in daily_coverage_errors(m_arms, plan[phase])]
     if coverage:
         raise HTTPException(status_code=422, detail={"errors": coverage})
-    evaluation = evaluate_arms(arms, plan["thresholds"])     # the plan's thresholds, never current config
+    # The plan's thresholds, never current config.
+    mode_evaluations = ({m: evaluate_arms(a, plan["thresholds"]) for m, a in mode_arms.items()}
+                        if mode_arms is not None else None)
+    if mode_evaluations is not None:
+        mode_verdicts = {m: e["verdict"] for m, e in mode_evaluations.items()}
+        combined = combine_mode_verdicts(mode_verdicts)
+        evaluation = dict(mode_evaluations["conservative"], verdict=combined, mode_verdicts=mode_verdicts)
+        if len(set(mode_verdicts.values())) > 1:
+            evaluation["reasons"] = [f"{AMBIGUITY_SENSITIVE}: conservative {mode_verdicts['conservative']}, "
+                                     f"optimistic {mode_verdicts['optimistic']}"] + list(evaluation["reasons"])
+    else:
+        mode_verdicts = None
+        evaluation = dict(evaluate_arms(arms, plan["thresholds"]), mode_verdicts=None)
     # Engine fidelity stamped at claim time; missing → partial (fail closed).
     fidelity = plan.get("fidelity") or effective_fidelity(None)
     provisional_reasons: list[str] = []
@@ -371,6 +393,8 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         provisional_reasons += list(fidelity.get("gaps") or ["fidelity partial"])
     if not is_clean_engine_ref(posted.engine_ref):
         provisional_reasons.append("engine_ref not clean")
+    if mode_arms is None:
+        provisional_reasons.append(AMBIGUITY_UNAVAILABLE)
     engine_digest_ok = is_valid_engine_digest(posted.engine_digest)
     if not engine_digest_ok:
         provisional_reasons.append("engine_digest missing")
@@ -419,6 +443,13 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         "provisional": provisional,
         "provisional_reasons": provisional_reasons + replication_blockers,
         "fidelity": fidelity,
+        "mode_arms": ({m: {arm: {seg: {k: v for k, v in mm.items() if k != "daily"} for seg, mm in segs.items()}
+                           for arm, segs in a.items()} for m, a in mode_arms.items()}
+                      if mode_arms is not None else None),
+        "mode_evaluations": mode_evaluations,
+        "mode_verdicts": mode_verdicts,
+        "mode_daily_digests": ({m: daily_digest(a) for m, a in mode_arms.items()}
+                               if mode_arms is not None else None),
         "claim_id": posted.claim_id,
         "model_id": "deterministic",
         "produced_by": name,
@@ -428,6 +459,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
             experiment_id, claim_id=posted.claim_id, phase=phase, result=result, verdict=evaluation["verdict"],
             provisional_gaps=provisional_reasons or None,
             replication_blockers=replication_blockers or None,
+            mode_verdicts=mode_verdicts,
             plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest,
                        "primary_engine_digest": posted.engine_digest if engine_digest_ok else None}
             if phase == "primary" else None)
@@ -436,7 +468,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     payload = {"created": out["created"], "result_id": result["result_id"], "phase": phase,
                "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
                "provisional": provisional, "provisional_reasons": result["provisional_reasons"],
-               "fidelity": fidelity}
+               "fidelity": fidelity, "mode_verdicts": mode_verdicts}
     return payload if out["created"] else JSONResponse(status_code=200, content=payload)
 
 

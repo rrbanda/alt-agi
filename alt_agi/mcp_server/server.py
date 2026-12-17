@@ -444,6 +444,8 @@ def summarize_experiment(row: dict[str, Any]) -> dict[str, Any]:
         "catalog_version": row.get("catalog_version"),
         "verdict": row.get("verdict"),
         "replication_verdict": row.get("replication_verdict"),
+        "mode_verdicts": row.get("mode_verdicts"),
+        "replication_mode_verdicts": row.get("replication_mode_verdicts"),
         "provisional": row.get("provisional") or None,
         "status_reasons": [_clip(r, 200) for r in row.get("status_reasons") or []][:5] or None,
         "proposed_change": _clip(spec.get("proposed_change")),
@@ -791,7 +793,7 @@ ExperimentStatusName = Literal["QUEUED", "NOT_RUNNABLE", "RUNNING", "EVALUATED",
 
 
 @mcp.tool(description=("List experiments, newest first (summaries: id, hypothesis, lifecycle status, "
-                        "overrides, verdict, replication_verdict, provisional) plus the queue state "
+                        "overrides, verdict, replication_verdict, per-ambiguity-mode verdicts, provisional) plus the queue state "
                         "(queue.active / max_queued / full). Filter with status (any of QUEUED, RUNNING, "
                         "EVALUATED, PROMOTABLE, NOT_REPLICATED, ...). get_experiment(id) for the full "
                         "spec, plan and results."))
