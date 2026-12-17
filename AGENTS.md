@@ -11,7 +11,7 @@
 
 It is **not** a trading engine, broker client, scheduler, or agent harness. It never submits orders.
 
-The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent:stable`, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
+The agent tier uses a pluggable agent harness. The reference implementation is **Hermes** (NousResearch, `nousresearch/hermes-agent` v1.0.5 pinned by digest, API server on :8642). The agent tier is **mandatory (ON in every deployment) and off the order path** — its purpose is to prove that agentic work adds value while deterministic records remain the decision of record and agent output never affects sizing. It runs a post-close schedule (session-debrief, regime-review, catalyst-review after the 16:00 ET close on trading days) and on-demand research / hypothesis / experiment / performance / execution / portfolio analysis. Its outputs are advisory analyses and experiment proposals — they never supersede or replace deterministic operational records. The agent reaches alt-agi **only through a small set of typed tools exposed by alt-agi's own MCP server** (`/mcp`, streamable HTTP), authenticated with its own write-scoped principal.
 
 ---
 
@@ -242,8 +242,16 @@ Auth is required whenever `ENVIRONMENT` is not `test` or `fixture` (no tokens co
   refuse agent-supplied values that differ; the REST layer rejects mismatches (422). Numbers: every number in
   an AdvisoryAnalysis `summary` must appear in the payload of evidence the record cites and every number in an
   observation / disagreement / hypothesis statement in the evidence that claim cites (rounded to the written
-  precision; `%` also matches a fraction ×100; dates, times, identifiers, index names and the unit constants
-  0/1/2/100/252/365/10000 are not checked; `test_plan`, `open_questions`, `limitations` are not checked);
+  precision; formats: thousands separators, signs, `$`, `%` with or without a space (also a fraction ×100),
+  `bps`/`basis points` (also a fraction ×10000; a ≥4-place text fraction also matches bps/10000), scale
+  words `k/K/thousand`, `M/mn/million`, `B/bn/billion`, `trillion` (precision in the scaled unit); plain
+  integers ≤ 10 (counts) need an exact integer value or list length — no rounding, no digits inside
+  ids/dates; a number followed by a time unit (minutes, hours, days, sessions, bars…) also matches a number
+  in the run's args; cited `calc` entries credit only their `result` and the recorded values of `ref`
+  inputs — never expression literals or `given` inputs — and a calc with any given input / flagged constant,
+  or over such a calc, credits no result; other tools never credit `given` input values; dates, times,
+  identifiers, index names and the unit constants 0/1/2/100/252/365/10000 are not checked; `test_plan`,
+  `open_questions`, `limitations` are not checked — `agent_tier/evidence.py` docstring);
   ExecutionAnalysis numbers must equal the `analytics` of a cited `get_execution_analytics` entry (the
   `publish_execution_analysis` tool copies them server-side from `analytics_evidence_id`).
 - **The hermes token is for alt-agi-started runs only.** MCP calls carry no Hermes run/session id that
@@ -380,6 +388,16 @@ session, shared by every strategy:
   `PAPER_ACTUAL`/`LIVE_ACTUAL` records of any type are never shared across strategies.
 - Fixed per-session ids (`market-regime-{date}[-open]`, `catalyst-research-…`) are re-published as
   `<id>-r<unix_ts>` superseding the old record when a re-run after expiry hits 409.
+- **Prior-session features.** The pipeline calls `/v1/market-data/regime-inputs` and `/daily` with
+  `before=<session date>`: returns, realized vol, SMA50/200, ADX(14), EMA20 and the opening gap's previous
+  close come only from bars dated before the session (yfinance carries the session's partial bar once it
+  opens; a re-run for a past date would otherwise see later bars). Only the opening gap / intraday
+  structure use the session's own prices, from its 1-minute bars; a previous close dated ≥ the session is
+  refused (`OPENING_GAP_UNAVAILABLE`). The regime record's `TIMING:` limitation states pre-open estimate /
+  open refresh / post-close computation; its DETERMINISTIC limitation says agent reviews never supersede it.
+- **Catalyst filing window** = the last 5 NYSE trading days (`FILING_WINDOW_SESSIONS`, window and text
+  agree). A NONE_FOUND resting on SEC EDGAR alone (news provider not configured) has
+  `catalyst_confidence` 0.5 and a `NEWS_NOT_ASSESSED` limitation; a failed source leg gives UNKNOWN.
 - When market-regime or catalyst-research fails (or yields no usable record) the ranking still publishes
   but carries `REGIME_UNAVAILABLE` / `CATALYST_UNAVAILABLE` limitations and `metrics.degraded_inputs`;
   the pipeline run entry is `degraded` (ranking step `degraded`) and `snapshot_chain` is marked failed.
@@ -433,7 +451,7 @@ Limitation: purged rows are gone, so replays are exact only within the retention
 25. Principals with an `environments` list: requests/records outside it → 403 `ENVIRONMENT_FORBIDDEN`
 26. Agent-principal writes must be grounded in the run's evidence ledger (see Security model, rule 7): unknown / other-run evidence ids, ungrounded claims, evidence not matching the ledger, non-existent `reviewed_record_ids`, experiments without thesis challenge + invalidation conditions, results without `evidence_ids` → 422
 27. Agent records must match the run's scope (skill, expected analysis_kind / typed output, session_date, strategy, environment; public only with all-public evidence) and their numbers must appear in the cited evidence (see Security model, "Run scope") → 422
-28. `POST /v1/snapshots` / backend import: without `context.session_date`, a valid ISO `payload.session_date` is stored as the session date (alt-backend's TRADE_OUTCOME); the inferred date is not part of the canonical digest, and a replay that sends the same date in context is the same snapshot (not 409)
+28. `POST /v1/snapshots` / backend import: without `context.session_date`, a valid ISO `payload.session_date` is stored as the session date — for TRADE_OUTCOME, EXECUTIONS and PERFORMANCE only (CANDIDATES and other types are never inferred); the inferred date is not part of the canonical digest, and a replay that sends the same date in context is the same snapshot (not 409)
 
 ---
 
@@ -510,7 +528,7 @@ POST   /v1/analytics/portfolio
 POST   /v1/analytics/execution
 POST   /v1/analytics/performance             ← Sortino, Calmar, VaR, IR, GARCH when returns[] provided
 GET    /v1/market-data/daily                 ← Yahoo Finance OHLCV bars, PUBLIC_OBSERVATION
-GET    /v1/market-data/regime-inputs         ← SPY+QQQ+VIX pre-formatted for market-regime skill
+GET    /v1/market-data/regime-inputs         ← SPY+QQQ+VIX pre-formatted for market-regime skill (`before=YYYY-MM-DD` → prior-session features only)
 GET    /v1/market-data/sec-filings           ← SEC EDGAR proxy, rate-throttled
 GET    /v1/market-data/news                  ← Marketaux proxy, 5-min cache
 GET    /v1/market-data/etf-flow              ← TickerTrace ETF institutional flow (free, no key)
@@ -603,7 +621,8 @@ ids recorded after the current call started (same-step results), digest-only ent
 (over the per-entry or per-run ledger caps — still citable), and any reference from a
 principal that is not the run's agent principal. Literals must be `{"given": …}` and are recorded `from="given"`, flagged in the output
 (`given_inputs`), the ledger, rendered evidence and experiment-result limitations. Outputs
-carry `inputs: [{name, ref|value, path, from: ref|given|snapshot}]`. `calc` evaluates an AST
+carry `inputs: [{name, ref, path, value, from: ref|given|snapshot}]` (`value` = the resolved scalar for a
+`ref` input, null for lists). `calc` evaluates an AST
 whitelist (numbers, bound names, + - * / // % **≤16, constant subscripts, abs sqrt round len
 sum min max mean median stdev; bounded length/nodes/list size); non-unit constants are
 recorded as given.
@@ -632,9 +651,11 @@ analysis is correct (human review of findings measures that). Otherwise `verifie
 
 **Triggers:** (1) post-close schedule — `AGENT_SCHEDULE` entries, each once per NYSE
 trading day at/after its ET time, sequentially, deduplicated through `agent_runs` — an attempt that never
-reached the agent (submit connect error / HTTP error, no harness run id) or was orphaned by a restart is
-retried with backoff (120 s, 300 s), at most 3 attempts per slot, never after 20:00 ET; the session-debrief
-waits up to 20 min after its slot for the post-close import (below) and gets its status in `args.inputs`;
+reached the agent (submit connect error / HTTP error, no harness run id), was orphaned by a restart, was
+interrupted by a graceful shutdown (`shutdown: …`) or was forgotten by the gateway before producing any
+record (`gateway lost run: …`) is retried with backoff (120 s, 300 s), at most 3 attempts per slot, never
+after 20:00 ET; the session-debrief waits up to 20 min after its slot for the post-close import (below) and
+gets its status in `args.inputs` — while it waits, later slots (regime-review, catalyst-review) may start;
 (2) on demand —
 `POST /v1/agent/runs` (admin). Both are fire-and-forget with results captured in
 `agent_runs`. (See "Agent tier mandate" below for the schedule, budgets and value measurement.) The 09:35 market-regime → catalyst-research → opportunity-ranking agent
@@ -654,7 +675,8 @@ untrusted data (`skills/_shared/context.md`).
 ### Agent harness setup (Hermes reference implementation)
 
 `compose.yaml` (service `hermes`, started with the stack) / `compose.dev.yaml` (`--profile agent`) run
-`nousresearch/hermes-agent:stable` with the image's own ENTRYPOINT and `command:
+Hermes v1.0.5 pinned by digest (`docker.io/nousresearch/hermes-agent@sha256:26b50375…588a`; the profile's
+`_config_version: 59` matches it — bump both together) with the image's own ENTRYPOINT and `command:
 ["gateway", "run"]`, `API_SERVER_ENABLED=true`, `API_SERVER_HOST=0.0.0.0`,
 `API_SERVER_KEY` (= alt-agi `ALT_AGI_AGENT_API_KEY`), port 8642 exposed on the bridge
 network only, and mount `agent-profiles/hermes/altagi/config.yaml` at
@@ -693,7 +715,10 @@ catalyst-review@16:25` ET) on NYSE trading days (`market_calendar.py`). One acti
 time; entries start in time order on the agent loop (every 60 s); every attempt is
 persisted (`trigger=schedule`, `session_date`). A slot is done once an attempt is active or
 finished in a way that is final (the agent worked on it, or it was skipped); only attempts
-that never reached the agent or were orphaned are retried (bounded, see Triggers).
+that never reached the agent, were orphaned / interrupted by shutdown, or lost by the gateway before
+producing records are retried (bounded, see Triggers). Refused agent writes (422/403/409 from an MCP write
+tool) are logged at INFO with the run id, endpoint and the truncated reason. SSE events
+`agent_run_started` / `agent_run_finished` / `agent_run_skipped` carry `run_id`, `skill`, `environment`.
 `GET /v1/agent/status` shows each slot's attempts, `slot` state, `deferred` reason and the
 post-close import status.
 
@@ -895,7 +920,7 @@ Attribution is persisted to `orb_decision_attribution` table (migration 0067) af
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1037 passed: 516 unit, 103 contract, 364 integration, 42 workflows, 12 eval
+# 1096 passed: 569 unit, 103 contract, 370 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
@@ -917,7 +942,7 @@ Images on GHCR:
 - `ghcr.io/rrbanda/alt-agi:latest` — built on every push to main
 - `ghcr.io/rrbanda/alt-backend-reader:latest` — built on every push to main
 
-Hermes uses `nousresearch/hermes-agent:stable` — no custom build.
+Hermes uses `docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a` (v1.0.5) — no custom build.
 
 ---
 
