@@ -16,10 +16,11 @@
 
 ``value_verdict()`` adds the autonomous verdict (no human reviews needed): over an
 explicit assessment window (``AGENT_VALUE_START_DATE`` or the first verified scheduled
-run) it counts only AUTOMATIC signals — defects whose auto-filed GitHub issue was closed
+run's ET date, persisted in ``metadata`` the first time so the agent-run purge cannot move
+it) it counts only AUTOMATIC signals — defects whose auto-filed GitHub issue was closed
 as completed (confirmed) or as not planned / duplicate (rejected), and experiments
-improved per their evaluation verdicts (hook; null until an evaluation lifecycle
-exists). Opinions and hypotheses are reported as informational, never as value.
+improved per their evaluation verdicts — only experiments proposed by agent runs
+(``agr_…``) recorded within the window. Opinions and hypotheses are reported as informational, never as value.
 COLLECTING → VALUE_SHOWN | NO_VALUE_YET; see docs/concepts/agent-value.md.
 
 ``refresh_metrics()`` updates the Prometheus gauges behind the agent alert rules.
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 import json
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
@@ -42,6 +43,13 @@ MIN_VERIFIED_RATE = 0.80
 UNREVIEWED_STALE_DAYS = 7
 # A scheduled entry with no run this long after its slot counts as missing.
 SCHEDULE_GRACE_MINUTES = 30
+
+
+# metadata key holding the persisted value-window start (first verified scheduled run).
+VALUE_START_META_KEY = "agent_value_start_date"
+
+# An experiment's producing run: the lifecycle copy, else the spec's (legacy rows).
+_EXP_RUN_SQL = "COALESCE(l.producer_run_id, json_extract_string(e.spec, '$.producer_run_id'))"
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -109,13 +117,13 @@ async def agent_value(window_days: int = 30, now: datetime | None = None, *,
             f"AND f.kind <> 'open_question'{f_where}",
             [now - timedelta(days=UNREVIEWED_STALE_DAYS), *f_params]).fetchone()[0]
         exps = c.execute(
-            "SELECT e.experiment_id, json_extract_string(e.spec, '$.status'), "
-            "json_extract_string(e.spec, '$.producer_run_id'), "
+            f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
+            f"{_EXP_RUN_SQL}, "
             "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id), "
             "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id "
             "   AND json_extract_string(r.result, '$.acceptance_met') = 'true') "
-            "FROM experiments e WHERE e.recorded_at >= ? "
-            "AND json_extract_string(e.spec, '$.producer_run_id') LIKE 'agr\\_%' ESCAPE '\\' "
+            "FROM experiments e LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
+            f"WHERE e.recorded_at >= ? AND {_EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\' "
             "ORDER BY e.recorded_at DESC", [since]).fetchall()
         return runs, findings, backlog, exps
     runs, findings, backlog, exps = await db.run_async(_do)
@@ -261,7 +269,8 @@ def _trading_days_between(start, end) -> int:
     return n
 
 
-async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
+async def experiment_outcomes(db: Any = None, *, since: datetime | None = None, agent_only: bool = False,
+                              run_ids: set[str] | None = None) -> dict[str, Any]:
     """Experiment-evaluation outcomes for the value verdict.
 
     Verdicts live in ``experiment_lifecycle`` and are counted by
@@ -281,7 +290,14 @@ async def experiment_outcomes(db: Any = None) -> dict[str, Any]:
         return {"experiments_evaluated": None, "experiments_improved": None,
                 "note": "experiment evaluation lifecycle not deployed; experiments do not count "
                         "toward the verdict until it is"}
-    counts = await experiment_outcome_counts(db) or {}
+    scope: dict[str, Any] = {}
+    if since is not None:
+        scope["since"] = since
+    if agent_only:
+        scope["agent_only"] = True
+    if run_ids is not None:
+        scope["run_ids"] = run_ids
+    counts = await experiment_outcome_counts(db, **scope) or {}
     evaluated = counts.get("evaluated")
     improved = counts.get("improved")
     return {"experiments_evaluated": evaluated, "experiments_improved": improved,
@@ -309,10 +325,27 @@ async def value_verdict(now: datetime | None = None, *,
     min_days = max(1, int(settings.AGENT_VALUE_MIN_DAYS))
     min_confirmed = max(1, int(settings.AGENT_VALUE_MIN_CONFIRMED))
 
+    # The derived start is persisted in ``metadata`` the first time it is found: the 90-day
+    # agent-run purge would otherwise silently move MIN(started_at) forward. One key per
+    # environment filter (each view has its own first run).
+    env_key = ""
+    if environments is not None or environment:
+        env_key = ":" + ",".join(sorted(environments or ())) + "|" + (environment or "")
+    meta_key = VALUE_START_META_KEY + env_key
+
     def _first():
-        return db._db.execute(
+        c = db._db
+        row = c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()
+        if row and row[0]:
+            return row[0]
+        first = c.execute(
             "SELECT MIN(started_at) FROM agent_runs WHERE trigger='schedule' AND verified"
             f"{run_where}", run_params).fetchone()[0]
+        if first is None:
+            return None
+        c.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?)",
+                  [meta_key, first.astimezone(_et()).date().isoformat()])
+        return c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()[0]
     if configured:
         try:
             start = datetime.fromisoformat(configured).date()
@@ -321,7 +354,7 @@ async def value_verdict(now: datetime | None = None, *,
         source = "ALT_AGI_AGENT_VALUE_START_DATE"
     else:
         first = await db.run_async(_first)
-        start = first.astimezone(_et()).date() if first is not None else None
+        start = date.fromisoformat(first) if first else None
         source = "first verified scheduled run" if start is not None else None
     base = {"start_date": start.isoformat() if start else None, "start_source": source,
             "until": now.isoformat(), "min_trading_days": min_days, "min_confirmed": min_confirmed,
@@ -349,12 +382,14 @@ async def value_verdict(now: datetime | None = None, *,
             "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
             f"WHERE f.created_at >= ?{f_where}", [start_dt, *f_params]).fetchall()
         exps = c.execute(
-            "SELECT e.experiment_id, e.spec, json_extract_string(e.spec, '$.producer_run_id') "
-            "FROM experiments e WHERE e.recorded_at >= ? "
-            "AND json_extract_string(e.spec, '$.producer_run_id') LIKE 'agr\\_%' ESCAPE '\\'",
+            f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
+            f"{_EXP_RUN_SQL} FROM experiments e "
+            "LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
+            f"WHERE e.recorded_at >= ? AND {_EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\'",
             [start_dt]).fetchall()
         return runs, findings, exps
     runs, findings, exps = await db.run_async(_do)
+    visible: set[str] | None = None
     if environments is not None or environment:
         visible = {r[5] for r in runs}
         exps = [e for e in exps if e[2] in visible]
@@ -411,12 +446,13 @@ async def value_verdict(now: datetime | None = None, *,
     overall["verified_rate"] = _rate(overall["verified"], overall["attempted"])
     overall["findings"] = f_overall
 
-    exp_rows = [{"experiment_id": e, "spec": _json(spec)} for e, spec, _rid in exps]
+    # Lifecycle status (the spec's status is the proposal-time value, never updated).
     exp_status: dict[str, int] = {}
-    for e in exp_rows:
-        st = str(e["spec"].get("status") or "UNKNOWN")
+    for _e, st, _rid in exps:
+        st = str(st or "UNKNOWN")
         exp_status[st] = exp_status.get(st, 0) + 1
-    outcomes = await experiment_outcomes(db)
+    # Only experiments proposed by agent runs within the window count toward agent value.
+    outcomes = await experiment_outcomes(db, since=start_dt, agent_only=True, run_ids=visible)
     confirmed = f_overall["defects"]["confirmed"]
     improved = outcomes["experiments_improved"] or 0
     # v1.7: a promoted change confirmed on forward (post-deploy) data is the strongest evidence
@@ -424,7 +460,7 @@ async def value_verdict(now: datetime | None = None, *,
     forward_confirmed = outcomes.get("experiments_forward_confirmed") or 0
     reverted = outcomes.get("experiments_reverted") or 0
     value_points = max(0, confirmed + improved + forward_confirmed - reverted)
-    overall["experiments"] = {"proposed": len(exp_rows), "by_status": exp_status, **outcomes}
+    overall["experiments"] = {"proposed": len(exps), "by_status": exp_status, **outcomes}
     overall["confirmed_defects"] = confirmed
     overall["value_points"] = value_points
     overall["tokens_per_confirmed_defect"] = round(overall["tokens"] / confirmed) if confirmed else None

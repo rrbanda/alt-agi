@@ -1018,11 +1018,28 @@ async def test_value_verdict_counts_only_non_provisional_improved_experiments(cl
     monkeypatch.setattr(settings, "AGENT_VALUE_START_DATE", "2026-12-01")
     v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
     exps = v["overall"]["experiments"]
+    # experiments proposed by a non-agent principal are not agent value
+    assert exps["experiments_improved"] == 0 and exps["proposed"] == 0 and v["overall"]["value_points"] == 0
+    # the same experiments attributed to an agent run (agr_…) count
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE experiment_lifecycle SET producer_run_id='agr_valueexp0001'").fetchall())
+    v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
+    exps = v["overall"]["experiments"]
     assert exps["experiments_improved"] == 1 and v["overall"]["value_points"] == 1
+    assert exps["proposed"] == 2 and exps["by_status"].get("PROMOTABLE") == 1   # lifecycle status, not spec
+    assert exps["counts"]["proposed"] == 2
+    from alt_agi.agent_tier.value import agent_value
+    rep = (await agent_value())["experiments"]
+    assert rep["proposed"] == 2 and rep["by_status"].get("PROMOTABLE") == 1 and "QUEUED" not in rep["by_status"]
     assert v["verdict"] == "COLLECTING"          # 12 of AGENT_VALUE_MIN_DAYS trading days
     monkeypatch.setattr(settings, "AGENT_VALUE_MIN_DAYS", 5)
     v = await value_verdict(datetime(2026, 12, 16, 17, 0, tzinfo=timezone.utc))
     assert "1 improved experiment(s)" in v["reason"] and v["overall"]["value_points"] == 1
+    # experiments recorded before the window start are outside the report
+    monkeypatch.setattr(settings, "AGENT_VALUE_START_DATE", "2099-01-02")
+    v = await value_verdict(datetime(2099, 1, 5, 17, 0, tzinfo=timezone.utc))
+    assert v["overall"]["experiments"]["experiments_improved"] == 0
+    assert v["overall"]["experiments"]["counts"]["proposed"] == 0
 
 
 # ── v1.5 intra-bar ambiguity robustness ──────────────────────────────────────

@@ -31,7 +31,11 @@ providers:
     key_env: LLM_API_KEY
 
 agent:
-  max_turns: 30
+  # pipeline-audit reads ~6 list_intelligence + one get_intelligence/get_snapshot per
+  # judged record + calcs + the publish (~20-30 tool calls); 30 turns cut audits short.
+  # 60 leaves headroom; per-run tokens are still bounded by alt-agi's token cap/timeout.
+  # Mirror in alt-backend kube/hermes-configmap.yaml.
+  max_turns: 60
   verbose: false
   # Toolset names: Hermes docs reference/toolsets-reference.md. Global disable applies
   # after per-platform config (user-guide/configuration.mdx "Global Toolset Disable").

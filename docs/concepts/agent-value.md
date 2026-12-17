@@ -16,7 +16,7 @@ After the close on NYSE trading days the agent runs a fixed schedule
 (`ALT_AGI_AGENT_SCHEDULE`, default `session-debrief@16:15, regime-review@16:20,
 catalyst-review@16:25, pipeline-audit@16:30, strategy-optimization@16:40` ET), one run at a time, each once per day. Every run publishes
 `AdvisoryAnalysis` records whose claims cite server-minted evidence ids from the run's
-evidence ledger. The session-debrief waits (≤ 20 min after its slot) for the post-close
+evidence ledger. The session-debrief waits (until the import's close + 45 min cutoff, early-close aware) for the post-close
 import of EXECUTIONS / PERFORMANCE from alt-backend (due at close + 10 min, gated on the
 backend reporting `SESSION_COMPLETE`) and is told in `args.inputs` whether its inputs
 arrived, so "no trades" and "inputs missing" are reported differently.

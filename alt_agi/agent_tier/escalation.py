@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from alt_agi.agent_tier.evidence import ledger
+from alt_agi.agent_tier.evidence import RECORD_READ_TOOLS, entry_is_public, evidence_closure, ledger
 from alt_agi.market_calendar import ET
 from alt_agi.storage.agent_findings import normalize_statement
 from alt_agi.storage.agent_runs import AgentRunRepo
@@ -131,15 +131,35 @@ def title_for(finding: dict[str, Any]) -> str:
     return title if len(title) <= _TITLE_MAX else title[: _TITLE_MAX - 1] + "…"
 
 
+async def _record_is_public(intelligence_id: str) -> bool:
+    db = get_duck()
+    row = await db.run_async(lambda: db._db.execute(
+        "SELECT source_type FROM intelligence WHERE intelligence_id=?", [intelligence_id]).fetchone())
+    return bool(row) and row[0] == "PUBLIC_OBSERVATION"
+
+
 async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
     """Title, body, labels and marker for one finding (server-side evidence)."""
     d = finding.get("details") if isinstance(finding.get("details"), dict) else {}
     fid = finding["finding_id"]
     run_id = finding.get("run_id") or ""
     grounded = [g for g in finding.get("grounded_in") or [] if isinstance(g, str)]
-    entries = await ledger().get_many(grounded)
     run = await AgentRunRepo(get_duck()).get(run_id) if run_id else None
     record_ids = [r for r in d.get("record_ids") or [] if isinstance(r, str)]
+    intelligence_id = finding.get("intelligence_id")
+    withheld: set[str] = set()
+    if finding.get("environment") == "public":
+        # A public defect goes to a possibly PUBLIC tracker: render only public evidence
+        # and records (defence in depth — its environment already required that).
+        entries = await evidence_closure(grounded)
+        public_ids = {g for g in grounded if g in entries and entry_is_public(entries[g], entries)}
+        public_reads = {entries[g].get("source_reference") for g in public_ids
+                        if entries[g].get("tool") in RECORD_READ_TOOLS}
+        withheld = {g for g in grounded if g not in public_ids} | {r for r in record_ids if r not in public_reads}
+        if intelligence_id and not await _record_is_public(intelligence_id):
+            intelligence_id = None
+    else:
+        entries = await ledger().get_many(grounded)
 
     lines = [
         marker(fid),
@@ -159,12 +179,17 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
     if d.get("fix_area"):
         lines += ["", "**Suggested fix area (agent)**", _quote(d.get("fix_area"), 300)]
     lines += ["", "### Affected records"]
-    lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in record_ids] \
-        or ["- (none listed)"]
+    lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in record_ids
+              if r not in withheld] or ["- (none listed)"]
+    if any(r in withheld for r in record_ids):
+        lines.append("- (non-public records withheld)")
     lines += ["", "### Evidence (rendered from alt-agi's evidence ledger)",
               "| evidence id | tool | source | reference | data as of | known at | payload sha256 |",
               "|---|---|---|---|---|---|---|"]
     for g in grounded:
+        if g in withheld:
+            lines.append("| (withheld) | — | — | non-public evidence withheld | — | — | — |")
+            continue
         e = entries.get(g)
         if e is None:
             lines.append(f"| `{_cell(g)}` | — | — | evidence purged or unknown | — | — | — |")
@@ -176,11 +201,13 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
               f"- Finding: `{fid}` — `GET /v1/agent/findings/{fid}` (occurrences: {finding.get('occurrences') or 1})",
               f"- Agent run: `{run_id}` — `GET /v1/agent/runs/{run_id}` (verified: "
               f"{bool(run and run.get('verified'))})",
-              f"- Advisory record: `{finding.get('intelligence_id')}`",
+              f"- Advisory record: `{intelligence_id}`" if intelligence_id
+              else "- Advisory record: (non-public record withheld)",
               "", "---",
               "Filed automatically by alt-agi auto-escalation (advisory; off the order path). "
               "Closing this issue as **completed** confirms the defect in alt-agi's value report; "
               "closing as **not planned** or **duplicate** rejects it."]
     return {"finding_id": fid, "severity": d.get("severity"), "title": title_for(finding),
             "body": "\n".join(lines), "labels": labels_for(d.get("severity")), "marker": marker(fid),
-            "environment": finding.get("environment"), "run_id": run_id, "record_ids": record_ids}
+            "environment": finding.get("environment"), "run_id": run_id,
+            "record_ids": [r for r in record_ids if r not in withheld]}

@@ -655,13 +655,21 @@ async def _record_agent_findings(body: dict[str, Any], producer: str) -> None:
     from alt_agi.storage.agent_findings import AgentFindingsRepo  # noqa: PLC0415
     if not is_agent_principal(producer):
         return
+    from alt_agi.agent_tier.evidence import claim_environments  # noqa: PLC0415
+    from alt_agi.storage.agent_findings import extract_findings  # noqa: PLC0415
     ctx = body.get("context") or {}
     try:
+        typed = body.get("typed_output") or {}
+        # Each finding's environment comes from the evidence IT cites (a public-only defect
+        # of a mixed audit stays public); the record's own scope is unchanged.
+        item_envs = await claim_environments(
+            extract_findings(typed), run_id=body["producer_run_id"], skill=body.get("skill_name"),
+            record_environment=ctx.get("environment"))
         await AgentFindingsRepo(get_duck()).record_from_advisory(
             intelligence_id=body["intelligence_id"], run_id=body["producer_run_id"],
-            typed_output=body.get("typed_output") or {}, skill=body.get("skill_name"),
+            typed_output=typed, skill=body.get("skill_name"),
             session_date=ctx.get("session_date"), strategy_id=ctx.get("strategy_id"),
-            environment=ctx.get("environment"))
+            environment=ctx.get("environment"), item_environments=item_envs)
     except Exception:
         logging.getLogger(__name__).warning(
             "agent findings extraction failed for %s", body.get("intelligence_id"), exc_info=True)

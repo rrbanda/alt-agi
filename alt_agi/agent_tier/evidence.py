@@ -234,6 +234,43 @@ def all_public(ids: list[str], entries: dict[str, dict[str, Any]]) -> bool:
     return bool(ids) and all(i in entries and entry_is_public(entries[i], entries) for i in ids)
 
 
+def claim_is_public(grounded: list[str], record_ids: list[str], entries: dict[str, dict[str, Any]],
+                    run_id: str) -> bool:
+    """A single claim's own data scope (e.g. one PIPELINE_AUDIT defect): public iff every
+    evidence entry it cites (``grounded_in``, minted in ``run_id``) is public data and every
+    record it names (``record_ids``) was read in full by one of those public cited reads.
+    Unknown / foreign / non-public anything → not public (fail closed)."""
+    own = {k: v for k, v in entries.items() if v.get("run_id") == run_id}
+    grounded = list(dict.fromkeys(grounded or []))
+    if not all_public(grounded, own):
+        return False
+    public_reads = {own[g].get("source_reference") for g in grounded if own[g].get("tool") in RECORD_READ_TOOLS}
+    return all(r in public_reads for r in record_ids or [])
+
+
+def _claim_record_ids(item: dict[str, Any]) -> list[str]:
+    d = item.get("details") if isinstance(item.get("details"), dict) else {}
+    return _ids(d.get("record_ids"))
+
+
+async def claim_environments(items: list[dict[str, Any]], *, run_id: str, skill: str | None,
+                             record_environment: str | None) -> list[str | None]:
+    """Per-finding environment for the findings extracted from one advisory record.
+
+    The record's own environment is conservative (public only if ALL its evidence is
+    public). A finding of a public-review skill is narrower: it is ``public`` when the
+    evidence and records IT cites are all public (``claim_is_public``), so a public-only
+    defect in a mixed audit (regime + paper ranking) is still escalation-eligible.
+    Everything else keeps the record's environment."""
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    spec = spec_for(skill)
+    if record_environment == "public" or spec is None or spec.scope != "public" or not items:
+        return [record_environment] * len(items)
+    closure = await evidence_closure([g for it in items for g in _ids(it.get("grounded_in"))])
+    return ["public" if claim_is_public(_ids(it.get("grounded_in")), _claim_record_ids(it), closure, run_id)
+            else record_environment for it in items]
+
+
 def scope_errors(body: dict[str, Any], scope: RunScope, entries: dict[str, dict[str, Any]]) -> list[str]:
     """The record must belong to the run that produced it (server-stamped by the MCP tools)."""
     from alt_agi.agent_tier.skill_outputs import is_expected_output, spec_for  # noqa: PLC0415
