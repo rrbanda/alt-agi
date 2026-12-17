@@ -374,6 +374,12 @@ def _migration_17_snapshot_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
                  [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(timezone.utc).isoformat()])
 
 
+def _migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
+    """ops_alerts / ops_alert_events / ops_monitoring_heartbeat (DDL in storage/ops_alerts.py)."""
+    from alt_agi.storage.ops_alerts import migration_18_ops_alerts  # noqa: PLC0415
+    migration_18_ops_alerts(conn)
+
+
 # Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
 # backfill only NULLs) so a crash between DDL and the version bump is safe.
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
@@ -398,6 +404,8 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
     (16, "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
      _migration_forward_confirmation),
     (17, "snapshots.produced_by — server-assigned snapshot provenance", _migration_17_snapshot_produced_by),
+    (18, "ops alerts — Alertmanager/worker alert state, notification log, monitoring heartbeat",
+     _migration_18_ops_alerts),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -607,6 +615,7 @@ class DuckDatabase:
 MONITORED_TABLES = (
     "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
     "extractor_runs", "agent_runs", "agent_evidence", "agent_findings", "agent_finding_issues",
+    "ops_alerts", "ops_alert_events",
 )
 
 _duck: DuckDatabase | None = None

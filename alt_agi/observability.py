@@ -166,6 +166,30 @@ AGENT_BUDGET_REMAINING = _get_or_create(
     "AGENT_DAILY_TOKEN_BUDGET minus tokens used by agent runs started today (ET)",
 )
 
+# ── ops alerts (POST /v1/ops/alerts/*) ───────────────────────────────────────
+OPS_ALERTS_FIRING = _get_or_create(
+    Gauge, "altagi_ops_alerts_firing",
+    "Firing ops alerts stored in alt-agi (Alertmanager + worker; Watchdog excluded), by severity",
+    ("severity",),
+)
+_monitoring_heartbeat_unix: list[float | None] = [None]
+
+
+def set_monitoring_heartbeat(ts: float | None) -> None:
+    _monitoring_heartbeat_unix[0] = ts
+
+
+def _monitoring_heartbeat_age() -> float:
+    ts = _monitoring_heartbeat_unix[0]
+    return -1.0 if ts is None else max(time.time() - ts, 0.0)
+
+
+MONITORING_HEARTBEAT_AGE = _get_or_create(
+    Gauge, "altagi_monitoring_heartbeat_age_seconds",
+    "Seconds since the last Alertmanager Watchdog notification (-1 = never received)",
+)
+MONITORING_HEARTBEAT_AGE.set_function(_monitoring_heartbeat_age)
+
 _job_lock = threading.Lock()
 _job_failures: dict[str, int] = {}
 

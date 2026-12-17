@@ -9,6 +9,7 @@ Applied (router-level dependencies in main.py) only to:
 - ``/v1/market-data/*``              → ``RATE_LIMIT_MARKET_DATA``
 - ``POST /v1/analytics/performance`` → ``RATE_LIMIT_HEAVY_ANALYTICS`` (GARCH fit)
 - ``/mcp`` (agent tool calls)        → ``RATE_LIMIT_MCP`` (checked in mcp_server/asgi.py)
+- ``/v1/ops/alerts*``                 → ``RATE_LIMIT_OPS_ALERTS`` (route dependencies in api/ops.py)
 
 Key = authenticated principal name (falls back to client IP), so the pipeline,
 the ORB worker and the agent each get their own budget. Storage is in-process
@@ -77,6 +78,10 @@ async def market_data_limit(request: Request) -> None:
     _check(request, "market-data", settings.RATE_LIMIT_MARKET_DATA)
 
 
+async def ops_alerts_limit(request: Request) -> None:
+    _check(request, "ops-alerts", settings.RATE_LIMIT_OPS_ALERTS)
+
+
 async def heavy_analytics_limit(request: Request) -> None:
     if request.url.path.rstrip("/") in _HEAVY_ANALYTICS_PATHS:
         _check(request, "heavy-analytics", settings.RATE_LIMIT_HEAVY_ANALYTICS)
@@ -84,7 +89,8 @@ async def heavy_analytics_limit(request: Request) -> None:
 
 def validate_limits() -> None:
     """Fail fast on unparsable limit strings (called at startup)."""
-    for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS", "RATE_LIMIT_MCP"):
+    for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS", "RATE_LIMIT_MCP",
+                 "RATE_LIMIT_OPS_ALERTS"):
         spec = getattr(settings, name)
         if spec:
             try:

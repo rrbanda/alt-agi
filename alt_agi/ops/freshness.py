@@ -260,6 +260,8 @@ async def run_monitor(get_db: Callable[[], Any], interval_seconds: float = 60.0)
             db = get_db()
             await compute_freshness(db)
             await refresh_db_gauges(db)
+            from alt_agi.ops.alerts import refresh as refresh_alerts  # noqa: PLC0415
+            await refresh_alerts(db)   # worker-alert TTL expiry + alert/heartbeat gauges
         except asyncio.CancelledError:
             raise
         except Exception as exc:
