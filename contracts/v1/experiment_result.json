@@ -1,29 +1,8 @@
 {
   "$defs": {
-    "ArmMetrics": {
+    "ArmPeriodSummary": {
       "additionalProperties": false,
-      "properties": {
-        "full": {
-          "$ref": "#/$defs/ArmPeriodMetrics"
-        },
-        "in_sample": {
-          "$ref": "#/$defs/ArmPeriodMetrics"
-        },
-        "out_of_sample": {
-          "$ref": "#/$defs/ArmPeriodMetrics"
-        }
-      },
-      "required": [
-        "full",
-        "in_sample",
-        "out_of_sample"
-      ],
-      "title": "ArmMetrics",
-      "type": "object"
-    },
-    "ArmPeriodMetrics": {
-      "additionalProperties": false,
-      "description": "Metrics of one arm over one period, computed from the trades' R values.\n``std_r`` is the sample standard deviation (ddof=1); ``max_drawdown`` is a negative\nfraction (0 = no drawdown).",
+      "description": "Metrics of one arm over one period, computed from the trades' R values.\n``std_r`` is the sample standard deviation (ddof=1); ``max_drawdown`` is a negative\nfraction (0 = no drawdown). Stored form (results keep a digest of the daily series).",
       "properties": {
         "expectancy_r": {
           "title": "Expectancy R",
@@ -80,24 +59,28 @@
         "max_drawdown",
         "total_return"
       ],
-      "title": "ArmPeriodMetrics",
+      "title": "ArmPeriodSummary",
       "type": "object"
     },
-    "BacktestArms": {
+    "ArmSummary": {
       "additionalProperties": false,
       "properties": {
-        "baseline": {
-          "$ref": "#/$defs/ArmMetrics"
+        "full": {
+          "$ref": "#/$defs/ArmPeriodSummary"
         },
-        "variant": {
-          "$ref": "#/$defs/ArmMetrics"
+        "in_sample": {
+          "$ref": "#/$defs/ArmPeriodSummary"
+        },
+        "out_of_sample": {
+          "$ref": "#/$defs/ArmPeriodSummary"
         }
       },
       "required": [
-        "baseline",
-        "variant"
+        "full",
+        "in_sample",
+        "out_of_sample"
       ],
-      "title": "BacktestArms",
+      "title": "ArmSummary",
       "type": "object"
     },
     "EvaluationThresholds": {
@@ -218,6 +201,9 @@
           "title": "Drawdown Worsening",
           "type": "number"
         },
+        "paired": {
+          "$ref": "#/$defs/PairedTest"
+        },
         "reasons": {
           "items": {
             "type": "string"
@@ -243,6 +229,7 @@
         "verdict",
         "reasons",
         "delta_expectancy_r",
+        "paired",
         "welch",
         "drawdown_worsening",
         "sharpe_delta",
@@ -270,6 +257,64 @@
       "title": "ExperimentVerdict",
       "type": "string"
     },
+    "PairedTest": {
+      "description": "The verdict's test: paired t on per-day (variant.sum_r \u2212 baseline.sum_r), full window.",
+      "properties": {
+        "days": {
+          "title": "Days",
+          "type": "integer"
+        },
+        "df": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Df"
+        },
+        "mean_daily_diff": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Mean Daily Diff",
+          "type": "object"
+        },
+        "p_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P Value"
+        },
+        "t": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "T"
+        }
+      },
+      "required": [
+        "t",
+        "df",
+        "p_value",
+        "days",
+        "mean_daily_diff"
+      ],
+      "title": "PairedTest",
+      "type": "object"
+    },
     "SourceType": {
       "description": "Provenance classification for all observations and intelligence.\n\nOperational retrieval rules (enforced by IntelligenceRepo.list()):\n- LIVE_ACTUAL intelligence is ONLY consumable by LIVE_ACTUAL decision contexts.\n- PAPER_ACTUAL intelligence is ONLY consumable by PAPER_ACTUAL decision contexts.\n- PUBLIC_OBSERVATION intelligence (market regime, macro) is shareable across\n  all operational environments \u2014 it has no account-specific scope.\n- HISTORICAL_REPLAY and SHADOW_SIMULATION are research-only; never operational.\n- SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE are always excluded from retrieval.",
       "enum": [
@@ -284,7 +329,26 @@
       "title": "SourceType",
       "type": "string"
     },
+    "StoredBacktestArms": {
+      "additionalProperties": false,
+      "description": "Per-arm metrics as stored on an ExperimentResult (daily series \u2192 ``daily_digest``).",
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/ArmSummary"
+        },
+        "variant": {
+          "$ref": "#/$defs/ArmSummary"
+        }
+      },
+      "required": [
+        "baseline",
+        "variant"
+      ],
+      "title": "StoredBacktestArms",
+      "type": "object"
+    },
     "WelchTest": {
+      "description": "Informational only (per-trade Welch; not the verdict's test).",
       "properties": {
         "df": {
           "anyOf": [
@@ -345,7 +409,7 @@
     "arms": {
       "anyOf": [
         {
-          "$ref": "#/$defs/BacktestArms"
+          "$ref": "#/$defs/StoredBacktestArms"
         },
         {
           "type": "null"
@@ -364,6 +428,18 @@
       ],
       "default": null,
       "title": "Baseline Config Hash"
+    },
+    "baseline_digest": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Digest"
     },
     "baseline_metrics": {
       "additionalProperties": true,
@@ -387,6 +463,30 @@
       "title": "Comparison",
       "type": "object"
     },
+    "daily_days": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Daily Days"
+    },
+    "daily_digest": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Daily Digest"
+    },
     "engine_ref": {
       "anyOf": [
         {
@@ -398,6 +498,18 @@
       ],
       "default": null,
       "title": "Engine Ref"
+    },
+    "engine_ref_clean": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Engine Ref Clean"
     },
     "evaluation": {
       "anyOf": [
@@ -468,6 +580,21 @@
       ],
       "default": null,
       "title": "Provisional"
+    },
+    "provisional_reasons": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provisional Reasons"
     },
     "recorded_at": {
       "format": "date-time",

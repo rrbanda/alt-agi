@@ -17,7 +17,7 @@ an independent window, and — only if both windows pass — turned into an alt-
 | Choose what to test, write the hypothesis | Hermes (`strategy-optimization` at 16:40 ET, or on demand) | Yes — the only LLM step |
 | Validate the variant, stamp the evaluation plan, dedupe, cap the queue | alt-agi | No (deterministic) |
 | Backtest baseline and variant, compute per-arm metrics | alt-backend runner | No |
-| Verdict (Welch test + guards) | alt-agi `analytics/experiment_eval.py` | No |
+| Verdict (paired-by-day t-test + guards) | alt-agi `analytics/experiment_eval.py` | No |
 | Schedule the replication | alt-agi | No |
 | PR content, parameter → file mapping, opening the PR | alt-backend promoter | No |
 | Merge | A human | Yes |
@@ -26,7 +26,9 @@ an independent window, and — only if both windows pass — turned into an alt-
 
 The runner publishes what it can backtest: `PUT /v1/experiments/catalog` (principal
 `experiment-runner` only). Each parameter has a `type` (`float`, `int`, `bool`, `enum`,
-`time_range|null`), its `current` production value, bounds or choices; the catalog also
+`time_range|null`), its `current` production value, bounds or choices (`time_range|null`
+must publish `min`, `max` — HH:MM — and `max_minutes`; a variant outside them is
+NOT_RUNNABLE at creation, so it never burns runner attempts); the catalog also
 lists the `data_window` and what is `not_backtestable` (sector caps, alt-agi regime
 factors, eligibility exclusions, event-calendar rules, …). `catalog_version` is the
 runner's hash of the params: the same version with different params is refused (409);
@@ -75,7 +77,8 @@ against the **current** catalog — name exists, type, bounds, enum choices,
 * Clients cannot send `status`, `evaluation_plan`, verdicts or PR fields (422).
 
 Server-side guards: an **identical experiment** returns the existing one (`200`,
-`duplicate: true`) whatever its status. Identity = base preset + normalized sorted
+`duplicate: true`) unless that experiment ended FAILED or NOT_RUNNABLE (no verdict — it may
+be re-proposed). Identity = base preset + normalized sorted
 overrides + the baseline (every parameter's current value) + the overridden parameters'
 type/bounds/choices + data window + engine fidelity status. It deliberately ignores the
 runner's `catalog_version` alone, which also changes with wording — a reworded catalog
@@ -85,8 +88,16 @@ EXPERIMENT_QUEUE_FULL`); at most `EXPERIMENT_MAX_PER_RUN` (1) runnable proposal 
 run (`409 EXPERIMENT_RUN_LIMIT`).
 
 The research slot may end with `report_no_op` only if its own evidence ledger (entries
-minted by the MCP tools, not writable by the agent) shows a full queue, no catalog, or a
-duplicate variant after a `list_experiments` read.
+minted by the MCP tools, not writable by the agent) shows a full queue or no catalog, or a
+**duplicate** variant — the weak case. A duplicate-justified no-op additionally needs the
+same run to have read `get_experiment_catalog` (published catalog), `list_experiments` and
+a recent `session-debrief` / `pipeline-audit` record, and is capped at
+`EXPERIMENT_MAX_DUPLICATE_NO_OPS` (2) per `EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS` (7).
+The justification is stored in `agent_runs.outcome_detail.justification`, and
+`experiment_outcome_counts` reports `duplicate_no_ops` separately as low-quality no-ops.
+Residual: the server cannot prove no runnable non-duplicate variant existed — the reads
+prove the agent looked, the cap and the separate count keep the path from becoming the
+default; within the cap an agent can still use it lazily.
 
 ## Pre-registered evaluation plan
 
@@ -109,18 +120,47 @@ accepted):
 * Fidelity: if the engine fidelity at claim time is `partial`, any verdict below is
   provisional (see above).
 * **IMPROVED** iff all: ≥ 1000 trades per arm (full window) and ≥ 300 per arm OOS;
-  Δexpectancy ≥ +0.02R on the full window **and** > 0 in-sample **and** > 0 OOS; Welch
-  two-sided p < 0.05 on the full window; variant max drawdown not worse than baseline by
-  more than 2 percentage points; variant Sharpe ≥ baseline Sharpe − 0.05.
-* **WORSE** iff Δ ≤ −0.02R with p < 0.05.
+  Δexpectancy (per trade) ≥ +0.02R on the full window; mean **daily** difference > 0 on
+  the full window, in-sample **and** OOS; paired-by-day two-sided p < 0.05 on the full
+  window; variant max drawdown not worse than baseline by more than 2 percentage points;
+  variant Sharpe ≥ baseline Sharpe − 0.05.
+* **WORSE** iff Δ ≤ −0.02R, mean daily difference < 0 and paired p < 0.05.
 * **NO_EFFECT** iff |Δ| < 0.02R with enough trades.
 * **INCONCLUSIVE** otherwise (too few trades, sign disagreement, not significant,
   drawdown or Sharpe guard failed).
 
-Welch's test is computed from summary statistics (`expectancy_r`, `std_r` with ddof=1,
-`n_trades`) with the Student-t tail implemented as a regularized incomplete beta (no
-scipy). Baseline and variant trade mostly the same days and names, so their R values are
-positively correlated and the independent-samples test is conservative.
+**Significance test (contract v1.3).** The runner posts, per arm and segment, `daily`:
+`[{"date", "sum_r", "n"}]` covering every NYSE trading day of the segment (zero-trade days
+with `sum_r 0, n 0`; the claim response lists the exact `trading_dates`). alt-agi rejects
+(422) series whose dates differ across arms or from the plan window, whose `n` do not add
+up to `n_trades`, or whose `sum_r` do not add up to `mean_r × n_trades` (1e-6 relative),
+and where `full` ≠ in-sample + OOS. The verdict's p-value is a paired t-test on per-day
+`variant.sum_r − baseline.sum_r` over the full window (df = days − 1); the Student-t tail
+is a regularized incomplete beta (no scipy). Per-trade Welch is still reported
+(`evaluation.welch`) for information only. Why: trades within a day are correlated (same
+open, same regime), so per-trade Welch overstates the effective sample size and can
+overstate significance — it is not a conservative bound, even though the overlap between
+arms works the other way. Residual assumptions: daily differences are treated as
+independent across days (no serial-correlation correction) and roughly normal. The paired
+test measures per-day total R, the effect size is per-trade expectancy; both must agree for
+IMPROVED (a variant that trades less but better can be INCONCLUSIVE). Only a digest of the
+daily series (`daily_digest`) is stored on the result.
+
+**Multiple testing.** Each experiment is tested at `max_p` with no family-wise / FDR
+correction. False discoveries across many proposals are mitigated, not controlled: the
+mandatory non-overlapping replication (an independent second test), the agent caps (1
+runnable proposal per run, 3 in flight) and dedupe bound the number of tests, and a human
+merges every promotion PR.
+
+**Engine provenance.** `engine_ref` must be a clean 40-hex git sha; anything else
+(`-dirty`, `unknown`, short sha) stores the verdict as provisional ("engine_ref not clean").
+The runner posts `baseline_digest` (sha256 of the baseline's effective params); alt-agi pins
+`primary_engine_ref` and `baseline_digest` in the evaluation plan when the primary result is
+recorded (the replication claim echoes them under `pinned`). A replication with another
+engine_ref or baseline_digest → NOT_REPLICATED (result provisional, reasons listed). A
+catalog re-stamp that changes any non-overridden `current` while a replication is queued →
+NOT_RUNNABLE ("baseline changed"). Results for an expired claim are refused (409); expired
+claims are swept on every claim, runner-failure and agent poll tick.
 
 ## Lifecycle
 
@@ -187,6 +227,8 @@ PROMOTED except through a merged PR.
 | `ALT_AGI_EXPERIMENT_MAX_ATTEMPTS` | `3` |
 | `ALT_AGI_EXPERIMENT_MAX_QUEUED` | `3` |
 | `ALT_AGI_EXPERIMENT_MAX_PER_RUN` | `1` |
+| `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` | `2` |
+| `ALT_AGI_EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS` | `7` |
 
 Token entries the operator adds to `ALT_AGI_API_TOKENS` (dedicated identities — neither
 may be an agent principal or a deterministic producer; production refuses to start on

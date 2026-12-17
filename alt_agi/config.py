@@ -144,6 +144,12 @@ class Settings(BaseSettings):
     # per NYSE trading day at/after its time, sequentially (one active run), deduped via
     # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
     # Empty = no scheduled runs (refused in production while the tier is required).
+    # MERGE NOTE (PR #7 feat/audit-and-value merges first and adds the pipeline-audit skill):
+    # the final default is
+    #   session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,
+    #   strategy-optimization@16:40
+    # (same value in compose.yaml, .env.example, AGENTS.md, docs). pipeline-audit is not a known
+    # skill on this branch, so parse_schedule would reject it here; set it in the rebase.
     AGENT_SCHEDULE: str = ("session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,"
                            "strategy-optimization@16:40")
     # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
@@ -212,6 +218,10 @@ class Settings(BaseSettings):
     # and at most EXPERIMENT_MAX_PER_RUN new runnable experiments per agent run.
     EXPERIMENT_MAX_QUEUED: int = 3
     EXPERIMENT_MAX_PER_RUN: int = 1
+    # A research no-op justified only by re-submitting an existing (duplicate) variant is
+    # accepted at most this many times per rolling window (counted as low-quality no-ops).
+    EXPERIMENT_MAX_DUPLICATE_NO_OPS: int = 2
+    EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS: int = 7
 
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"

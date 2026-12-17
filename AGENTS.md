@@ -51,12 +51,12 @@ alt_agi/
 │   ├── ranking.py        # min_max_normalize(), weighted_score(), feature_contributions(), rank_candidates()
 │   ├── research.py       # validate_evaluation_period(), validate_point_in_time(), compare_experiments(), assess_limitations()
 │   ├── technical.py      # atr(), ema(), rsi(), macd(), bollinger_bands() — Wilder smoothing, Decimal arithmetic
-│   └── experiment_eval.py # experiment loop (pure): Student t / Welch (incomplete beta, no scipy), evaluate_arms() verdict, build_evaluation_plan(), validate_variant(), variant_digest()
+│   └── experiment_eval.py # experiment loop (pure): Student t (incomplete beta, no scipy), paired-by-day t-test (verdict) + per-trade Welch (informational), evaluate_arms() verdict, build_evaluation_plan(), validate_variant(), variant_digest()
 ├── agent_tier/
 │   ├── service.py        # start_run (one active run, token budget, stray-gateway check), verification, AGENT_SCHEDULE scheduler
 │   │                     # (bounded retries, debrief waits for the import), no-op outcome, orphan stop, AGENT_SKILLS allowlist
 │   ├── skill_outputs.py  # per-skill expected outputs (analysis_kind / typed / runnable experiments), data scope (account|public), no-op reads / rules
-│   ├── experiment_no_op.py # research-slot no-op rule: ledger shows queue full / no catalog / duplicate variant
+│   ├── experiment_no_op.py # research-slot no-op rule: ledger shows queue full / no catalog / duplicate variant (duplicate: also catalog + experiments + debrief/audit reads, capped, counted as low-quality)
 │   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend (close+10m, SESSION_COMPLETE, once per session)
 │   ├── gateway.py        # cached GET {AGENT_URL}/v1/models probe (agent tier liveness; never gates /health)
 │   ├── value.py          # GET /v1/agent/value report + agent alert gauges
@@ -93,7 +93,7 @@ alt_agi/
 │   ├── duckdb_repositories.py # SnapshotRepo, IntelligenceRepo, ExperimentRepo, PurgeRepo — isolation_clause(), ConflictError→409
 │   ├── ops_store.py          # Kill-switch state + append-only risk_halt_events / admin_audit_log
 │   ├── agent_runs.py         # AgentRunRepo — agent_runs ledger (migration 7), produced_records(run_id)
-│   ├── experiment_loop.py    # ExperimentLoopRepo — experiment_catalogs + experiment_lifecycle (migration 13): create/dedupe/caps, FIFO claim, results, promotion
+│   ├── experiment_loop.py    # ExperimentLoopRepo — experiment_catalogs + experiment_lifecycle (migration 14): create/dedupe/caps, FIFO claim, results, promotion
 │   ├── experiments_eval.py   # experiment_outcome_counts(db) — value-report hook
 │   ├── evidence_ledger.py    # EvidenceLedgerRepo — agent_evidence per-run evidence ledger (migration 9)
 │   ├── backup.py             # create_backup (EXPORT DATABASE), restore_backup (IMPORT + count check), schedule
@@ -300,7 +300,7 @@ Session dates are **US/Eastern NYSE trading days** (`alt_agi/market_calendar.py`
 DuckDB is embedded — it runs inside the FastAPI process, not as a separate server. File path is on a named Podman volume. DuckDB file locking prevents more than one OS process from opening the same file. Within the process, `ThreadPoolExecutor(max_workers=1)` serializes all database operations to a single thread. **Never run more than one uvicorn worker** (`--workers 1`); additional workers will fail with a DuckDB IOException on startup.
 
 Tables: `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`, `quarantine_log`
-(+ `experiment_catalogs`, `experiment_lifecycle` — migration 13; `experiments` stays immutable, the mutable
+(+ `experiment_catalogs`, `experiment_lifecycle` — migration 14; `experiments` stays immutable, the mutable
 lifecycle lives in its own table because DuckDB cannot UPDATE a row referenced by an FK once indexed)
 
 Schema versioning: `metadata.schema_version` (integer). `_SCHEMA` in `duckdb_database.py` is the frozen
@@ -318,9 +318,10 @@ because DuckDB refuses CREATE INDEX after UPDATEs in the same transaction): NULL
 NULL environment → the producing run's `args.environment`, else `paper`; legacy unique (kind, statement_hash)
 index dropped; (kind, strategy_id, skill, statement_hash) dedupe key created. Verified on v8 (d462c69),
 v10 (cb5625e) and v11 (272d075) files.
-13 experiment loop: `experiment_catalogs` + `experiment_lifecycle` (legacy experiments backfilled NOT_RUNNABLE).
-Self-contained/idempotent (`storage/experiment_loop.migration_experiment_loop`); if another branch also
-claims 13, renumber the single MIGRATIONS entry on rebase.
+13 is PR #7's `agent_finding_issues`. 14 experiment loop: `experiment_catalogs` + `experiment_lifecycle`
+(legacy experiments backfilled NOT_RUNNABLE). Self-contained/idempotent
+(`storage/experiment_loop.migration_experiment_loop`); it does not depend on 13, so a version-12 or
+version-13 file upgrades to 14 (tested in `tests/integration/test_experiment_loop.py`).
 
 Agent ledger (migration 7): `agent_runs` — run_id (alt-agi `agr_…`, = producer_run_id of everything the run writes), harness_run_id (Hermes `run_…`), skill, trigger (schedule|on_demand), args, session_date, status (queued|running|completed|failed|cancelled|interrupted|timeout|approval_denied|error|skipped), started_at/finished_at, usage, runtime, tools_called, skill_loaded, verified, error, produced_record_ids, outcome (`published`|`no_op`, migration 11), outcome_detail. `harness_run_id` is persisted as soon as the gateway accepts the run. Runs left active by a crashed process are marked `error` (`orphaned: …`) at startup and the gateway is asked to stop their harness runs (best-effort, logged); a run whose task is cancelled at a graceful shutdown is stopped on the gateway (shielded, 5 s) and recorded `error` (`shutdown: …`) — retryable like an orphan. When status polling (after a stream drop) gets 5 consecutive 404s for the harness run, the run ends `error` (`gateway lost run: …`), retryable only if it produced no records, instead of holding the lock until the timeout.
 
@@ -636,7 +637,8 @@ the providers take no upper date bound), `calc`; write — `publish_session_debr
 `publish_execution_analysis` (takes `analytics_evidence_id`; numbers copied server-side),
 `create_experiment`, `publish_experiment_result`, `report_no_op` (legitimate "nothing to review" — accepted
 only when the skill's list read for the run's date returned zero rows; for `strategy-optimization` only when the
-ledger shows a full queue, no catalog, or a duplicate variant after `list_experiments`). Publish tools take no scope
+ledger shows a full queue, no catalog, or a duplicate variant after reading the catalog, `list_experiments` and a
+recent debrief/audit — duplicate no-ops capped by `EXPERIMENT_MAX_DUPLICATE_NO_OPS`/7 days). Publish tools take no scope
 arguments that matter: skill, kind, session date, strategy and environment come from the run. No raw
 SQL, no generic HTTP tool, no operational typed outputs.
 
@@ -731,7 +733,10 @@ evaluation plan (primary = last 3 years of the data window, replication = earlie
 70/30 IS/OOS by NYSE trading days), dedupes identical variants and caps the queue. The runner claims (FIFO,
 24 h expiry, 3 attempts), backtests baseline + variant, posts per-arm metrics; alt-agi computes the verdict
 (IMPROVED / WORSE / NO_EFFECT / INCONCLUSIVE: ≥1000 trades/arm, ≥300 OOS, Δexpectancy ≥ +0.02R and > 0 IS
-and OOS, Welch p < 0.05, drawdown ≤ 2pp worse, Sharpe ≥ −0.05). IMPROVED → automatic replication →
+and OOS by mean daily difference, paired-by-day t-test p < 0.05 on per-day R differences — per-trade Welch
+informational only; no multiple-testing correction, mitigated by replication + caps — drawdown ≤ 2pp worse,
+Sharpe ≥ −0.05; engine_ref must be a clean 40-hex sha else provisional; replication must match the primary's
+pinned engine_ref + baseline_digest else NOT_REPLICATED). IMPROVED → automatic replication →
 PROMOTABLE | NOT_REPLICATED. PROMOTABLE → the promoter opens an alt-backend PR (never merged by automation)
 → PR_OPENED → PROMOTED (merged) | REJECTED (closed). **Not Hermes, deterministic only:** verdicts,
 replication scheduling, the PR content and the parameter-to-file mapping. Caveats: BAR_MODELED, SIP history

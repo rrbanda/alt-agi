@@ -23,8 +23,17 @@
     },
     "ArmPeriodMetrics": {
       "additionalProperties": false,
-      "description": "Metrics of one arm over one period, computed from the trades' R values.\n``std_r`` is the sample standard deviation (ddof=1); ``max_drawdown`` is a negative\nfraction (0 = no drawdown).",
+      "description": "Posted form: the summary plus ``daily``, which covers EVERY trading day of the\nsegment in date order; its n / sum_r must add up to n_trades / mean_r \u00d7 n_trades\n(1e-6 relative).",
       "properties": {
+        "daily": {
+          "items": {
+            "$ref": "#/$defs/DailyR"
+          },
+          "maxItems": 6000,
+          "minItems": 1,
+          "title": "Daily",
+          "type": "array"
+        },
         "expectancy_r": {
           "title": "Expectancy R",
           "type": "number"
@@ -78,7 +87,8 @@
         "profit_factor",
         "sharpe",
         "max_drawdown",
-        "total_return"
+        "total_return",
+        "daily"
       ],
       "title": "ArmPeriodMetrics",
       "type": "object"
@@ -98,6 +108,33 @@
         "variant"
       ],
       "title": "BacktestArms",
+      "type": "object"
+    },
+    "DailyR": {
+      "additionalProperties": false,
+      "description": "One trading day of one arm/segment: the sum of the day's trade R values and the\ntrade count (zero-trade days are included with sum_r 0, n 0).",
+      "properties": {
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "n": {
+          "minimum": 0,
+          "title": "N",
+          "type": "integer"
+        },
+        "sum_r": {
+          "title": "Sum R",
+          "type": "number"
+        }
+      },
+      "required": [
+        "date",
+        "sum_r",
+        "n"
+      ],
+      "title": "DailyR",
       "type": "object"
     },
     "ExperimentPhase": {
@@ -120,6 +157,11 @@
       "maxLength": 200,
       "minLength": 1,
       "title": "Baseline Config Hash",
+      "type": "string"
+    },
+    "baseline_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Baseline Digest",
       "type": "string"
     },
     "catalog_version": {
@@ -183,6 +225,7 @@
     "catalog_version",
     "baseline_config_hash",
     "variant_config_hash",
+    "baseline_digest",
     "arms",
     "runtime_seconds"
   ],

@@ -67,8 +67,12 @@ opens a PR for a human — none of that is yours to do or judge.
    - `status: QUEUED` — done; put the `experiment_id` in the analysis.
    - `status: NOT_RUNNABLE` — fix the `status_reasons` once (names, types, bounds) and
      retry with a corrected variant; never pick values just to pass validation.
-   - `duplicate: true` — that variant exists; choose a different basis, or call
-     `report_no_op` citing the returned `evidence_id`.
+   - `duplicate: true` — that variant exists; choose a different basis. Only when no
+     other runnable basis remains, call `report_no_op` citing the returned
+     `evidence_id` — accepted only if this run read the catalog, `list_experiments`
+     and a recent `session-debrief` / `pipeline-audit` record
+     (`list_intelligence(skill_name=...)`), and only a few times per week; it counts
+     as a low-quality outcome.
    - queue full (tool error) — call `report_no_op` citing the `evidence_id` in the error.
 7. `publish_advisory_analysis(skill_name="strategy-optimization",
    analysis_kind="STRATEGY_PROPOSAL", ...)` with the chosen basis, the
@@ -88,7 +92,8 @@ opens a PR for a human — none of that is yours to do or judge.
 
 alt-agi verifies the run when it created one runnable (QUEUED) experiment or published
 its STRATEGY_PROPOSAL analysis, or when `report_no_op` cites a ledger entry that shows a
-full queue, no catalog, or a duplicate variant after reading `list_experiments`.
+full queue, no catalog, or a duplicate variant after reading the catalog,
+`list_experiments` and a recent debrief / audit (capped).
 
 ## Limitations
 

@@ -360,7 +360,9 @@ MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] =
      _migration_11_snapshot_session_date),
     (12, "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
      _migration_12_agent_findings_rebuild),
-    (13, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
+    # 13 is reserved for PR #7 (agent_finding_issues), which merges first. 14 is
+    # self-contained (it does not depend on 13), so a version-12 file also upgrades.
+    (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
 ]
 
 BASE_SCHEMA_VERSION = 1

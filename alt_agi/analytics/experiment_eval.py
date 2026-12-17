@@ -1,21 +1,46 @@
 """Experiment-loop evaluation — deterministic, pure functions (no I/O, no LLM).
 
-* ``student_t_two_sided_p`` / ``welch_test`` — Welch's unequal-variance t-test from
-  summary statistics. The Student-t tail is the regularized incomplete beta
-  I_x(df/2, 1/2) with x = df / (df + t²), evaluated with the Lentz continued fraction
-  (Numerical Recipes §6.4). No scipy dependency.
+* ``student_t_two_sided_p`` — Student-t two-sided tail via the regularized incomplete
+  beta I_x(df/2, 1/2), x = df / (df + t²), Lentz continued fraction (Numerical Recipes
+  §6.4). No scipy dependency (validated against scipy.stats.t to ~1e-10).
+* ``paired_t_test`` — the verdict's significance test (v1.3): a paired t-test on per-day
+  differences (variant.sum_r − baseline.sum_r) over every trading day of the full window,
+  df = days − 1.
+* ``welch_test`` — per-trade Welch t-test from summary statistics; reported for
+  information only, never used for the verdict.
 * ``evaluate_arms`` — the pre-registered verdict (IMPROVED / WORSE / NO_EFFECT /
-  INCONCLUSIVE) from baseline and variant metrics, using the thresholds stamped in the
-  experiment's evaluation plan.
+  INCONCLUSIVE) from both arms' metrics and daily series, using the thresholds stamped in
+  the experiment's evaluation plan.
 * ``build_evaluation_plan`` — primary window (last N years of the catalog data window)
   and replication window (earliest N years, not overlapping), each split 70/30 by NYSE
   trading days into in-sample / out-of-sample.
 * ``validate_variant`` — variant overrides against the catalog.
 * ``variant_digest`` — canonical identity of a variant (dedupe).
 
-Welch's test assumes independent samples; baseline and variant trade the same days and
-largely the same names, so their R values are positively correlated and the test is
-conservative (it under-states significance), never optimistic.
+Why paired-by-day and not per-trade Welch. Welch assumes two independent samples of
+independent trades. Neither holds: (a) both arms trade the same days and largely the same
+names, so their outcomes share the day's market move; (b) within one arm, the trades of a
+day are correlated with each other (same open, same regime), so the effective sample size
+is closer to the number of days than the number of trades. (a) alone would make Welch
+conservative, (b) makes it anti-conservative, and with several names per day (b) usually
+dominates — per-trade Welch can therefore OVERSTATE significance; it is not a
+conservative bound. Pairing by day removes the shared day component and aggregating to
+days absorbs the within-day clustering. Residual assumptions, not modelled: daily
+differences are treated as independent across days (serial correlation, e.g. regime
+persistence, is ignored) and approximately normal (reasonable with hundreds of days).
+
+The paired test measures per-day total R (what the account earns); the effect-size gate
+is per-trade expectancy (Δexpectancy_r). IMPROVED needs both to point the same way: a
+variant that trades less but better can have Δexpectancy_r > 0 and a negative daily
+difference — that is INCONCLUSIVE, not IMPROVED.
+
+Multiple testing. Every experiment is tested at the plan's max_p with no family-wise or
+FDR correction. The false-discovery rate across many proposals is mitigated, not
+controlled, by (1) the mandatory replication on a non-overlapping earlier window (an
+independent second test with the same thresholds and same-sign in-/out-of-sample checks)
+before anything is PROMOTABLE, (2) the agent caps (EXPERIMENT_MAX_PER_RUN runnable
+proposals per run, EXPERIMENT_MAX_QUEUED in flight) and dedupe of identical variants,
+which bound how many tests are run, and (3) a human merging the promotion PR.
 """
 from __future__ import annotations
 
@@ -25,13 +50,16 @@ import math
 from datetime import date, timedelta
 from typing import Any
 
-from alt_agi.contracts.experiments import time_range_error
+from alt_agi.contracts.experiments import SEGMENTS, time_range_bounds_error, time_range_error
 from alt_agi.market_calendar import is_trading_day
 
 _EPS = 1e-12            # float tolerance on threshold comparisons (0.30 - 0.28 != 0.02)
 PLAN_CALENDAR = "alt-agi NYSE trading days (alt_agi.market_calendar, algorithmic holidays)"
-PLAN_TEST = ("Welch two-sided t-test on per-trade R, full window, from summary statistics "
-             "(expectancy_r, std_r ddof=1, n_trades)")
+PLAN_TEST = ("paired two-sided t-test on per-trading-day differences (variant.sum_r - baseline.sum_r) "
+             "over every trading day of the full window, df = days - 1; in-sample / out-of-sample sign "
+             "checks on the mean daily difference; effect size = per-trade delta expectancy_r; per-trade "
+             "Welch reported for information only")
+PLAN_VERSION = 2
 
 
 # ── Student t / Welch ────────────────────────────────────────────────────────
@@ -110,48 +138,78 @@ def welch_test(mean_a: float, std_a: float, n_a: int,
     return {"t": t, "df": df, "p_value": student_t_two_sided_p(t, df)}
 
 
+def paired_t_test(diffs: list[float]) -> dict[str, float | None]:
+    """Two-sided paired t-test of mean(diffs) == 0. Returns {t, df, p_value}; all None
+    with fewer than 2 days. Zero variance: p = 1 when every difference is 0, else 0."""
+    n = len(diffs)
+    if n < 2:
+        return {"t": None, "df": None, "p_value": None}
+    mean = math.fsum(diffs) / n
+    var = math.fsum((d - mean) ** 2 for d in diffs) / (n - 1)
+    df = float(n - 1)
+    if var <= 0.0:
+        return {"t": None, "df": df, "p_value": 1.0 if abs(mean) <= _EPS else 0.0}
+    t = mean / math.sqrt(var / n)
+    return {"t": t, "df": df, "p_value": student_t_two_sided_p(t, df)}
+
+
+def _daily_diffs(arms: dict[str, Any], segment: str) -> list[float]:
+    b, v = arms["baseline"][segment]["daily"], arms["variant"][segment]["daily"]
+    if [str(x["date"]) for x in b] != [str(x["date"]) for x in v]:
+        raise ValueError(f"{segment}: baseline and variant daily dates differ")
+    return [float(y["sum_r"]) - float(x["sum_r"]) for x, y in zip(b, v)]
+
+
 # ── Verdict ──────────────────────────────────────────────────────────────────
 
 def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, Any]:
     """Pre-registered verdict for one window. ``arms`` = {baseline|variant: {full|in_sample|
-    out_of_sample: metrics}} (validated ``BacktestArms`` dump); ``thresholds`` from the plan.
+    out_of_sample: metrics incl. ``daily``}} (validated ``BacktestArms`` dump; date lists
+    equal across arms); ``thresholds`` from the plan.
 
     IMPROVED iff all: n_trades >= min_trades per arm (full) and >= min_oos_trades per arm
-    (OOS); Δexpectancy_r >= +min_delta_r (full) and > 0 in-sample and > 0 OOS; Welch
-    p < max_p (full); variant max_drawdown not worse than baseline by more than
-    max_dd_worsening; variant sharpe >= baseline sharpe − sharpe_tolerance.
-    WORSE iff Δ <= −min_delta_r and p < max_p. NO_EFFECT iff |Δ| < min_delta_r with
-    enough trades. Otherwise INCONCLUSIVE (including too few trades).
+    (OOS); Δexpectancy_r (per trade, full) >= +min_delta_r; mean daily difference > 0 over
+    the full window, in-sample and out-of-sample; paired-by-day p < max_p (full window);
+    variant max_drawdown not worse than baseline by more than max_dd_worsening; variant
+    sharpe >= baseline sharpe − sharpe_tolerance.
+    WORSE iff Δexpectancy_r <= −min_delta_r, mean daily difference < 0 and paired p < max_p.
+    NO_EFFECT iff |Δexpectancy_r| < min_delta_r with enough trades. Otherwise INCONCLUSIVE
+    (including too few trades).
     """
     th = thresholds
     b, v = arms["baseline"], arms["variant"]
-    delta = {p: round(v[p]["expectancy_r"] - b[p]["expectancy_r"], 12)
-             for p in ("full", "in_sample", "out_of_sample")}
+    delta = {p: round(v[p]["expectancy_r"] - b[p]["expectancy_r"], 12) for p in SEGMENTS}
+    diffs = {seg: _daily_diffs(arms, seg) for seg in SEGMENTS}
+    mean_daily = {seg: round(math.fsum(d) / len(d), 12) if d else 0.0 for seg, d in diffs.items()}
+    paired = paired_t_test(diffs["full"])
+    p = paired["p_value"]
     welch = welch_test(b["full"]["expectancy_r"], b["full"]["std_r"], b["full"]["n_trades"],
                        v["full"]["expectancy_r"], v["full"]["std_r"], v["full"]["n_trades"])
-    p = welch["p_value"]
     dd_worsening = round(b["full"]["max_drawdown"] - v["full"]["max_drawdown"], 12)  # > 0 = deeper
     sharpe_delta = round(v["full"]["sharpe"] - b["full"]["sharpe"], 12)
     min_delta = float(th["min_delta_r"])
+    significant = p is not None and p < th["max_p"]
     checks = {
         "enough_trades": (b["full"]["n_trades"] >= th["min_trades"]
                           and v["full"]["n_trades"] >= th["min_trades"]),
         "enough_oos_trades": (b["out_of_sample"]["n_trades"] >= th["min_oos_trades"]
                               and v["out_of_sample"]["n_trades"] >= th["min_oos_trades"]),
         "delta_full_meets_min": delta["full"] >= min_delta - _EPS,
-        "delta_in_sample_positive": delta["in_sample"] > _EPS,
-        "delta_oos_positive": delta["out_of_sample"] > _EPS,
-        "significant": p is not None and p < th["max_p"],
+        "daily_diff_full_positive": mean_daily["full"] > _EPS,
+        "daily_diff_in_sample_positive": mean_daily["in_sample"] > _EPS,
+        "daily_diff_oos_positive": mean_daily["out_of_sample"] > _EPS,
+        "significant": significant,
         "drawdown_ok": dd_worsening <= th["max_dd_worsening"] + _EPS,
         "sharpe_ok": sharpe_delta >= -th["sharpe_tolerance"] - _EPS,
     }
     reasons: list[str] = []
-    if checks["enough_trades"] and checks["enough_oos_trades"] and all(checks.values()):
+    if all(checks.values()):
         verdict = "IMPROVED"
         reasons.append("all pre-registered IMPROVED conditions met")
-    elif delta["full"] <= -min_delta + _EPS and checks["significant"]:
+    elif delta["full"] <= -min_delta + _EPS and significant and mean_daily["full"] < -_EPS:
         verdict = "WORSE"
-        reasons.append(f"Δexpectancy_r {delta['full']:+.4f}R <= -{min_delta}R with p={p:.4g}")
+        reasons.append(f"Δexpectancy_r {delta['full']:+.4f}R <= -{min_delta}R, mean daily difference "
+                       f"{mean_daily['full']:+.4f}R with paired p={p:.4g}")
     elif abs(delta["full"]) < min_delta - _EPS and checks["enough_trades"] and checks["enough_oos_trades"]:
         verdict = "NO_EFFECT"
         reasons.append(f"|Δexpectancy_r| {abs(delta['full']):.4f}R < {min_delta}R with enough trades")
@@ -166,14 +224,17 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
             f"(min {th['min_trades']}), OOS {b['out_of_sample']['n_trades']}/"
             f"{v['out_of_sample']['n_trades']} (min {th['min_oos_trades']})")
     if verdict != "IMPROVED" and checks["delta_full_meets_min"] and not (
-            checks["delta_in_sample_positive"] and checks["delta_oos_positive"]):
-        reasons.append("in-sample / out-of-sample sign disagreement")
+            checks["daily_diff_in_sample_positive"] and checks["daily_diff_oos_positive"]):
+        reasons.append("in-sample / out-of-sample sign disagreement (mean daily difference)")
+    if checks["delta_full_meets_min"] and not checks["daily_diff_full_positive"]:
+        reasons.append("per-trade expectancy up but per-day total R not (fewer / different trades)")
     if p is None:
-        reasons.append("Welch test undefined (fewer than 2 trades in an arm)")
+        reasons.append("paired test undefined (fewer than 2 trading days)")
     return {
         "verdict": verdict,
         "reasons": reasons,
         "delta_expectancy_r": delta,
+        "paired": {**paired, "days": len(diffs["full"]), "mean_daily_diff": mean_daily},
         "welch": welch,
         "drawdown_worsening": dd_worsening,
         "sharpe_delta": sharpe_delta,
@@ -230,7 +291,7 @@ def build_evaluation_plan(*, catalog_version: str, data_start: date, data_end: d
         f"no non-overlapping replication window with >= {min_replication_days} trading days "
         f"({len(rep_days)} available) — this experiment cannot become PROMOTABLE")
     return {
-        "plan_version": 1, "primary_metric": "expectancy_r", "test": PLAN_TEST, "calendar": PLAN_CALENDAR,
+        "plan_version": PLAN_VERSION, "primary_metric": "expectancy_r", "test": PLAN_TEST, "calendar": PLAN_CALENDAR,
         "catalog_version": catalog_version,
         "data_window": {"start": data_start, "end": data_end},
         "window_years": window_years, "split_fraction": split_fraction,
@@ -275,10 +336,11 @@ def _coerce(param: dict[str, Any], value: Any) -> tuple[Any, str | None]:
         return value, err
     if value is not None:
         value = [value[0], value[1]]
-        if lo is not None and value[0] < lo:
-            return value, f"starts before min {lo}"
-        if hi is not None and value[1] > hi:
-            return value, f"ends after max {hi}"
+        if lo is None or hi is None or param.get("max_minutes") is None:   # fail closed
+            return value, "the catalog publishes no min/max/max_minutes for this time range"
+        bad = time_range_bounds_error(value, lo, hi, param.get("max_minutes"))
+        if bad:
+            return value, bad
     return value, None
 
 
@@ -364,7 +426,8 @@ def _spec(param: dict[str, Any] | None) -> dict[str, Any] | None:
     lo, hi = param.get("min"), param.get("max")
     return {"type": param.get("type"),
             "min": float(lo) if _num(lo) else lo, "max": float(hi) if _num(hi) else hi,
-            "choices": list(param.get("choices") or []) or None}
+            "choices": list(param.get("choices") or []) or None,
+            "max_minutes": param.get("max_minutes")}
 
 
 def _within(window: dict[str, Any] | None, data_window: dict[str, Any]) -> bool:
@@ -401,3 +464,57 @@ def restamp_variant(variant: dict[str, Any], plan: dict[str, Any] | None, old_ca
                 return None, [f"the stamped {phase} window is outside the new catalog data_window"]
         return normalized, []
     return None, reasons
+
+
+def segment_dates(window: dict[str, Any]) -> dict[str, list[str]]:
+    """The NYSE trading days (ISO) every ``daily`` series of a phase must cover exactly."""
+    def _d(v: Any) -> date:
+        return v if isinstance(v, date) else date.fromisoformat(str(v))
+    return {
+        "in_sample": [d.isoformat() for d in trading_days(_d(window["in_sample_start"]),
+                                                          _d(window["in_sample_end"]))],
+        "out_of_sample": [d.isoformat() for d in trading_days(_d(window["out_of_sample_start"]),
+                                                              _d(window["out_of_sample_end"]))],
+    }
+
+
+def daily_coverage_errors(arms: dict[str, Any], window: dict[str, Any]) -> list[str]:
+    """[] when every arm's in-sample / out-of-sample ``daily`` dates equal the plan
+    window's trading days (zero-trade days included)."""
+    expected = segment_dates(window)
+    errors: list[str] = []
+    for seg in ("in_sample", "out_of_sample"):
+        got = [str(d["date"]) for d in arms["baseline"][seg]["daily"]]
+        if got != expected[seg]:
+            missing = sorted(set(expected[seg]) - set(got))
+            extra = sorted(set(got) - set(expected[seg]))
+            errors.append(f"{seg}.daily must list every trading day {expected[seg][0]}..{expected[seg][-1]} "
+                          f"({len(expected[seg])} days, got {len(got)}); missing {missing[:5]}"
+                          f"{'...' if len(missing) > 5 else ''}, unexpected {extra[:5]}"
+                          f"{'...' if len(extra) > 5 else ''}")
+    return errors
+
+
+def daily_digest(arms: dict[str, Any]) -> str:
+    """sha256 of both arms' daily series (stored instead of the series themselves)."""
+    canonical = {arm: {seg: [[str(d["date"]), float(d["sum_r"]), int(d["n"])] for d in arms[arm][seg]["daily"]]
+                       for seg in SEGMENTS} for arm in ("baseline", "variant")}
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def baseline_changes(variant: dict[str, Any], old_catalog: dict[str, Any] | None,
+                     new_catalog: dict[str, Any]) -> list[str]:
+    """Non-overridden parameters whose ``current`` (the baseline) differs between two
+    catalogs (added / removed parameters count as changed). Unknown old catalog → changed."""
+    if old_catalog is None:
+        return ["previous catalog unknown"]
+    overridden = set((variant or {}).get("overrides") or {})
+    old = {p["name"]: p for p in old_catalog.get("params") or []}
+    new = {p["name"]: p for p in new_catalog.get("params") or []}
+    changed = []
+    for name in sorted((set(old) | set(new)) - overridden):
+        if name not in old or name not in new:
+            changed.append(name)
+        elif not _equal(new[name].get("type", ""), old[name].get("current"), new[name].get("current")):
+            changed.append(name)
+    return changed

@@ -493,11 +493,20 @@ async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> Non
         raise NoOpRefused("this run already published its analysis")
     if await _runnable_experiments(run.skill, run_id):
         raise NoOpRefused("this run already created a runnable experiment")
-    problems = await no_op_problems(run_id, evidence_ids)
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    spec = spec_for(run.skill)
+    justification = None
+    if spec is not None and spec.no_op_rule == "experiment_queue":
+        from alt_agi.agent_tier.experiment_no_op import assess_experiment_no_op  # noqa: PLC0415
+        problems, justification = await assess_experiment_no_op(run_id, evidence_ids)
+    else:
+        problems = await no_op_problems(run_id, evidence_ids)
     if problems:
         raise NoOpRefused("; ".join(problems))
-    await _repo().update(run_id, outcome="no_op",
-                         outcome_detail={"reason": reason[:1000], "evidence_ids": evidence_ids})
+    detail: dict[str, Any] = {"reason": reason[:1000], "evidence_ids": evidence_ids}
+    if justification:
+        detail["justification"] = justification
+    await _repo().update(run_id, outcome="no_op", outcome_detail=detail)
 
 
 async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any]:
@@ -882,6 +891,13 @@ async def run_scheduler() -> None:
             raise
         except Exception:
             logger.warning("agent_tier: metrics refresh failed", exc_info=True)
+        try:   # experiment-loop claims past their TTL → QUEUED / FAILED by attempts
+            from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
+            await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
         try:
             await post_close_import.maybe_import()
         except asyncio.CancelledError:

@@ -30,7 +30,10 @@ from pydantic import ValidationError
 
 from alt_agi.analytics.experiment_eval import (
     build_evaluation_plan,
+    daily_coverage_errors,
+    daily_digest,
     evaluate_arms,
+    segment_dates,
     validate_variant,
     variant_digest,
 )
@@ -48,8 +51,9 @@ from alt_agi.contracts.experiments import (
     AdminPromotionDecision,
     EvaluationPlan,
     ExperimentCatalog,
-    effective_fidelity,
     ExperimentVariant,
+    effective_fidelity,
+    is_clean_engine_ref,
     PromotionPR,
     PromotionStatusUpdate,
     RunnerFailure,
@@ -310,9 +314,14 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
 def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     plan = exp.get("evaluation_plan") or {}
     phase = exp.get("phase") or "primary"
+    window = plan.get(phase)
     return {
         "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
-        "phase": phase, "window": plan.get(phase), "catalog_version": exp.get("catalog_version"),
+        "phase": phase, "window": window, "catalog_version": exp.get("catalog_version"),
+        # every ``daily`` series of the result must list exactly these dates
+        "trading_dates": segment_dates(window) if window else None,
+        "pinned": {"engine_ref": plan.get("primary_engine_ref"), "baseline_digest": plan.get("baseline_digest")}
+        if phase == "replication" else None,
         "variant": exp.get("variant"), "attempt": int(exp.get("attempts") or 0) + 1,
         "experiment": {k: v for k, v in exp.items() if k != "claim_id"},
     }
@@ -349,11 +358,30 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     if not plan.get(phase):
         raise HTTPException(status_code=409, detail=f"experiment has no {phase} window in its evaluation plan")
     arms = posted.arms.model_dump(mode="json")
+    coverage = daily_coverage_errors(arms, plan[phase])
+    if coverage:
+        raise HTTPException(status_code=422, detail={"errors": coverage})
     evaluation = evaluate_arms(arms, plan["thresholds"])     # the plan's thresholds, never current config
     # Engine fidelity stamped at claim time; missing → partial (fail closed).
     fidelity = plan.get("fidelity") or effective_fidelity(None)
-    provisional = fidelity.get("status") != "matched"
-    base_full, var_full = dict(arms["baseline"]["full"]), dict(arms["variant"]["full"])
+    provisional_reasons: list[str] = []
+    if fidelity.get("status") != "matched":
+        provisional_reasons += list(fidelity.get("gaps") or ["fidelity partial"])
+    if not is_clean_engine_ref(posted.engine_ref):
+        provisional_reasons.append("engine_ref not clean")
+    # Replication must run the same engine on the same baseline as the primary.
+    replication_blockers: list[str] = []
+    if phase == "replication":
+        if posted.engine_ref != plan.get("primary_engine_ref"):
+            replication_blockers.append(f"engine_ref {posted.engine_ref!r} differs from the primary's "
+                                        f"{plan.get('primary_engine_ref')!r}")
+        if posted.baseline_digest != plan.get("baseline_digest"):
+            replication_blockers.append("baseline_digest differs from the primary's (baseline changed)")
+    provisional = bool(provisional_reasons or replication_blockers)
+    base_full = {k: v for k, v in arms["baseline"]["full"].items() if k != "daily"}
+    var_full = {k: v for k, v in arms["variant"]["full"].items() if k != "daily"}
+    stored_arms = {arm: {seg: {k: v for k, v in m.items() if k != "daily"} for seg, m in segs.items()}
+                   for arm, segs in arms.items()}
     limitations = assess_limitations(is_bar_modeled=posted.label == "BAR_MODELED", volume_approximated=False,
                                      no_intraday_capital_reuse=False,
                                      sample_size=min(base_full["n_trades"], var_full["n_trades"]),
@@ -369,16 +397,21 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         "acceptance_met": evaluation["verdict"] == "IMPROVED" and not provisional,
         "phase": phase,
         "window": plan[phase],
-        "arms": arms,
+        "arms": stored_arms,
+        "daily_digest": daily_digest(arms),
+        "daily_days": evaluation["paired"]["days"],
         "evaluation": evaluation,
         "engine_ref": posted.engine_ref,
+        "engine_ref_clean": is_clean_engine_ref(posted.engine_ref),
         "catalog_version": posted.catalog_version,
         "baseline_config_hash": posted.baseline_config_hash,
         "variant_config_hash": posted.variant_config_hash,
+        "baseline_digest": posted.baseline_digest,
         "runtime_seconds": posted.runtime_seconds,
         "label": posted.label,
         "notes": list(posted.notes),
         "provisional": provisional,
+        "provisional_reasons": provisional_reasons + replication_blockers,
         "fidelity": fidelity,
         "claim_id": posted.claim_id,
         "model_id": "deterministic",
@@ -387,12 +420,16 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     try:
         out = await _loop().record_result(
             experiment_id, claim_id=posted.claim_id, phase=phase, result=result, verdict=evaluation["verdict"],
-            provisional_gaps=list(fidelity.get("gaps") or []) if provisional else None)
+            provisional_gaps=provisional_reasons or None,
+            replication_blockers=replication_blockers or None,
+            plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest}
+            if phase == "primary" else None)
     except (ConflictError, LifecycleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     payload = {"created": out["created"], "result_id": result["result_id"], "phase": phase,
                "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
-               "provisional": provisional, "fidelity": fidelity}
+               "provisional": provisional, "provisional_reasons": result["provisional_reasons"],
+               "fidelity": fidelity}
     return payload if out["created"] else JSONResponse(status_code=200, content=payload)
 
 
@@ -501,8 +538,10 @@ async def add_experiment_result(
     result_id = body.get("result_id")
     if not result_id:
         raise HTTPException(status_code=422, detail="result_id required")
-    if str(result_id) in (f"{experiment_id}-primary", f"{experiment_id}-replication"):
-        raise HTTPException(status_code=422, detail="result ids <id>-primary / <id>-replication are "
+    if str(result_id).endswith(RESERVED_RESULT_SUFFIXES):
+        # Runner results are stored as <experiment_id>-primary / -replication; a client id
+        # with that suffix could squat another experiment's slot.
+        raise HTTPException(status_code=422, detail="result ids ending in -primary / -replication are "
                                                     "reserved for runner results")
 
     errors: list[str] = []
@@ -578,6 +617,8 @@ async def add_experiment_result(
 
 
 # ── reads ────────────────────────────────────────────────────────────────────
+
+RESERVED_RESULT_SUFFIXES = ("-primary", "-replication")
 
 STATUS_VALUES = frozenset({"QUEUED", "NOT_RUNNABLE", "RUNNING", "EVALUATED", "PROMOTABLE", "NOT_REPLICATED",
                            "FAILED", "PR_OPENED", "PROMOTED", "REJECTED"})

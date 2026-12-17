@@ -51,6 +51,18 @@
     "EvaluationPlan": {
       "description": "Server-stamped at creation, immutable. The verdict uses these thresholds, never\nthe configuration current at evaluation time.",
       "properties": {
+        "baseline_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Digest"
+        },
         "calendar": {
           "title": "Calendar",
           "type": "string"
@@ -80,6 +92,18 @@
         },
         "primary": {
           "$ref": "#/$defs/EvaluationWindow"
+        },
+        "primary_engine_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Ref"
         },
         "primary_metric": {
           "const": "expectancy_r",

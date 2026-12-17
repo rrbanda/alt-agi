@@ -197,7 +197,8 @@ lists it for an alt-backend PR that a human merges.
   verdict yourself and never `publish_experiment_result` for a backtest-loop experiment.
 - An identical variant returns the existing experiment (`duplicate: true`); a full
   queue is refused. Both come with an `evidence_id` that `report_no_op` accepts in the
-  research slot.
+  research slot (a duplicate only after reading the catalog, `list_experiments` and a
+  recent session-debrief / pipeline-audit record; capped, counted as low quality).
 - `fidelity.status = partial` in the catalog means the engine does not yet model the live
   rules: verdicts are stored as `provisional` and nothing can become PROMOTABLE. A
   provisional IMPROVED is not evidence of value; once fidelity is `matched` the same

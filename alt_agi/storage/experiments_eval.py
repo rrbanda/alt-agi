@@ -14,6 +14,10 @@
 * pr_opened      — a promotion PR was recorded (PR_OPENED or later)
 * promoted       — PR merged
 * rejected       — PR closed unmerged or admin override
+* no_ops                — accepted "nothing to propose" outcomes of experiment-proposing runs
+* duplicate_no_ops      — of those, justified only by re-submitting an existing variant
+                          (LOW-QUALITY: capped, see agent_tier/experiment_no_op.py; a value
+                          report should not count them as useful work)
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from alt_agi.storage.duckdb_database import DuckDatabase
 
 OUTCOME_KEYS = ("proposed", "queued", "not_runnable", "evaluated", "improved", "no_effect", "worse",
                 "inconclusive", "provisional", "provisional_improved", "promotable", "not_replicated",
-                "pr_opened", "promoted", "rejected")
+                "pr_opened", "promoted", "rejected", "no_ops", "duplicate_no_ops")
 
 
 async def experiment_outcome_counts(db: DuckDatabase) -> dict[str, int]:
@@ -45,5 +49,12 @@ async def experiment_outcome_counts(db: DuckDatabase) -> dict[str, int]:
               count(*) FILTER (WHERE status = 'REJECTED')
             FROM experiment_lifecycle
         """).fetchone()
-    row = await db.run_async(_do)
+    def _no_ops():
+        return db._db.execute("""
+            SELECT count(*) FILTER (WHERE justification IS NOT NULL),
+                   count(*) FILTER (WHERE justification = 'duplicate')
+            FROM (SELECT json_extract_string(outcome_detail, '$.justification') AS justification
+                  FROM agent_runs WHERE outcome = 'no_op')
+        """).fetchone()
+    row = tuple(await db.run_async(_do)) + tuple(await db.run_async(_no_ops))
     return {k: int(v or 0) for k, v in zip(OUTCOME_KEYS, row)}

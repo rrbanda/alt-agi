@@ -71,6 +71,20 @@
           "default": null,
           "title": "Max"
         },
+        "max_minutes": {
+          "anyOf": [
+            {
+              "maximum": 1440,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Minutes"
+        },
         "min": {
           "anyOf": [
             {

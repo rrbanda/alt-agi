@@ -24,7 +24,7 @@ from typing import Any
 
 import duckdb
 
-from alt_agi.analytics.experiment_eval import restamp_variant, variant_digest
+from alt_agi.analytics.experiment_eval import baseline_changes, restamp_variant, variant_digest
 from alt_agi.contracts.experiments import effective_fidelity
 from alt_agi.storage.digests import experiment_digest, experiment_result_digest
 from alt_agi.storage.duckdb_database import DuckDatabase
@@ -32,6 +32,9 @@ from alt_agi.storage.duckdb_repositories import ConflictError
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
 FINAL_STATUSES = ("PROMOTED", "REJECTED")
+# Ended without a verdict (attempts exhausted / catalog-invalidated): an identical variant may
+# be proposed again — these do not count for dedupe. (SQL tuple literal, constants only.)
+RETESTABLE_STATUSES = "('FAILED', 'NOT_RUNNABLE')"
 LEGACY_REASON = "created before the experiment loop (no variant)"
 
 _DDL = """
@@ -238,16 +241,22 @@ class ExperimentLoopRepo:
             return
         new_cat, new_version = latest["catalog"], latest["catalog_version"]
         rows = db.execute(
-            "SELECT experiment_id, catalog_version, variant, evaluation_plan FROM experiment_lifecycle "
+            "SELECT experiment_id, catalog_version, variant, evaluation_plan, phase FROM experiment_lifecycle "
             "WHERE status='QUEUED' AND coalesce(catalog_version, '') <> ?", [new_version]).fetchall()
-        for exp_id, old_version, variant, plan in rows:
+        for exp_id, old_version, variant, plan, phase in rows:
             variant, plan = _j(variant) or {}, _j(plan) or {}
             old_cat = self._catalog_by_version_sync(db, old_version)
             normalized, reasons = restamp_variant(variant, plan, old_cat, new_cat)
+            if normalized is not None and phase == "replication":
+                # The replication must re-run the primary's baseline (v1.3 §2).
+                changed = baseline_changes(variant, old_cat, new_cat)
+                if changed:
+                    normalized, reasons = None, [f"baseline changed ({', '.join(changed)})"]
             digest = variant_digest(normalized, new_cat) if normalized else None
             if digest:
                 dup = db.execute("SELECT experiment_id FROM experiment_lifecycle WHERE variant_digest=? "
-                                 "AND experiment_id<>? LIMIT 1", [digest, exp_id]).fetchone()
+                                 f"AND experiment_id<>? AND status NOT IN {RETESTABLE_STATUSES} LIMIT 1",
+                                 [digest, exp_id]).fetchone()
                 if dup:
                     normalized, reasons = None, [f"identical to {dup[0]} under catalog {new_version!r}"]
             if normalized is None:
@@ -302,7 +311,7 @@ class ExperimentLoopRepo:
                 if vd:
                     dup = db.execute(
                         "SELECT experiment_id, status FROM experiment_lifecycle WHERE variant_digest=? "
-                        "ORDER BY created_at LIMIT 1", [vd]).fetchone()
+                        f"AND status NOT IN {RETESTABLE_STATUSES} ORDER BY created_at LIMIT 1", [vd]).fetchone()
                     if dup:
                         db.execute("ROLLBACK")
                         return {"result": "duplicate", "experiment_id": dup[0], "status": dup[1]}
@@ -442,6 +451,7 @@ class ExperimentLoopRepo:
             db = self._db._db
             db.execute("BEGIN")
             try:
+                self._expire_sync(db, _now(), max_attempts)
                 r = db.execute("SELECT status, claim_id, attempts FROM experiment_lifecycle "
                                "WHERE experiment_id=?", [experiment_id]).fetchone()
                 if r is None or r[0] != "RUNNING" or r[1] != claim_id:
@@ -457,15 +467,21 @@ class ExperimentLoopRepo:
 
     async def record_result(self, experiment_id: str, *, claim_id: str, phase: str,
                             result: dict[str, Any], verdict: str,
-                            provisional_gaps: list[str] | None = None) -> dict[str, Any]:
+                            provisional_gaps: list[str] | None = None,
+                            replication_blockers: list[str] | None = None,
+                            plan_pins: dict[str, Any] | None = None) -> dict[str, Any]:
         """Store the ExperimentResult and advance the lifecycle in one transaction.
 
         primary:     IMPROVED → QUEUED(replication) (or NOT_REPLICATED without a
                      replication window); otherwise EVALUATED.
         replication: IMPROVED → PROMOTABLE; otherwise NOT_REPLICATED.
-        provisional (engine fidelity partial at claim, ``provisional_gaps`` not None):
-                     verdict stored, status EVALUATED, provisional=true — never
-                     replicated, never PROMOTABLE.
+        provisional (engine fidelity partial at claim or engine_ref not a clean sha,
+                     ``provisional_gaps`` not None): verdict stored, status EVALUATED,
+                     provisional=true — never replicated, never PROMOTABLE.
+        replication_blockers (replication ran another engine_ref / baseline than the
+                     primary): NOT_REPLICATED with the reasons, whatever the verdict.
+        plan_pins (primary only): primary_engine_ref + baseline_digest written into the
+                     evaluation plan for the replication check.
         A retried post of the identical result for a claim already recorded → "exists".
         """
         result_id = result["result_id"]
@@ -485,11 +501,14 @@ class ExperimentLoopRepo:
                                         [experiment_id]).fetchone()
                         return {"created": False, "status": st[0] if st else None}
                     raise ConflictError(result_id, f"result {result_id!r} already recorded with different content")
-                r = db.execute("SELECT status, claim_id, phase, evaluation_plan FROM experiment_lifecycle "
-                               "WHERE experiment_id=?", [experiment_id]).fetchone()
+                r = db.execute("SELECT status, claim_id, phase, evaluation_plan, claim_expires_at "
+                               "FROM experiment_lifecycle WHERE experiment_id=?", [experiment_id]).fetchone()
                 if r is None or r[0] != "RUNNING" or r[1] != claim_id:
                     raise LifecycleError("no active claim with this claim_id (expired, already reported "
                                          "or never claimed)")
+                if r[4] is not None and r[4] <= now:
+                    raise LifecycleError("the claim expired at " + _iso(r[4]) + " — the result is not "
+                                         "accepted (the experiment is re-queued by attempts)")
                 if (r[2] or "primary") != phase:
                     raise LifecycleError(f"claimed phase is {r[2]!r}, not {phase!r}")
                 plan = _j(r[3]) or {}
@@ -499,14 +518,24 @@ class ExperimentLoopRepo:
                     [result_id, experiment_id, result["source_type"], _dump(result), now, digest])
                 clear = ("claim_id=NULL, claimed_by=NULL, claimed_at=NULL, claim_expires_at=NULL, "
                          "last_error=NULL, updated_at=?")
-                if provisional_gaps is not None:
+                if plan_pins and phase == "primary":
+                    plan.update(plan_pins)
+                    db.execute("UPDATE experiment_lifecycle SET evaluation_plan=? WHERE experiment_id=?",
+                               [_dump(plan), experiment_id])
+                if replication_blockers and phase == "replication":
+                    status = "NOT_REPLICATED"
+                    sets = "status=?, replication_verdict=?, replication_result_id=?, status_reasons=?"
+                    vals = [status, verdict, result_id,
+                            _dump([f"replication not comparable to the primary (verdict {verdict} ignored): "
+                                   + "; ".join(replication_blockers)])]
+                elif provisional_gaps is not None:
                     status = "EVALUATED"
                     col = "verdict" if phase == "primary" else "replication_verdict"
                     rid = "primary_result_id" if phase == "primary" else "replication_result_id"
                     sets = f"status=?, {col}=?, {rid}=?, provisional=true, provisional_gaps=?, status_reasons=?"
                     vals = ["EVALUATED", verdict, result_id, _dump(provisional_gaps),
-                            _dump([f"provisional {phase} verdict {verdict}: the backtest engine does not yet "
-                                   "model the live rules (fidelity partial) — not replicated, not promotable"])]
+                            _dump([f"provisional {phase} verdict {verdict}: " + "; ".join(provisional_gaps)
+                                   + " — not replicated, not promotable"])]
                 elif phase == "primary":
                     if verdict != "IMPROVED":
                         status, sets, vals = "EVALUATED", "status=?, verdict=?, primary_result_id=?, provisional=false", \
@@ -563,6 +592,10 @@ class ExperimentLoopRepo:
         def fn(db, cur, now):
             if cur["pr_url"] == pr_url and cur["status"] in ("PR_OPENED", "PROMOTED", "REJECTED"):
                 return {"created": False, "status": cur["status"]}
+            other = db.execute("SELECT experiment_id FROM experiment_lifecycle WHERE pr_url=? "
+                               "AND experiment_id<>? LIMIT 1", [pr_url, experiment_id]).fetchone()
+            if other:
+                raise LifecycleError(f"pr_url is already recorded for experiment {other[0]!r}")
             if cur["status"] != "PROMOTABLE":
                 raise LifecycleError(f"status is {cur['status']}, a PR can only be recorded for PROMOTABLE"
                                      + (f" (already {cur['pr_url']})" if cur["pr_url"] else ""))

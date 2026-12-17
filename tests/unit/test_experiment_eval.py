@@ -8,8 +8,11 @@ from datetime import date
 import pytest
 
 from alt_agi.analytics.experiment_eval import (
+    baseline_changes,
     build_evaluation_plan,
+    daily_coverage_errors,
     evaluate_arms,
+    paired_t_test,
     regularized_incomplete_beta,
     restamp_variant,
     student_t_two_sided_p,
@@ -17,7 +20,8 @@ from alt_agi.analytics.experiment_eval import (
     variant_digest,
     welch_test,
 )
-from alt_agi.contracts.experiments import BacktestArms, ExperimentCatalog
+from alt_agi.contracts.experiments import BacktestArms, DailyR, ExperimentCatalog
+from tests.fixtures.experiment_arms import arm
 
 TH = {"min_trades": 1000, "min_oos_trades": 300, "min_delta_r": 0.02, "max_p": 0.05,
       "max_dd_worsening": 0.02, "sharpe_tolerance": 0.05}
@@ -71,9 +75,14 @@ def test_welch_edge_cases():
 
 # ── verdict ──────────────────────────────────────────────────────────────────
 
-def _m(n, exp, std=1.0, dd=-0.10, sharpe=1.0):
-    return {"n_trades": n, "mean_r": exp, "std_r": std, "hit_ratio": 0.5, "expectancy_r": exp,
-            "profit_factor": 1.2, "sharpe": sharpe, "max_drawdown": dd, "total_return": 0.3}
+def _window_dates():
+    from alt_agi.analytics.experiment_eval import segment_dates
+    plan = build_evaluation_plan(catalog_version="cat-v1", data_start=date(2016, 1, 4), data_end=date(2023, 2, 28),
+                                 window_years=3, split_fraction=0.7, min_replication_days=250, thresholds=TH)
+    return plan["primary"], segment_dates(plan["primary"])
+
+
+WINDOW, DATES = _window_dates()
 
 
 def arms(*, n=5000, n_oos=1500, base=0.05, var=0.10, is_delta=None, oos_delta=None, std=1.0,
@@ -81,12 +90,11 @@ def arms(*, n=5000, n_oos=1500, base=0.05, var=0.10, is_delta=None, oos_delta=No
     vn = var_n or n
     is_d = (var - base) if is_delta is None else is_delta
     oos_d = (var - base) if oos_delta is None else oos_delta
+    ins, oos = DATES["in_sample"], DATES["out_of_sample"]
     out = {
-        "baseline": {"full": _m(n, base, std), "in_sample": _m(n - n_oos, base, std),
-                     "out_of_sample": _m(n_oos, base, std)},
-        "variant": {"full": _m(vn, var, std, dd=var_dd, sharpe=var_sharpe),
-                    "in_sample": _m(vn - min(n_oos, vn), base + is_d, std),
-                    "out_of_sample": _m(min(n_oos, vn), base + oos_d, std)},
+        "baseline": arm(ins, oos, n, n_oos, is_exp=base, oos_exp=base, std=std, pattern=0),
+        "variant": arm(ins, oos, vn, min(n_oos, vn), is_exp=base + is_d, oos_exp=base + oos_d, std=std,
+                       dd=var_dd, sharpe=var_sharpe, pattern=1),
     }
     return BacktestArms.model_validate(out).model_dump(mode="json")   # contract-valid
 
@@ -96,7 +104,9 @@ def test_improved_when_all_conditions_hold():
     assert ev["verdict"] == "IMPROVED", ev
     assert all(ev["checks"].values())
     assert ev["delta_expectancy_r"]["full"] == pytest.approx(0.05)
-    assert ev["welch"]["p_value"] < 0.05
+    assert ev["paired"]["p_value"] < 0.05 and ev["paired"]["df"] == ev["paired"]["days"] - 1
+    assert ev["paired"]["days"] == WINDOW["trading_days"]
+    assert ev["welch"]["p_value"] is not None                     # informational only
 
 
 def test_exact_threshold_delta_counts_despite_float_rounding():
@@ -140,7 +150,7 @@ def test_variant_that_cuts_trades_below_min_is_inconclusive():
     assert ev["verdict"] == "INCONCLUSIVE"
 
 
-@pytest.mark.parametrize("is_delta, oos_delta", [(0.05, -0.01), (-0.01, 0.08), (0.05, 0.0)])
+@pytest.mark.parametrize("is_delta, oos_delta", [(0.05, -0.01), (-0.01, 0.12), (0.05, 0.0)])
 def test_oos_or_is_sign_disagreement_blocks_improved(is_delta, oos_delta):
     ev = evaluate_arms(arms(is_delta=is_delta, oos_delta=oos_delta), TH)
     assert ev["verdict"] == "INCONCLUSIVE"
@@ -240,7 +250,7 @@ CATALOG = ExperimentCatalog.model_validate({
         {"name": "entry_mode", "type": "enum", "current": "production_confirm_limit",
          "choices": ["production_confirm_limit", "market_on_break"]},
         {"name": "dead_zone", "type": "time_range|null", "current": ["10:00", "10:30"],
-         "min": "09:30", "max": "16:00"},
+         "min": "09:30", "max": "16:00", "max_minutes": 90},
     ],
     "not_backtestable": ["max_names_per_sector"],
 }).model_dump(mode="json")
@@ -274,6 +284,9 @@ def test_valid_variant_normalized_and_version_stamped():
     (_v(dead_zone=["10:30", "10:00"]), "start must be before end"),
     (_v(dead_zone=["9:30", "10:00"]), "HH:MM"),
     (_v(dead_zone=["09:00", "10:00"]), "starts before min"),
+    (_v(dead_zone=["09:00", "15:59"]), "starts before min"),
+    (_v(dead_zone=["10:00", "16:30"]), "ends after max"),
+    (_v(dead_zone=["10:00", "13:00"]), "max_minutes 90"),
     (_v(rvol_min=1.0), "equals the current value"),
     (_v(dead_zone=["10:00", "10:30"]), "equals the current value"),
     ({**_v(rvol_min=2.0), "catalog_version": "old"}, "not the current catalog"),
@@ -330,7 +343,13 @@ def test_restamp_rules():
     {"name": "x", "type": "float", "current": 9.0, "min": 0, "max": 5},
     {"name": "x", "type": "enum", "current": "a", "choices": ["b"]},
     {"name": "x", "type": "int", "current": 1.5},
-    {"name": "x", "type": "time_range|null", "current": ["11:00", "10:00"]},
+    {"name": "x", "type": "time_range|null", "current": ["11:00", "10:00"], "min": "09:30", "max": "16:00",
+     "max_minutes": 60},
+    {"name": "x", "type": "time_range|null", "current": ["10:00", "10:30"]},                 # no bounds
+    {"name": "x", "type": "time_range|null", "current": ["10:00", "10:30"], "min": "09:30", "max": "16:00"},
+    {"name": "x", "type": "time_range|null", "current": ["10:00", "12:00"], "min": "09:30", "max": "16:00",
+     "max_minutes": 60},                                                                     # current too long
+    {"name": "x", "type": "float", "current": 1.0, "max_minutes": 30},
     {"name": "x", "type": "bool", "current": 1},
     {"name": "x", "type": "float", "current": 1.0, "choices": ["a"]},
 ])
@@ -338,3 +357,91 @@ def test_catalog_rejects_invalid_params(param):
     body = {**CATALOG, "params": [param]}
     with pytest.raises(ValueError):
         ExperimentCatalog.model_validate(body)
+
+
+# ── v1.3: paired-by-day test, daily validation, baseline changes ──────────────
+
+def test_paired_t_matches_scipy_when_available():
+    stats = pytest.importorskip("scipy.stats")
+    a = arms()
+    b = [d["sum_r"] for d in a["baseline"]["full"]["daily"]]
+    v = [d["sum_r"] for d in a["variant"]["full"]["daily"]]
+    ref = stats.ttest_rel(v, b)
+    got = paired_t_test([y - x for x, y in zip(b, v)])
+    assert got["t"] == pytest.approx(ref.statistic, rel=1e-9)
+    assert got["p_value"] == pytest.approx(ref.pvalue, rel=1e-8, abs=1e-14)
+
+
+def test_paired_t_edge_cases():
+    assert paired_t_test([0.3])["p_value"] is None
+    assert paired_t_test([0.0, 0.0, 0.0])["p_value"] == 1.0
+    assert paired_t_test([0.5, 0.5, 0.5])["p_value"] == 0.0
+    r = paired_t_test([1.0, -1.0, 1.0, -1.0])
+    assert r["t"] == 0 and r["df"] == 3.0 and r["p_value"] == pytest.approx(1.0)
+
+
+def test_verdict_uses_paired_not_welch():
+    """Per-trade Welch can call a difference significant that the per-day pairing does not
+    (and vice versa): the verdict follows the paired test only."""
+    a = arms(std=3.0)            # noisy days (correlated trades within a day) ...
+    for arm_ in a.values():      # ... while per-trade dispersion looks small
+        for seg in arm_.values():
+            seg["std_r"] = 0.5
+    ev = evaluate_arms(BacktestArms.model_validate(a).model_dump(mode="json"), TH)
+    assert ev["welch"]["p_value"] < 0.05 and ev["paired"]["p_value"] >= 0.05
+    assert ev["verdict"] == "INCONCLUSIVE" and not ev["checks"]["significant"]
+
+
+def test_expectancy_up_but_daily_total_down_is_not_improved():
+    # variant trades far fewer, better trades: Δexpectancy_r > 0, per-day total R lower
+    ev = evaluate_arms(arms(n=10000, n_oos=3000, var_n=2000, base=0.05, var=0.10), {**TH, "min_trades": 1000})
+    assert ev["checks"]["delta_full_meets_min"] and not ev["checks"]["daily_diff_full_positive"]
+    assert ev["verdict"] == "INCONCLUSIVE"
+    assert any("per-day total R not" in r for r in ev["reasons"])
+
+
+def test_daily_contract_validation():
+    good = arms()
+    bad = copy.deepcopy(good)
+    bad["baseline"]["in_sample"]["daily"][3]["n"] += 1                   # n no longer adds up
+    with pytest.raises(ValueError, match="n_trades"):
+        BacktestArms.model_validate(bad)
+    bad = copy.deepcopy(good)
+    bad["variant"]["out_of_sample"]["daily"][5]["sum_r"] += 0.01           # sum_r ≠ mean_r × n
+    with pytest.raises(ValueError, match="mean_r"):
+        BacktestArms.model_validate(bad)
+    bad = copy.deepcopy(good)                                             # dates differ across arms
+    for seg in ("full", "out_of_sample"):
+        bad["variant"][seg]["daily"] = [d for d in bad["variant"][seg]["daily"]
+                                        if d["date"] != DATES["out_of_sample"][-1]]
+    bad["variant"]["out_of_sample"]["daily"][-1] = {**bad["variant"]["out_of_sample"]["daily"][-1]}
+    with pytest.raises(ValueError):
+        BacktestArms.model_validate(bad)
+    bad = copy.deepcopy(good)
+    bad["baseline"]["full"]["daily"] = list(reversed(bad["baseline"]["full"]["daily"]))
+    with pytest.raises(ValueError):
+        BacktestArms.model_validate(bad)
+    bad = copy.deepcopy(good)
+    day = bad["baseline"]["in_sample"]["daily"][0]
+    with pytest.raises(ValueError, match="n=0"):
+        DailyR.model_validate({**day, "n": 0, "sum_r": 0.5})
+
+
+def test_daily_coverage_against_plan_window():
+    a = arms()
+    assert daily_coverage_errors(a, WINDOW) == []
+    shifted = {**WINDOW, "out_of_sample_end": "2023-03-31"}
+    errs = daily_coverage_errors(a, shifted)
+    assert errs and "out_of_sample.daily must list every trading day" in errs[0] and "2023-03-01" in errs[0]
+
+
+def test_baseline_changes():
+    variant, _ = validate_variant(_v(rvol_min=2.0), CATALOG)
+    assert baseline_changes(variant, CATALOG, CATALOG) == []
+    moved = {**CATALOG, "params": [{**p, "current": 7} if p["name"] == "max_names" else p
+                                   for p in CATALOG["params"]]}
+    assert baseline_changes(variant, CATALOG, moved) == ["max_names"]
+    own = {**CATALOG, "params": [{**p, "current": 1.5} if p["name"] == "rvol_min" else p
+                                 for p in CATALOG["params"]]}
+    assert baseline_changes(variant, CATALOG, own) == []                 # overridden param: not baseline
+    assert baseline_changes(variant, None, CATALOG) == ["previous catalog unknown"]

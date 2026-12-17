@@ -16,12 +16,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from alt_agi.contracts.experiments import (
-    BacktestArms,
     EvaluationPlan,
     EvaluationWindow,
     ExperimentEvaluation,
     ExperimentPhase,
     ExperimentVariant,
+    StoredBacktestArms,
 )
 
 SCHEMA_VERSION = "v1"
@@ -616,16 +616,23 @@ class ExperimentResult(BaseModel):
     # window, in-sample and out-of-sample, and the verdict alt-agi computed from them.
     phase: ExperimentPhase | None = None
     window: EvaluationWindow | None = None
-    arms: BacktestArms | None = None
+    arms: StoredBacktestArms | None = None
+    # sha256 of both arms' per-day series the paired test ran on, and their day count.
+    daily_digest: str | None = None
+    daily_days: int | None = None
     evaluation: ExperimentEvaluation | None = None
     engine_ref: str | None = None
+    engine_ref_clean: bool | None = None
+    baseline_digest: str | None = None
     catalog_version: str | None = None
     baseline_config_hash: str | None = None
     variant_config_hash: str | None = None
     runtime_seconds: float | None = None
     label: str | None = None
-    # Engine fidelity at claim time; partial → provisional (never replicated / PROMOTABLE).
+    # Engine fidelity at claim time partial, engine_ref not a clean sha, or a replication
+    # that ran another engine / baseline → provisional (never PROMOTABLE); reasons listed.
     provisional: bool | None = None
+    provisional_reasons: list[str] | None = None
     fidelity: dict[str, Any] | None = None
 
     @field_validator("recorded_at")
