@@ -9,7 +9,7 @@ Expected records (ET deadlines, trading days only):
 | premarket_scan         | PremktScanResult         | 09:28    |
 | premarket_rescan_late  | PremktScanResult (late)  | 09:28    |
 | eligibility            | EligibilityAssessment    | 09:28    |
-| ranking_session        | CandidateRanking (any)   | 09:45    |
+| ranking_session        | CandidateRanking (deterministic) | 09:45 |
 | ranking                | CandidateRanking         | CANDIDATES snapshot recorded_at + 5 min |
 
 ``ranking_session`` catches the case the per-snapshot ``ranking`` check cannot: the
@@ -52,6 +52,7 @@ class Expectation:
     typed_output_type: str
     deadline_et: tuple[int, int]
     scan_slot: str | None = None
+    deterministic_only: bool = False   # only model_id='deterministic' records satisfy it
 
 
 EXPECTATIONS: tuple[Expectation, ...] = (
@@ -61,7 +62,7 @@ EXPECTATIONS: tuple[Expectation, ...] = (
     Expectation("premarket_rescan_late", "PremktScanResult", (9, 28), scan_slot="late"),
     Expectation("eligibility", "EligibilityAssessment", (9, 28)),
     # Session-level ranking deadline, independent of whether a CANDIDATES snapshot arrived.
-    Expectation("ranking_session", "CandidateRanking", (9, 45)),
+    Expectation("ranking_session", "CandidateRanking", (9, 45), deterministic_only=True),
 )
 
 
@@ -80,7 +81,7 @@ async def _load_rows(db, session_date: str) -> tuple[list[dict], list[dict]]:
                        json_extract_string(metrics, '$.scan_slot'),
                        json_extract_string(typed_output, '$.candidate_snapshot_id'),
                        json_extract_string(typed_output, '$.candidate_content_digest'),
-                       environment, strategy_id
+                       environment, strategy_id, model_id
                 FROM intelligence
                 WHERE session_date = ? AND typed_output_type IN ({ph_t}) AND source_type IN ({ph_s})
                 ORDER BY recorded_at""",
@@ -97,7 +98,8 @@ async def _load_rows(db, session_date: str) -> tuple[list[dict], list[dict]]:
 
     intel, snaps = await db.run_async(_do)
     intel_rows = [dict(zip(("intelligence_id", "typed_output_type", "status", "recorded_ts", "scan_slot",
-                            "candidate_snapshot_id", "candidate_content_digest", "environment", "strategy_id"), r))
+                            "candidate_snapshot_id", "candidate_content_digest", "environment", "strategy_id",
+                            "model_id"), r))
                   for r in intel]
     snap_rows = [dict(zip(("snapshot_id", "content_digest", "recorded_ts", "environment", "strategy_id"), r))
                  for r in snaps]
@@ -124,7 +126,8 @@ def evaluate(session_date: str, now: datetime, intel_rows: list[dict], snap_rows
     for exp in EXPECTATIONS:
         deadline = datetime.combine(day, dtime(*exp.deadline_et), tzinfo=ET)
         recs = [r for r in intel_rows if r["typed_output_type"] == exp.typed_output_type
-                and (exp.scan_slot is None or r.get("scan_slot") == exp.scan_slot)]
+                and (exp.scan_slot is None or r.get("scan_slot") == exp.scan_slot)
+                and (not exp.deterministic_only or r.get("model_id") == "deterministic")]
         latest = recs[-1] if recs else None
         if not trading:
             status, first = "NOT_A_SESSION", None

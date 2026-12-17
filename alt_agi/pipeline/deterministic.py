@@ -2102,6 +2102,11 @@ class DeterministicSkillRunner:
         ``halt_status`` changed (new halt, resumption, re-halt). No change, feed
         unavailable, or a rebuild without the halts feed → nothing published.
 
+        Lifts are debounced: a HALTED symbol is republished as RESUMED_TODAY /
+        NOT_HALTED only after the lift is observed in ``HALT_LIFT_CONFIRM_SLOTS``
+        consecutive re-checks (state per session in ``_PENDING_HALT_LIFTS``); until then
+        its previous (HALTED) entry is carried forward. New halts publish immediately.
+
         Without a COMPLETE record for the latest scan this falls back to
         ``run_eligibility`` (first publish / retry of an INSUFFICIENT_DATA record).
         """
@@ -2124,16 +2129,27 @@ class DeterministicSkillRunner:
             return {"created": False, "unchanged": True, "existing": existing,
                     "reason": halts.get("error") or "halts feed unavailable"}
         now = _now_utc()
+        for day in [d for d in _PENDING_HALT_LIFTS if d != self._session_date]:
+            del _PENDING_HALT_LIFTS[day]
+        pending = _PENDING_HALT_LIFTS.setdefault(self._session_date, {})
+        prev_entries = {e.get("symbol"): e for e in prev_typed.get("symbols") or [] if e.get("symbol")}
         changed: dict[str, tuple[str, str]] = {}
-        for entry in prev_typed.get("symbols") or []:
-            sym = entry.get("symbol")
-            if not sym:
-                continue
+        lifting: set[str] = set()
+        for sym, entry in prev_entries.items():
             new_status = halt_status(halts.get("halts", []), sym, now)["status"]
-            if new_status != entry.get("halt_status"):
-                changed[sym] = (entry.get("halt_status"), new_status)
+            if new_status == entry.get("halt_status"):
+                continue
+            if entry.get("halt_status") == "HALTED":
+                lifting.add(sym)
+                pending[sym] = pending.get(sym, 0) + 1
+                if pending[sym] < HALT_LIFT_CONFIRM_SLOTS:
+                    continue      # lift not yet confirmed — keep HALTED for now
+            changed[sym] = (entry.get("halt_status"), new_status)
+        for sym in [s for s in pending if s not in lifting]:
+            del pending[sym]      # lift not observed this slot (re-halted / flapped): reset
         if not changed:
-            return {"created": False, "unchanged": True, "existing": existing}
+            return {"created": False, "unchanged": True, "existing": existing,
+                    **({"pending_lifts": dict(pending)} if pending else {})}
 
         typed, limitations, halts_ok = build_eligibility(
             self._session_date, rows, now, providers=providers,
@@ -2142,10 +2158,24 @@ class DeterministicSkillRunner:
         if not halts_ok:
             return {"created": False, "unchanged": True, "existing": existing,
                     "reason": "halts feed unavailable on rebuild"}
+        # Carry forward the previous HALTED entry of any symbol whose lift is not
+        # confirmed (pending, or first seen by the rebuild's own feed read).
+        symbols_out = []
+        for entry in typed["symbols"]:
+            prev = prev_entries.get(entry["symbol"])
+            if (prev is not None and prev.get("halt_status") == "HALTED"
+                    and entry["halt_status"] != "HALTED" and entry["symbol"] not in changed):
+                entry = prev
+            symbols_out.append(entry)
+        eligible = sum(1 for e in symbols_out if e.get("eligible"))
+        typed = {**typed, "symbols": symbols_out, "eligible_count": eligible,
+                 "ineligible_count": len(symbols_out) - eligible}
         logger.info("pipeline: eligibility halt status changed session=%s %s",
                     self._session_date,
                     ", ".join(f"{s}:{a}->{b}" for s, (a, b) in sorted(changed.items())))
         result = self._publish_eligibility(typed, limitations, halts_ok, existing)
+        for sym in changed:
+            pending.pop(sym, None)
         return {**result, "halt_changes": {s: list(v) for s, v in changed.items()}}
 
     def _publish_eligibility(
@@ -2160,8 +2190,12 @@ class DeterministicSkillRunner:
         base_id = _intel_id("eligibility", self._session_date)
         supersedes = existing.get("intelligence_id") if existing and self._supersedable(existing, "eligibility") else None
         blocked = [s["symbol"] for s in typed["symbols"] if not s["eligible"]]
+        new_id = base_id if existing is None else f"{base_id}-r{int(now.timestamp())}"
+        if existing is not None and existing.get("intelligence_id", "").startswith(new_id):
+            # Two revisions within the same second: keep the id unique (no self-supersession).
+            new_id = f"{new_id}-{len(existing['intelligence_id'])}"
         record = {
-            "intelligence_id": base_id if existing is None else f"{base_id}-r{int(now.timestamp())}",
+            "intelligence_id": new_id,
             "supersedes_id": supersedes,
             "producer_run_id": f"pipeline-runner-{self._session_date}",
             "skill_name": "eligibility",
@@ -2192,6 +2226,12 @@ class DeterministicSkillRunner:
         logger.info("pipeline: eligibility published session=%s eligible=%d/%d status=%s",
                     self._session_date, typed["eligible_count"], len(typed["symbols"]), status)
         return {**result, "status": status}
+
+
+# Consecutive regular-session re-checks a halt lift must be observed in before the
+# eligibility record drops HALTED (new halts publish at once — the safety direction).
+HALT_LIFT_CONFIRM_SLOTS = 2
+_PENDING_HALT_LIFTS: dict[str, dict[str, int]] = {}   # session_date → {symbol: slots seen}
 
 
 def _degraded_input_limitations(

@@ -176,12 +176,19 @@ async def test_runner_marks_regime_done_only_on_complete(monkeypatch):
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
     assert len(calls) == 3                                          # done for the day
 
+    # created=False without "existing" (idempotent replay read-back) carries the status
+    monkeypatch.setattr(runner_mod, "_last_premarket_regime_date", None)
+    results.append({"created": False, "status": "COMPLETE", "intelligence_id": "x"})
+    clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
+    await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
+    assert len(calls) == 4 and runner_mod._last_premarket_regime_date == ELIG_SESSION
+
     # Retries are bounded by the 09:28 window
     monkeypatch.setattr(runner_mod, "_last_premarket_regime_date", None)
     _FixedDT.fixed = datetime(2026, 12, 16, 9, 29, tzinfo=ET)
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 # ── 2 + 3. eligibility: scan union and regular-session halt re-check ─────────
@@ -292,11 +299,14 @@ async def test_halt_refresh_slot_runs_every_5_minutes_in_session(monkeypatch):
     monkeypatch.setattr(DeterministicSkillRunner, "run_eligibility_halt_refresh",
                         lambda self: calls.append(1) or {"created": False, "unchanged": True})
     monkeypatch.setattr(runner_mod, "_last_eligibility_halt_slot", None)
+    monkeypatch.setattr(runner_mod, "_halt_refresh_task", None)
     monkeypatch.setattr(runner_mod, "datetime", _FixedDT)
 
     async def at(day, hh, mm):
         _FixedDT.fixed = datetime(*day, hh, mm, tzinfo=ET)
         await runner_mod._run_eligibility_halt_refresh_if_needed("x", "http://x", "t")
+        if runner_mod._halt_refresh_task is not None:
+            await runner_mod._halt_refresh_task
 
     await at((2026, 12, 16), 9, 29)
     assert calls == []                                    # before the open
@@ -317,6 +327,96 @@ async def test_halt_refresh_slot_runs_every_5_minutes_in_session(monkeypatch):
     assert len(calls) == 4
 
 
+async def test_halt_refresh_never_delays_the_poll(monkeypatch):
+    """A hung halts feed must not block _poll_and_run (09:35 CANDIDATES chain)."""
+    import asyncio
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow_refresh(self):
+        started.set()
+        release.wait(5)
+        return {"created": False, "unchanged": True}
+
+    monkeypatch.setattr(DeterministicSkillRunner, "run_eligibility_halt_refresh", slow_refresh)
+    monkeypatch.setattr(runner_mod, "_last_eligibility_halt_slot", None)
+    monkeypatch.setattr(runner_mod, "_halt_refresh_task", None)
+    _FixedDT.fixed = datetime(2026, 12, 16, 9, 35, tzinfo=ET)
+    monkeypatch.setattr(runner_mod, "datetime", _FixedDT)
+    monkeypatch.setattr(runner_mod, "session_date_et", lambda: ELIG_SESSION)
+
+    async def _noop(*a, **k):
+        return None
+    for fn in ("_auto_import_if_needed", "_run_premarket_scan_if_needed",
+               "_run_premarket_regime_if_needed", "_run_event_calendar_if_needed"):
+        monkeypatch.setattr(runner_mod, fn, _noop)
+    listed = []
+
+    async def _list(*a, **k):
+        listed.append(1)
+        return []
+    monkeypatch.setattr(runner_mod, "_list_candidate_snapshots", _list)
+
+    try:
+        await asyncio.wait_for(runner_mod._poll_and_run(), timeout=1.0)
+        assert listed == [1]                                   # CANDIDATES polled while re-check hangs
+        task = runner_mod._halt_refresh_task
+        assert task is not None and not task.done()
+        assert await asyncio.to_thread(started.wait, 2)
+        # Next poll: still in flight → no second re-check, poll still not blocked
+        await asyncio.wait_for(runner_mod._poll_and_run(), timeout=1.0)
+        assert runner_mod._halt_refresh_task is task and listed == [1, 1]
+    finally:
+        release.set()
+    await asyncio.wait_for(task, timeout=5)
+    assert runner_mod._last_eligibility_halt_slot == f"{ELIG_SESSION}:09:35"
+
+
+def test_halt_lift_is_debounced_new_halt_is_not(client):
+    from alt_agi.pipeline import deterministic as det  # noqa: PLC0415
+    det._PENDING_HALT_LIFTS.clear()
+    _post_scan(client, f"premarket-scan-{ELIG_SESSION}", ROWS)
+    runner = _elig_runner(client)
+    first_id = runner.run_eligibility(providers=fixture_providers())["intelligence_id"]
+
+    def status(sym):
+        return {s["symbol"]: s for s in _current_elig(client)["eligibility"]["symbols"]}[sym]
+
+    lifted = fixture_providers(halts=_halts(drop={"MGN"}))           # MGN halt gone from the feed
+    # Slot 1: lift seen once → not published
+    r1 = runner.run_eligibility_halt_refresh(providers=lifted)
+    assert r1["created"] is False and r1["pending_lifts"] == {"MGN": 1}
+    assert _current_elig(client)["intelligence_id"] == first_id
+    # Slot 2: flaps back to HALTED → pending reset, nothing published
+    r2 = runner.run_eligibility_halt_refresh(providers=fixture_providers(halts=_halts()))
+    assert r2["created"] is False and "pending_lifts" not in r2
+    # Slots 3 + 4: lift held for 2 consecutive slots → published
+    assert runner.run_eligibility_halt_refresh(providers=lifted)["created"] is False
+    r4 = runner.run_eligibility_halt_refresh(providers=lifted)
+    assert r4["created"] is True and r4["halt_changes"] == {"MGN": ["HALTED", "NOT_HALTED"]}
+    assert status("MGN")["halt_status"] == "NOT_HALTED" and status("MGN")["eligible"] is True
+    assert det._PENDING_HALT_LIFTS[ELIG_SESSION] == {}
+
+    # A new halt publishes immediately; a lift pending at the same time is carried forward HALTED
+    new_halt = {"symbol": "JBL", "market": "NYSE", "reason_code": "LUDP",
+                "halted_at": datetime.now(timezone.utc).isoformat(), "resumption_trade_at": None}
+    mgn_again = {"symbol": "MGN", "market": "NASDAQ", "reason_code": "LUDP",
+                 "halted_at": datetime.now(timezone.utc).isoformat(), "resumption_trade_at": None}
+    r5 = runner.run_eligibility_halt_refresh(
+        providers=fixture_providers(halts=_halts(drop={"MGN"}, extra=[mgn_again])))
+    assert r5["created"] is True and r5["halt_changes"] == {"MGN": ["NOT_HALTED", "HALTED"]}
+    r6 = runner.run_eligibility_halt_refresh(
+        providers=fixture_providers(halts=_halts(drop={"MGN"}, extra=[new_halt])))
+    assert r6["created"] is True and r6["halt_changes"] == {"JBL": ["NOT_HALTED", "HALTED"]}
+    assert status("JBL")["halt_status"] == "HALTED"
+    assert status("MGN")["halt_status"] == "HALTED"                  # lift still pending (1 slot)
+    body = _current_elig(client)["eligibility"]
+    assert body["ineligible_count"] == sum(1 for s in body["symbols"] if not s["eligible"])
+    det._PENDING_HALT_LIFTS.clear()
+
+
 # ── 4. session ranking freshness ──────────────────────────────────────────────
 
 def test_session_ranking_missing_without_candidates_snapshot():
@@ -333,8 +433,10 @@ def test_session_ranking_missing_without_candidates_snapshot():
         return {"intelligence_id": "r", "typed_output_type": "CandidateRanking", "status": "COMPLETE",
                 "recorded_ts": datetime(2026, 12, 16, hh, mm, tzinfo=ET).timestamp(), "scan_slot": None,
                 "candidate_snapshot_id": "s", "candidate_content_digest": "d",
-                "environment": "paper", "strategy_id": "ALT-ORB-01"}
+                "environment": "paper", "strategy_id": "ALT-ORB-01", "model_id": "deterministic"}
     assert check((9, 50), [rank(9, 40)])["ranking_session"]["status"] == "OK"
+    agent_rank = {**rank(9, 40), "model_id": "agent:hermes-agent"}
+    assert check((9, 50), [agent_rank])["ranking_session"]["status"] == "MISSING"
     assert check((9, 55), [rank(9, 50)])["ranking_session"]["status"] == "LATE"
 
 

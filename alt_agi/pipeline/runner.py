@@ -68,11 +68,14 @@ def get_executor() -> ThreadPoolExecutor:
 
 
 def shutdown_executor() -> None:
-    global _executor
+    global _executor, _halt_executor
     with _executor_lock:
         if _executor is not None:
             _executor.shutdown(wait=False, cancel_futures=True)
             _executor = None
+        if _halt_executor is not None:
+            _halt_executor.shutdown(wait=False, cancel_futures=True)
+            _halt_executor = None
 _pipeline_status: dict[str, Any] = {
     "enabled": False,
     "running": False,
@@ -321,7 +324,9 @@ async def _run_premarket_regime_if_needed(today: str, base: str, token: str) -> 
         )
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(get_executor(), runner.run_market_regime)
-        record = result.get("existing") if result.get("created") is False else result
+        # created=False is either {"existing": prev} (record already there) or the
+        # read-back record itself (idempotent replay) — both carry the status.
+        record = result.get("existing") or result
         status = (record or {}).get("status")
         if status == "COMPLETE":
             _last_premarket_regime_date = today
@@ -386,7 +391,8 @@ async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
 
     Idempotent on the scan record id, so calling every poll in the window only
     publishes when a new (superseding) scan appears. From 09:30 ET to the close the
-    regular-session halt re-check runs instead (``_run_eligibility_halt_refresh_if_needed``).
+    regular-session halt re-check runs instead: it is spawned in the background
+    (``_run_eligibility_halt_refresh_if_needed``) so it never delays this poll.
     """
     await _run_eligibility_halt_refresh_if_needed(today, base, token)
     now_et = datetime.now(_ET)
@@ -413,6 +419,31 @@ async def _run_eligibility_if_needed(today: str, base: str, token: str) -> None:
 
 ELIGIBILITY_HALT_REFRESH_MINUTES = 5
 _last_eligibility_halt_slot: str | None = None   # "<date>:<HH:MM>" of the last 5-min slot run
+_halt_refresh_task: asyncio.Task | None = None   # in-flight background re-check, if any
+# Own single thread: the re-check never takes a worker from the CANDIDATES chain's pool.
+_halt_executor: ThreadPoolExecutor | None = None
+
+
+def _get_halt_executor() -> ThreadPoolExecutor:
+    global _halt_executor
+    with _executor_lock:
+        if _halt_executor is None:
+            _halt_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pipeline-halts")
+        return _halt_executor
+
+
+def _halt_refresh_slot(today: str) -> str | None:
+    """The current 5-min regular-session slot key, or None outside 09:30 → close (ET)."""
+    now_et = datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return None
+    close_et = session_close_et(now_et.date())
+    if close_et is None:
+        return None
+    if not (now_et.replace(hour=9, minute=30, second=0, microsecond=0) <= now_et < close_et):
+        return None
+    minute = now_et.minute - now_et.minute % ELIGIBILITY_HALT_REFRESH_MINUTES
+    return f"{today}:{now_et.hour:02d}:{minute:02d}"
 
 
 async def _run_eligibility_halt_refresh_if_needed(today: str, base: str, token: str) -> None:
@@ -422,27 +453,30 @@ async def _run_eligibility_halt_refresh_if_needed(today: str, base: str, token: 
     symbol on a newer record, so intraday halts / resumptions must be republished.
     ``run_eligibility_halt_refresh`` supersedes the record only when a symbol's
     halt_status changed — no churn otherwise. The halts feed is cached (60 s).
+
+    Never awaited inline: the work is spawned as a background task on its own
+    one-thread executor, so a slow halts feed (LULD halts cluster 09:30–09:45) can
+    never delay the 09:35 CANDIDATES → ranking chain in the same poll. At most one
+    re-check is in flight; the slot is marked done only when it succeeds.
     """
+    global _halt_refresh_task
+    slot = _halt_refresh_slot(today)
+    if slot is None or _last_eligibility_halt_slot == slot:
+        return
+    if _halt_refresh_task is not None and not _halt_refresh_task.done():
+        return
+    _halt_refresh_task = event_bus.spawn(_eligibility_halt_refresh_job(today, base, token, slot))
+
+
+async def _eligibility_halt_refresh_job(today: str, base: str, token: str, slot: str) -> None:
     global _last_eligibility_halt_slot
-    now_et = datetime.now(_ET)
-    if not is_trading_day(now_et):
-        return
-    close_et = session_close_et(now_et.date())
-    if close_et is None:
-        return
-    if not (now_et.replace(hour=9, minute=30, second=0, microsecond=0) <= now_et < close_et):
-        return
-    minute = now_et.minute - now_et.minute % ELIGIBILITY_HALT_REFRESH_MINUTES
-    slot = f"{today}:{now_et.hour:02d}:{minute:02d}"
-    if _last_eligibility_halt_slot == slot:
-        return
     try:
         runner = DeterministicSkillRunner(
             base_url=base, token=token, strategy_context=_public_ctx(today),
             session_date=today, timeout=30.0,
         )
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(get_executor(), runner.run_eligibility_halt_refresh)
+        result = await loop.run_in_executor(_get_halt_executor(), runner.run_eligibility_halt_refresh)
         _last_eligibility_halt_slot = slot
         observability.mark_job_success("eligibility_halt_refresh")
         if result.get("created") is True:

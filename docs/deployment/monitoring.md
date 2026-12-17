@@ -142,7 +142,7 @@ Besides HTTP/process metrics, alt-agi exports trading-intelligence health on `/m
 
 `type` values and deadlines (ET): `premarket_regime` 08:55, `event_calendar` 09:00,
 `premarket_scan` 09:28, `premarket_rescan_late` 09:28, `eligibility` 09:28,
-`ranking_session` 09:45 (any CandidateRanking for the session — fires even when no
+`ranking_session` 09:45 (any deterministic CandidateRanking for the session — fires even when no
 CANDIDATES snapshot was imported), `ranking` 5 minutes after each CANDIDATES snapshot. The same evaluation is available as JSON:
 
 ```bash
