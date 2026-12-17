@@ -766,6 +766,13 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
             # slot is earlier in the order, so it is picked first once it is ready.
             _deferrals[(entry.skill, session_date)] = wait
             continue
+        # Do not spend a slot attempt while the gateway is down (e.g. alt-agi restarted
+        # before the Hermes pod resolves): defer until a probe succeeds. Never raises.
+        from alt_agi.agent_tier import gateway  # noqa: PLC0415
+        gw = await gateway.probe()
+        if not gw.get("up"):
+            _deferrals[(entry.skill, session_date)] = f"agent gateway down: {gw.get('error')}"
+            return None
         try:
             run_id = await start_run(entry.skill, scheduled_args(entry.skill, session_date),
                                      trigger="schedule", requested_by="scheduler",

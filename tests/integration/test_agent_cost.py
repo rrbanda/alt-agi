@@ -21,6 +21,16 @@ from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
 from tests.integration.test_data_integrity import _intel, _snap
 
 
+
+@pytest.fixture(autouse=True)
+def _gateway_up(monkeypatch):
+    """Scheduled starts are gated on a gateway probe; the fake harness is always 'up'."""
+    from alt_agi.agent_tier import gateway as _gw
+
+    async def _up(**_kw):
+        return {"configured": True, "up": True, "error": None}
+    monkeypatch.setattr(_gw, "probe", _up)
+
 async def _spend(db, tokens: int, *, run_id: str = "agr_spent0001", skill: str = "session-debrief") -> None:
     """A finished run started today (ET) that used ``tokens``."""
     repo = AgentRunRepo(db)

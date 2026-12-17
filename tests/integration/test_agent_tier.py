@@ -23,6 +23,16 @@ from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import LATEST_SCHEMA_VERSION, DuckDatabase, set_duck
 from tests.integration.test_data_integrity import _intel
 
+
+@pytest.fixture(autouse=True)
+def _gateway_up(monkeypatch):
+    """Scheduled starts are gated on a gateway probe; the fake harness is always 'up'."""
+    from alt_agi.agent_tier import gateway as _gw
+
+    async def _up(**_kw):
+        return {"configured": True, "up": True, "error": None}
+    monkeypatch.setattr(_gw, "probe", _up)
+
 ET = ZoneInfo("America/New_York")
 HERMES_TOK = "hermes-token-0123456789abcdef"
 RESEARCH_TOK = "research-token-0123456789abcdef"
@@ -51,6 +61,7 @@ def auth_on(monkeypatch):
     monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes")
     monkeypatch.setattr(settings, "AGENT_URL", "http://hermes.test:8642")
     monkeypatch.setattr(settings, "AGENT_API_KEY", "k")
+    monkeypatch.setattr(settings, "BACKEND_BASE_URL", "")   # no post-close import (local .env)
     monkeypatch.setattr(settings, "MCP_ENABLED", True)   # tests that use /mcp enable it explicitly
     from alt_agi.api import ratelimit
     ratelimit.reset()
