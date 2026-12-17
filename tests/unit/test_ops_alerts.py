@@ -76,13 +76,14 @@ def test_worker_message_recovered_from_text():
     assert worker_message(w, fields) == "worker loop died"
 
 
-def test_worker_fingerprint_stable_and_scoped():
+def test_worker_fingerprint_is_the_throttle_key_not_the_message():
     a = WorkerAlert.model_validate(_worker_payload(symbol="NVDA"))
-    b = WorkerAlert.model_validate(_worker_payload(symbol="NVDA"))
+    b = WorkerAlert.model_validate(_worker_payload(symbol="NVDA", message="different text 42"))
     c = WorkerAlert.model_validate(_worker_payload(symbol="AMD"))
     d = WorkerAlert.model_validate(_worker_payload(symbol="NVDA", env="live"))
-    fp = [worker_fingerprint(x, x.fields(), worker_message(x, x.fields())) for x in (a, b, c, d)]
-    assert fp[0] == fp[1] and len({fp[0], fp[2], fp[3]}) == 3
+    e = WorkerAlert.model_validate(_worker_payload(symbol="NVDA", severity="warning"))
+    fp = [worker_fingerprint(x, x.fields()) for x in (a, b, c, d, e)]
+    assert fp[0] == fp[1] and len({fp[0], fp[2], fp[3], fp[4]}) == 4
     assert fp[0].startswith("worker:")
 
 

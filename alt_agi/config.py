@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     ALERT_RESOLVED_RETENTION_DAYS: int = 30  # resolved ops_alerts rows; 0 = keep
     WORKER_ALERT_TTL_MINUTES: int = Field(default=60, ge=1)  # worker alert auto-resolves unless repeated
     MONITORING_HEARTBEAT_STALE_SECONDS: int = Field(default=600, ge=1)  # Watchdog heartbeat stale after
+    # Alertmanager route repeat_interval: a firing alert not re-notified within 3x this is
+    # resolved as "stale" (lost resolve notification).
+    ALERTMANAGER_REPEAT_INTERVAL_SECONDS: int = Field(default=4 * 3600, ge=60)
 
     # Autonomous pre-session pipeline
     PIPELINE_ENABLED: bool = False             # must explicitly opt in
@@ -244,6 +247,8 @@ class Settings(BaseSettings):
     MCP_ENABLED: bool | None = None
     # Per-principal rate limit on /mcp (same moving-window syntax as the market-data limit).
     RATE_LIMIT_MCP: str = "300/minute"
+    # Per-principal limit on /v1/ops/alerts* (webhook, worker, list).
+    RATE_LIMIT_OPS_ALERTS: str = "300/minute"
 
     # Experiment loop (docs/concepts/experiment-loop.md). Principals (from API_TOKENS)
     # that act as the alt-backend backtest runner (publish catalog, claim, post results)

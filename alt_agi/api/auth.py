@@ -240,6 +240,9 @@ _ADMIN_POST_PATTERN = re.compile(r"^/v1/experiments/[^/]+/promotion$")
 # requires an ISSUE_FILER_PRINCIPALS name or admin (never an agent) and audits the call.
 _ISSUE_FILER_SUFFIX = ("/issue-filed", "/issue-state")
 _READ_POST_PREFIX = ("/v1/analytics/",)
+# Worker alerts: read scope at the policy layer (orb-worker is read-only in most
+# deployments); the endpoint requires a WORKER_ALERT_PRINCIPALS name — the real gate.
+_READ_POST_EXACT = {"/v1/ops/alerts/worker"}
 
 
 def required_scope(method: str, path: str) -> str:
@@ -254,7 +257,7 @@ def required_scope(method: str, path: str) -> str:
     if (path in _ADMIN_POST_EXACT or path.startswith(_ADMIN_POST_PREFIX)
             or (method == "POST" and _ADMIN_POST_PATTERN.match(path))):
         return "admin"
-    if path.startswith(_READ_POST_PREFIX):
+    if path.startswith(_READ_POST_PREFIX) or path in _READ_POST_EXACT:
         return "read"
     return "write"
 

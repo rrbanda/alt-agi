@@ -41,7 +41,8 @@ def migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
             first_seen         TIMESTAMPTZ NOT NULL,
             last_seen          TIMESTAMPTZ NOT NULL,
             last_notified      TIMESTAMPTZ,           -- last state change (SSE ops_alert published)
-            notification_count INTEGER NOT NULL DEFAULT 1
+            notification_count INTEGER NOT NULL DEFAULT 1,
+            resolved_reason    VARCHAR                -- notified | ttl | stale (NULL while firing)
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_ops_alerts_status ON ops_alerts (status, last_seen)")
@@ -84,7 +85,7 @@ def _loads(v: Any) -> Any:
 
 _ALERT_COLS = ("fingerprint", "source", "alertname", "severity", "status", "environment", "labels",
                "annotations", "summary", "starts_at", "ends_at", "first_seen", "last_seen",
-               "last_notified", "notification_count")
+               "last_notified", "notification_count", "resolved_reason")
 
 
 def _row(r: tuple) -> dict[str, Any]:
@@ -116,26 +117,47 @@ class OpsAlertRepo:
             conn.execute("BEGIN")
             try:
                 for a in alerts:
-                    conn.execute(
-                        "INSERT INTO ops_alert_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        [str(uuid.uuid4()), now, a["source"], a["fingerprint"], a["alertname"],
-                         a["severity"], a["status"], group_key, received_by,
-                         json.dumps(a.get("payload") or {}, default=str)[:16384]])
                     cur = conn.execute(
-                        "SELECT status, severity, ends_at FROM ops_alerts WHERE fingerprint = ?",
+                        "SELECT status, severity, starts_at, ends_at FROM ops_alerts WHERE fingerprint = ?",
                         [a["fingerprint"]]).fetchone()
                     labels = json.dumps(a.get("labels") or {})
                     annotations = json.dumps(a.get("annotations") or {})
-                    duplicate = False
+                    duplicate = ignored = replay = False
+                    if cur is not None and refresh_window is None:
+                        prev_status, _, prev_starts, prev_ends = cur
+                        # Exact idempotent replay (Alertmanager repeat_interval re-send).
+                        replay = (prev_status == a["status"] and prev_starts == a.get("starts_at")
+                                  and prev_ends == a.get("ends_at"))
+                        # Out-of-order delivery: a firing notification for an occurrence that
+                        # already resolved (startsAt <= stored endsAt) must not re-open it.
+                        ignored = (prev_status == "resolved" and a["status"] == "firing"
+                                   and prev_ends is not None and a.get("starts_at") is not None
+                                   and a["starts_at"] <= prev_ends)
+                    if not replay:
+                        conn.execute(
+                            "INSERT INTO ops_alert_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            [str(uuid.uuid4()), now, a["source"], a["fingerprint"], a["alertname"],
+                             a["severity"], a["status"], group_key, received_by,
+                             json.dumps(a.get("payload") or {}, default=str)[:16384]])
                     if cur is None:
                         changed = True
                         conn.execute(
-                            "INSERT INTO ops_alerts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                            f"INSERT INTO ops_alerts ({', '.join(_ALERT_COLS)}) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
                             [a["fingerprint"], a["source"], a["alertname"], a["severity"], a["status"],
                              a.get("environment"), labels, annotations, a.get("summary"),
-                             a.get("starts_at"), a.get("ends_at"), now, now, now])
+                             a.get("starts_at"), a.get("ends_at"), now, now, now,
+                             "notified" if a["status"] == "resolved" else None])
+                    elif ignored:
+                        changed = False
+                    elif replay:
+                        changed = False
+                        # Still seen: keeps the staleness sweep from resolving a live alert.
+                        conn.execute("UPDATE ops_alerts SET last_seen = ?, "
+                                     "notification_count = notification_count + 1 WHERE fingerprint = ?",
+                                     [now, a["fingerprint"]])
                     else:
-                        prev_status, prev_sev, prev_ends = cur
+                        prev_status, prev_sev, _, prev_ends = cur
                         duplicate = (refresh_window is not None and prev_status == "firing"
                                      and a["status"] == "firing" and prev_ends is not None
                                      and prev_ends > now)
@@ -152,13 +174,16 @@ class OpsAlertRepo:
                             "starts_at = CASE WHEN ? OR starts_at IS NULL THEN ? ELSE starts_at END, "
                             "ends_at = ?, last_seen = ?, "
                             "last_notified = CASE WHEN ? THEN ? ELSE last_notified END, "
-                            "notification_count = notification_count + 1 WHERE fingerprint = ?",
+                            "notification_count = notification_count + 1, resolved_reason = ? "
+                            "WHERE fingerprint = ?",
                             [a["severity"], a["status"], a.get("environment"), labels, annotations,
                              a.get("summary"), take_start, a.get("starts_at"),
-                             a.get("ends_at"), now, changed, now, a["fingerprint"]])
+                             a.get("ends_at"), now, changed, now,
+                             "notified" if a["status"] == "resolved" else None, a["fingerprint"]])
                     row = conn.execute(f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts "
                                        "WHERE fingerprint = ?", [a["fingerprint"]]).fetchone()
-                    out.append({"alert": _row(row), "changed": changed, "duplicate": duplicate})
+                    out.append({"alert": _row(row), "changed": changed, "duplicate": duplicate,
+                                "ignored": ignored, "replay": replay})
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -205,9 +230,23 @@ class OpsAlertRepo:
         def _do() -> list[dict[str, Any]]:
             conn = self._db._db
             rows = conn.execute(
-                f"UPDATE ops_alerts SET status = 'resolved', last_notified = ? "
+                f"UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'ttl', last_notified = ? "
                 "WHERE source = 'worker' AND status = 'firing' AND ends_at IS NOT NULL AND ends_at <= ? "
                 f"RETURNING {', '.join(_ALERT_COLS)}", [now, now]).fetchall()
+            return [_row(r) for r in rows]
+        return await self._db.run_async(_do)
+
+    async def expire_stale_alertmanager_alerts(self, now: datetime,
+                                               stale_after: timedelta) -> list[dict[str, Any]]:
+        """Resolve firing Alertmanager alerts not re-notified within ``stale_after`` (a lost
+        resolve notification must not leave an alert firing forever)."""
+        cutoff = now - stale_after
+
+        def _do() -> list[dict[str, Any]]:
+            rows = self._db._db.execute(
+                "UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'stale', ends_at = ?, "
+                "last_notified = ? WHERE source = 'alertmanager' AND status = 'firing' AND last_seen < ? "
+                f"RETURNING {', '.join(_ALERT_COLS)}", [now, now, cutoff]).fetchall()
             return [_row(r) for r in rows]
         return await self._db.run_async(_do)
 

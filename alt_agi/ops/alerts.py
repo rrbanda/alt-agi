@@ -9,7 +9,8 @@ Two inbound paths, both stored in ``ops_alerts`` (current state per fingerprint)
 - **Worker** (``POST /v1/ops/alerts/worker``, WORKER_ALERT_PRINCIPALS): the exact JSON that
   alt-backend ``app/alerting.py:notify`` posts — ``text``, ``event``, ``severity``,
   ``environment`` plus every extra keyword field stringified (e.g. ``symbol``).
-  Fingerprint = sha256(source, event key, summary); a worker alert is firing and
+  Fingerprint = sha256(source, event key = event:severity:symbol:environment, the
+  sender's throttle key); the latest message is the summary. A worker alert is firing and
   auto-resolves ``WORKER_ALERT_TTL_MINUTES`` after its last notification unless repeated
   (a repeat inside that window is deduplicated and extends it).
 
@@ -37,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 ACCOUNT_ENVIRONMENTS = ("paper", "live")
 WATCHDOG = "Watchdog"
+# A firing Alertmanager alert not re-notified within this many repeat_intervals is
+# resolved as stale (its resolve notification was lost).
+ALERTMANAGER_STALE_FACTOR = 3
 _KNOWN_SEVERITIES = ("critical", "warning", "info")
 _MAX_STR = 4096
 
@@ -148,18 +152,20 @@ def worker_message(alert: WorkerAlert, fields: dict[str, str]) -> str:
     return text or alert.text
 
 
-def worker_fingerprint(alert: WorkerAlert, fields: dict[str, str], message: str) -> str:
-    """sha256(source, event key, summary). The event key mirrors the sender's throttle key
-    (event:severity:symbol) plus the environment, so paper and live never collide."""
-    key = f"{alert.event}:{_severity(alert.severity)}:{fields.get('symbol', '')}:{alert.environment or ''}"
-    return "worker:" + hashlib.sha256(f"worker\x00{key}\x00{message}".encode()).hexdigest()
+def worker_fingerprint(alert: WorkerAlert, fields: dict[str, str], environment: str | None = None) -> str:
+    """sha256(source, event key) where the event key mirrors the sender's throttle key
+    (event:severity:symbol) plus the environment, so paper and live never collide. The
+    (variable) message is not part of it: the latest message is kept as the summary."""
+    env = environment if environment is not None else (alert.environment or "")
+    key = f"{alert.event}:{_severity(alert.severity)}:{fields.get('symbol', '')}:{env}"
+    return "worker:" + hashlib.sha256(f"worker\x00{key}".encode()).hexdigest()
 
 
 # ── Ingest ───────────────────────────────────────────────────────────────────
 
 def _sse(alert: dict[str, Any]) -> None:
     data = {k: alert.get(k) for k in ("fingerprint", "source", "alertname", "severity", "status",
-                                       "summary", "starts_at", "ends_at", "last_seen")}
+                                       "summary", "starts_at", "ends_at", "last_seen", "resolved_reason")}
     if alert.get("environment"):
         data["environment"] = alert["environment"]   # filtered for env-restricted subscribers
     event_bus.publish_nowait("ops_alert", data)
@@ -196,22 +202,28 @@ async def ingest_alertmanager(db, payload: AlertmanagerWebhook, *, received_by: 
             _sse(r["alert"])
     await refresh(db)
     return {"received": len(payload.alerts), "stored": len(results), "heartbeats": heartbeats,
-            "changed": sum(1 for r in results if r["changed"])}
+            "changed": sum(1 for r in results if r["changed"]),
+            "replays": sum(1 for r in results if r["replay"]),
+            "ignored_out_of_order": sum(1 for r in results if r["ignored"])}
 
 
-async def ingest_worker(db, payload: WorkerAlert, *, received_by: str) -> dict[str, Any]:
+async def ingest_worker(db, payload: WorkerAlert, *, received_by: str,
+                        environment: str | None = None) -> dict[str, Any]:
+    """``environment``: the account environment to record (the endpoint resolves it from
+    the payload and the principal's environments list); defaults to the payload's."""
     fields = payload.fields()
     message = worker_message(payload, fields)
-    fp = worker_fingerprint(payload, fields, message)
+    env = environment if environment is not None else _account_env(payload.environment)
+    fp = worker_fingerprint(payload, fields, env or payload.environment or "")
     now = _now()
     ttl = timedelta(minutes=settings.WORKER_ALERT_TTL_MINUTES)
     labels = {"event": payload.event, "severity": _severity(payload.severity), **fields}
-    if payload.environment:
-        labels["environment"] = payload.environment
+    if env or payload.environment:
+        labels["environment"] = env or payload.environment
     row = {
         "fingerprint": fp, "source": "worker", "alertname": payload.event,
         "severity": _severity(payload.severity), "status": "firing",
-        "environment": _account_env(payload.environment), "labels": labels,
+        "environment": env, "labels": labels,
         "annotations": {"message": message}, "summary": payload.text,
         "starts_at": now, "ends_at": now + ttl,
         "payload": payload.model_dump(mode="json"),
@@ -240,9 +252,15 @@ def monitoring_status(heartbeat: datetime | None, now: datetime | None = None) -
 
 
 async def refresh(db) -> None:
-    """Resolve expired worker alerts (SSE per alert) and refresh the Prometheus gauges."""
+    """Resolve expired worker alerts and stale Alertmanager alerts (SSE per alert) and
+    refresh the Prometheus gauges. Runs in the 60 s monitor loop and after each ingest —
+    never on read paths."""
     repo = OpsAlertRepo(db)
-    for alert in await repo.expire_worker_alerts(_now()):
+    now = _now()
+    stale_after = timedelta(seconds=ALERTMANAGER_STALE_FACTOR
+                            * settings.ALERTMANAGER_REPEAT_INTERVAL_SECONDS)
+    for alert in [*await repo.expire_worker_alerts(now),
+                  *await repo.expire_stale_alertmanager_alerts(now, stale_after)]:
         _sse(alert)
     try:
         counts = await repo.firing_counts()
@@ -260,7 +278,6 @@ async def refresh(db) -> None:
 async def summary(db, *, environments: frozenset[str] | None, status: str = "firing",
                   severities: list[str] | None = None, since: datetime | None = None,
                   limit: int = 100) -> dict[str, Any]:
-    await refresh(db)
     repo = OpsAlertRepo(db)
     alerts = await repo.list(status=status, severities=severities, since=since, limit=limit,
                              environments=environments)

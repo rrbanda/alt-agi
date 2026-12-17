@@ -209,7 +209,9 @@ All env vars use `ALT_AGI_` prefix. Set via environment or `.env` file.
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `public` | No (finding environments that may be filed — the tracker may be a public repo) |
 | `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `3` | No (hard cap on auto-filed issues per ET day, issues already recorded today count; blocker-first then oldest; plus 1 per (record_id, check) per day; 0 = none) |
 | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | No (role principal for Alertmanager/Prometheus: only `POST /v1/ops/alerts/webhook` + `GET /metrics`; exactly `["write"]`) |
-| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `orb-worker` | No (only principals that may `POST /v1/ops/alerts/worker`; write scope; never an agent) |
+| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `orb-worker` | No (only principals that may `POST /v1/ops/alerts/worker`; read scope suffices; never an agent; an env-restricted one gets its single environment stamped, 422 if several) |
+| `ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS` | `14400` | No (firing Alertmanager alert not re-notified within 3× → resolved `stale` by the 60 s monitor loop) |
+| `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `300/minute` | No (per principal, `/v1/ops/alerts*`) |
 | `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | `60` | No (worker alert auto-resolves after this unless repeated; repeats inside it are deduplicated) |
 | `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | `600` | No (Watchdog heartbeat older than this → `monitoring.status=stale`) |
 | `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` / `_RESOLVED_RETENTION_DAYS` | `30` / `30` | No (purge of `ops_alert_events` / resolved `ops_alerts`; 0 = keep) |
@@ -606,7 +608,7 @@ GET    /v1/market-data/event-calendar        ← EventCalendar for a session (pu
 GET    /v1/market-data/eligibility           ← EligibilityAssessment for a session (published or live=true)
 GET    /v1/ops/freshness                     ← expected premarket records vs ET deadlines (OK/LATE/MISSING/...)
 POST   /v1/ops/alerts/webhook                ← Alertmanager webhook v4; MONITORING_PRINCIPALS only (Watchdog → heartbeat)
-POST   /v1/ops/alerts/worker                 ← worker alert (alt-backend app/alerting.py JSON); WORKER_ALERT_PRINCIPALS only
+POST   /v1/ops/alerts/worker                 ← worker alert (alt-backend app/alerting.py JSON); read scope + WORKER_ALERT_PRINCIPALS only
 GET    /v1/ops/alerts                        ← stored alerts (?status=firing|resolved|all&severity=&since=&limit=) + monitoring heartbeat
 GET    /v1/db/stats                          ← row counts, file size, alert status, retention config
 POST   /v1/db/purge                          ← data lifecycle purge (dry_run=true default)

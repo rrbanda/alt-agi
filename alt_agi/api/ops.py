@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import Principal, enforce_environment, require_named_principal, require_token
+from alt_agi.api.ratelimit import ops_alerts_limit
 from alt_agi.config import settings
 from alt_agi.ops import alerts as alerts_mod
 from alt_agi.ops.alerts import AlertmanagerWebhook, WorkerAlert
@@ -38,7 +39,7 @@ async def freshness(
 
 # ── Ops alerts ────────────────────────────────────────────────────────────────
 
-@router.post("/alerts/webhook")
+@router.post("/alerts/webhook", dependencies=[Depends(ops_alerts_limit)])
 async def alertmanager_webhook(payload: AlertmanagerWebhook,
                                principal: Principal = Depends(require_token)) -> dict:
     """Alertmanager webhook receiver (``webhook_configs``, payload version "4").
@@ -54,13 +55,15 @@ async def alertmanager_webhook(payload: AlertmanagerWebhook,
     return await alerts_mod.ingest_alertmanager(get_duck(), payload, received_by=principal.name)
 
 
-@router.post("/alerts/worker")
+@router.post("/alerts/worker", dependencies=[Depends(ops_alerts_limit)])
 async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(require_token)) -> dict:
     """Worker alert (alt-backend ``app/alerting.py`` Slack-compatible JSON:
     ``text``, ``event``, ``severity``, ``environment`` + stringified extra fields such as
-    ``symbol``). Only ALT_AGI_WORKER_ALERT_PRINCIPALS (write scope).
+    ``symbol``). Read scope at the policy layer; only ALT_AGI_WORKER_ALERT_PRINCIPALS
+    may call it. A principal with an ``environments`` list must name one of them
+    (omitted/neutral → its single allowed environment is stamped, 422 if it has several).
 
-    Fingerprint = sha256(source, event key, summary). The alert is firing and
+    Fingerprint = sha256(source, event:severity:symbol:environment); latest message = summary. The alert is firing and
     auto-resolves ALT_AGI_WORKER_ALERT_TTL_MINUTES after its last notification; a repeat
     inside that window is deduplicated (``deduplicated: true``) and extends it.
 
@@ -68,15 +71,25 @@ async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(requ
     send ``Authorization: Bearer <orb-worker token>`` (401 otherwise).
     """
     require_named_principal(principal, settings.worker_alert_principals, "WORKER_ALERT_PRINCIPALS")
+    env = alerts_mod._account_env(payload.environment)
     # A worker restricted to paper may not raise alerts tagged for live (and vice versa).
-    enforce_environment(principal, alerts_mod._account_env(payload.environment))
+    enforce_environment(principal, env)
+    if principal.environments is not None and env is None:
+        # A restricted principal may not create environment-neutral alerts (visible to all).
+        allowed = sorted(e for e in principal.environments if e in alerts_mod.ACCOUNT_ENVIRONMENTS)
+        if len(allowed) != 1:
+            raise HTTPException(status_code=422, detail={
+                "error": "ENVIRONMENT_REQUIRED",
+                "detail": f"environment must be one of {allowed} for this principal"})
+        env = allowed[0]
     try:
-        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name)
+        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name,
+                                              environment=env)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-@router.get("/alerts")
+@router.get("/alerts", dependencies=[Depends(ops_alerts_limit)])
 async def list_alerts(
     status: Literal["firing", "resolved", "all"] = Query("firing"),
     severity: str | None = Query(None, description="Comma-separated severities, e.g. critical,warning"),

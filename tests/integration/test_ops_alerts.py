@@ -15,7 +15,7 @@ from alt_agi import observability
 from alt_agi.config import settings
 from alt_agi.main import _experiment_role_problems, app
 from alt_agi.ops import alerts as alerts_mod
-from alt_agi.storage.duckdb_database import LATEST_SCHEMA_VERSION, DuckDatabase, set_duck
+from alt_agi.storage.duckdb_database import LATEST_SCHEMA_VERSION, DuckDatabase, get_duck, set_duck
 
 MON_TOK = "monitoring-token-0123456789abcdef"
 WORKER_TOK = "orb-worker-token-0123456789abcdef"
@@ -26,9 +26,11 @@ ADMIN_TOK = "operator-token-0123456789abcdef"
 HERMES_TOK = "hermes-token-0123456789abcdef"
 TOKENS = [
     {"name": "monitoring", "token": MON_TOK, "scopes": ["write"]},
-    {"name": "orb-worker", "token": WORKER_TOK, "scopes": ["write"]},
-    {"name": "orb-worker-paper", "token": "orb-paper-token-0123456789abcdef", "scopes": ["write"],
+    {"name": "orb-worker", "token": WORKER_TOK, "scopes": ["read"]},   # read-only, as in compose
+    {"name": "orb-worker-paper", "token": "orb-paper-token-0123456789abcdef", "scopes": ["read"],
      "environments": ["paper"]},
+    {"name": "orb-worker-both", "token": "orb-both-token-0123456789abcdef", "scopes": ["read"],
+     "environments": ["paper", "live"]},
     {"name": "dashboard", "token": READ_TOK, "scopes": ["read"]},
     {"name": "alt-ui", "token": PAPER_TOK, "scopes": ["read"], "environments": ["paper"]},
     {"name": "writer", "token": WRITER_TOK, "scopes": ["write"]},
@@ -157,6 +159,63 @@ async def test_severity_and_since_filters(client):
     assert r.status_code == 422
 
 
+async def _event_count(db) -> int:
+    return await db.run_async(lambda: db._db.execute("SELECT count(*) FROM ops_alert_events").fetchone()[0])
+
+
+async def test_exact_replay_not_logged_but_seen(client, db):
+    await client.post("/v1/ops/alerts/webhook", json=am_payload(), headers=H(MON_TOK))
+    r = await client.post("/v1/ops/alerts/webhook", json=am_payload(), headers=H(MON_TOK))
+    assert r.json()["replays"] == 1
+    assert await _event_count(db) == 1
+    [a] = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]
+    assert a["notification_count"] == 2
+
+
+async def test_out_of_order_firing_after_resolved_ignored(client, db):
+    await client.post("/v1/ops/alerts/webhook", headers=H(MON_TOK),
+                      json=am_payload(status="resolved", ends="2026-12-17T13:30:00Z"))
+    r = await client.post("/v1/ops/alerts/webhook", json=am_payload(), headers=H(MON_TOK))   # late firing
+    assert r.json()["ignored_out_of_order"] == 1 and r.json()["changed"] == 0
+    assert (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"] == []
+    # A genuinely new occurrence (startsAt after the stored end) re-opens it.
+    p = am_payload()
+    p["alerts"][0]["startsAt"] = "2026-12-17T14:00:00Z"
+    r = await client.post("/v1/ops/alerts/webhook", json=p, headers=H(MON_TOK))
+    assert r.json()["changed"] == 1
+    [a] = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]
+    assert a["status"] == "firing" and a["resolved_reason"] is None
+
+
+async def test_stale_alertmanager_alert_resolved_by_sweep(client, db, monkeypatch):
+    monkeypatch.setattr(settings, "ALERTMANAGER_REPEAT_INTERVAL_SECONDS", 3600)
+    await client.post("/v1/ops/alerts/webhook", json=am_payload(fp="s"), headers=H(MON_TOK))
+    await client.post("/v1/ops/alerts/webhook", json=am_payload(fp="live"), headers=H(MON_TOK))
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE ops_alerts SET last_seen = now() - INTERVAL 181 MINUTE WHERE fingerprint = 'alertmanager:s'"))
+    q = event_bus.subscribe(event_types=["ops_alert"])
+    try:
+        await alerts_mod.refresh(db)
+        ev = q.get_nowait()
+        assert ev["data"]["fingerprint"] == "alertmanager:s" and ev["data"]["resolved_reason"] == "stale"
+    finally:
+        event_bus.unsubscribe(q)
+    firing = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]
+    assert [a["fingerprint"] for a in firing] == ["alertmanager:live"]
+    [r] = (await client.get("/v1/ops/alerts?status=resolved", headers=H(READ_TOK))).json()["alerts"]
+    assert r["resolved_reason"] == "stale"
+
+
+async def test_get_does_not_write(client, db, monkeypatch):
+    await client.post("/v1/ops/alerts/worker", json=worker_payload(), headers=H(WORKER_TOK))
+    monkeypatch.setattr(alerts_mod, "_now", lambda: datetime.now(timezone.utc) + timedelta(hours=2))
+    called = []
+    monkeypatch.setattr(alerts_mod, "refresh", lambda db: called.append(1))
+    await client.get("/v1/ops/alerts", headers=H(READ_TOK))
+    await client.get("/v1/session/today?strategy_id=ALT-ORB-01&environment=paper", headers=H(READ_TOK))
+    assert called == []
+
+
 # ── Watchdog heartbeat ───────────────────────────────────────────────────────
 
 async def test_watchdog_updates_heartbeat_not_alerts(client, db, monkeypatch):
@@ -176,6 +235,7 @@ async def test_watchdog_updates_heartbeat_not_alerts(client, db, monkeypatch):
         "UPDATE ops_monitoring_heartbeat SET heartbeat_at = now() - INTERVAL 11 MINUTE"))
     body = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()
     assert body["monitoring"]["status"] == "stale" and body["monitoring"]["healthy"] is False
+    await alerts_mod.refresh(db)   # the gauge is refreshed by the monitor loop, not by reads
     assert observability._monitoring_heartbeat_age() > 600
     n = await db.run_async(lambda: db._db.execute("SELECT count(*) FROM ops_alert_events").fetchone()[0])
     assert n == 1
@@ -206,9 +266,10 @@ async def test_worker_alert_dedupe_and_ttl(client, monkeypatch):
         await client.post("/v1/ops/alerts/worker", json=worker_payload(symbol="AMD"), headers=H(WORKER_TOK))
         q.get_nowait()
 
-        # TTL passes without a repeat → auto-resolved (and an SSE resolve event).
+        # TTL passes without a repeat → auto-resolved by the monitor-loop sweep (SSE resolve).
         later = datetime.now(timezone.utc) + timedelta(minutes=61)
         monkeypatch.setattr(alerts_mod, "_now", lambda: later)
+        await alerts_mod.refresh(get_duck())
         body = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()
         assert body["alerts"] == [] and body["counts"]["firing_total"] == 0
         statuses = {q.get_nowait()["data"]["status"], q.get_nowait()["data"]["status"]}
@@ -230,6 +291,7 @@ async def test_worker_alert_repeat_extends_ttl(client, monkeypatch):
     r = await client.post("/v1/ops/alerts/worker", json=p, headers=H(WORKER_TOK))
     assert r.json()["deduplicated"] is True
     monkeypatch.setattr(alerts_mod, "_now", lambda: t0 + timedelta(minutes=70))
+    await alerts_mod.refresh(get_duck())
     assert len((await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]) == 1
 
 
@@ -259,6 +321,27 @@ async def test_paper_restricted_worker_cannot_tag_live(client, monkeypatch):
     assert r.status_code == 403 and r.json()["detail"]["error"] == "ENVIRONMENT_FORBIDDEN"
     r = await client.post("/v1/ops/alerts/worker", json=worker_payload(env="paper"), headers=H(tok))
     assert r.status_code == 200
+
+
+async def test_worker_alert_message_change_same_alert(client):
+    r1 = await client.post("/v1/ops/alerts/worker", json=worker_payload(message="lag 5s"), headers=H(WORKER_TOK))
+    r2 = await client.post("/v1/ops/alerts/worker", json=worker_payload(message="lag 9s"), headers=H(WORKER_TOK))
+    assert r1.json()["fingerprint"] == r2.json()["fingerprint"] and r2.json()["deduplicated"] is True
+    [a] = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]
+    assert "lag 9s" in a["summary"] and a["annotations"]["message"] == "lag 9s"
+
+
+async def test_restricted_worker_env_stamped_or_422(client, monkeypatch):
+    monkeypatch.setattr(settings, "WORKER_ALERT_PRINCIPALS", "orb-worker-paper,orb-worker-both")
+    p = worker_payload()
+    del p["environment"]
+    r = await client.post("/v1/ops/alerts/worker", json=p, headers=H("orb-paper-token-0123456789abcdef"))
+    assert r.status_code == 200
+    [a] = (await client.get("/v1/ops/alerts", headers=H(READ_TOK))).json()["alerts"]
+    assert a["environment"] == "paper"
+    r = await client.post("/v1/ops/alerts/worker", json=worker_payload(env="production"),
+                          headers=H("orb-both-token-0123456789abcdef"))
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "ENVIRONMENT_REQUIRED"
 
 
 async def test_session_today_has_alerts_block(client):
@@ -297,10 +380,29 @@ async def test_other_principals_cannot_post_webhook(client, tok):
 
 
 @pytest.mark.parametrize("tok,code", [(WRITER_TOK, 403), (ADMIN_TOK, 403), (HERMES_TOK, 403),
-                                      (READ_TOK, 403), (MON_TOK, 403)])
+                                      (READ_TOK, 403), (MON_TOK, 403), (WORKER_TOK, 200)])
 async def test_only_worker_principal_posts_worker_alerts(client, tok, code):
     r = await client.post("/v1/ops/alerts/worker", json=worker_payload(), headers=H(tok))
     assert r.status_code == code
+    if tok == READ_TOK:
+        assert r.json()["detail"]["error"] == "PRINCIPAL_NOT_ALLOWED"
+
+
+def test_worker_path_is_read_scope_only_that_path():
+    from alt_agi.api.auth import required_scope
+    assert required_scope("POST", "/v1/ops/alerts/worker") == "read"
+    assert required_scope("POST", "/v1/ops/alerts/webhook") == "write"
+    assert required_scope("POST", "/v1/ops/alerts/worker/x") == "write"
+
+
+async def test_ops_alerts_rate_limited(client, monkeypatch):
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_OPS_ALERTS", "2/minute")
+    codes = [(await client.get("/v1/ops/alerts", headers=H(READ_TOK))).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    # Per principal: another principal has its own budget.
+    assert (await client.post("/v1/ops/alerts/worker", json=worker_payload(),
+                              headers=H(WORKER_TOK))).status_code == 200
 
 
 async def test_unauthenticated_rejected(client):
