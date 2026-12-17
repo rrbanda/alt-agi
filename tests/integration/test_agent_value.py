@@ -23,15 +23,26 @@ async def test_migration_10_creates_agent_findings(db):
 
 
 def test_normalization_merges_restatements_only():
+    """Case, punctuation, whitespace and ISO dates are ignored; numbers are NOT (M4)."""
     a = normalize_statement("VIX closed at 27.4 on 2026-12-15 — the override is undocumented!")
-    b = normalize_statement("vix closed at 31.0 on 2026-12-16: the override is UNDOCUMENTED")
-    c = normalize_statement("VIX closed at 27.4; breadth disagrees with the regime")
-    assert a == b and a != c
+    b = normalize_statement("vix closed at 27.4 on 2026-12-16:  the override is UNDOCUMENTED")
+    c = normalize_statement("VIX closed at 31.0 on 2026-12-16: the override is undocumented")
+    d = normalize_statement("VIX closed at 27.4; breadth disagrees with the regime")
+    assert a == b and a != c and a != d
+
+
+async def _seed_vix_snapshot(client) -> None:
+    from tests.integration.test_agent_tier import PIPE_TOK
+    from tests.integration.test_data_integrity import _snap
+    r = await client.post("/v1/snapshots", json=_snap("snap-vix-1", snapshot_type="MARKET",
+                                                       payload={"vix": [27.4, 31.2], "override_threshold": 25}),
+                          headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
 
 
 async def _publish_review(sess, ev_id: str, *, disagreement: str, hypothesis: str, question: str):
     res = await sess.call_tool("publish_advisory_analysis", {
-        "skill_name": "regime-review", "analysis_kind": "REGIME_REVIEW", "data_scope": "public",
+        "skill_name": "regime-review", "analysis_kind": "REGIME_REVIEW",
         "summary": "Regime review", "session_date": "2026-12-15",
         "observations": [{"statement": "Record says BULLISH", "grounded_in": [ev_id]}],
         "disagreements": [{"statement": disagreement, "grounded_in": [ev_id]}],
@@ -42,10 +53,10 @@ async def _publish_review(sess, ev_id: str, *, disagreement: str, hypothesis: st
 
 
 async def test_agent_advisory_populates_findings_and_dedupes_across_days(db, client):
-    await _seed_exec_snapshot(client)
+    await _seed_vix_snapshot(client)
     run1 = await _activate("agr_valuerun0001", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
         intel1 = await _publish_review(
             sess, ev, disagreement="VIX closed at 27.4 but the record does not document the VIX>25 override.",
             hypothesis="A VIX>25 override should downgrade sizing", question="Is breadth computed pre-open?")
@@ -55,22 +66,46 @@ async def test_agent_advisory_populates_findings_and_dedupes_across_days(db, cli
     dis = next(i for i in items if i["kind"] == "disagreement")
     assert dis["run_id"] == run1 and dis["intelligence_id"] == intel1 and dis["status"] == "open"
     assert dis["grounded_in"] == [ev] and dis["skill"] == "regime-review" and dis["occurrences"] == 1
+    assert dis["environment"] == "paper" and dis["strategy_id"] == "ALT-ORB-01"
     hyp = next(i for i in items if i["kind"] == "hypothesis")
     assert hyp["details"] == {"test_plan": "replay 60 sessions"}
+    assert next(i for i in items if i["kind"] == "open_question")["details"] == {"ungrounded": True}
 
-    # next day: the same disagreement restated (other numbers/case/punctuation) counts once
+    # next day: the same disagreement restated (other case/punctuation) counts once; the
+    # same sentence with a DIFFERENT number is a different finding (numbers are kept).
     await AgentRunRepo(db).finish(run1, status="completed")
     run2 = await _activate("agr_valuerun0002", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
         await _publish_review(
-            sess, ev, disagreement="VIX closed at 31.2, but the record does NOT document the VIX>25 override",
-            hypothesis="Gap size predicts follow-through better than RVOL", question="Is breadth computed pre-open?")
+            sess, ev, disagreement="vix closed at 27.4, but the record does NOT document the VIX>25 override",
+            hypothesis="A VIX>25 override should downgrade sizing!", question="Is breadth computed pre-open?")
     items = await repo.list()
-    assert len(items) == 4                                      # only the new hypothesis was added
+    assert len(items) == 3
     dis = next(i for i in items if i["kind"] == "disagreement")
     assert dis["occurrences"] == 2 and dis["last_run_id"] == run2 and dis["run_id"] == run1
     assert next(i for i in items if i["kind"] == "open_question")["occurrences"] == 2
+    await AgentRunRepo(db).finish(run2, status="completed")
+    run3 = await _activate("agr_valuerun0003", skill="regime-review")
+    async with mcp_session(HERMES_TOK) as sess:
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
+        await _publish_review(
+            sess, ev, disagreement="VIX closed at 31.2 but the record does not document the VIX>25 override.",
+            hypothesis="A VIX>25 override should downgrade sizing", question="Is breadth computed pre-open?")
+    items = await repo.list()
+    assert len([i for i in items if i["kind"] == "disagreement"]) == 2
+    assert run3
+
+
+async def test_findings_dedupe_is_scoped_by_strategy_and_skill(db):
+    repo = AgentFindingsRepo(db)
+    typed = {"disagreements": [{"statement": "Same claim", "grounded_in": ["ev_1"]}]}
+    for i, (strategy, skill) in enumerate([("ALT-ORB-01", "regime-review"), ("ALT-ORB-02", "regime-review"),
+                                           ("ALT-ORB-01", "catalyst-review"), ("ALT-ORB-01", "regime-review")]):
+        await repo.record_from_advisory(intelligence_id=f"i{i}", run_id="agr_x", typed_output=typed, skill=skill,
+                                        session_date="2026-12-15", strategy_id=strategy, environment="paper")
+    items = await repo.list()
+    assert len(items) == 3 and sorted(i["occurrences"] for i in items) == [1, 1, 2]
 
 
 async def test_non_agent_advisory_creates_no_findings(db, client):
@@ -81,15 +116,22 @@ async def test_non_agent_advisory_creates_no_findings(db, client):
     assert await AgentFindingsRepo(db).list() == []
 
 
-async def _seed_findings(db, n: int, *, run_id: str = "agr_seed0001") -> list[str]:
+async def _seed_findings(db, n: int, *, run_id: str = "agr_seed0001", verified: bool = True,
+                         environment: str = "paper") -> list[str]:
+    runs = AgentRunRepo(db)
+    if await runs.get(run_id) is None:
+        await runs.create(run_id=run_id, skill="session-debrief", trigger="test", args={"environment": environment},
+                          session_date="2026-12-15", requested_by="test")
+        await runs.finish(run_id, status="completed", verified=verified)
     repo = AgentFindingsRepo(db)
     for i in range(n):
         await repo.record_from_advisory(
             intelligence_id=f"intel-{run_id}-{i}", run_id=run_id,
             typed_output={"disagreements": [{"statement": f"distinct claim {chr(97 + i % 26)} {'x' * (i // 26)}",
                                              "grounded_in": ["ev_1"]}]},
-            skill="session-debrief", session_date="2026-12-15", strategy_id="ALT-ORB-01")
-    return [f["finding_id"] for f in await repo.list(limit=500)]
+            skill="session-debrief", session_date="2026-12-15", strategy_id="ALT-ORB-01",
+            environment=environment)
+    return [f["finding_id"] for f in await repo.list(limit=500) if f["run_id"] == run_id]
 
 
 async def test_review_is_admin_only_validated_and_audited(db, client):
@@ -149,7 +191,7 @@ async def test_value_with_few_reviews_is_not_yet_demonstrated(db, client):
     await _run(db, "agr_r1")
     await _run(db, "agr_r2", trigger="on_demand", status="failed", verified=False, tokens=20_000)
     await _run(db, "agr_r3", status="skipped")
-    ids = await _seed_findings(db, 5)
+    ids = await _seed_findings(db, 5, run_id="agr_r1")
     await AgentFindingsRepo(db).review(ids[0], verdict="confirmed", note="ok", reviewer="op", actioned_ref=None)
     body = (await client.get("/v1/agent/value", params={"window_days": 30}, headers=H(READ_TOK))).json()
     runs = body["runs"]
@@ -165,7 +207,7 @@ async def test_value_with_few_reviews_is_not_yet_demonstrated(db, client):
 async def test_value_demonstrated_and_low_value(db, client):
     for i in range(4):
         await _run(db, f"agr_ok{i}")
-    ids = await _seed_findings(db, 12)
+    ids = await _seed_findings(db, 12, run_id="agr_ok0")
     repo = AgentFindingsRepo(db)
     for fid in ids[:5]:
         await repo.review(fid, verdict="confirmed", note="real", reviewer="op", actioned_ref=None)

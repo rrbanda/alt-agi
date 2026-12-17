@@ -2,10 +2,14 @@
 
 ``agent_value(window_days)`` backs GET /v1/agent/value. It reports, for the window:
 
-* runs — scheduled vs on-demand, status, completion and verified rates;
+* runs — scheduled vs on-demand, status, completion and verified rates, outcomes
+  (published vs legitimate no-op);
 * tokens — total, per attempted run and per verified run (the honest unit cost);
-* findings — by kind and status, the confirmed rate ((confirmed + actioned) / reviewed),
-  actioned count, median time-to-review and the review backlog;
+* findings — HEADLINE numbers count only grounded findings (disagreements, hypotheses)
+  from VERIFIED runs: by kind and status, the confirmed rate
+  ((confirmed + actioned) / (reviewed − duplicate)), actioned count, median
+  time-to-review and the review backlog. Findings from unverified runs and open
+  questions (which cite no evidence) are reported separately under ``excluded``;
 * experiments proposed by agent runs and the status of their results;
 * ``assessment`` — plain wording, deliberately conservative: with fewer than
   ``MIN_REVIEWED`` reviewed findings it says value is not yet demonstrated.
@@ -49,22 +53,53 @@ def _json(val: Any) -> Any:
     return val or {}
 
 
-async def agent_value(window_days: int = 30, now: datetime | None = None) -> dict[str, Any]:
+def run_environment_sql() -> tuple[str, list[Any]]:
+    """SQL expression for a run's account environment (args.environment, default)."""
+    from alt_agi.config import settings  # noqa: PLC0415
+    return ("COALESCE(json_extract_string(args, '$.environment'), ?)",
+            [settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"])
+
+
+def _env_filter(col_sql: str, col_params: list[Any], environments, environment: str | None,
+                public_ok: bool) -> tuple[str, list[Any]]:
+    clauses, params = [], []
+    if environments is not None:
+        allowed = sorted(set(environments) | ({"public"} if public_ok else set()))
+        clauses.append(f"{col_sql} IN ({', '.join('?' for _ in allowed)})")
+        params += col_params + allowed
+    if environment:
+        clauses.append(f"{col_sql} = ?")
+        params += col_params + [environment]
+    return (" AND " + " AND ".join(clauses)) if clauses else "", params
+
+
+async def agent_value(window_days: int = 30, now: datetime | None = None, *,
+                      environments: frozenset[str] | set[str] | None = None,
+                      environment: str | None = None) -> dict[str, Any]:
+    """``environments`` — the caller token's allowed list (None = unrestricted);
+    ``environment`` — restrict to one environment."""
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=window_days)
     db = get_duck()
+    env_sql, env_params = run_environment_sql()
+    run_where, run_params = _env_filter(env_sql, env_params, environments, environment, public_ok=False)
+    f_where, f_params = _env_filter("f.environment", [], environments, environment, public_ok=True)
 
     def _do():
         c = db._db
         runs = c.execute(
-            "SELECT run_id, trigger, status, verified, usage, runtime FROM agent_runs WHERE started_at >= ?",
-            [since]).fetchall()
+            "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "
+            f"WHERE started_at >= ?{run_where}", [since, *run_params]).fetchall()
         findings = c.execute(
-            "SELECT kind, status, created_at, reviewed_at, occurrences FROM agent_findings "
-            "WHERE created_at >= ?", [since]).fetchall()
+            "SELECT f.kind, f.status, f.created_at, f.reviewed_at, f.occurrences, "
+            "COALESCE(r.verified, FALSE), f.grounded_in FROM agent_findings f "
+            "LEFT JOIN agent_runs r ON r.run_id = f.run_id "
+            f"WHERE f.created_at >= ?{f_where}", [since, *f_params]).fetchall()
         backlog = c.execute(
-            "SELECT COUNT(*) FROM agent_findings WHERE status='open' AND created_at < ?",
-            [now - timedelta(days=UNREVIEWED_STALE_DAYS)]).fetchone()[0]
+            "SELECT COUNT(*) FROM agent_findings f LEFT JOIN agent_runs r ON r.run_id = f.run_id "
+            "WHERE f.status='open' AND f.created_at < ? AND COALESCE(r.verified, FALSE) "
+            f"AND f.kind <> 'open_question'{f_where}",
+            [now - timedelta(days=UNREVIEWED_STALE_DAYS), *f_params]).fetchone()[0]
         exps = c.execute(
             "SELECT e.experiment_id, json_extract_string(e.spec, '$.status'), "
             "json_extract_string(e.spec, '$.producer_run_id'), "
@@ -76,18 +111,22 @@ async def agent_value(window_days: int = 30, now: datetime | None = None) -> dic
             "ORDER BY e.recorded_at DESC", [since]).fetchall()
         return runs, findings, backlog, exps
     runs, findings, backlog, exps = await db.run_async(_do)
+    if environments is not None or environment:
+        visible = {r[0] for r in runs}
+        exps = [e for e in exps if e[2] in visible]
 
     # ── runs ──
     by_status: dict[str, int] = {}
-    scheduled = on_demand = verified = completed = over_cap = 0
+    scheduled = on_demand = verified = completed = over_cap = no_op = 0
     tokens_total = 0
-    for _rid, trigger, status, ver, usage, runtime in runs:
+    for _rid, trigger, status, ver, usage, runtime, outcome in runs:
         by_status[status] = by_status.get(status, 0) + 1
         if trigger == "schedule":
             scheduled += 1
         else:
             on_demand += 1
         verified += 1 if ver else 0
+        no_op += 1 if ver and outcome == "no_op" else 0
         completed += 1 if status == "completed" else 0
         over_cap += 1 if _json(runtime).get("over_token_cap") else 0
         tokens_total += run_tokens(_json(usage))
@@ -96,20 +135,30 @@ async def agent_value(window_days: int = 30, now: datetime | None = None) -> dic
     completion_rate = _rate(completed, attempted)
     verified_rate = _rate(verified, attempted)
 
-    # ── findings ──
-    by_kind = {k: 0 for k in KINDS}
-    f_status = {s: 0 for s in STATUSES}
+    # ── findings (headline: grounded findings of verified runs) ──
+    by_kind = {k: 0 for k in KINDS if k != "open_question"}
+    f_status = {st: 0 for st in STATUSES}
     review_hours: list[float] = []
     repeats = 0
-    for kind, status, created_at, reviewed_at, occurrences in findings:
+    unverified = open_questions = 0
+    headline = 0
+    for kind, status, created_at, reviewed_at, occurrences, run_verified, grounded in findings:
+        if kind == "open_question" or not _json(grounded):
+            open_questions += 1
+            continue
+        if not run_verified:
+            unverified += 1
+            continue
+        headline += 1
         by_kind[kind] = by_kind.get(kind, 0) + 1
         f_status[status] = f_status.get(status, 0) + 1
         repeats += max(0, int(occurrences or 1) - 1)
         if status != "open" and created_at is not None and reviewed_at is not None:
             review_hours.append((reviewed_at - created_at).total_seconds() / 3600)
-    reviewed = sum(n for s, n in f_status.items() if s != "open")
+    reviewed = sum(n for st, n in f_status.items() if st != "open")
     valuable = f_status["confirmed"] + f_status["actioned"]
-    confirmed_rate = _rate(valuable, reviewed)
+    # A duplicate verdict says nothing about the finding's merit: not in the denominator.
+    confirmed_rate = _rate(valuable, reviewed - f_status["duplicate"])
 
     # ── experiments ──
     exp_status: dict[str, int] = {}
@@ -124,18 +173,21 @@ async def agent_value(window_days: int = 30, now: datetime | None = None) -> dic
             items.append({"experiment_id": exp_id, "status": status, "producer_run_id": run_id,
                           "results": int(n_results), "acceptance_met": int(n_accepted)})
 
-    assessment = _assessment(window_days, attempted, reviewed, confirmed_rate, f_status["actioned"],
-                             verified_rate, len(findings))
+    assessment = _assessment(window_days, attempted, reviewed - f_status["duplicate"], confirmed_rate,
+                             f_status["actioned"], verified_rate, headline)
     return {
         "window_days": window_days,
         "since": since.isoformat(),
         "until": now.isoformat(),
         "advisory_only": True,
+        "environment_filter": (sorted(environments) if environments is not None else None),
+        "environment": environment,
         "runs": {
             "total": len(runs), "scheduled": scheduled, "on_demand": on_demand,
             "attempted": attempted, "skipped": skipped, "by_status": by_status,
             "completed": completed, "verified": verified,
             "completion_rate": completion_rate, "verified_rate": verified_rate,
+            "verified_published": verified - no_op, "verified_no_op": no_op,
             "over_token_cap": over_cap,
         },
         "tokens": {
@@ -144,12 +196,15 @@ async def agent_value(window_days: int = 30, now: datetime | None = None) -> dic
             "per_verified_run": round(tokens_total / verified) if verified else None,
         },
         "findings": {
-            "total": len(findings), "by_kind": by_kind, "by_status": f_status,
-            "reviewed": reviewed, "confirmed_rate": confirmed_rate,
+            "total": headline, "by_kind": by_kind, "by_status": f_status,
+            "reviewed": reviewed, "reviewed_excluding_duplicates": reviewed - f_status["duplicate"],
+            "confirmed_rate": confirmed_rate,
             "actioned": f_status["actioned"],
             "median_hours_to_review": round(statistics.median(review_hours), 2) if review_hours else None,
             "repeat_occurrences": repeats,
             f"open_older_than_{UNREVIEWED_STALE_DAYS}d": int(backlog),
+            "counted": "grounded disagreements/hypotheses from verified runs",
+            "excluded": {"from_unverified_runs": unverified, "ungrounded_open_questions": open_questions},
         },
         "experiments": {
             "proposed": len(exps), "by_status": exp_status, "with_results": with_results,
@@ -211,7 +266,9 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
             minutes=SCHEDULE_GRACE_MINUTES)
         missing = state["trading_day"] and now_et >= deadline and entry["run_id"] is None
         status = entry["status"]
+        # A verified no-op is a success; an attempt awaiting its bounded retry is not failed yet.
         failed = (entry["run_id"] is not None and status not in ("queued", "running", "skipped")
-                  and not (status == "completed" and entry["verified"]))
+                  and not (status == "completed" and entry["verified"])
+                  and not entry.get("retry_pending"))
         obs.AGENT_SCHEDULED_MISSING.labels(skill=entry["skill"]).set(1 if missing else 0)
         obs.AGENT_SCHEDULED_FAILED.labels(skill=entry["skill"]).set(1 if failed else 0)

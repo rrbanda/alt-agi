@@ -141,6 +141,19 @@ def _agent_tier_problems(tokens) -> list[str]:
     admins = sorted(e.name for e in agents if "admin" in e.scopes)
     if admins:
         problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
+    env = settings.AGENT_SCHEDULE_ENVIRONMENT
+    if env not in ("paper", "live"):
+        problems.append(f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}")
+    else:
+        # Scheduled runs read and publish in this environment with the agent's token:
+        # outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
+        restricted = [e for e in writers if e.environments is not None and env not in e.environments]
+        if restricted:
+            problems.append(
+                f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT={env!r} is outside the environments list of agent "
+                f"principal(s) {sorted(e.name for e in restricted)} "
+                f"({sorted(set().union(*(e.environments or () for e in restricted)))}) — scheduled runs "
+                "could not read or publish")
     return problems
 
 

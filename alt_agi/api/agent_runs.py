@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from alt_agi.agent_tier import service
-from alt_agi.api.auth import require_token
+from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -53,16 +53,32 @@ async def agent_status(
     }
 
 
+def principal_environments(principal: Any) -> frozenset[str] | None:
+    """The caller's allowed account environments (None = unrestricted)."""
+    return principal.environments if isinstance(principal, Principal) else None
+
+
+def run_environment(row: dict[str, Any]) -> str:
+    from alt_agi.config import settings  # noqa: PLC0415
+    args = row.get("args") if isinstance(row.get("args"), dict) else {}
+    return str(args.get("environment") or settings.AGENT_SCHEDULE_ENVIRONMENT or "paper")
+
+
 @router.get("/runs")
 async def list_agent_runs(
     skill: str | None = Query(None),
     status: str | None = Query(None),
     session_date: str | None = Query(None),
+    environment: str | None = Query(None, description="paper | live — the run's account environment"),
     limit: int = Query(50, ge=1, le=200),
     _auth=Depends(require_token),
 ) -> dict:
+    """Runs visible to the caller: a token with an ``environments`` list sees only runs
+    whose account environment is in it (ENVIRONMENT_FORBIDDEN for other environment=)."""
     items = await AgentRunRepo(get_duck()).list(skill=skill, status=status,
-                                                session_date=session_date, limit=limit)
+                                                session_date=session_date, limit=limit,
+                                                environments=principal_environments(_auth),
+                                                environment=environment)
     active = service.current_run()
     return {"items": items, "count": len(items),
             "active_run_id": active.run_id if active else None,
@@ -74,12 +90,15 @@ async def get_agent_run(run_id: str, _auth=Depends(require_token)) -> dict:
     row = await AgentRunRepo(get_duck()).get(run_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"agent run {run_id!r} not found")
+    enforce_environment(_auth, run_environment(row))
     return row
 
 
 @router.post("/runs", status_code=202)
 async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_token)) -> dict:
     args = dict(body.args)
+    if args.get("environment"):
+        enforce_environment(principal, str(args["environment"]))
     if body.session_date:
         args.setdefault("session_date", body.session_date)
     try:
@@ -92,7 +111,9 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except service.UnknownSkill as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    except service.AgentBusy as exc:
+    except service.InvalidRunArgs as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (service.AgentBusy, service.AgentGatewayBusy) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except service.AgentBudgetExhausted as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None

@@ -89,6 +89,7 @@ mcp_servers:
         - publish_execution_analysis
         - create_experiment
         - publish_experiment_result
+        - report_no_op
       resources: false
       prompts: false
 

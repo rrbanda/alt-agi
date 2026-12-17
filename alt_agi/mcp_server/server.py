@@ -129,6 +129,11 @@ class PublishResult(BaseModel):
     id: str
     producer_run_id: str
     typed_output_type: str | None = None
+    # Stamped by alt-agi from the active run (never chosen by the agent).
+    skill_name: str | None = None
+    session_date: str | None = None
+    strategy_id: str | None = None
+    environment: str | None = None
 
 
 EVIDENCE_IDS = Annotated[list[Annotated[str, Field(max_length=80)]],
@@ -230,31 +235,68 @@ def _claim_ids(*groups: list) -> list[str]:
     return out
 
 
-async def _publish_record(ctx: Context, *, skill_name: str, typed_output_type: str,
-                          typed_output: dict, strategy_id: str, data_scope: Scope,
-                          session_date: str | None, summary: str, cited_evidence: list[str],
-                          limitations: list[str], input_snapshot_ids: list[str],
-                          valid_days: int) -> PublishResult:
+async def _run_scope(run):
+    from alt_agi.agent_tier.evidence import RunScope, load_run_scope  # noqa: PLC0415
+    scope = await load_run_scope(run.run_id)
+    if scope is None:   # the ledger row is created before the run becomes active
+        scope = RunScope(run.run_id, run.skill, run.session_date,
+                         getattr(run, "strategy_id", None) or "ALT-ORB-01",
+                         getattr(run, "environment", None) or "paper")
+    return scope
+
+
+def _mismatch(field: str, given: Any, expected: Any) -> ToolError:
+    return ToolError(f"{field} {given!r} does not match this run's {field} {expected!r}. alt-agi sets "
+                     f"{field} from the run; omit it or pass {expected!r}.")
+
+
+async def _publish_record(ctx: Context, *, typed_output_type: str, typed_output: dict, summary: str,
+                          cited_evidence: list[str], limitations: list[str], input_snapshot_ids: list[str],
+                          valid_days: int, requested_skill: str | None = None,
+                          requested_strategy: str | None = None,
+                          requested_session_date: str | None = None) -> PublishResult:
+    """Publish one advisory record. skill_name, session_date, strategy_id and the
+    environment / source type are stamped from the ACTIVE RUN (H2/M3): agent-supplied
+    values that differ are refused with an explanation; data scope is never the agent's
+    choice — public only for public-review skills whose cited evidence is all public."""
+    from alt_agi.agent_tier.evidence import all_public, evidence_closure  # noqa: PLC0415
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
     run = _active_run()
+    scope = await _run_scope(run)
+    if requested_skill and requested_skill != scope.skill:
+        raise _mismatch("skill_name", requested_skill, scope.skill)
+    if requested_strategy and requested_strategy != scope.strategy_id:
+        raise _mismatch("strategy_id", requested_strategy, scope.strategy_id)
+    if requested_session_date and scope.session_date and requested_session_date != scope.session_date:
+        raise _mismatch("session_date", requested_session_date, scope.session_date)
+    session_date = scope.session_date or requested_session_date
+    data_scope = scope.environment
+    spec = spec_for(scope.skill)
+    if spec is not None and spec.scope == "public":
+        closure = await evidence_closure(list(cited_evidence))
+        own = {k: v for k, v in closure.items() if v.get("run_id") == run.run_id}
+        if all_public(list(dict.fromkeys(cited_evidence)), own):
+            data_scope = "public"
+    typed_output = {**typed_output, "session_date": session_date}
     as_of = _now()
     evidence = await _rendered_evidence(run.run_id, cited_evidence, as_of)
     intelligence_id = f"{run.run_id}-{typed_output_type.lower()}-{uuid.uuid4().hex[:8]}"
     body = {
         "intelligence_id": intelligence_id,
         "producer_run_id": run.run_id,
-        "skill_name": skill_name,
+        "skill_name": scope.skill,
         "skill_version": "",
         "model_id": run.model_id,
         "context": {
             "installation_id": "agent-tier",
             "environment": data_scope,
             "account_ref": "",
-            "strategy_id": strategy_id,
+            "strategy_id": scope.strategy_id,
             "strategy_version": "",
             "config_digest": "",
             "session_date": session_date,
             "data_feed": "agent",
-            "source_type": _SOURCE_TYPE[data_scope],
+            "source_type": _SOURCE_TYPE.get(data_scope, "PAPER_ACTUAL"),
         },
         "input_snapshot_ids": input_snapshot_ids,
         "as_of": _iso(as_of),
@@ -270,7 +312,9 @@ async def _publish_record(ctx: Context, *, skill_name: str, typed_output_type: s
     }
     res = await _call(ctx, "POST", "/v1/intelligence", body=body)
     return PublishResult(created=bool(res.get("created")), id=intelligence_id,
-                         producer_run_id=run.run_id, typed_output_type=typed_output_type)
+                         producer_run_id=run.run_id, typed_output_type=typed_output_type,
+                         skill_name=scope.skill, session_date=session_date,
+                         strategy_id=scope.strategy_id, environment=data_scope)
 
 
 # ── payload trimming (token cost) ────────────────────────────────────────────
@@ -331,6 +375,7 @@ def summarize_intelligence(rec: dict[str, Any]) -> dict[str, Any]:
         "typed_output_type": rec.get("typed_output_type"),
         "status": rec.get("status"),
         "model_id": rec.get("model_id"),
+        "source_type": ctx.get("source_type"),
         "session_date": ctx.get("session_date"),
         "as_of": rec.get("as_of"),
         "supersedes_id": rec.get("supersedes_id"),
@@ -417,6 +462,40 @@ def trim_news(data: Any) -> Any:
     arts = [{k: _clip(a.get(k), _NEWS_TEXT) for k in keep if a.get(k) not in (None, "", [])}
             for a in data["articles"] if isinstance(a, dict)]
     return {**data, "articles": arts}
+
+
+def _et_date(value: Any) -> str | None:
+    """ET calendar date of an ISO timestamp (or the date itself for a YYYY-MM-DD string)."""
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    if len(value) == 10:
+        return value
+    ts = _parse_ts(value)
+    if ts is None:
+        return value[:10]
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+    return ts.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+
+
+def mark_after_session(data: Any, session_date: str) -> Any:
+    """Tag news / filings dated after the run's session date (ET). The providers take no
+    upper date bound, so a review of an earlier session also receives later items;
+    ``after_session_date: true`` marks what the pre-open pipeline could not have seen."""
+    if not isinstance(data, dict):
+        return data
+    key = "articles" if isinstance(data.get("articles"), list) else "filings"
+    items = data.get(key)
+    if not isinstance(items, list):
+        return data
+    marked = []
+    for item in items:
+        if isinstance(item, dict):
+            when = _et_date(item.get("published_at") or item.get("accepted_at") or item.get("filed_at"))
+            item = {**item, "after_session_date": bool(when and when > session_date)}
+        marked.append(item)
+    return {**data, key: marked, "as_of_session_date": session_date,
+            "as_of_note": ("provider has no upper date bound: items with after_session_date=true were "
+                           "published after the reviewed session and were not available to the pipeline")}
 
 
 # ── read tools ───────────────────────────────────────────────────────────────
@@ -727,6 +806,10 @@ async def get_market_data(
         data = trim_daily_bars(data, include_ohlcv)
     elif kind == "news":
         data = trim_news(data)
+    if kind in ("news", "sec-filings"):
+        run = _ledger_run(ctx)
+        if run is not None and run.session_date:
+            data = mark_after_session(data, run.session_date)
     return await _record_evidence(ctx, "get_market_data",
                                   {"kind": kind, **params, **({"include_ohlcv": True} if include_ohlcv else {})},
                                   data,
@@ -743,15 +826,16 @@ AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-ana
 
 @mcp.tool(description=(
     "Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). Never supersedes or replaces "
-    "deterministic records; reviewed records are referenced by id only. data_scope: paper/live when "
-    "the analysis is about that account's trading, public when it only uses public market data."))
+    "deterministic records; reviewed records are referenced by id only. skill_name, session_date, "
+    "strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is "
+    "refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each "
+    "statement must appear in the evidence it cites (use calc for derived values)."))
 async def publish_advisory_analysis(
     ctx: Context,
-    skill_name: AgentSkill,
-    analysis_kind: AdvisoryKind,
-    data_scope: Scope,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
-    strategy_id: STRATEGY = "ALT-ORB-01",
+    analysis_kind: AdvisoryKind | None = None,
+    skill_name: AgentSkill | None = None,
+    strategy_id: STRATEGY | None = None,
     session_date: DATE | None = None,
     reviewed_record_ids: list[str] = Field(default_factory=list, max_length=100),
     observations: list[Observation] = Field(default_factory=list, max_length=50),
@@ -763,8 +847,15 @@ async def publish_advisory_analysis(
     input_snapshot_ids: list[str] = Field(default_factory=list, max_length=20),
     valid_days: int = Field(default=30, ge=1, le=365),
 ) -> PublishResult:
+    from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+    run = _active_run()
+    spec = spec_for(run.skill)
+    kind = analysis_kind.value if analysis_kind is not None else (spec.default_kind if spec else None)
+    if spec is not None and kind not in spec.kinds:
+        raise ToolError(f"analysis_kind {kind!r} is not an output of skill {run.skill!r}; "
+                        f"allowed: {list(spec.kinds)}")
     typed = {
-        "advisory_only": True, "analysis_kind": analysis_kind.value, "session_date": session_date,
+        "advisory_only": True, "analysis_kind": kind,
         "reviewed_record_ids": reviewed_record_ids,
         "observations": [o.model_dump() for o in observations],
         "hypotheses": [h.model_dump() for h in hypotheses],
@@ -772,19 +863,20 @@ async def publish_advisory_analysis(
         "open_questions": open_questions,
     }
     return await _publish_record(
-        ctx, skill_name=skill_name, typed_output_type="AdvisoryAnalysis", typed_output=typed,
-        strategy_id=strategy_id, data_scope=data_scope, session_date=session_date, summary=summary,
+        ctx, typed_output_type="AdvisoryAnalysis", typed_output=typed, summary=summary,
         cited_evidence=_claim_ids(observations, hypotheses, disagreements) + list(evidence_ids),
-        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=valid_days)
+        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=valid_days,
+        requested_skill=skill_name, requested_strategy=strategy_id, requested_session_date=session_date)
 
 
-@mcp.tool(description="Publish the post-session debrief (AdvisoryAnalysis, kind SESSION_DEBRIEF) for one trading day.")
+@mcp.tool(description=(
+    "Publish the post-session debrief (AdvisoryAnalysis, kind SESSION_DEBRIEF) for the run's trading "
+    "day. session_date / strategy_id / environment come from the run."))
 async def publish_session_debrief(
     ctx: Context,
-    session_date: DATE,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
-    data_scope: Literal["paper", "live"] = "paper",
-    strategy_id: STRATEGY = "ALT-ORB-01",
+    session_date: DATE | None = None,
+    strategy_id: STRATEGY | None = None,
     reviewed_record_ids: list[str] = Field(default_factory=list, max_length=100),
     observations: list[Observation] = Field(default_factory=list, max_length=50),
     hypotheses: list[Hypothesis] = Field(default_factory=list, max_length=20),
@@ -796,34 +888,70 @@ async def publish_session_debrief(
 ) -> PublishResult:
     return await publish_advisory_analysis(
         ctx, skill_name="session-debrief", analysis_kind=AdvisoryKind.SESSION_DEBRIEF,
-        data_scope=data_scope, summary=summary, strategy_id=strategy_id, session_date=session_date,
+        summary=summary, strategy_id=strategy_id, session_date=session_date,
         reviewed_record_ids=reviewed_record_ids, observations=observations, hypotheses=hypotheses,
         disagreements=disagreements, open_questions=open_questions, evidence_ids=evidence_ids,
         limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=90)
 
 
 @mcp.tool(description=(
-    "Publish an execution-quality analysis (typed_output_type=ExecutionAnalysis; schema owned by "
-    "contracts/core.py and validated server-side). Build `analysis` from get_execution_analytics output."))
+    "Publish an execution-quality analysis (typed_output_type=ExecutionAnalysis). Pass the evidence_id "
+    "of a get_execution_analytics result: alt-agi copies every number from that recorded output (you "
+    "never type them). session_date / strategy_id / environment come from the run."))
 async def publish_execution_analysis(
     ctx: Context,
-    session_date: DATE,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
-    analysis: dict[str, Any] = Field(description="ExecutionAnalysis typed output"),
-    data_scope: Literal["paper", "live"] = "paper",
-    strategy_id: STRATEGY = "ALT-ORB-01",
+    analytics_evidence_id: str = Field(max_length=80, description="evidence_id of a get_execution_analytics result"),
+    session_date: DATE | None = None,
+    strategy_id: STRATEGY | None = None,
     evidence_ids: EVIDENCE_IDS = Field(default_factory=list),
     limitations: list[str] = Field(default_factory=list, max_length=20),
     input_snapshot_ids: list[str] = Field(default_factory=list, max_length=20),
 ) -> PublishResult:
-    analysis = {**analysis, "evidence_ids": list(dict.fromkeys(
-        list(analysis.get("evidence_ids") or []) + list(evidence_ids)))}
+    from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
+    from alt_agi.contracts.core import ExecutionAnalysis  # noqa: PLC0415
+    run = _active_run()
+    entry = (await ledger().get_many([analytics_evidence_id])).get(analytics_evidence_id)
+    if (entry is None or entry["run_id"] != run.run_id or entry.get("tool") != "get_execution_analytics"
+            or not entry.get("payload_kept") or not isinstance((entry.get("payload") or {}).get("analytics"), dict)):
+        raise ToolError(f"analytics_evidence_id {analytics_evidence_id!r} is not a get_execution_analytics "
+                        "result recorded in this run")
+    analytics = entry["payload"]["analytics"]
+    fields = set(ExecutionAnalysis.model_fields) - {"evidence_ids", "session_date"}
+    typed = {k: v for k, v in analytics.items() if k in fields}
+    cited = list(dict.fromkeys([analytics_evidence_id, *evidence_ids]))
+    typed["evidence_ids"] = cited
+    snap = (entry.get("payload") or {}).get("snapshot_id")
+    snaps = list(dict.fromkeys([*input_snapshot_ids, *([snap] if snap else [])]))
     return await _publish_record(
-        ctx, skill_name="execution-analysis", typed_output_type="ExecutionAnalysis",
-        typed_output=analysis, strategy_id=strategy_id, data_scope=data_scope,
-        session_date=session_date, summary=summary, cited_evidence=analysis["evidence_ids"],
-        limitations=limitations,
-        input_snapshot_ids=input_snapshot_ids, valid_days=90)
+        ctx, typed_output_type="ExecutionAnalysis", typed_output=typed, summary=summary,
+        cited_evidence=cited, limitations=limitations, input_snapshot_ids=snaps, valid_days=90,
+        requested_skill=None, requested_strategy=strategy_id, requested_session_date=session_date)
+
+
+class NoOpRecorded(BaseModel):
+    recorded: bool
+    producer_run_id: str
+    outcome: str = "no_op"
+
+
+@mcp.tool(description=(
+    "End the run with a legitimate 'nothing to review' outcome instead of publishing. Only accepted "
+    "when this run's ledger shows the skill's relevant list read(s) for the run's session date "
+    "returned zero items (cite their evidence ids). Never use it for a data gap (provider error, "
+    "missing import) — publish the analysis with that limitation instead."))
+async def report_no_op(
+    ctx: Context,
+    reason: str = Field(min_length=1, max_length=1000),
+    evidence_ids: EVIDENCE_IDS = Field(min_length=1),
+) -> NoOpRecorded:
+    from alt_agi.agent_tier.service import NoOpRefused, record_no_op  # noqa: PLC0415
+    run = _active_run()
+    try:
+        await record_no_op(run.run_id, reason, list(evidence_ids))
+    except NoOpRefused as exc:
+        raise ToolError(f"no-op refused: {exc}") from None
+    return NoOpRecorded(recorded=True, producer_run_id=run.run_id)
 
 
 class ExperimentCreated(BaseModel):
@@ -958,5 +1086,5 @@ TOOL_NAMES = (
     "get_session_summary", "list_intelligence", "get_intelligence", "list_snapshots", "get_snapshot",
     "get_performance", "get_execution_analytics", "get_portfolio_analytics", "list_experiments",
     "get_experiment", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
-    "publish_execution_analysis", "create_experiment", "publish_experiment_result",
+    "publish_execution_analysis", "create_experiment", "publish_experiment_result", "report_no_op",
 )

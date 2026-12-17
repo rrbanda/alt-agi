@@ -124,6 +124,8 @@ def _advisory(intel_id: str, run_id: str | None, entry: dict | None = None, **ov
                   typed_output_type="AdvisoryAnalysis",
                   typed_output={"advisory_only": True, "analysis_kind": "SESSION_DEBRIEF"})
     body["producer_run_id"] = run_id or ""
+    # agent records are stamped with the run's scope (session 2026-12-15, ALT-ORB-01, paper)
+    body["context"] = {**body["context"], "session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"}
     if entry is not None:
         body["evidence"] = [_rendered(entry)]
         body["typed_output"] = {**body["typed_output"], "observations": [
@@ -344,7 +346,7 @@ async def test_mcp_publish_debrief_stamps_provenance(db, client):
         ev_id = read.structuredContent["evidence_id"]
         res = await sess.call_tool("publish_session_debrief", {
             "session_date": "2026-12-15",
-            "summary": "Two trades; both stopped out in the first 15 minutes.",
+            "summary": "Both trades stopped out shortly after entry.",
             "observations": [{"statement": "Both entries came within 2 minutes of the OR break",
                               "grounded_in": [ev_id], "kind": "observation"}],
             "hypotheses": [{"statement": "A 5-minute confirmation filter reduces false breaks",
@@ -374,18 +376,33 @@ async def test_mcp_publish_debrief_stamps_provenance(db, client):
 
 
 async def test_mcp_public_scope_maps_to_public_observation(db, client):
+    """regime-review is a public-review skill: public only when ALL cited evidence is public."""
+    from tests.integration.test_data_integrity import _snap
     await _activate(skill="regime-review")
+    r = await client.post("/v1/snapshots", json=_snap("snap-public-1", source_type="PUBLIC_OBSERVATION",
+                                                       environment="public", snapshot_type="MARKET"),
+                          headers=H(PIPE_TOK))
+    assert r.status_code == 201, r.text
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
-        ev_id = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
-                 ).structuredContent["evidence_id"]
+        pub_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-public-1"})
+                  ).structuredContent["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
-            "skill_name": "regime-review", "analysis_kind": "REGIME_REVIEW", "data_scope": "public",
-            "summary": "Deterministic regime agrees with breadth.", "session_date": "2026-12-15",
-            "evidence_ids": [ev_id]})
+            "summary": "Deterministic regime agrees with breadth.", "evidence_ids": [pub_ev]})
+        assert not res.isError, res.content
+        out = res.structuredContent
+        assert out["environment"] == "public" and out["skill_name"] == "regime-review"
+        rec = (await client.get(f"/v1/intelligence/{out['id']}", headers=H(READ_TOK))).json()
+        assert rec["context"]["source_type"] == "PUBLIC_OBSERVATION"
+        assert rec["typed_output"]["analysis_kind"] == "REGIME_REVIEW"
+        # citing paper data as well → labelled with the run's account environment
+        paper_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})
+                    ).structuredContent["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "Regime vs fills.", "evidence_ids": [pub_ev, paper_ev]})
         assert not res.isError, res.content
         rec = (await client.get(f"/v1/intelligence/{res.structuredContent['id']}", headers=H(READ_TOK))).json()
-        assert rec["context"]["source_type"] == "PUBLIC_OBSERVATION"
+        assert rec["context"]["source_type"] == "PAPER_ACTUAL" and rec["context"]["environment"] == "paper"
 
 
 async def test_mcp_experiment_lifecycle(db, client):
@@ -816,9 +833,9 @@ async def test_calc_tool_records_result_as_evidence(db, client):
         assert any("expression constants" in g for g in res.structuredContent["given_inputs"])
         res = await sess.call_tool("calc", {"expression": "__import__('os')", "variables": {}})
         assert res.isError and "calc refused" in res.content[0].text
-        # the calc result can itself be cited in a debrief
-        pub = await sess.call_tool("publish_session_debrief", {
-            "session_date": "2026-12-15", "summary": "s",
+        # the calc result can itself be cited in the skill's analysis
+        pub = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "s",
             "observations": [{"statement": "annualised mean return from the recorded series",
                               "grounded_in": [out["evidence_id"]]}]})
         assert not pub.isError, pub.content
@@ -934,8 +951,8 @@ async def test_over_cap_read_returns_data_is_citable_not_referenceable(db, clien
             "r": {"ref": over["evidence_id"], "path": "payload.daily_returns"}}})
         assert res.isError and "cannot be referenced by path" in res.content[0].text
         # citing it needs only the digest → accepted
-        pub = await sess.call_tool("publish_session_debrief", {
-            "session_date": "2026-12-15", "summary": "s",
+        pub = await sess.call_tool("publish_advisory_analysis", {
+            "summary": "s",
             "observations": [{"statement": "five daily returns recorded",
                               "grounded_in": [over["evidence_id"]]}]})
         assert not pub.isError, pub.content
