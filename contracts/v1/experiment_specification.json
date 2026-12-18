@@ -330,6 +330,19 @@
           "additionalProperties": true,
           "title": "Overrides",
           "type": "object"
+        },
+        "playbook": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Playbook"
         }
       },
       "title": "ExperimentVariant",

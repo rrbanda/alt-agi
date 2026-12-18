@@ -355,6 +355,49 @@ def _equal(param_type: str, a: Any, b: Any) -> bool:
     return a == b
 
 
+def changed_params(variant: dict[str, Any] | None) -> dict[str, Any]:
+    """The parameters a variant changes: its overrides, or a regime playbook's ``set``."""
+    v = variant or {}
+    pb = v.get("playbook")
+    if isinstance(pb, dict) and isinstance(pb.get("set"), dict):
+        return dict(pb["set"])
+    return dict(v.get("overrides") or {})
+
+
+def _validate_playbook(playbook: Any, catalog: dict[str, Any],
+                       params: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, list[str]]:
+    block = catalog.get("playbook")
+    if not isinstance(block, dict):
+        return None, ["playbook: this catalog has no regime playbooks (the runner's engine cannot "
+                      "evaluate them)"]
+    if not isinstance(playbook, dict) or set(playbook) != {"when", "set"}:
+        return None, ['playbook must be {"when": <condition>, "set": {parameter: value}}']
+    reasons: list[str] = []
+    conditions = [c.get("name") for c in block.get("conditions") or []]
+    when, values = playbook.get("when"), playbook.get("set")
+    if when not in conditions:
+        reasons.append(f"playbook.when {when!r} is not a catalog condition {conditions}")
+    max_set = int(block.get("max_set") or 3)
+    if not isinstance(values, dict) or not 1 <= len(values) <= max_set:
+        return None, reasons + [f"playbook.set changes 1–{max_set} parameters"]
+    allowed = set(block.get("params") or [])
+    out: dict[str, Any] = {}
+    for name in sorted(values):
+        param = params.get(name)
+        if name not in allowed or param is None:
+            reasons.append(f"playbook.set.{name}: not a playbook parameter {sorted(allowed)}")
+            continue
+        value, err = _coerce(param, values[name])
+        if err:
+            reasons.append(f"playbook.set.{name}: {err}")
+            continue
+        if _equal(param["type"], value, param.get("current")):
+            reasons.append(f"playbook.set.{name}: equals the current value (no change)")
+            continue
+        out[name] = value
+    return ({"when": when, "set": out} if not reasons else None), reasons
+
+
 def validate_variant(variant: dict[str, Any] | None,
                      catalog: dict[str, Any] | None) -> tuple[dict[str, Any] | None, list[str]]:
     """(normalized variant with the current catalog_version, []) when runnable, else
@@ -374,10 +417,19 @@ def validate_variant(variant: dict[str, Any] | None,
         reasons.append(f"catalog_version {given_version!r} is not the current catalog "
                        f"{catalog['catalog_version']!r} — re-read get_experiment_catalog")
     overrides = variant.get("overrides") or {}
+    params = {p["name"]: p for p in catalog["params"]}
+    if variant.get("playbook") is not None:
+        if overrides:
+            reasons.append("a playbook variant has empty overrides (the playbook's set is the change)")
+        pb, pb_reasons = _validate_playbook(variant.get("playbook"), catalog, params)
+        reasons += pb_reasons
+        if reasons:
+            return None, reasons
+        return {"base_preset": catalog["base_preset"], "catalog_version": catalog["catalog_version"],
+                "overrides": {}, "playbook": pb}, []
     if not (MIN_OVERRIDES <= len(overrides) <= MAX_OVERRIDES):
         reasons.append(f"{len(overrides)} overrides — a variant changes {MIN_OVERRIDES}–{MAX_OVERRIDES} "
                        "parameters")
-    params = {p["name"]: p for p in catalog["params"]}
     not_bt = set(catalog.get("not_backtestable") or [])
     normalized: dict[str, Any] = {}
     for name in sorted(overrides):
@@ -411,14 +463,17 @@ def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
     change of baseline, bounds, data window or engine fidelity makes it a new experiment.
     """
     params = {p["name"]: p for p in catalog["params"]}
-    canonical = json.dumps({
+    doc: dict[str, Any] = {
         "base_preset": variant["base_preset"],
         "overrides": variant["overrides"],
         "baseline": {n: p.get("current") for n, p in sorted(params.items())},
-        "specs": {n: _spec(params[n]) for n in sorted(variant["overrides"]) if n in params},
+        "specs": {n: _spec(params[n]) for n in sorted(changed_params(variant)) if n in params},
         "data_window": catalog.get("data_window"),
         "fidelity": fidelity_token(variant, catalog),
-    }, sort_keys=True, separators=(",", ":"), default=str)
+    }
+    if variant.get("playbook"):
+        doc["playbook"] = variant["playbook"]     # absent for plain variants: old digests stand
+    canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -432,7 +487,7 @@ def fidelity_token(variant: dict[str, Any], catalog: dict[str, Any]) -> str:
         param_fidelity,
     )
     blocked = fidelity_provisional_reasons(effective_fidelity(catalog), param_fidelity(catalog),
-                                           (variant or {}).get("overrides") or {})
+                                           changed_params(variant))
     return "partial" if blocked else "matched"
 
 
@@ -465,7 +520,7 @@ def restamp_variant(variant: dict[str, Any], plan: dict[str, Any] | None, old_ca
     reasons: list[str] = []
     old_params = {p["name"]: p for p in (old_catalog or {}).get("params") or []}
     new_params = {p["name"]: p for p in new_catalog["params"]}
-    for name in sorted(variant.get("overrides") or {}):
+    for name in sorted(changed_params(variant)):
         if name not in new_params:
             reasons.append(f"{name}: removed from the catalog")
         elif old_catalog is not None and _spec(old_params.get(name)) != _spec(new_params[name]):
@@ -524,7 +579,7 @@ def baseline_changes(variant: dict[str, Any], old_catalog: dict[str, Any] | None
     catalogs (added / removed parameters count as changed). Unknown old catalog → changed."""
     if old_catalog is None:
         return ["previous catalog unknown"]
-    overridden = set((variant or {}).get("overrides") or {})
+    overridden = set(changed_params(variant))
     old = {p["name"]: p for p in old_catalog.get("params") or []}
     new = {p["name"]: p for p in new_catalog.get("params") or []}
     changed = []

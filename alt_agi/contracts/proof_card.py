@@ -81,6 +81,9 @@ class ProofChange(_Strict):
     catalog_found: bool
     variant_digest: str | None = None
     parameters: list[ProofParameterChange] = Field(default_factory=list)
+    # regime playbook: the parameters change only on sessions where this condition holds
+    # (and the evidence covers those sessions only); None for a plain variant
+    regime_condition: str | None = None
 
 
 class ProofFidelity(_Strict):

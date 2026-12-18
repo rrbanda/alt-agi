@@ -26,6 +26,7 @@ import duckdb
 
 from alt_agi.analytics.experiment_eval import (
     baseline_changes,
+    changed_params,
     restamp_variant,
     split_window,
     trading_days,
@@ -144,7 +145,7 @@ def migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
         # against (exactly what set_pr_state captures at a v1.7 merge). Without them a forward
         # run would compare the deployed value with itself (false FORWARD_CONFIRMED).
         cat = ExperimentLoopRepo._catalog_by_version_sync(conn, version)
-        fs = initial_forward_state((_j(variant) or {}).get("overrides") or {}, cat)
+        fs = initial_forward_state(changed_params(_j(variant)), cat)
         fs.update({k: v for k, v in (_j(fstate) or {}).items() if k not in fs or v})
         conn.execute("UPDATE experiment_lifecycle SET status='MONITORING', forward_state=?, "
                      "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE experiment_id=?",
@@ -496,7 +497,7 @@ class ExperimentLoopRepo:
                         "ORDER BY e.recorded_at, l.experiment_id LIMIT 1", queued_phases).fetchone()
                     if r is not None:
                         plan = _j(r[1]) or {}
-                        overrides = (_j(r[2]) or {}).get("overrides") or {}
+                        overrides = changed_params(_j(r[2]))
                         plan["fidelity"] = effective_fidelity(latest["catalog"])   # engine at claim time
                         pf = param_fidelity(latest["catalog"])
                         plan["param_fidelity"] = {n: pf.get(n, False) for n in sorted(overrides)}
@@ -548,7 +549,8 @@ class ExperimentLoopRepo:
             new_days = trading_days(since + timedelta(days=1), last)
             if len(new_days) < max(2, int(every)):
                 continue
-            new_values = dict(fstate.get("new_values") or variant.get("overrides") or {})
+            new_values = dict(fstate.get("new_values") or changed_params(variant))
+            playbook = variant.get("playbook") if isinstance(variant.get("playbook"), dict) else None
             problem = forward_baseline_problem(fstate, new_values)
             if problem:
                 # Never default the baseline to {}: the current preset already holds the promoted
@@ -584,8 +586,10 @@ class ExperimentLoopRepo:
                 "required_corners": catalog.get("required_corners"),
                 "thresholds": thresholds,
                 "min_days": int(cfg["min_days"]),
-                "baseline_overrides": dict(fstate.get("old_values") or {}),
-                "variant_overrides": new_values,
+                # a playbook's forward run: baseline = production, variant = the playbook
+                "baseline_overrides": {} if playbook else dict(fstate.get("old_values") or {}),
+                "variant_overrides": {} if playbook else new_values,
+                "playbook": playbook,
                 "catalog_current": {n: params[n].get("current") for n in sorted(new_values)},
             }
             claim_id = f"clm_{uuid.uuid4().hex}"
@@ -928,7 +932,7 @@ class ExperimentLoopRepo:
                            "decision_reference=?, updated_at=? WHERE experiment_id=?",
                            [principal, now, f"PR closed: {pr_url}", now, experiment_id])
                 return {"created": True, "status": "REJECTED", "promoted": False}
-            overrides = (cur["variant"] or {}).get("overrides") or {}
+            overrides = changed_params(cur["variant"])
             catalog = self._catalog_by_version_sync(db, cur["catalog_version"]) or {}
             fstate = initial_forward_state(overrides, catalog)
             db.execute("UPDATE experiment_lifecycle SET status='MONITORING', promoted_at=?, forward_state=?, "

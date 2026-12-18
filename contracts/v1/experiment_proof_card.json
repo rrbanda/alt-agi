@@ -188,6 +188,18 @@
           "title": "Parameters",
           "type": "array"
         },
+        "regime_condition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Regime Condition"
+        },
         "runnable": {
           "title": "Runnable",
           "type": "boolean"

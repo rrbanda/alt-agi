@@ -281,7 +281,8 @@ async def copilot_answer_errors(typed: dict[str, Any], *, intelligence_id: str |
         if strategy != scope.strategy_id:
             errors.append(f"{where}: baseline_strategy_id {strategy!r} is outside the run's strategy "
                           f"{scope.strategy_id!r}")
-        stored = (exp.get("variant") or {}).get("overrides") or {}
+        from alt_agi.analytics.experiment_eval import changed_params  # noqa: PLC0415
+        stored = changed_params(exp.get("variant"))   # a playbook's set for a regime playbook
         if not same_parameters(p.get("parameters") or {}, stored):
             errors.append(f"{where}: parameters {p.get('parameters')!r} do not match the experiment's "
                           f"variant overrides {stored!r}")

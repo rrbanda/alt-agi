@@ -195,6 +195,12 @@ baseline and variant; alt-agi computes the verdict (IMPROVED / WORSE / NO_EFFECT
 INCONCLUSIVE), replicates an IMPROVED result on an independent window and, if it holds,
 lists it for an alt-backend PR that a human merges.
 
+- **Regime playbooks.** When the catalog has a `playbook` block, a variant may instead be
+  `{"overrides": {}, "playbook": {"when": <a playbook condition>, "set": {...}}}`. It sets
+  1–`max_set` of the `playbook.params` only on sessions where the condition holds (for
+  example "exit earlier when SPY is below its 200-day average"). Both arms are measured on
+  those sessions only, so the minimum-trade thresholds apply to in-regime trades. Use a
+  playbook only when the idea is explicitly regime-conditional; otherwise use overrides.
 - Read the catalog before proposing. A proposal without a variant, or with an invalid
   one, is stored NOT_RUNNABLE — it is never tested. Anything in `not_backtestable`
   (or absent from the catalog) cannot be tested: say so in the analysis instead.

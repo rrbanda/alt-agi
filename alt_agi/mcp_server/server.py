@@ -458,6 +458,7 @@ def summarize_experiment(row: dict[str, Any]) -> dict[str, Any]:
         "status": row.get("status"),
         "phase": row.get("phase"),
         "overrides": variant.get("overrides"),
+        "playbook": variant.get("playbook"),
         "catalog_version": row.get("catalog_version"),
         "verdict": row.get("verdict"),
         "replication_verdict": row.get("replication_verdict"),
@@ -1203,14 +1204,28 @@ class ExperimentCreated(BaseModel):
 OverrideValue = bool | int | float | str | list[str] | None
 
 
+class PlaybookInput(BaseModel):
+    """A regime playbook: catalog ``playbook.params`` values used only on sessions where the
+    catalog ``playbook.conditions`` entry ``when`` holds."""
+    model_config = {"extra": "forbid"}
+
+    when: str = Field(min_length=1, max_length=64, description="a catalog playbook condition name")
+    set: dict[Annotated[str, Field(min_length=1, max_length=64)], OverrideValue] = Field(
+        min_length=1, max_length=3, description="playbook parameter -> value on regime sessions")
+
+
 class VariantInput(BaseModel):
-    """1–3 overrides of catalog parameters (get_experiment_catalog)."""
+    """1–3 overrides of catalog parameters (get_experiment_catalog), OR a regime playbook
+    (overrides empty)."""
     model_config = {"extra": "forbid"}
 
     overrides: dict[Annotated[str, Field(min_length=1, max_length=64)], OverrideValue] = Field(
-        min_length=1, max_length=3,
+        default_factory=dict, max_length=3,
         description="parameter name -> new value (float/int number, bool, enum choice, "
-                    "[\"HH:MM\",\"HH:MM\"] or null for time_range|null)")
+                    "[\"HH:MM\",\"HH:MM\"] or null for time_range|null); empty for a playbook")
+    playbook: PlaybookInput | None = Field(
+        default=None, description="regime playbook {when, set}: only when the catalog has a playbook block; "
+                                  "overrides must then be empty")
     base_preset: str = Field(default="production", min_length=1, max_length=64)
     catalog_version: str | None = Field(default=None, max_length=128,
                                         description="omit (stamped) or the current catalog_version")
