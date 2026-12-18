@@ -48,7 +48,8 @@ alt_agi/
 │                      # CORS, X-Request-ID, body-limit and admin-audit middleware; /metrics
 ├── config/            # Settings (pydantic-settings, ALT_AGI_* prefix, .env) — every field in the table below;
 │                      # one flat Settings composed of grouped, validated sections (server, auth, storage, ops,
-│                      # providers, extractors, pipeline, agent, experiments); secrets are SecretStr
+│                      # providers, extractors, pipeline, agent, experiments); secrets are SecretStr; roles.py is
+│                      # the single principal → role registry (role lists, confinement, startup conflicts)
 ├── cli.py             # `alt-agi` click CLI: serve, health, skills, fixture-import, db-restore, extractor-eval
 ├── client.py          # IntelligenceClient — Python HTTP client used by the CLI
 ├── runtime.py         # AppRuntime — per-process mutable state as typed slots (get_runtime().slot(Cls));

@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from alt_agi.services import copilot_requests as copilot
 from alt_agi.config import settings
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.contracts.errors import Conflict, Forbidden, ValidationFailed
 from alt_agi.market_calendar import is_trading_day, now_et, previous_trading_day
 from alt_agi.services.principals import Principal
@@ -40,7 +41,7 @@ def require_copilot_principal(principal: Principal) -> None:
         )
     if principal.name in deterministic_producers():
         raise copilot_forbidden(principal, "deterministic producers (the pipeline identity) may not start copilot runs")
-    if principal.name not in settings.copilot_principals and not principal.has("admin"):
+    if principal.name not in role_registry().names(Role.COPILOT) and not principal.has("admin"):
         raise copilot_forbidden(
             principal, "only principals listed in ALT_AGI_COPILOT_PRINCIPALS (or admin) may use the Strategy Copilot"
         )
@@ -54,7 +55,7 @@ def may_read(principal: Principal, row: dict[str, Any]) -> bool:
     return (
         principal.name == row.get("requested_by")
         or principal.has("admin")
-        or principal.name in settings.copilot_principals
+        or principal.name in role_registry().names(Role.COPILOT)
     )
 
 

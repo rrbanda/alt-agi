@@ -174,62 +174,9 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     an agent principal (the agent would grade its own proposals) nor, for the experiment roles,
     a deterministic producer; none may be a CANDIDATES snapshot producer, and a configured role
     token must hold exactly the write scope (never admin: role tokens live in host env files)."""
-    from alt_agi.api.experiments import promoter_principals, runner_principals  # noqa: PLC0415
-    from alt_agi.services.provenance import _csv, agent_principals, deterministic_producers  # noqa: PLC0415
+    from alt_agi.config.roles import role_registry  # noqa: PLC0415
 
-    problems = []
-    for role, names in (
-        ("EXPERIMENT_RUNNER_PRINCIPALS", runner_principals()),
-        ("EXPERIMENT_PROMOTER_PRINCIPALS", promoter_principals()),
-    ):
-        clash = sorted(names & (agent_principals() | deterministic_producers()))
-        if clash:
-            problems.append(f"ALT_AGI_{role} {clash} overlap agent principals / deterministic producers")
-    # Runner and promoter are separate duties: the runner produces the evidence a promotion
-    # is judged on, so one identity must not hold both roles.
-    clash = sorted(runner_principals() & promoter_principals())
-    if clash:
-        problems.append(
-            f"ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS and ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS "
-            f"overlap: {clash} (runner and promoter must be distinct principals)"
-        )
-    # The issue filer records escalated agent findings as GitHub issues: never an agent
-    # principal (the agent must not confirm its own findings; the endpoint 403s it anyway).
-    clash = sorted(settings.issue_filer_principals & agent_principals())
-    if clash:
-        problems.append(f"ALT_AGI_ISSUE_FILER_PRINCIPALS {clash} overlap agent principals")
-    # Monitoring (Alertmanager webhook + /metrics scrape): never an agent / deterministic producer.
-    monitoring = set(settings.monitoring_principals)
-    clash = sorted(monitoring & (agent_principals() | deterministic_producers()))
-    if clash:
-        problems.append(f"ALT_AGI_MONITORING_PRINCIPALS {clash} overlap agent principals / deterministic producers")
-    # Worker alert senders: not an agent (it must not forge worker alerts) nor a role principal
-    # (role confinement would 403 every post).
-    workers = set(settings.worker_alert_principals)
-    clash = sorted(workers & agent_principals())
-    if clash:
-        problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} overlap agent principals")
-    roles = runner_principals() | promoter_principals() | set(settings.issue_filer_principals) | monitoring
-    clash = sorted(workers & roles)
-    if clash:
-        problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} are role principals (confined)")
-    # Strategy Copilot requesters: human / UI identities only — an agent would spawn its own runs,
-    # a role principal is confined away from the endpoint, a deterministic producer is the pipeline.
-    clash = sorted(set(settings.copilot_principals) & (agent_principals() | deterministic_producers() | roles))
-    if clash:
-        problems.append(
-            f"ALT_AGI_COPILOT_PRINCIPALS {clash} overlap agent / role principals or deterministic producers"
-        )
-    clash = sorted(roles & _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS))
-    if clash:
-        problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
-    bad_scopes = sorted(e.name for e in tokens if e.name in roles and set(e.scopes) != {"write"})
-    if bad_scopes:
-        problems.append(
-            f"role principal(s) {bad_scopes} must hold exactly the write scope in "
-            "ALT_AGI_API_TOKENS (not read-only, not admin)"
-        )
-    return problems
+    return role_registry().problems(tokens)
 
 
 def _pipeline_environment_problem() -> str | None:

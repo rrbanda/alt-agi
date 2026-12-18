@@ -18,6 +18,7 @@ from functools import lru_cache
 from typing import Any
 
 from alt_agi.config import KNOWN_DEFAULT_TOKENS, settings
+from alt_agi.config.roles import role_registry
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import EnvironmentForbidden, Forbidden, ServiceUnavailable, Unauthorized
 
@@ -166,33 +167,14 @@ def authenticate(token: str) -> Principal | None:
     return Principal(match.name, match.scopes, environments=match.environments)
 
 
-def _names(raw: str | None) -> frozenset[str]:
-    return frozenset(p.strip() for p in (raw or "").split(",") if p.strip())
-
-
 def principal_roles(name: str | None) -> frozenset[str]:
-    """Confined roles held by ``name`` (from the *_PRINCIPALS settings)."""
-    if not name:
-        return frozenset()
-    roles = []
-    if name in _names(settings.EXPERIMENT_RUNNER_PRINCIPALS):
-        roles.append("experiment-runner")
-    if name in _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS):
-        roles.append("experiment-promoter")
-    if name in _names(settings.ISSUE_FILER_PRINCIPALS):
-        roles.append("issue-filer")
-    if name in _names(settings.MONITORING_PRINCIPALS):
-        roles.append("monitoring")
-    return frozenset(roles)
+    """Confined roles held by ``name`` (``alt_agi.config.roles``)."""
+    return role_registry().confined_roles_of(name)
 
 
 def role_principal_names() -> frozenset[str]:
-    return (
-        _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
-        | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
-        | _names(settings.ISSUE_FILER_PRINCIPALS)
-        | _names(settings.MONITORING_PRINCIPALS)
-    )
+    """Every principal holding a confined role."""
+    return role_registry().confined_names()
 
 
 ANONYMOUS_TEST_PRINCIPAL = Principal("anonymous-test", frozenset({"admin"}), authenticated=False)

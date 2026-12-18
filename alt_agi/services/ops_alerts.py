@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from alt_agi.config import settings
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.ops import alerts as alerts_mod
 from alt_agi.ops.alerts import AlertmanagerWebhook, WorkerAlert
@@ -19,7 +19,7 @@ from alt_agi.storage.duckdb_database import get_duck
 
 
 async def ingest_alertmanager(payload: AlertmanagerWebhook, principal: Principal) -> dict[str, Any]:
-    require_named_principal(principal, settings.monitoring_principals, "MONITORING_PRINCIPALS")
+    require_named_principal(principal, role_registry().names(Role.MONITORING), "MONITORING_PRINCIPALS")
     return await alerts_mod.ingest_alertmanager(get_duck(), payload, received_by=principal.name)
 
 
@@ -45,7 +45,7 @@ def worker_alert_environment(principal: Principal, payload: WorkerAlert) -> str 
 
 
 async def ingest_worker_alert(payload: WorkerAlert, principal: Principal) -> dict[str, Any]:
-    require_named_principal(principal, settings.worker_alert_principals, "WORKER_ALERT_PRINCIPALS")
+    require_named_principal(principal, role_registry().names(Role.WORKER_ALERT), "WORKER_ALERT_PRINCIPALS")
     env = worker_alert_environment(principal, payload)
     try:
         return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name, environment=env)

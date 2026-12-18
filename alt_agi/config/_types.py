@@ -49,8 +49,14 @@ def _parse_hhmm(text: str) -> tuple[int, int] | None:
     return (h, m) if h < _HOURS and m < _MINUTES else None
 
 
-def _items(v: str) -> list[str]:
+def _items(v: str | None) -> list[str]:
     return [item.strip() for item in (v or "").split(",") if item.strip()]
+
+
+def csv_set(v: str | None) -> frozenset[str]:
+    """The names of a comma list (blank items dropped) — the one parser for every
+    ``*_PRINCIPALS`` / ``*_PRODUCERS`` setting."""
+    return frozenset(_items(v))
 
 
 def hh_mm(v: str) -> str:

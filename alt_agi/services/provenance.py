@@ -39,6 +39,7 @@ from typing import Any
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
+from alt_agi.config.roles import ANONYMOUS_TEST_PRINCIPAL, Role, role_registry
 from alt_agi.contracts.errors import AgentWriteForbidden, Forbidden
 from alt_agi.contracts import registry as _registry
 from alt_agi.services.agent_runs import OPERATOR_COPILOT_SKILL, current_run
@@ -54,7 +55,7 @@ AGENT_RUN_ID_PREFIX = "agr_"
 
 
 def deterministic_producers() -> set[str]:
-    return {p.strip() for p in settings.DETERMINISTIC_PRODUCERS.split(",") if p.strip()}
+    return set(role_registry().names(Role.DETERMINISTIC_PRODUCER))
 
 
 def is_deterministic_producer(name: str | None) -> bool:
@@ -62,7 +63,7 @@ def is_deterministic_producer(name: str | None) -> bool:
 
 
 def agent_principals() -> set[str]:
-    return {p.strip() for p in settings.AGENT_PRINCIPALS.split(",") if p.strip()}
+    return set(role_registry().names(Role.AGENT))
 
 
 def is_agent_principal(name: str | None) -> bool:
@@ -195,10 +196,6 @@ def body_model_id(body: dict[str, Any]) -> str:
 # ── CANDIDATES snapshot producers (defense in depth for the ranking pipeline) ──
 
 
-def _csv(raw: str | None) -> set[str]:
-    return {p.strip() for p in (raw or "").split(",") if p.strip()}
-
-
 def pipeline_principal_name() -> str:
     """Name of the principal the in-process pipeline authenticates as ("pipeline" when no
     token is configured/resolvable). In-process imports stamp snapshots with it."""
@@ -217,7 +214,7 @@ def candidate_snapshot_producers() -> set[str]:
     + the pipeline principal + configured admin principals — never a role or agent principal."""
     from alt_agi.services.principals import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
 
-    names = _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS) | {pipeline_principal_name()}
+    names = set(role_registry().names(Role.CANDIDATE_SNAPSHOT_PRODUCER)) | {pipeline_principal_name()}
     try:
         names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
     except TokenConfigError:
@@ -260,8 +257,6 @@ IMPORT_EVIDENCE_SNAPSHOT_TYPES = frozenset({"EXECUTIONS", "PERFORMANCE"})
 ACCOUNT_SOURCE_TYPES: tuple[str, ...] = (SourceType.PAPER_ACTUAL.value, SourceType.LIVE_ACTUAL.value)
 SKIP_REPLAY_SNAPSHOT_TYPE = "SKIP_REPLAY"
 SKIP_REPLAY_SOURCE_TYPES: tuple[str, ...] = (SourceType.SHADOW_SIMULATION.value,)
-_ANONYMOUS_TEST_PRINCIPAL = "anonymous-test"
-_LEGACY_TOKEN_PRINCIPAL = "legacy-api-token"
 
 
 def trade_snapshot_producers() -> set[str]:
@@ -274,12 +269,7 @@ def trade_snapshot_producers() -> set[str]:
     if either is listed in TRADE_SNAPSHOT_PRODUCERS."""
     from alt_agi.services.principals import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
 
-    names = _csv(settings.TRADE_SNAPSHOT_PRODUCERS) - {_ANONYMOUS_TEST_PRINCIPAL, _LEGACY_TOKEN_PRINCIPAL}
-    if not settings.require_auth:
-        names.add(_ANONYMOUS_TEST_PRINCIPAL)
-    if settings.API_TOKEN.get_secret_value():
-        names.add(_LEGACY_TOKEN_PRINCIPAL)
-    names |= {pipeline_principal_name()}
+    names = set(role_registry().names(Role.TRADE_SNAPSHOT_PRODUCER)) | {pipeline_principal_name()}
     try:
         names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
     except TokenConfigError:
@@ -290,9 +280,9 @@ def trade_snapshot_producers() -> set[str]:
 def skip_replay_producers() -> set[str]:
     """Principals whose SKIP_REPLAY snapshots count: EXPERIMENT_RUNNER_PRINCIPALS only
     (plus the auth-skipped test principal when auth is off)."""
-    names = _csv(settings.EXPERIMENT_RUNNER_PRINCIPALS) - agent_principals()
+    names = set(role_registry().names(Role.EXPERIMENT_RUNNER)) - agent_principals()
     if not settings.require_auth:
-        names.add(_ANONYMOUS_TEST_PRINCIPAL)
+        names.add(ANONYMOUS_TEST_PRINCIPAL)
     return names
 
 

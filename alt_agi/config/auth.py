@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, SecretStr
 
-from alt_agi.config._types import CsvNames
+from alt_agi.config._types import CsvNames, csv_set
 
 
 class AuthSettings(BaseModel):
@@ -68,22 +68,19 @@ class AuthSettings(BaseModel):
         """Plain pipeline token: PIPELINE_API_TOKEN, falling back to API_TOKEN."""
         return self.PIPELINE_API_TOKEN.get_secret_value() or self.API_TOKEN.get_secret_value()
 
+    # Back-compat views; new code asks alt_agi.config.roles.role_registry().
     @property
     def issue_filer_principals(self) -> frozenset[str]:
-        return _names(self.ISSUE_FILER_PRINCIPALS)
+        return csv_set(self.ISSUE_FILER_PRINCIPALS)
 
     @property
     def monitoring_principals(self) -> frozenset[str]:
-        return _names(self.MONITORING_PRINCIPALS)
+        return csv_set(self.MONITORING_PRINCIPALS)
 
     @property
     def worker_alert_principals(self) -> frozenset[str]:
-        return _names(self.WORKER_ALERT_PRINCIPALS)
+        return csv_set(self.WORKER_ALERT_PRINCIPALS)
 
     @property
     def copilot_principals(self) -> frozenset[str]:
-        return _names(self.COPILOT_PRINCIPALS)
-
-
-def _names(raw: str | None) -> frozenset[str]:
-    return frozenset(p.strip() for p in (raw or "").split(",") if p.strip())
+        return csv_set(self.COPILOT_PRINCIPALS)

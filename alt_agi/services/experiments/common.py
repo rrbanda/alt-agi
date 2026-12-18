@@ -18,6 +18,7 @@ from alt_agi.analytics.experiment_eval import (
 )
 from alt_agi.analytics.experiment_variants import changed_params
 from alt_agi.config import settings
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import Forbidden, ValidationFailed
 from alt_agi.services.principals import Principal
@@ -78,16 +79,12 @@ def loop() -> ExperimentLoopRepo:
     return ExperimentLoopRepo(get_duck(), rules=EXPERIMENT_RULES)
 
 
-def _names(raw: str) -> set[str]:
-    return {p.strip() for p in raw.split(",") if p.strip()}
-
-
 def runner_principals() -> set[str]:
-    return _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
+    return set(role_registry().names(Role.EXPERIMENT_RUNNER))
 
 
 def promoter_principals() -> set[str]:
-    return _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
+    return set(role_registry().names(Role.EXPERIMENT_PROMOTER))
 
 
 def require_role(principal: Any, allowed: set[str], role: str) -> str:
