@@ -9,7 +9,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import HTTPException
+from alt_agi.contracts.errors import EnvironmentForbidden
 
 from alt_agi.api import health as health_mod
 from alt_agi.api.auth import Principal
@@ -199,6 +199,6 @@ async def test_trading_ready_unparseable_or_missing_valid_until_counts_as_expire
 
 async def test_trading_ready_environment_forbidden(monkeypatch):
     p = Principal(name="ui", scopes=frozenset({"read"}), environments=frozenset({"paper"}))
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(EnvironmentForbidden) as exc:
         await _ready(environment="live", _auth=p)
     assert exc.value.status_code == 403

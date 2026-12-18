@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
-from alt_agi.api.provenance import (
+from alt_agi.services.provenance import (
     evidence_source_error,
     forbid_agent_principal,
     forbid_untrusted_evidence_producer,
@@ -270,7 +270,7 @@ async def list_snapshots(
     repo = _repo()
     producer_filter: dict[str, Any] = {}
     if trusted_candidate_producers:
-        from alt_agi.api.provenance import candidate_snapshot_producers  # noqa: PLC0415
+        from alt_agi.services.provenance import candidate_snapshot_producers  # noqa: PLC0415
         from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY  # noqa: PLC0415
 
         producer_filter = {

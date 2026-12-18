@@ -18,6 +18,7 @@ source_modules =
     alt_agi.contracts
 forbidden_modules =
     alt_agi.api
+    alt_agi.services
     alt_agi.storage
     alt_agi.pipeline
     alt_agi.agent_tier
@@ -40,6 +41,7 @@ source_modules =
     alt_agi.storage
 forbidden_modules =
     alt_agi.api
+    alt_agi.services
     alt_agi.agent_tier
     alt_agi.analytics
     alt_agi.pipeline
@@ -59,6 +61,7 @@ type = forbidden
 source_modules =
     alt_agi.analytics
 forbidden_modules =
+    alt_agi.services
     alt_agi.storage
     alt_agi.api
     alt_agi.pipeline
@@ -72,8 +75,8 @@ forbidden_modules =
 allow_indirect_imports = True
 ignored_imports =
     alt_agi.analytics.intel_gate_value -> alt_agi.storage.duckdb_repositories
-    alt_agi.analytics.intel_gate_value -> alt_agi.api.provenance
-    alt_agi.analytics.lever_value -> alt_agi.api.provenance
+    alt_agi.analytics.intel_gate_value -> alt_agi.services.provenance
+    alt_agi.analytics.lever_value -> alt_agi.services.provenance
     alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
     alt_agi.analytics.proof_card -> alt_agi.agent_tier.escalation
 
@@ -83,6 +86,7 @@ type = forbidden
 source_modules =
     alt_agi.adapters
 forbidden_modules =
+    alt_agi.services
     alt_agi.storage
     alt_agi.api
     alt_agi.pipeline
@@ -97,6 +101,23 @@ allow_indirect_imports = True
 ignored_imports =
     alt_agi.adapters.agent_harness -> alt_agi.storage.agent_runs
 
+[importlinter:contract:services-below-interfaces]
+name = services (use cases) do not import api / mcp_server / pipeline / agent_tier / main
+type = forbidden
+source_modules =
+    alt_agi.services
+forbidden_modules =
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.services.provenance -> alt_agi.agent_tier.evidence
+    alt_agi.services.provenance -> alt_agi.agent_tier.service
+
 [importlinter:contract:pipeline-below-interfaces]
 name = pipeline does not import api / mcp_server / agent_tier / main
 type = forbidden
@@ -110,7 +131,6 @@ forbidden_modules =
     alt_agi.cli
 allow_indirect_imports = True
 ignored_imports =
-    alt_agi.pipeline.runner -> alt_agi.api.provenance
     alt_agi.pipeline.runner -> alt_agi.api.snapshots
 
 [importlinter:contract:agent-tier-below-interfaces]
@@ -125,11 +145,7 @@ forbidden_modules =
     alt_agi.cli
 allow_indirect_imports = True
 ignored_imports =
-    alt_agi.agent_tier.copilot -> alt_agi.api.provenance
     alt_agi.agent_tier.post_close_import -> alt_agi.api.imports
-    alt_agi.agent_tier.post_close_import -> alt_agi.api.provenance
-    alt_agi.agent_tier.service -> alt_agi.api.auth
-    alt_agi.agent_tier.service -> alt_agi.api.provenance
 
 [importlinter:contract:ops-extractors-below-interfaces]
 name = ops / extractors do not import api / mcp_server / main
@@ -170,6 +186,7 @@ name = only main / cli are the composition root (nothing imports them)
 type = forbidden
 source_modules =
     alt_agi.api
+    alt_agi.services
     alt_agi.storage
     alt_agi.pipeline
     alt_agi.agent_tier

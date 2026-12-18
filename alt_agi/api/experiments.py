@@ -53,7 +53,7 @@ from alt_agi.analytics.experiment_eval import (
 from alt_agi.analytics.proof_card import build_card, forward_result_ids, render_markdown
 from alt_agi.analytics.research import assess_limitations, compare_experiments
 from alt_agi.api.auth import Principal, require_token
-from alt_agi.api.provenance import (
+from alt_agi.services.provenance import (
     deterministic_producers,
     grounding_errors,
     is_agent_principal,

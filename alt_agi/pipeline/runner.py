@@ -136,7 +136,7 @@ async def _auto_import_if_needed(today: str) -> None:
             logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", today)
             return
 
-        from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
+        from alt_agi.services.provenance import pipeline_principal_name  # noqa: PLC0415
 
         producer = pipeline_principal_name()
         repo = _snap_repo()
@@ -615,7 +615,7 @@ async def _trusted_candidates(snapshots: list[dict]) -> list[dict]:
     (pipeline principal), admin imports and CANDIDATE_SNAPSHOT_PRODUCERS are ranked — a
     leaked write token cannot inject a watchlist. Pre-migration-17 rows (produced_by NULL,
     recorded before the column appeared) are accepted as legacy."""
-    from alt_agi.api.provenance import candidate_snapshot_producers, candidate_snapshot_trusted  # noqa: PLC0415
+    from alt_agi.services.provenance import candidate_snapshot_producers, candidate_snapshot_trusted  # noqa: PLC0415
     from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY, get_duck  # noqa: PLC0415
 
     if not snapshots:

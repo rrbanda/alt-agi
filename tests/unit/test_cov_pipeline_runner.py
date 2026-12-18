@@ -48,7 +48,8 @@ class _Repo:
 @pytest.fixture
 def auto_import(monkeypatch):
     from alt_agi.adapters import backend
-    from alt_agi.api import provenance, snapshots
+    from alt_agi.api import snapshots
+    from alt_agi.services import provenance
     from alt_agi.storage import duckdb_database
     from alt_agi.storage.duckdb_repositories import ConflictError
 

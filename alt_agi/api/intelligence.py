@@ -27,7 +27,7 @@ from alt_agi.storage.duckdb_repositories import (
 )
 
 from alt_agi.api.auth import LEGACY_PRINCIPAL
-from alt_agi.api.provenance import (
+from alt_agi.services.provenance import (
     OPERATIONAL_TYPED_OUTPUTS,
     deterministic_producers as _deterministic_producers,
     grounding_errors,
@@ -630,7 +630,7 @@ async def create_intelligence(
 
 
 async def _record_agent_findings(body: dict[str, Any], producer: str) -> None:
-    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.storage.agent_findings import AgentFindingsRepo  # noqa: PLC0415
 
     if not is_agent_principal(producer):

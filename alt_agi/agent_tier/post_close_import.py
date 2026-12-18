@@ -153,7 +153,7 @@ def settled(session_date: str, now_et: datetime | None = None) -> bool:
 async def _existing(snapshot_type: str, session_id: str) -> str | None:
     """The stored snapshot of this type for the backend session — account-sourced and from a
     trusted producer only, so a row planted by another write token cannot block the import."""
-    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
 
     return await AccountEvidenceQueries(get_duck()).latest_session_snapshot_id(
         snapshot_type, session_id, trusted_evidence_sql(snapshot_type)
@@ -163,7 +163,7 @@ async def _existing(snapshot_type: str, session_id: str) -> str | None:
 async def _trade_outcome_for(session_date: str) -> str | None:
     """The latest operational TRADE_OUTCOME (pushed by the worker) for the session date —
     account-sourced rows only (never a fixture / replay row)."""
-    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
 
     return await AccountEvidenceQueries(get_duck()).latest_trade_outcome_id(
         session_date, trusted_evidence_sql("TRADE_OUTCOME")

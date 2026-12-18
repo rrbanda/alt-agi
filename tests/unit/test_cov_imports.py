@@ -174,7 +174,7 @@ async def test_store_counts_every_outcome(store_env):
 
 
 async def test_store_defaults_to_pipeline_principal_and_skips_checkpoint(store_env, monkeypatch):
-    from alt_agi.api import provenance
+    from alt_agi.services import provenance
 
     repo, duck = store_env
     monkeypatch.setattr(provenance, "pipeline_principal_name", lambda: "pipeline")

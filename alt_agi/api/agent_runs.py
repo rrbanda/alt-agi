@@ -39,7 +39,7 @@ async def agent_status(
     GET {AGENT_URL}/v1/models), the active run. alt-agi's own liveness never depends on it."""
     from alt_agi.agent_tier import gateway  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
-    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
 
     gw = await gateway.probe(force=refresh)
     active = service.current_run()

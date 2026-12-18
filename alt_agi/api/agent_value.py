@@ -102,7 +102,7 @@ class IssueState(BaseModel):
 def _require_issue_filer(principal) -> None:
     """ISSUE_FILER_PRINCIPALS or admin; agent principals never (the agent must not
     escalate or grade its own findings)."""
-    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
 
     name = getattr(principal, "name", None)

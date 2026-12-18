@@ -10,7 +10,7 @@ import json
 import types
 
 import pytest
-from fastapi import HTTPException
+from alt_agi.contracts.errors import EnvironmentForbidden
 
 from alt_agi import events as event_bus
 from alt_agi.api import session as session_mod
@@ -85,7 +85,7 @@ async def test_today_with_records_evidence_and_alerts_failure(monkeypatch):
 
 
 async def test_today_environment_forbidden():
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(EnvironmentForbidden) as exc:
         await session_mod.session_today(strategy_id="X", environment="live", include_evidence=False,
                                         include_metrics=True, _auth=PAPER_ONLY)
     assert exc.value.status_code == 403
@@ -119,7 +119,7 @@ async def test_history_without_records_or_metrics(monkeypatch):
 
 
 async def test_history_environment_forbidden():
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(EnvironmentForbidden) as exc:
         await session_mod.session_history(session_date="2026-12-15", strategy_id="X", environment="live",
                                           include_evidence=False, include_metrics=True, _auth=PAPER_ONLY)
     assert exc.value.status_code == 403

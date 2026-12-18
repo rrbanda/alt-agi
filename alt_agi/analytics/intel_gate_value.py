@@ -656,7 +656,7 @@ async def load_inputs(
 ) -> GateInputs:
     """Read the three inputs under ``isolation_clause(environment)`` (fail closed: no
     environment → PUBLIC_OBSERVATION only, which carries no account-scoped trades)."""
-    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
 
     # Through the storage facade (the known analytics -> storage edge, removed when these
     # loaders move to the service layer — refactoring plan step 23).

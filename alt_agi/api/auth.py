@@ -74,147 +74,59 @@ preserving the behaviour the test-suite relies on.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
-import logging
 import re
-from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
-from alt_agi.contracts.core import SourceType
-from alt_agi.config import KNOWN_DEFAULT_TOKENS, settings
-from alt_agi.contracts.errors import Forbidden
+from alt_agi.config import settings
+from alt_agi.contracts.errors import Forbidden, ServiceUnavailable, Unauthorized
+from alt_agi.services.principals import (  # re-exported: back-compat for callers/tests
+    _RANK,
+    ANONYMOUS_TEST_PRINCIPAL,
+    LEGACY_PRINCIPAL,
+    PUBLIC_ENVIRONMENT,
+    SCOPES,
+    Principal,
+    TokenConfigError,
+    _parse_tokens,
+    _sha256,
+    _TokenEntry,
+    authenticate,
+    configured_tokens,
+    enforce_environment,
+    enforce_record_access,
+    environment_forbidden,
+    known_default_tokens_in_use,
+    principal_roles,
+    require_named_principal,
+    role_principal_names,
+)
 
-logger = logging.getLogger(__name__)
-
-SCOPES = ("read", "write", "admin")
-_RANK = {s: i for i, s in enumerate(SCOPES)}
-
-LEGACY_PRINCIPAL = "legacy-api-token"
-
-
-PUBLIC_ENVIRONMENT = "public"
-
-
-@dataclass(frozen=True)
-class Principal:
-    name: str
-    scopes: frozenset[str]
-    authenticated: bool = True
-    # None → unrestricted; otherwise the account environments this principal may access.
-    environments: frozenset[str] | None = None
-
-    def has(self, scope: str) -> bool:
-        need = _RANK[scope]
-        return any(_RANK[s] >= need for s in self.scopes)
-
-    def can_access_environment(self, environment: str | None) -> bool:
-        if self.environments is None or not environment or environment == PUBLIC_ENVIRONMENT:
-            return True
-        return environment in self.environments
-
-    def can_access_record(self, source_type: str | None, environment: str | None) -> bool:
-        """PUBLIC_OBSERVATION always; any other record needs its environment allowed."""
-        if self.environments is None or source_type == SourceType.PUBLIC_OBSERVATION.value:
-            return True
-        return bool(environment) and environment in self.environments
-
-
-@dataclass(frozen=True)
-class _TokenEntry:
-    name: str
-    digest: bytes
-    scopes: frozenset[str]
-    environments: frozenset[str] | None = None
-
-
-class TokenConfigError(ValueError):
-    pass
-
-
-def _sha256(token: str) -> bytes:
-    return hashlib.sha256(token.encode("utf-8")).digest()
-
-
-@lru_cache(maxsize=8)
-def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
-    entries: list[_TokenEntry] = []
-    names: set[str] = set()
-    if raw_tokens.strip():
-        try:
-            data = json.loads(raw_tokens)
-        except json.JSONDecodeError as exc:
-            raise TokenConfigError(f"ALT_AGI_API_TOKENS is not valid JSON: {exc.msg}") from None
-        if not isinstance(data, list):
-            raise TokenConfigError("ALT_AGI_API_TOKENS must be a JSON list")
-        for i, item in enumerate(data):
-            if not isinstance(item, dict):
-                raise TokenConfigError(f"ALT_AGI_API_TOKENS[{i}] must be an object")
-            name = str(item.get("name") or "").strip()
-            if not name:
-                raise TokenConfigError(f"ALT_AGI_API_TOKENS[{i}] is missing 'name'")
-            if name in names or name == LEGACY_PRINCIPAL:
-                raise TokenConfigError(f"ALT_AGI_API_TOKENS: duplicate/reserved name '{name}'")
-            names.add(name)
-            scopes = item.get("scopes")
-            if not isinstance(scopes, list) or not scopes or any(s not in _RANK for s in scopes):
-                raise TokenConfigError(
-                    f"ALT_AGI_API_TOKENS['{name}'].scopes must be a non-empty subset of {list(SCOPES)}"
-                )
-            has_plain, has_hash = "token" in item, "token_sha256" in item
-            if has_plain == has_hash:
-                raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'] needs exactly one of 'token' or 'token_sha256'")
-            if has_plain:
-                tok = str(item["token"])
-                if len(tok) < 16:
-                    raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'].token must be >= 16 chars")
-                digest = _sha256(tok)
-            else:
-                try:
-                    digest = bytes.fromhex(str(item["token_sha256"]).strip().lower())
-                except ValueError:
-                    raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'].token_sha256 is not hex") from None
-                if len(digest) != 32:
-                    raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'].token_sha256 must be 64 hex chars")
-            envs = item.get("environments")
-            if envs is not None:
-                if not isinstance(envs, list) or not envs or any(not isinstance(e, str) or not e.strip() for e in envs):
-                    raise TokenConfigError(
-                        f"ALT_AGI_API_TOKENS['{name}'].environments must be a non-empty list of "
-                        'environment names (e.g. ["paper"])'
-                    )
-                envs = frozenset(e.strip() for e in envs)
-            entries.append(_TokenEntry(name, digest, frozenset(scopes), envs))
-    if legacy:
-        entries.append(_TokenEntry(LEGACY_PRINCIPAL, _sha256(legacy), frozenset({"admin"})))
-    return tuple(entries)
-
-
-def configured_tokens() -> tuple[_TokenEntry, ...]:
-    return _parse_tokens(settings.API_TOKENS, settings.API_TOKEN)
-
-
-def known_default_tokens_in_use() -> list[str]:
-    """Names of configured principals whose token is a known/default value."""
-    bad_digests = {_sha256(t) for t in KNOWN_DEFAULT_TOKENS}
-    return [e.name for e in configured_tokens() if e.digest in bad_digests]
-
-
-def authenticate(token: str) -> Principal | None:
-    presented = _sha256(token)
-    match: _TokenEntry | None = None
-    for entry in configured_tokens():
-        # Evaluate every entry — no early exit — to keep timing independent of position.
-        if hmac.compare_digest(presented, entry.digest) and match is None:
-            match = entry
-    if match is None:
-        return None
-    return Principal(match.name, match.scopes, environments=match.environments)
-
+__all__ = [
+    "LEGACY_PRINCIPAL",
+    "PUBLIC_ENVIRONMENT",
+    "SCOPES",
+    "Principal",
+    "TokenConfigError",
+    "_TokenEntry",
+    "_parse_tokens",
+    "_sha256",
+    "authenticate",
+    "configured_tokens",
+    "enforce_environment",
+    "enforce_record_access",
+    "known_default_tokens_in_use",
+    "principal_roles",
+    "require_named_principal",
+    "require_scope",
+    "require_token",
+    "required_scope",
+    "resolve_principal",
+    "role_allows",
+    "role_principal_names",
+]
 
 _ADMIN_POST_EXACT = {
     "/v1/db/purge",
@@ -264,10 +176,6 @@ def required_scope(method: str, path: str) -> str:
     return "write"
 
 
-def _names(raw: str | None) -> frozenset[str]:
-    return frozenset(p.strip() for p in (raw or "").split(",") if p.strip())
-
-
 _SEG = r"[^/]+"
 # (methods, full-match path regex) per role. HEAD/OPTIONS are treated as GET.
 ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] = {
@@ -305,47 +213,6 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
 }
 
 
-def principal_roles(name: str | None) -> frozenset[str]:
-    """Confined roles held by ``name`` (from the *_PRINCIPALS settings)."""
-    if not name:
-        return frozenset()
-    roles = []
-    if name in _names(settings.EXPERIMENT_RUNNER_PRINCIPALS):
-        roles.append("experiment-runner")
-    if name in _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS):
-        roles.append("experiment-promoter")
-    if name in _names(settings.ISSUE_FILER_PRINCIPALS):
-        roles.append("issue-filer")
-    if name in _names(settings.MONITORING_PRINCIPALS):
-        roles.append("monitoring")
-    return frozenset(roles)
-
-
-def role_principal_names() -> frozenset[str]:
-    return (
-        _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
-        | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
-        | _names(settings.ISSUE_FILER_PRINCIPALS)
-        | _names(settings.MONITORING_PRINCIPALS)
-    )
-
-
-def require_named_principal(principal: Principal, names: frozenset[str], setting: str) -> None:
-    """403 PRINCIPAL_NOT_ALLOWED unless ``principal`` is one of ``names`` (endpoint-level
-    check on top of the scope policy). Auth-skipped test/fixture requests pass."""
-    if not principal.authenticated:
-        return
-    if principal.name not in names:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "PRINCIPAL_NOT_ALLOWED",
-                "principal": principal.name,
-                "detail": f"only principals listed in ALT_AGI_{setting} may call this endpoint",
-            },
-        )
-
-
 def role_allows(roles: frozenset[str], method: str, path: str) -> bool:
     method = method.upper()
     if method in ("HEAD", "OPTIONS"):
@@ -362,8 +229,7 @@ def enforce_role_confinement(request: Request, principal: Principal) -> None:
     """403 ROLE_PRINCIPAL_FORBIDDEN when a role principal leaves its allow-list."""
     roles = principal_roles(principal.name) if principal.authenticated else frozenset()
     if roles and not role_allows(roles, request.method, request.url.path):
-        raise HTTPException(
-            status_code=403,
+        raise Forbidden(
             detail={
                 "error": "ROLE_PRINCIPAL_FORBIDDEN",
                 "principal": principal.name,
@@ -373,7 +239,8 @@ def enforce_role_confinement(request: Request, principal: Principal) -> None:
         )
 
 
-_ANONYMOUS_TEST = Principal("anonymous-test", frozenset({"admin"}), authenticated=False)
+_ANONYMOUS_TEST = ANONYMOUS_TEST_PRINCIPAL
+_BEARER_CHALLENGE = {"WWW-Authenticate": "Bearer"}
 
 
 def resolve_principal(request: Request) -> Principal:
@@ -385,13 +252,13 @@ def resolve_principal(request: Request) -> Principal:
         request.state.principal = _ANONYMOUS_TEST
         return _ANONYMOUS_TEST
     if not configured_tokens():
-        raise HTTPException(status_code=503, detail="API tokens not configured")
+        raise ServiceUnavailable(detail="API tokens not configured")
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer ") or len(auth) <= 7:
-        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+        raise Unauthorized(detail="Unauthorized", headers=_BEARER_CHALLENGE)
     principal = authenticate(auth[7:])
     if principal is None:
-        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Bearer"})
+        raise Unauthorized(detail="Unauthorized", headers=_BEARER_CHALLENGE)
     request.state.principal = principal
     return principal
 
@@ -415,39 +282,13 @@ def _enforce(request: Request, principal: Principal, scope: str) -> None:
         raise Forbidden({"error": "INSUFFICIENT_SCOPE", "required_scope": scope, "principal": principal.name})
 
 
-def _environment_forbidden(principal: Principal, what: str) -> HTTPException:
-    return HTTPException(
-        status_code=403,
-        detail={
-            "error": "ENVIRONMENT_FORBIDDEN",
-            "principal": principal.name,
-            "allowed_environments": sorted(principal.environments or ()),
-            "detail": what,
-        },
-    )
-
-
-def enforce_environment(principal: Principal | None, environment: str | None) -> None:
-    """403 when ``principal`` may not access ``environment`` (requested scope)."""
-    if isinstance(principal, Principal) and not principal.can_access_environment(environment):
-        raise _environment_forbidden(principal, f"environment {environment!r} is not allowed for this principal")
-
-
-def enforce_record_access(principal: Principal | None, source_type: str | None, environment: str | None) -> None:
-    """403 when ``principal`` may not read/write a record of this source_type/environment."""
-    if isinstance(principal, Principal) and not principal.can_access_record(source_type, environment):
-        raise _environment_forbidden(
-            principal, f"{source_type} record in environment {environment!r} is not allowed for this principal"
-        )
-
-
 def _enforce_environment_query(request: Request, principal: Principal) -> None:
     if principal.environments is None:
         return
     env = request.query_params.get("environment")
     enforce_environment(principal, env)
     if not env and request.query_params.get("exclude_fixtures", "").lower() == "false":
-        raise _environment_forbidden(
+        raise environment_forbidden(
             principal, "exclude_fixtures=false requires an explicit environment for this principal"
         )
 

@@ -42,7 +42,7 @@ from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier import copilot, service
 from alt_agi.api import ratelimit
 from alt_agi.api.auth import Principal, enforce_environment, require_token
-from alt_agi.api.provenance import deterministic_producers, is_agent_principal
+from alt_agi.services.provenance import deterministic_producers, is_agent_principal
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, now_et, previous_trading_day
 from alt_agi.storage.agent_runs import ACTIVE_STATUSES, AgentRunRepo

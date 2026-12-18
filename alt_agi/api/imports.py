@@ -96,7 +96,7 @@ async def store_backend_snapshots(snapshots: list[dict[str, Any]], *, produced_b
     leave it None and the rows are stamped with the pipeline principal's name.
     Returns {"imported", "skipped", "rejected", "total", "snapshot_ids"}.
     """
-    from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
+    from alt_agi.services.provenance import pipeline_principal_name  # noqa: PLC0415
 
     producer = produced_by or pipeline_principal_name()
     repo = _snap_repo()
