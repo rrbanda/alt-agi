@@ -92,8 +92,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.adapters.agent_harness -> alt_agi.storage.agent_runs
 
 [importlinter:contract:services-below-interfaces]
 name = services (use cases) do not import api / mcp_server / pipeline / agent_tier / main
