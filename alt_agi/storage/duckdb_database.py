@@ -18,12 +18,14 @@ import logging
 from datetime import datetime, UTC
 import os
 import threading
+import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
 from collections.abc import Callable
 
 import duckdb
 
+from alt_agi.runtime import get_runtime
 from alt_agi.storage import migrations as _migrations
 from alt_agi.storage.migrations import BASE_SCHEMA
 
@@ -353,9 +355,18 @@ def set_duck(db: DuckDatabase) -> None:
 # Key: (strategy_id, session_date, typed_output_type)
 # Value: metadata dict with TTL anchor for stale detection.
 
-import time as _time
 
-_GENERATION_REGISTRY: dict[tuple[str, str, str], dict] = {}
+class GenerationRegistry:
+    """In-flight generation entries of this process (on ``alt_agi.runtime.AppRuntime``)."""
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str, str], dict] = {}
+
+
+def _generations() -> dict[tuple[str, str, str], dict]:
+    return get_runtime().slot(GenerationRegistry).entries
+
+
 _GENERATION_TTL_SECONDS = 120  # entries older than 2 minutes are considered stale
 
 
@@ -368,7 +379,7 @@ def register_generation(
 ) -> None:
     """Mark that a typed intelligence output is currently being generated."""
     key = (strategy_id, session_date, typed_output_type)
-    _GENERATION_REGISTRY[key] = {
+    _generations()[key] = {
         "strategy_id": strategy_id,
         "session_date": session_date,
         "typed_output_type": typed_output_type,
@@ -386,13 +397,14 @@ def complete_generation(
 ) -> None:
     """Remove a generation entry after the record is successfully published or on error."""
     key = (strategy_id, session_date, typed_output_type)
-    _GENERATION_REGISTRY.pop(key, None)
+    _generations().pop(key, None)
 
 
 def get_generation_registry() -> list[dict]:
     """Return active (non-stale) generation entries, purging expired ones."""
     now = _time.monotonic()
-    stale = [k for k, v in _GENERATION_REGISTRY.items() if now - v["started_monotonic"] > _GENERATION_TTL_SECONDS]
+    registry = _generations()
+    stale = [k for k, v in registry.items() if now - v["started_monotonic"] > _GENERATION_TTL_SECONDS]
     for k in stale:
-        _GENERATION_REGISTRY.pop(k, None)
-    return list(_GENERATION_REGISTRY.values())
+        registry.pop(k, None)
+    return list(registry.values())

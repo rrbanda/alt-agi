@@ -61,7 +61,7 @@ async def pipeline_runs(
         GET /v1/pipeline/runs?limit=10
         → {"runs":[{"session_date":"2026-11-28","elapsed_seconds":23.4,"status":"complete",...}],...}
     """
-    all_runs = list(runner._run_log)
+    all_runs = list(runner.state().run_log)
     runs = list(reversed(all_runs[-limit:]))  # most recent first
     return {
         "runs": runs,

@@ -54,7 +54,7 @@ from alt_agi.pipeline.skills.common import intel_id as _intel_id
 from alt_agi.pipeline.skills.common import isoformat as _isoformat
 from alt_agi.pipeline.skills.common import logger
 from alt_agi.pipeline.skills.common import strategy_tag as _strategy_tag
-from alt_agi.pipeline.skills.halts import HALT_LIFT_CONFIRM_SLOTS, HALT_LIFTS
+from alt_agi.pipeline.skills.halts import HALT_LIFT_CONFIRM_SLOTS
 from alt_agi.pipeline.skills.premarket import ScanParams
 from alt_agi.pipeline.skills.ranking_features import (
     _REGIME_RETURN_MULT,
@@ -85,7 +85,6 @@ __all__ = [
     "_CATALYST_TYPE_OPTIONS",
     "_CATALYST_TYPE_TO_CATEGORY",
     "_ET_TZ",
-    "_PENDING_HALT_LIFTS",
     "_REGIME_RETURN_MULT",
     "_SESSION_DATE_FMT",
     "_VOL_STOP_FACTOR",
@@ -118,9 +117,6 @@ __all__ = [
     "_volatility_rule",
     "logger",
 ]
-
-# session_date → {symbol: re-checks a halt lift was seen} (the tracker's dict, not a copy)
-_PENDING_HALT_LIFTS = HALT_LIFTS.pending
 
 
 def _now_utc() -> datetime:
@@ -323,7 +319,7 @@ class DeterministicSkillRunner:
 
         Lifts are debounced: a HALTED symbol is republished as RESUMED_TODAY /
         NOT_HALTED only after the lift is observed in ``HALT_LIFT_CONFIRM_SLOTS``
-        consecutive re-checks (state per session in ``_PENDING_HALT_LIFTS``); until then
+        consecutive re-checks (state per session in ``skills.halts.halt_lifts()``); until then
         its previous (HALTED) entry is carried forward. New halts publish immediately.
 
         Without a COMPLETE record for the latest scan this falls back to

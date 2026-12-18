@@ -3,13 +3,12 @@
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/evidence.py": 0.0,
-    "alt_agi/agent_tier/service.py": 8.02,
+    "alt_agi/agent_tier/service.py": 9.5,
     "alt_agi/analytics/experiment_eval.py": 15.17,
     "alt_agi/analytics/intel_gate_value.py": 11.19,
     "alt_agi/analytics/proof_card.py": 1.94,
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/mcp_server/server.py": 0.0,
-    "alt_agi/pipeline/runner.py": 18.81,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {
@@ -42,7 +41,7 @@
     "alt_agi/agent_tier/post_close_import.py::import_signals": 24,
     "alt_agi/agent_tier/post_close_import.py::maybe_import": 18,
     "alt_agi/agent_tier/safe_calc.py::evaluate": 26,
-    "alt_agi/agent_tier/service.py::_verify": 23,
+    "alt_agi/agent_tier/service.py::_verify": 22,
     "alt_agi/agent_tier/service.py::maybe_start_scheduled": 20,
     "alt_agi/agent_tier/service.py::no_op_problems": 17,
     "alt_agi/agent_tier/service.py::parse_schedule": 17,

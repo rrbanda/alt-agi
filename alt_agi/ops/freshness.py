@@ -31,7 +31,6 @@ LIVE_ACTUAL); fixtures and research records never satisfy a check.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, UTC
@@ -266,21 +265,21 @@ def db_disk_usage(db_path: str, configured_volume_bytes: int = 0) -> dict[str, i
     }
 
 
-async def run_monitor(get_db: Callable[[], Any], interval_seconds: float = 60.0) -> None:
-    """Background loop keeping freshness and DB gauges current for Prometheus."""
-    while True:
-        try:
-            db = get_db()
-            await compute_freshness(db)
-            await refresh_db_gauges(db)
-            from alt_agi.ops.alerts import refresh as refresh_alerts  # noqa: PLC0415
-
-            await refresh_alerts(db)  # worker-alert TTL expiry + alert/heartbeat gauges
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.warning("ops: freshness monitor iteration failed: %s", exc)
-        await asyncio.sleep(interval_seconds)
+MONITOR_INTERVAL_SECONDS = 60.0
 
 
-__all__ = ["EXPECTATIONS", "compute_freshness", "evaluate", "run_monitor", "update_gauges"]
+async def monitor_tick(get_db: Callable[[], Any]) -> None:
+    """Scheduler job ``ops.freshness_monitor`` (every MONITOR_INTERVAL_SECONDS after the
+    previous tick completes): keep freshness and DB gauges current for Prometheus."""
+    try:
+        db = get_db()
+        await compute_freshness(db)
+        await refresh_db_gauges(db)
+        from alt_agi.ops.alerts import refresh as refresh_alerts  # noqa: PLC0415
+
+        await refresh_alerts(db)  # worker-alert TTL expiry + alert/heartbeat gauges
+    except Exception as exc:
+        logger.warning("ops: freshness monitor iteration failed: %s", exc)
+
+
+__all__ = ["EXPECTATIONS", "compute_freshness", "evaluate", "monitor_tick", "update_gauges"]

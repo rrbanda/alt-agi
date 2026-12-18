@@ -79,11 +79,11 @@ def auth_on(monkeypatch):
     _set_now(monkeypatch, datetime(2030, 1, 2, 10, 0, tzinfo=ET))
     from alt_agi.api import ratelimit
     ratelimit.reset()
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
     yield
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
 
 
 async def _gw_completed(*a, **k):
@@ -256,7 +256,7 @@ async def _copilot_run(run_id: str = "agr_copilot000001", text: str = "Try a hig
     await repo.create(run_id=run_id, skill="strategy-copilot", trigger="copilot", args=args,
                       session_date=SESSION, requested_by="alt-ui")
     await repo.update(run_id, status="running")
-    service._active = service.ActiveRun(run_id, "strategy-copilot", "agent:hermes-agent", SESSION)
+    service.state().active = service.ActiveRun(run_id, "strategy-copilot", "agent:hermes-agent", SESSION)
     return run_id
 
 
@@ -265,12 +265,12 @@ async def _other_run_experiment(client) -> str:
     await repo.create(run_id="agr_research00009", skill="strategy-optimization", trigger="test", args={},
                       session_date=SESSION, requested_by="test")
     await repo.update("agr_research00009", status="running")
-    service._active = service.ActiveRun("agr_research00009", "strategy-optimization", "agent:hermes-agent", SESSION)
+    service.state().active = service.ActiveRun("agr_research00009", "strategy-optimization", "agent:hermes-agent", SESSION)
     async with mcp_session(HERMES_TOK) as sess:
         ev = (await _call(sess, "get_experiment_catalog", {}))["evidence_id"]
         exp = await _call(sess, "create_experiment", _experiment_args(ev, {"rvol_min": 2.5}))
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
     await repo.finish("agr_research00009", status="completed")
     return exp["experiment_id"]
 
@@ -507,7 +507,7 @@ async def test_copilot_answer_is_refused_outside_the_copilot_skill(db, client):
     await repo.create(run_id="agr_research00010", skill="strategy-optimization", trigger="test", args={},
                       session_date=SESSION, requested_by="test")
     await repo.update("agr_research00010", status="running")
-    service._active = service.ActiveRun("agr_research00010", "strategy-optimization", "agent:hermes-agent", SESSION)
+    service.state().active = service.ActiveRun("agr_research00010", "strategy-optimization", "agent:hermes-agent", SESSION)
     async with mcp_session(HERMES_TOK) as sess:
         ev = (await _call(sess, "get_experiment_catalog", {}))["evidence_id"]
         msg = await _refused(sess, {"summary": "s", "analysis_kind": "STRATEGY_PROPOSAL",

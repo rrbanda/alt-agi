@@ -183,17 +183,17 @@ async def test_health_reports_cached_gateway_state_without_probing(client, monke
     assert r.status_code == 200 and r.json()["status"] == "ok"
     assert r.json()["agent_tier"]["gateway_up"] is None and r.json()["agent_tier"]["configured"] is True
     # a down gateway is reported but alt-agi stays healthy
-    gateway._cache = {"up": False, "checked_at": "2026-12-16T21:00:00+00:00"}
-    gateway._cache_mono = time.monotonic()
+    gateway.state().cache = {"up": False, "checked_at": "2026-12-16T21:00:00+00:00"}
+    gateway.state().cache_mono = time.monotonic()
     body = (await client.get("/health")).json()
     assert body["status"] == "ok" and body["agent_tier"]["gateway_up"] is False
     assert not calls
 
 
 async def test_agent_status_read_scope(client):
-    gateway._cache = {"configured": True, "up": True, "status_code": 200, "latency_ms": 3,
+    gateway.state().cache = {"configured": True, "up": True, "status_code": 200, "latency_ms": 3,
                       "error": None, "checked_at": "2026-12-16T21:00:00+00:00"}
-    gateway._cache_mono = time.monotonic()
+    gateway.state().cache_mono = time.monotonic()
     assert (await client.get("/v1/agent/status")).status_code == 401
     r = await client.get("/v1/agent/status", headers=H(READ_TOK))
     assert r.status_code == 200, r.text

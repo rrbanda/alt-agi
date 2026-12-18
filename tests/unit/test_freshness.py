@@ -118,7 +118,7 @@ def test_job_and_provider_metrics():
 
 def test_pipeline_error_streak_collector(monkeypatch):
     from alt_agi.pipeline import runner
-    log = runner._run_log
+    log = runner.state().run_log
     saved = list(log)
     log.clear()
     from alt_agi.market_calendar import session_date_et

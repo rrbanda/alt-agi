@@ -22,7 +22,7 @@ def test_runner_has_no_agent_chain():
 
 def test_auto_import_skips_if_already_done_today():
     """Guard flag prevents duplicate imports for the same session date."""
-    runner_mod._last_auto_import_date = "2024-01-02"
+    runner_mod.state().last_auto_import_date = "2024-01-02"
 
     async def run():
         with patch("alt_agi.pipeline.runner.settings") as mock_s:
@@ -32,12 +32,12 @@ def test_auto_import_skips_if_already_done_today():
                 mock_cls.assert_not_called()
 
     asyncio.run(run())
-    runner_mod._last_auto_import_date = None  # restore
+    runner_mod.state().last_auto_import_date = None  # restore
 
 
 def test_auto_import_skips_if_no_backend_url():
     """No-op when BACKEND_BASE_URL is empty."""
-    runner_mod._last_auto_import_date = None
+    runner_mod.state().last_auto_import_date = None
 
     async def run():
         with patch("alt_agi.pipeline.runner.settings") as mock_s:
@@ -51,7 +51,7 @@ def test_auto_import_skips_if_no_backend_url():
 
 def test_auto_import_skips_outside_window():
     """No-op when current ET time is outside 09:35–10:00 window."""
-    runner_mod._last_auto_import_date = None
+    runner_mod.state().last_auto_import_date = None
 
     async def run():
         with patch("alt_agi.pipeline.runner.settings") as mock_s:

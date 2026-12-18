@@ -44,11 +44,16 @@ Two producer tiers:
 ```
 alt_agi/
 ├── main.py            # FastAPI app + lifespan: startup config validation (production refusals), DuckDatabase,
-│                      # kill-switch restore, backup/purge/freshness/pipeline/agent tasks, MCP lifespan;
+│                      # kill-switch restore, starts/stops the scheduler (app.state.runtime), MCP lifespan;
 │                      # CORS, X-Request-ID, body-limit and admin-audit middleware; /metrics
 ├── config.py          # Settings (pydantic-settings, ALT_AGI_* prefix, .env) — every field in the table below
 ├── cli.py             # `alt-agi` click CLI: serve, health, skills, fixture-import, db-restore, extractor-eval
 ├── client.py          # IntelligenceClient — Python HTTP client used by the CLI
+├── runtime.py         # AppRuntime — per-process mutable state as typed slots (get_runtime().slot(Cls));
+│                      # modules use accessors (runner.state(), service.state(), events.bus(), ...), no globals
+├── scheduler/         # ONE asyncio loop for every background job: core.py (Interval / DailyAtET triggers,
+│                      # Retry, groups, idempotency keys, one run in flight per job), jobs.py (the job table:
+│                      # backup, purge, ops.freshness_monitor, pipeline.poll, agent group)
 ├── events.py          # In-memory SSE event bus — 100 subscribers max, 100-event queues, 50-event replay ring
 ├── market_calendar.py # NYSE holidays + early closes (algorithmic): is_trading_day, next/previous_trading_day,
 │                      # session_date_et, session_close_et, monthly_opex_date, is_quarterly_expiration_month
@@ -92,7 +97,7 @@ alt_agi/
 │   ├── quarantine.py     # POST /v1/quarantine/snapshots/{id}, GET /v1/quarantine/log
 │   └── skills.py         # GET /v1/skills[/{name}] — repository metadata only
 ├── pipeline/
-│   ├── runner.py         # background loop (PIPELINE_ENABLED): time-windowed jobs, CANDIDATES polling, circuit
+│   ├── runner.py         # scheduler job pipeline.poll (PIPELINE_ENABLED): time-windowed jobs, CANDIDATES polling, circuit
 │   │                     # breaker, dedicated executor; deterministic only — never calls the agent harness
 │   ├── deterministic.py  # DeterministicSkillRunner facade (same public methods): scope, clock (now/_now_utc),
 │   │                     # transport (_get/_post), circuit breaker; re-exports the skills' helpers
@@ -427,7 +432,7 @@ Session dates are **US/Eastern NYSE trading days** (`market_calendar.py`), never
 
 ### Deterministic pipeline (`PIPELINE_ENABLED=true`) — the decision of record
 
-`pipeline/runner.py::run_forever` polls every `PIPELINE_POLL_INTERVAL_SECONDS` on NYSE trading days
+The scheduler job `pipeline.poll` (`pipeline/runner.py::poll_job`) polls every `PIPELINE_POLL_INTERVAL_SECONDS` on NYSE trading days
 and runs, in order, each job whose ET window is open (state is per process; failures retry next poll):
 
 | Job | ET window | Output (skill → typed output) |

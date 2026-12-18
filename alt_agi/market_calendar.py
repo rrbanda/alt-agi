@@ -26,7 +26,7 @@ day, which previously caused the pipeline and dashboards to look up the wrong da
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, UTC
+from datetime import date, datetime, time as dtime, timedelta, UTC
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -208,3 +208,17 @@ def monthly_opex_date(year: int, month: int) -> date:
 def is_quarterly_expiration_month(month: int) -> bool:
     """Mar/Jun/Sep/Dec — triple witching and S&P / Nasdaq-100 quarterly rebalances."""
     return month in (3, 6, 9, 12)
+
+
+def next_trading_day_at(now: datetime, at_et: str) -> datetime:
+    """Next instant (UTC) that is ``at_et`` ("HH:MM" US/Eastern) on an NYSE trading day,
+    strictly after ``now``. The wall-clock time is the same on early-close days."""
+    hh, mm = (int(x) for x in at_et.split(":", 1))
+    local = now.astimezone(ET)
+    candidate = datetime.combine(local.date(), dtime(hh, mm), tzinfo=ET)
+    if candidate <= local or not is_trading_day(candidate.date()):
+        d = local.date() + timedelta(days=1)
+        while not is_trading_day(d):
+            d += timedelta(days=1)
+        candidate = datetime.combine(d, dtime(hh, mm), tzinfo=ET)
+    return candidate.astimezone(UTC)

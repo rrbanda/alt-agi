@@ -9,7 +9,6 @@ The API key is sent as a bearer header and never logged or returned.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from datetime import datetime, UTC
@@ -17,13 +16,16 @@ from typing import Any
 
 import httpx
 
+from alt_agi.agent_tier.state import GatewayProbeCache
 from alt_agi.config import settings
+from alt_agi.runtime import get_runtime
 
 logger = logging.getLogger(__name__)
 
-_cache: dict[str, Any] | None = None
-_cache_mono: float = 0.0
-_lock = asyncio.Lock()
+
+def state() -> GatewayProbeCache:
+    """This process's cached gateway probe result."""
+    return get_runtime().slot(GatewayProbeCache)
 
 
 def _set_gauge(up: bool) -> None:
@@ -37,21 +39,22 @@ def _set_gauge(up: bool) -> None:
 
 def cached() -> dict[str, Any] | None:
     """Last probe result (None before the first probe). Never touches the network."""
-    return dict(_cache) if _cache is not None else None
+    cache = state().cache
+    return dict(cache) if cache is not None else None
 
 
 def reset() -> None:
-    global _cache, _cache_mono
-    _cache, _cache_mono = None, 0.0
+    st = state()
+    st.cache, st.cache_mono = None, 0.0
 
 
 async def probe(*, force: bool = False, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     """Probe the gateway (or return the cached result if younger than the TTL)."""
-    global _cache, _cache_mono
-    async with _lock:
+    st = state()
+    async with st.lock:
         ttl = max(0, settings.AGENT_GATEWAY_PROBE_TTL_SECONDS)
-        if not force and _cache is not None and time.monotonic() - _cache_mono < ttl:
-            return dict(_cache)
+        if not force and st.cache is not None and time.monotonic() - st.cache_mono < ttl:
+            return dict(st.cache)
         result: dict[str, Any] = {
             "configured": bool(settings.AGENT_URL),
             "up": False,
@@ -79,8 +82,8 @@ async def probe(*, force: bool = False, transport: httpx.AsyncBaseTransport | No
             except Exception as exc:  # unreachable, DNS, timeout — never raise
                 result["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             result["latency_ms"] = round((time.monotonic() - t0) * 1000)
-        if _cache is not None and _cache.get("up") and not result["up"]:
+        if st.cache is not None and st.cache.get("up") and not result["up"]:
             logger.warning("agent_tier: gateway probe failed: %s", result["error"])
-        _cache, _cache_mono = result, time.monotonic()
+        st.cache, st.cache_mono = result, time.monotonic()
         _set_gauge(result["up"])
         return dict(result)

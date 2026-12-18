@@ -78,7 +78,6 @@ ignored_imports =
     alt_agi.analytics.intel_gate_value -> alt_agi.services.provenance
     alt_agi.analytics.lever_value -> alt_agi.services.provenance
     alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
-    alt_agi.analytics.proof_card -> alt_agi.agent_tier.escalation
 
 [importlinter:contract:adapters-outbound-only]
 name = adapters (outbound providers) do not import storage / api / pipeline / agent_tier / mcp_server / analytics
@@ -198,6 +197,8 @@ source_modules =
     alt_agi.contracts
     alt_agi.events
     alt_agi.observability
+    alt_agi.scheduler
+    alt_agi.runtime
     alt_agi.config
     alt_agi.market_calendar
     alt_agi.client
@@ -207,3 +208,48 @@ forbidden_modules =
 allow_indirect_imports = True
 ignored_imports =
     alt_agi.mcp_server.server -> alt_agi.main
+
+[importlinter:contract:scheduler-above-jobs]
+name = scheduler (job table) sits above the modules whose jobs it runs; only main imports it
+type = forbidden
+source_modules =
+    alt_agi.contracts
+    alt_agi.storage
+    alt_agi.adapters
+    alt_agi.analytics
+    alt_agi.services
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.events
+    alt_agi.observability
+    alt_agi.runtime
+forbidden_modules =
+    alt_agi.scheduler
+allow_indirect_imports = True
+
+[importlinter:contract:runtime-bottom]
+name = runtime (state container) imports no other alt_agi module
+type = forbidden
+source_modules =
+    alt_agi.runtime
+forbidden_modules =
+    alt_agi.contracts
+    alt_agi.storage
+    alt_agi.adapters
+    alt_agi.analytics
+    alt_agi.services
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.events
+    alt_agi.observability
+    alt_agi.config
+    alt_agi.main
+allow_indirect_imports = True

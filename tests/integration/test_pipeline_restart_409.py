@@ -219,15 +219,15 @@ async def test_after_close_poll_skips_chain_unless_manual(monkeypatch, manual, e
 def test_failure_counters_reset_at_session_boundary(monkeypatch):
     from prometheus_client import REGISTRY
 
-    monkeypatch.setattr(runner_mod, "_counters_session", "2026-12-16")
+    monkeypatch.setattr(runner_mod.state(), "counters_session", "2026-12-16")
     for _ in range(6):
         observability.mark_job_failure("snapshot_chain")
-    runner_mod._poll_failures["ranking-check"] = 9
+    runner_mod.state().poll_failures["ranking-check"] = 9
     runner_mod._roll_session("2026-12-16")          # same session: untouched
     assert REGISTRY.get_sample_value("altagi_pipeline_job_consecutive_failures",
                                      {"task": "snapshot_chain"}) == 6
     runner_mod._roll_session("2026-12-17")          # next session: fresh start
     assert REGISTRY.get_sample_value("altagi_pipeline_job_consecutive_failures",
                                      {"task": "snapshot_chain"}) == 0
-    assert runner_mod._poll_failures == {}
-    assert observability._job_failures["snapshot_chain"] == 0
+    assert runner_mod.state().poll_failures == {}
+    assert observability.job_health().failures["snapshot_chain"] == 0

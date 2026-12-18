@@ -53,8 +53,10 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from alt_agi.agent_tier.state import PostCloseImportState
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, session_close_et
+from alt_agi.runtime import get_runtime
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.account_evidence import AccountEvidenceQueries
 
@@ -74,12 +76,14 @@ GIVE_UP_AFTER = timedelta(minutes=45)  # wall-clock cutoff after the (early-clos
 IMPORT_TYPES = ("EXECUTIONS", "PERFORMANCE")
 DECISION_MAX_ATTEMPTS = 3  # best-effort DECISION import tries per session (never gates completeness)
 
-# session_date -> {"status", "attempts", "last_attempt_mono", "detail", "snapshot_ids", "session_id"}
-_state: dict[str, dict[str, Any]] = {}
+
+def state() -> PostCloseImportState:
+    """This process's post-close import progress (per session date; in memory)."""
+    return get_runtime().slot(PostCloseImportState)
 
 
 def reset() -> None:
-    _state.clear()
+    state().sessions.clear()
 
 
 def due_at(session_date: str) -> datetime | None:
@@ -94,7 +98,7 @@ def give_up_at(session_date: str) -> datetime | None:
 
 
 def _initial(session_date: str) -> dict[str, Any]:
-    return _state.setdefault(
+    return state().sessions.setdefault(
         session_date,
         {
             "status": "pending",

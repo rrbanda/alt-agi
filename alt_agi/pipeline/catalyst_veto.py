@@ -54,11 +54,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, UTC
 from typing import Any
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.market_calendar import ET, previous_trading_day, session_close_et
+from alt_agi.runtime import get_runtime
 
 METHOD_VERSION = "catalyst-veto-v1"
 OFFERING_PRICED_FORMS = frozenset({"424B1", "424B4", "424B5"})
@@ -171,11 +173,20 @@ def assess(
 
 # ── service (EDGAR, cached) ───────────────────────────────────────────────────
 
-_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+@dataclass
+class VetoCheckCache:
+    """(session_date, symbol) -> (monotonic time, result); on ``AppRuntime``."""
+
+    entries: dict[tuple[str, str], tuple[float, dict[str, Any]]] = field(default_factory=dict)
+
+
+def _cache() -> dict[tuple[str, str], tuple[float, dict[str, Any]]]:
+    return get_runtime().slot(VetoCheckCache).entries
 
 
 def _clear_cache() -> None:
-    _cache.clear()
+    _cache().clear()
 
 
 def _err_text(err: Any) -> str | None:
@@ -188,7 +199,7 @@ def _err_text(err: Any) -> str | None:
 
 async def _check_one(adapter: Any, symbol: str, session_date: date, since: datetime, now: datetime) -> dict[str, Any]:
     key = (session_date.isoformat(), symbol)
-    hit = _cache.get(key)
+    hit = _cache().get(key)
     if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
         return hit[1]
     cik, err = await adapter.lookup_cik(symbol)
@@ -219,7 +230,7 @@ async def _check_one(adapter: Any, symbol: str, session_date: date, since: datet
                 "error": None,
             }
     out = {**out, "checked_at": now.isoformat()}
-    _cache[key] = (time.monotonic(), out)
+    _cache()[key] = (time.monotonic(), out)
     return out
 
 

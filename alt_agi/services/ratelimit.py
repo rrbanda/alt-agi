@@ -16,9 +16,19 @@ from limits.strategies import MovingWindowRateLimiter
 
 from alt_agi.config import settings
 from alt_agi.contracts.errors import RateLimited
+from alt_agi.runtime import get_runtime
 
-_storage = MemoryStorage()
-_limiter = MovingWindowRateLimiter(_storage)
+
+class RateLimitState:
+    """The moving-window counters of this process (on ``alt_agi.runtime.AppRuntime``)."""
+
+    def __init__(self) -> None:
+        self.storage = MemoryStorage()
+        self.limiter = MovingWindowRateLimiter(self.storage)
+
+
+def _limiter() -> MovingWindowRateLimiter:
+    return get_runtime().slot(RateLimitState).limiter
 
 
 @lru_cache(maxsize=16)
@@ -28,7 +38,7 @@ def _parsed(spec: str):
 
 def reset() -> None:
     """Clear all counters (tests / operator use)."""
-    _storage.reset()
+    get_runtime().slot(RateLimitState).storage.reset()
 
 
 def hit(bucket: str, spec: str, key: str) -> int | None:
@@ -36,9 +46,10 @@ def hit(bucket: str, spec: str, key: str) -> int | None:
     if not settings.RATE_LIMIT_ENABLED or not spec:
         return None
     item = _parsed(spec)
-    if _limiter.hit(item, bucket, key):
+    limiter = _limiter()
+    if limiter.hit(item, bucket, key):
         return None
-    stats = _limiter.get_window_stats(item, bucket, key)
+    stats = limiter.get_window_stats(item, bucket, key)
     return max(1, int(stats.reset_time - time.time()))
 
 
@@ -47,9 +58,10 @@ def peek(bucket: str, spec: str, key: str) -> int | None:
     if not settings.RATE_LIMIT_ENABLED or not spec:
         return None
     item = _parsed(spec)
-    if _limiter.test(item, bucket, key):
+    limiter = _limiter()
+    if limiter.test(item, bucket, key):
         return None
-    stats = _limiter.get_window_stats(item, bucket, key)
+    stats = limiter.get_window_stats(item, bucket, key)
     return max(1, int(stats.reset_time - time.time()))
 
 

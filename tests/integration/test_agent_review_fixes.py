@@ -44,8 +44,8 @@ def _gateway_up(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch, request):
     post_close_import.reset()
-    service._deferrals.clear()
-    service._confirmed_idle.clear()
+    service.state().deferrals.clear()
+    service.state().confirmed_idle.clear()
     if "real_trade_outcome_wait" not in request.keywords:
         # The worker's TRADE_OUTCOME push is independent of the import under test: present
         # by default (tests of the TRADE_OUTCOME wait opt out with the marker).
@@ -54,7 +54,7 @@ def _reset_state(monkeypatch, request):
         monkeypatch.setattr(post_close_import, "_trade_outcome_for", _present)
     yield
     post_close_import.reset()
-    service._deferrals.clear()
+    service.state().deferrals.clear()
 
 
 def _trade_outcome(snap_id: str, *, session_date: str = "2026-12-15", ctx_date: str | None = None) -> dict:
@@ -341,7 +341,7 @@ async def test_debrief_waits_for_import_then_runs_with_inputs_status(db, monkeyp
     monkeypatch.setattr(service.agent_harness, "run_skill", _capture_run_skill(seen))
     # import still pending at the slot → deferred
     assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 16, tzinfo=ET)) is None
-    assert "post-close import" in service._deferrals[("session-debrief", "2026-12-15")]
+    assert "post-close import" in service.state().deferrals[("session-debrief", "2026-12-15")]
     # the debrief waits exactly as long as the import tries (its 16:45 cutoff) ...
     assert await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 44, tzinfo=ET)) is None
     assert seen == []
@@ -363,7 +363,7 @@ async def test_deferred_debrief_does_not_block_later_slots(db, monkeypatch):
     assert run_id
     await _wait_finished(run_id)
     assert [s for s, _ in seen] == ["regime-review"]
-    assert "post-close import" in service._deferrals[("session-debrief", "2026-12-15")]
+    assert "post-close import" in service.state().deferrals[("session-debrief", "2026-12-15")]
     # once the bounded wait is over the (earlier) debrief slot is picked before catalyst-review
     run_id = await service.maybe_start_scheduled(datetime(2026, 12, 15, 16, 45, tzinfo=ET))
     await _wait_finished(run_id)
@@ -888,10 +888,10 @@ async def test_scheduled_slot_not_spent_while_gateway_down(db, monkeypatch):
     now = _dt(2026, 12, 16, 16, 33, tzinfo=_Z("America/New_York"))
     assert await _svc.maybe_start_scheduled(now) is None
     assert called == []
-    assert "gateway down" in _svc._deferrals[("regime-review", "2026-12-16")]
+    assert "gateway down" in _svc.state().deferrals[("regime-review", "2026-12-16")]
     assert await _svc._repo().attempts_for(skill="regime-review", trigger="schedule",
                                            session_date="2026-12-16") == []
-    _svc._deferrals.clear()
+    _svc.state().deferrals.clear()
 
 
 async def test_never_attempted_slot_after_cutoff_is_recorded_missed_not_run(db, monkeypatch):

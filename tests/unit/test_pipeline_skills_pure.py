@@ -12,7 +12,7 @@ from alt_agi.pipeline.skills import eligibility, halts, premarket, ranking_featu
 
 def test_facade_reexports_the_skill_functions():
     assert deterministic._classify_regime is regime.classify_regime
-    assert deterministic._PENDING_HALT_LIFTS is halts.HALT_LIFTS.pending
+    assert halts.halt_lifts() is halts.halt_lifts()  # one tracker per runtime
     assert deterministic.HALT_LIFT_CONFIRM_SLOTS == halts.HALT_LIFT_CONFIRM_SLOTS
 
 

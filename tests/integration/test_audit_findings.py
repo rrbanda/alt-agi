@@ -58,9 +58,9 @@ def auth_on(monkeypatch):
     from alt_agi.api import event_risk, ratelimit
     ratelimit.reset()
     event_risk._reset_veto_budget()
-    service._active = None
+    service.state().active = None
     yield
-    service._active = None
+    service.state().active = None
 
 
 def _ctx(source_type: str = "PAPER_ACTUAL", env: str = "paper", session_id: str = "sess-1") -> dict:
@@ -251,7 +251,7 @@ async def test_edgar_throttle_spaces_concurrent_requests(monkeypatch):
             return _Resp()
 
     monkeypatch.setattr(sec_edgar.httpx, "AsyncClient", _Client)
-    monkeypatch.setattr(sec_edgar, "_next_request_slot", 0.0)
+    monkeypatch.setattr(sec_edgar.edgar_state(), "next_request_slot", 0.0)
     a = sec_edgar.SecEdgarAdapter()
     await asyncio.gather(*(a._get("https://data.sec.gov/x") for _ in range(4)))
     sent.sort()
