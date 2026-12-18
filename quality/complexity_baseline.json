@@ -31,7 +31,6 @@
     "alt_agi/analytics/market.py::distribution_day_count": 20,
     "alt_agi/analytics/market.py::follow_through_day": 25,
     "alt_agi/analytics/ranking.py::rank_candidates": 24,
-    "alt_agi/api/analytics.py::performance_analytics": 19,
     "alt_agi/contracts/experiments.py::CatalogParam._current_is_valid": 37,
     "alt_agi/contracts/experiments.py::fidelity_provisional_reasons": 15,
     "alt_agi/extractors/evaluation.py::binary_metrics": 16,

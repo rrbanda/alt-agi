@@ -1,4 +1,4 @@
-"""Deterministic analytics use cases behind ``POST /v1/analytics/{market,ranking}``.
+"""Deterministic analytics use cases behind ``POST /v1/analytics/{market,ranking,portfolio,execution,performance}``.
 
 Pure computations over the request body (no persistence). Shared by the HTTP router and
 the pipeline's in-process transport so both produce exactly the same response.
@@ -6,10 +6,15 @@ the pipeline's in-process transport so both produce exactly the same response.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from decimal import Decimal
 from typing import Any
 
+from alt_agi.analytics import execution as exc_
 from alt_agi.analytics import market as mkt
+from alt_agi.analytics import performance as perf
+from alt_agi.analytics import portfolio as pfl
 from alt_agi.analytics import ranking as rnk
 from alt_agi.contracts.errors import ValidationFailed
 
@@ -140,3 +145,131 @@ def rank(body: dict[str, Any]) -> dict[str, Any]:
         raise ValidationFailed(detail="normalization must be 'percentile' or 'minmax'")
     ranked = rnk.rank_candidates(candidates, weights, extractors, normalization=normalization)
     return {"rankings": ranked, "candidate_count": len(ranked)}
+
+
+# ── portfolio / execution / performance (``POST /v1/analytics/{portfolio,execution,performance}``) ──
+
+
+def portfolio_metrics(body: dict[str, Any]) -> dict[str, Any]:
+    """Portfolio exposure and concentration metrics."""
+    positions = body.get("positions", [])
+    equity = _d(body.get("equity") or 0)
+    sectors = body.get("sectors", {})
+    result: dict[str, Any] = {}
+    if positions and equity > 0:
+        result["gross_exposure"] = str(pfl.gross_exposure(positions))
+        result["net_exposure"] = str(pfl.net_exposure(positions))
+        weights = pfl.position_weights(positions, equity)
+        result["position_weights"] = {k: str(v) for k, v in weights.items()}
+        result["max_concentration"] = str(pfl.max_concentration(weights))
+        s_weights = pfl.sector_weights(positions, sectors, equity)
+        result["sector_weights"] = {k: str(v) for k, v in s_weights.items()}
+    else:
+        result["note"] = "No positions or zero equity — no metrics computed"
+    return result
+
+
+def _plain(v: Any) -> Any:
+    return str(v) if isinstance(v, Decimal) else v
+
+
+def _market_impact(body: dict[str, Any], result: dict[str, Any]) -> None:
+    """Optional pre-trade square-root impact estimate (participation_rate + daily_volatility_pct)."""
+    participation_rate = body.get("participation_rate")
+    daily_vol = body.get("daily_volatility_pct")
+    if participation_rate is None or daily_vol is None:
+        return
+    try:
+        impact = exc_.market_impact_estimate_bps(
+            float(participation_rate),
+            float(daily_vol),
+            k=float(body.get("impact_k", 0.5)),
+        )
+        result["market_impact_estimate_bps"] = str(impact)
+    except (ValueError, Exception) as exc:
+        result["market_impact_estimate_bps"] = None
+        result["market_impact_error"] = str(exc)
+
+
+def execution_metrics(body: dict[str, Any]) -> dict[str, Any]:
+    """Execution quality metrics (an ``ExecutionAnalysis`` typed_output minus evidence_ids)."""
+    orders = body.get("orders", [])
+    summary = exc_.order_outcome_summary(orders)
+    order_rows = exc_.per_order_metrics(orders)
+    summary.update(exc_.execution_quality_stats(order_rows))
+    result = {k: _plain(v) for k, v in summary.items()}
+    # Per-order rows + no_trade flag: the response is a valid ExecutionAnalysis
+    # typed_output once the producer adds evidence_ids.
+    result["orders"] = [{k: _plain(v) for k, v in r.items()} for r in order_rows]
+    result["no_trade"] = len(orders) == 0
+    _market_impact(body, result)
+    return result
+
+
+def _equity_stats(body: dict[str, Any], stats: dict[str, Any]) -> list[Decimal]:
+    """Drawdown (equity_curve) and Modified Dietz (equity_start/end); returns the curve."""
+    equity_curve = [_d(e) for e in body.get("equity_curve", [])]
+    if equity_curve:
+        stats["max_drawdown"] = perf.maximum_drawdown(equity_curve)
+    if body.get("equity_start") and body.get("equity_end"):
+        stats["modified_dietz_return"] = perf.cash_flow_aware_return(
+            _d(body["equity_start"]),
+            _d(body["equity_end"]),
+            _d(body.get("deposits", "0")),
+            _d(body.get("withdrawals", "0")),
+        )
+    return equity_curve
+
+
+def _calmar(returns: list[Decimal], ppy: int, stats: dict[str, Any], equity_curve: list[Decimal]) -> None:
+    """Calmar: annualized mean period return / max drawdown (needs >= 2 returns)."""
+    if len(returns) < 2:
+        return
+    annualized_r = sum(returns) / _d(len(returns)) * _d(ppy)
+    mdd = stats.get("max_drawdown")
+    if mdd is None and equity_curve:
+        mdd = perf.maximum_drawdown(equity_curve)
+    if mdd is None:
+        stats["calmar_ratio"] = None
+        return
+    stats["calmar_ratio"] = perf.calmar_ratio(annualized_r, mdd if isinstance(mdd, Decimal) else _d(str(mdd)))
+
+
+async def _risk_stats(body: dict[str, Any], stats: dict[str, Any], equity_curve: list[Decimal]) -> None:
+    """Sortino, VaR, Calmar, information ratio and GARCH — only with a return series."""
+    raw_returns = body.get("returns", [])
+    if not raw_returns:
+        return
+    returns = [_d(r) for r in raw_returns]
+    ppy = int(body.get("periods_per_year", 252))
+    stats["sortino_ratio"] = perf.sortino_ratio(returns, _d(body.get("risk_free_rate", "0")), ppy)
+    stats["historical_var_95"] = perf.historical_var(returns, Decimal("0.95"))
+    _calmar(returns, ppy, stats, equity_curve)
+    raw_bench = body.get("benchmark_returns", [])
+    if raw_bench and len(raw_bench) == len(raw_returns):
+        stats["information_ratio"] = perf.information_ratio(returns, [_d(r) for r in raw_bench], ppy)
+    else:
+        stats["information_ratio"] = None
+    # GARCH is CPU-bound (~200-800ms) — run in executor to avoid blocking the event loop
+    horizon = int(body.get("forecast_horizon", 5))
+    stats["garch_forecast"] = await asyncio.get_running_loop().run_in_executor(
+        None, functools.partial(perf.garch_vol_forecast, returns, horizon=horizon, periods_per_year=ppy)
+    )
+
+
+async def performance_stats(body: dict[str, Any]) -> dict[str, Any]:
+    """Trade statistics plus optional drawdown / Modified Dietz / risk ratios / GARCH."""
+    trades = body.get("trades", [])
+    for t in trades:
+        t.setdefault("gross_pnl", "0")
+        t.setdefault("costs_known", False)
+    stats = perf.trade_statistics(trades)
+    equity_curve = _equity_stats(body, stats)
+    await _risk_stats(body, stats, equity_curve)
+    # Serialize Decimal/None — bool values must pass through unchanged; garch_forecast is
+    # already a dict of serializable values and is appended last.
+    garch_forecast = stats.pop("garch_forecast", None)
+    serialized = {k: _plain(v) for k, v in stats.items()}
+    if garch_forecast is not None:
+        serialized["garch_forecast"] = garch_forecast
+    return serialized
