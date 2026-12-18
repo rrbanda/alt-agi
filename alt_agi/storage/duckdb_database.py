@@ -28,6 +28,7 @@ import duckdb
 from alt_agi.runtime import get_runtime
 from alt_agi.storage import migrations as _migrations
 from alt_agi.storage.migrations import BASE_SCHEMA
+import contextlib
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -54,7 +55,7 @@ def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
     cur = conn.execute("SELECT * FROM intelligence WHERE content_digest IS NULL")
     cols = [d[0] for d in cur.description]
     for r in cur.fetchall():
-        row = dict(zip(cols, r))
+        row = dict(zip(cols, r, strict=False))
         conn.execute(
             "UPDATE intelligence SET content_digest=? WHERE intelligence_id=?",
             [intelligence_digest(row), row["intelligence_id"]],
@@ -63,7 +64,7 @@ def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
     cur = conn.execute("SELECT * FROM snapshots WHERE canonical_digest IS NULL")
     cols = [d[0] for d in cur.description]
     for r in cur.fetchall():
-        row = dict(zip(cols, r))
+        row = dict(zip(cols, r, strict=False))
         canonical, content = resolve_snapshot_digests(row, row.get("content_digest"))
         conn.execute(
             "UPDATE snapshots SET canonical_digest=?, content_digest=? WHERE snapshot_id=?",
@@ -165,10 +166,8 @@ def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
             )
             conn.execute("COMMIT")
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 conn.execute("ROLLBACK")
-            except Exception:
-                pass
             logger.error("duckdb migration to schema %d failed", version, exc_info=True)
             raise
         current = version
@@ -304,10 +303,8 @@ class DuckDatabase:
 
         file_size_bytes: int | None = None
         if self._path not in (":memory:", ""):
-            try:
+            with contextlib.suppress(OSError):
                 file_size_bytes = os.path.getsize(self._path)
-            except OSError:
-                pass
 
         return {
             "tables": counts,

@@ -493,7 +493,7 @@ def build_eligibility(
     from alt_agi.adapters.nasdaq_public import halt_status  # noqa: PLC0415
 
     out: list[dict[str, Any]] = []
-    for row, sym in zip(rows, symbols):
+    for row, sym in zip(rows, symbols, strict=False):
         reasons: list[str] = []
         complete = True
 

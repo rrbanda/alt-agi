@@ -91,6 +91,7 @@ from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
+import contextlib
 
 # Re-exported: callers and tests use ``service.<name>`` for the run catalogue,
 # schedule parsing and verification that live in the sibling modules.
@@ -525,7 +526,5 @@ async def shutdown() -> None:
     for task in list(st.tasks):
         task.cancel()
     for task in list(st.tasks):
-        try:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
-        except (asyncio.CancelledError, Exception):
-            pass

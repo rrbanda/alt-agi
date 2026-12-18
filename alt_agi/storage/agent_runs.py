@@ -24,6 +24,7 @@ from alt_agi.contracts.agent_runs import (
     SUBMIT_HTTP_PREFIX,
 )
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 
 def run_tokens(usage: Any) -> int:
@@ -111,14 +112,12 @@ def _now() -> datetime:
 
 
 def _row_to_dict(row: tuple) -> dict[str, Any]:
-    out = dict(zip(_COLS, row))
+    out = dict(zip(_COLS, row, strict=False))
     for col in _JSON_COLS:
         val = out.get(col)
         if isinstance(val, str):
-            try:
+            with contextlib.suppress(ValueError):
                 out[col] = json.loads(val)
-            except ValueError:
-                pass
     for col in ("started_at", "finished_at"):
         if isinstance(out.get(col), datetime):
             out[col] = out[col].astimezone(UTC).isoformat()

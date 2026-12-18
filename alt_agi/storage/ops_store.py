@@ -21,6 +21,7 @@ from typing import Any
 import duckdb
 
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 OPS_TABLES = ("risk_halt_state", "risk_halt_events", "admin_audit_log")
 
@@ -168,7 +169,7 @@ class OpsRepo:
                 [limit],
             ).fetchall()
             cols = ["event_id", "scope", "action", "reason", "actor", "request_id", "occurred_at"]
-            return [{c: _iso(v) for c, v in zip(cols, r)} for r in rows]
+            return [{c: _iso(v) for c, v in zip(cols, r, strict=False)} for r in rows]
 
         return await self._db.run_async(_do)
 
@@ -235,11 +236,9 @@ class OpsRepo:
             ]
             out = []
             for r in rows:
-                d = {c: _iso(v) for c, v in zip(cols, r)}
-                try:
+                d = {c: _iso(v) for c, v in zip(cols, r, strict=False)}
+                with contextlib.suppress(ValueError):
                     d["params"] = json.loads(d["params"]) if isinstance(d["params"], str) else d["params"]
-                except ValueError:
-                    pass
                 out.append(d)
             return out
 

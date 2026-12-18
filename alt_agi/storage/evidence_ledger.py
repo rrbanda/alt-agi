@@ -29,6 +29,7 @@ from typing import Any, cast
 
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 _COLS = (
     "evidence_id",
@@ -88,13 +89,11 @@ def drop_reason(entry: dict[str, Any]) -> str | None:
 
 
 def _row(row: tuple) -> dict[str, Any]:
-    out = dict(zip(_COLS, row))
+    out = dict(zip(_COLS, row, strict=False))
     for col in _JSON_COLS:
         if isinstance(out.get(col), str):
-            try:
+            with contextlib.suppress(ValueError):
                 out[col] = json.loads(out[col])
-            except ValueError:
-                pass
     for col in ("as_of", "known_at", "recorded_at"):
         if isinstance(out.get(col), datetime):
             out[col] = out[col].astimezone(UTC)

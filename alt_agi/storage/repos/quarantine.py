@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 # Kept on the historical logger name (the query used to run in the router).
 logger = logging.getLogger("alt_agi.api.quarantine")
@@ -98,10 +99,8 @@ class QuarantineRepo:
                 db._db.execute("COMMIT")
                 return {"result": "quarantined", "cascaded_intelligence_ids": cascaded}
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     db._db.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
 
         return await db.run_async(_do)

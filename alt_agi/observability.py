@@ -38,6 +38,7 @@ from prometheus_client import REGISTRY, Counter, Gauge
 from prometheus_client.core import GaugeMetricFamily
 
 from alt_agi.runtime import get_runtime
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -262,10 +263,8 @@ MONITORING_HEARTBEAT_AGE.set_function(_monitoring_heartbeat_age)
 
 def inc_metric(metric, amount: float = 1, **labels: str) -> None:
     """Increment a counter without ever breaking the caller."""
-    try:
+    with contextlib.suppress(Exception):
         (metric.labels(**labels) if labels else metric).inc(amount)
-    except Exception:
-        pass
 
 
 def record_provider_call(provider: str, *, ok: bool) -> None:

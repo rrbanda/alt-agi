@@ -110,7 +110,7 @@ def rank_candidates(
         invert = weights.get(feat, Decimal(0)) < 0
         try:
             nan_mask = [v.is_nan() for v in vals]
-            valid_vals = [v for v, nan in zip(vals, nan_mask) if not nan]
+            valid_vals = [v for v, nan in zip(vals, nan_mask, strict=False) if not nan]
             if not valid_vals:
                 norms = [_d("0.5")] * len(vals)
             else:

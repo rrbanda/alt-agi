@@ -33,7 +33,7 @@
     "alt_agi/pipeline/catalyst_veto.py::check_symbols": 17,
     "alt_agi/pipeline/event_risk.py::build_eligibility": 40,
     "alt_agi/pipeline/event_risk.py::build_event_calendar": 50,
-    "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 32,
+    "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 31,
     "alt_agi/pipeline/runner.py::_run_premarket_scan_if_needed": 20,
     "alt_agi/storage/agent_findings.py::extract_findings": 24,
     "alt_agi/storage/migrate_sqlite.py::migrate": 45,

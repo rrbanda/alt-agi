@@ -43,6 +43,7 @@ from alt_agi.config.roles import ANONYMOUS_TEST_PRINCIPAL, Role, role_registry
 from alt_agi.contracts.errors import AgentWriteForbidden, Forbidden
 from alt_agi.contracts import registry as _registry
 from alt_agi.services.agent_runs import OPERATOR_COPILOT_SKILL, current_run
+import contextlib
 
 # Both sets are derived from the typed-output registry (alt_agi/contracts/registry.py):
 # ADVISORY_TYPED_OUTPUTS — the only typed outputs an agent principal may publish;
@@ -218,10 +219,8 @@ def candidate_snapshot_producers() -> set[str]:
     from alt_agi.services.principals import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
 
     names = set(role_registry().names(Role.CANDIDATE_SNAPSHOT_PRODUCER)) | {pipeline_principal_name()}
-    try:
+    with contextlib.suppress(TokenConfigError):
         names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
-    except TokenConfigError:
-        pass
     return names - set(role_principal_names()) - agent_principals()
 
 
@@ -273,10 +272,8 @@ def trade_snapshot_producers() -> set[str]:
     from alt_agi.services.principals import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
 
     names = set(role_registry().names(Role.TRADE_SNAPSHOT_PRODUCER)) | {pipeline_principal_name()}
-    try:
+    with contextlib.suppress(TokenConfigError):
         names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
-    except TokenConfigError:
-        pass
     return names - set(role_principal_names()) - agent_principals()
 
 

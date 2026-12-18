@@ -25,7 +25,7 @@ def validate_point_in_time(
 ) -> list[str]:
     """Check that each signal_date has available data at or before that date."""
     issues = []
-    for sig, avail in zip(signal_dates, data_available_dates):
+    for sig, avail in zip(signal_dates, data_available_dates, strict=False):
         if avail > sig:
             issues.append(f"Point-in-time violation: signal date {sig} used data available {avail}.")
     return issues

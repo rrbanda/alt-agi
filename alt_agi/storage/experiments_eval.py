@@ -167,4 +167,4 @@ async def experiment_outcome_counts(
         ).fetchone()
 
     row = tuple(await db.run_async(_do)) + tuple(await db.run_async(_no_ops))
-    return {k: int(v or 0) for k, v in zip(OUTCOME_KEYS, row)}
+    return {k: int(v or 0) for k, v in zip(OUTCOME_KEYS, row, strict=False)}

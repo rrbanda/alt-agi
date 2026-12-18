@@ -23,6 +23,7 @@ from typing import Any, cast
 
 
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 OPS_ALERT_TABLES = ("ops_alerts", "ops_alert_events", "ops_monitoring_heartbeat")
 
@@ -61,7 +62,7 @@ _ALERT_COLS = (
 
 
 def _row(r: tuple) -> dict[str, Any]:
-    d = {c: _iso(v) for c, v in zip(_ALERT_COLS, r)}
+    d = {c: _iso(v) for c, v in zip(_ALERT_COLS, r, strict=False)}
     d["labels"] = _loads(d["labels"]) or {}
     d["annotations"] = _loads(d["annotations"]) or {}
     return d
@@ -233,10 +234,8 @@ class OpsAlertRepo:
                     )
                 conn.execute("COMMIT")
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     conn.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
             return out
 
@@ -279,10 +278,8 @@ class OpsAlertRepo:
                     )
                 conn.execute("COMMIT")
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     conn.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
 
         await self._db.run_async(_do)
@@ -446,10 +443,8 @@ class OpsAlertRepo:
                     conn.execute(f"DELETE FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut])  # noqa: S608
                 conn.execute("COMMIT")
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     conn.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
             return {
                 "dry_run": False,

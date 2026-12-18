@@ -34,6 +34,7 @@ from typing import Any
 import duckdb
 
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 KINDS = ("disagreement", "hypothesis", "open_question", "observation_flag", "defect")
 # ``escalated``: filed as a GitHub issue (automatic escalation, migration 13); the issue's
@@ -170,10 +171,8 @@ def _atomic(db: duckdb.DuckDBPyConnection, fn):
         db.execute("COMMIT")
         return out
     except Exception:
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ROLLBACK")
-        except Exception:
-            pass
         raise
 
 
@@ -182,13 +181,11 @@ def _now() -> datetime:
 
 
 def _row(row: tuple) -> dict[str, Any]:
-    out = dict(zip(_COLS, row))
+    out = dict(zip(_COLS, row, strict=False))
     for col in _JSON_COLS:
         if isinstance(out.get(col), str):
-            try:
+            with contextlib.suppress(ValueError):
                 out[col] = json.loads(out[col])
-            except ValueError:
-                pass
     for col in _TS_COLS:
         if isinstance(out.get(col), datetime):
             out[col] = out[col].astimezone(UTC).isoformat()
@@ -217,7 +214,7 @@ class AgentFindingsRepo:
         environment (``evidence.claim_environments``); default = ``environment`` for all."""
         items = extract_findings(typed_output)
         if item_environments is not None and len(item_environments) == len(items):
-            items = [{**it, "environment": env} for it, env in zip(items, item_environments)]
+            items = [{**it, "environment": env} for it, env in zip(items, item_environments, strict=False)]
         else:
             items = [{**it, "environment": environment} for it in items]
 
@@ -447,7 +444,7 @@ class AgentFindingsRepo:
         row = await self._db.run_async(_do)
         if row is None:
             return None
-        out = dict(zip(_ISSUE_COLS, row))
+        out = dict(zip(_ISSUE_COLS, row, strict=False))
         for col in ("filed_at", "state_updated_at"):
             if isinstance(out.get(col), datetime):
                 out[col] = out[col].astimezone(UTC).isoformat()

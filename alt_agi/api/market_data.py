@@ -276,7 +276,7 @@ async def earnings_calendar(
     results = await _asyncio.gather(*tasks, return_exceptions=True)
 
     output: list[dict] = []
-    for sym, res in zip(symbol_list, results):
+    for sym, res in zip(symbol_list, results, strict=False):
         if isinstance(res, Exception):
             output.append(
                 with_errors(

@@ -78,7 +78,7 @@ def return_correlation(returns_a: Sequence[Decimal], returns_b: Sequence[Decimal
         ctx.prec = 60
         mean_a = sum(returns_a) / _d(n)
         mean_b = sum(returns_b) / _d(n)
-        cov = sum((_d(a) - mean_a) * (_d(b) - mean_b) for a, b in zip(returns_a, returns_b)) / _d(n)
+        cov = sum((_d(a) - mean_a) * (_d(b) - mean_b) for a, b in zip(returns_a, returns_b, strict=False)) / _d(n)
         var_a = sum((_d(a) - mean_a) ** 2 for a in returns_a) / _d(n)
         var_b = sum((_d(b) - mean_b) ** 2 for b in returns_b) / _d(n)
         if var_a == 0 or var_b == 0:

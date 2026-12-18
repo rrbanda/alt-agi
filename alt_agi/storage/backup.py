@@ -27,6 +27,7 @@ from typing import Any, cast
 import duckdb
 
 from alt_agi.market_calendar import next_trading_day_at
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,8 @@ def list_backups(backup_dir: str | Path) -> list[dict[str, Any]]:
         (p for p in root.iterdir() if p.is_dir() and _NAME_RE.match(p.name)), key=lambda p: p.name, reverse=True
     ):
         manifest: dict[str, Any] = {}
-        try:
+        with contextlib.suppress(OSError, ValueError):
             manifest = json.loads((d / MANIFEST).read_text())
-        except (OSError, ValueError):
-            pass
         size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
         out.append(
             {

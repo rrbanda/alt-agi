@@ -97,7 +97,7 @@ def parse_market(payload: Any, slug: str) -> tuple[dict[str, Any] | None, str | 
     if not outcomes or prices is None or len(outcomes) != len(prices):
         return None, "outcomes / outcomePrices missing or of different length"
     parsed: list[dict[str, Any]] = []
-    for name, raw in zip(outcomes, prices):
+    for name, raw in zip(outcomes, prices, strict=False):
         try:
             price = float(raw)
         except (TypeError, ValueError):
