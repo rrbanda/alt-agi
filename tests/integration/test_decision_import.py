@@ -1,4 +1,4 @@
-"""Best-effort post-close DECISION import (agent_tier/post_close_import.py) and the
+"""Best-effort post-close DECISION import (services/post_close_import.py) and the
 end-to-end intelligence-gate check it unlocks."""
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import pathlib
 from datetime import datetime
 
-from alt_agi.agent_tier import post_close_import
+from alt_agi.services import post_close_import
 from alt_agi.config import settings
 from alt_agi.observability import BACKEND_DECISION_IMPORTS
 from alt_agi.storage.duckdb_repositories import SnapshotRepo

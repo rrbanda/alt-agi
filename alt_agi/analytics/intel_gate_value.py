@@ -13,7 +13,7 @@ Inputs (all read from alt-agi's own store, under the caller's environment isolat
   ``reason_code`` / ``consumption_result``), ``baseline_quantity``, ``shadow_quantity``
   (the worker's ``doubtful_counterfactual_qty``) and ``actual_quantity``. The *recorded*
   counterfactual. Imported best-effort by the post-close import
-  (agent_tier/post_close_import.import_decisions).
+  (services/post_close_import.import_decisions).
 * Deterministic ``CandidateRanking`` intelligence (alt-agi's own decision record, the one
   the worker gates on) — ``rankings[].tier`` per symbol. Used for the tier only when no
   DECISION record exists for the symbol; a ranked session's symbol that is absent from

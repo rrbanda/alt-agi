@@ -106,7 +106,7 @@ def scheduled_args(skill: str, session_date: str) -> dict[str, Any]:
     if skill == "session-debrief":
         # Whether the post-close import delivered EXECUTIONS / PERFORMANCE: lets the debrief
         # tell "no trades" (inputs complete, zero orders) from "inputs missing" (H1b).
-        from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
+        from alt_agi.services import post_close_import  # noqa: PLC0415
 
         args["inputs"] = post_close_import.inputs_status(session_date)
     return args

@@ -86,6 +86,7 @@ from alt_agi.agent_tier.verification import (
     record_no_op,
 )
 from alt_agi.services import agent_runs as _agent_runs
+from alt_agi.services import post_close_import
 from alt_agi.services.agent_runs import COPILOT_SKILLS, COPILOT_TRIGGER, agent_tier_state
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
@@ -317,7 +318,6 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
                 "detail": detail,
             }
         )
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
 
     return {
         "session_date": session_date,
@@ -331,7 +331,6 @@ async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: dat
     """The debrief waits (bounded) for the post-close import; None = start now."""
     if entry.skill != "session-debrief":
         return None
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
 
     if post_close_import.settled(session_date, now_et):
         return None
@@ -538,15 +537,6 @@ async def experiment_claim_expiry_job() -> None:
         await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
     except Exception:
         logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
-
-
-async def post_close_import_job() -> None:
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
-
-    try:
-        await post_close_import.maybe_import()
-    except Exception:
-        logger.error("agent_tier: post-close import error", exc_info=True)
 
 
 async def schedule_job() -> None:

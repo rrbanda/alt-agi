@@ -130,7 +130,7 @@ alt_agi/
 │   ├── safe_calc.py      # AST-whitelist arithmetic for the `calc` tool (no eval/exec)
 │   ├── experiment_no_op.py # strategy-optimization no-op justification (queue full / no catalog / duplicate)
 │   ├── copilot.py        # Strategy Copilot: request sanitising / run args, COPILOT_ANSWER checks
-│   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend for the debrief
+│   ├── post_close_import.py # shim → services/post_close_import.py (post-close backend import)
 │   ├── escalation.py     # findings → GitHub issue title/body/labels (public-only, redaction, daily caps)
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
@@ -518,7 +518,7 @@ attempts per slot); nothing starts at/after 20:00 ET (a never-attempted slot is 
 `skipped: missed: after cutoff 20:00 ET`). With a daily token budget set, runs that do not fit are
 `skipped` (on demand: 429). On demand: `POST /v1/agent/runs {"skill", "args"}` (admin) → 202.
 
-**Post-close import** (`agent_tier/post_close_import.py`, needs `BACKEND_BASE_URL`): EXECUTIONS and
+**Post-close import** (`services/post_close_import.py`, needs `BACKEND_BASE_URL`): EXECUTIONS and
 PERFORMANCE from alt-backend's export API, due at close + 10 min (16:10 ET; 13:10 on early-close days),
 provenance-verified (fail closed), only once the backend's current session is this date with
 `phase=SESSION_COMPLETE`; retries every 90 s (≤ 8 real failures), gives up at close + 45 min. The
