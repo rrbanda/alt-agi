@@ -60,11 +60,11 @@ def auth_on(monkeypatch):
     monkeypatch.setattr(settings, "MCP_ENABLED", True)
     from alt_agi.api import ratelimit
     ratelimit.reset()
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
     yield
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
 
 
 CATALOG = {
@@ -643,7 +643,7 @@ async def test_autonomous_cycle_on_fakes(client, db):  # noqa: F811
     exp_id = created["experiment_id"]
     assert f"experiment:{exp_id}" in await AgentRunRepo(db).produced_records(run1)
     assert await service._runnable_experiments("strategy-optimization", run1) == [f"experiment:{exp_id}"]
-    service._active = None
+    service.state().active = None
     # 2. runner: primary IMPROVED → replication auto-queued → IMPROVED → PROMOTABLE
     claim = await _claim(client)
     assert claim["experiment"]["experiment_id"] == exp_id

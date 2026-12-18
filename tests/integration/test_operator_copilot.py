@@ -72,7 +72,7 @@ async def _ask_run(run_id: str = "agr_operator00001") -> str:
     await repo.create(run_id=run_id, skill="operator-copilot", trigger="copilot", args=args,
                       session_date=SESSION, requested_by="alt-ui")
     await repo.update(run_id, status="running")
-    service._active = service.ActiveRun(run_id, "operator-copilot", "agent:hermes-agent", SESSION)
+    service.state().active = service.ActiveRun(run_id, "operator-copilot", "agent:hermes-agent", SESSION)
     return run_id
 
 

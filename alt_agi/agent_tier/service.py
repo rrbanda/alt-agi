@@ -50,11 +50,13 @@ from zoneinfo import ZoneInfo
 
 from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
+from alt_agi.agent_tier.state import ActiveRun, AgentTierState
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.agent_records import AgentRecordQueries
+from alt_agi.runtime import get_runtime
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -122,23 +124,9 @@ class NoOpRefused(ValueError):
     pass
 
 
-@dataclass(frozen=True)
-class ActiveRun:
-    run_id: str
-    skill: str
-    model_id: str
-    session_date: str | None
-    strategy_id: str = "ALT-ORB-01"
-    environment: str = "paper"
-
-
-_active: ActiveRun | None = None
-_lock = asyncio.Lock()
-_tasks: set[asyncio.Task] = set()
-
-
-# (run_id, principal) — the agent principal whose reads are recorded in that run's ledger.
-_ledger_owner: tuple[str, str] | None = None
+def state() -> AgentTierState:
+    """This process's agent-tier runtime state (active run, lock, tasks, deferrals)."""
+    return get_runtime().slot(AgentTierState)
 
 
 def ledger_run_for(principal: str | None) -> ActiveRun | None:
@@ -149,15 +137,15 @@ def ledger_run_for(principal: str | None) -> ActiveRun | None:
     other principal (dashboards, researchers, a second agent identity) are never recorded
     and so can never be cited.
     """
-    global _ledger_owner
+    st = state()
     from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
 
-    run = _active
+    run = st.active
     if run is None or not is_agent_principal(principal):
         return None
-    if _ledger_owner is None or _ledger_owner[0] != run.run_id:
-        _ledger_owner = (run.run_id, str(principal))
-    return run if _ledger_owner[1] == principal else None
+    if st.ledger_owner is None or st.ledger_owner[0] != run.run_id:
+        st.ledger_owner = (run.run_id, str(principal))
+    return run if st.ledger_owner[1] == principal else None
 
 
 def current_run() -> ActiveRun | None:
@@ -166,7 +154,7 @@ def current_run() -> ActiveRun | None:
     The active run is process-global, so api/provenance.py also refuses a write by any
     non-agent principal that cites it (or any ``agr_`` run id) as producer_run_id.
     """
-    return _active
+    return state().active
 
 
 def _repo() -> AgentRunRepo:
@@ -295,9 +283,6 @@ def agent_principal_environments() -> frozenset[str] | None:
     return frozenset(out)
 
 
-_confirmed_idle: set[str] = set()  # harness run ids the gateway reported terminal
-
-
 async def gateway_stray_run() -> str | None:
     """A harness run alt-agi started earlier (recent, not completed normally) that the
     gateway still reports active, or None. Best-effort: a status call that fails does
@@ -306,18 +291,19 @@ async def gateway_stray_run() -> str | None:
     Limitation: the Hermes API has no "list runs" endpoint, so runs started on the
     gateway by anyone else are not visible here (see docs: the hermes token is for
     alt-agi-started runs only)."""
+    st = state()
     since = datetime.now(_ET) - timedelta(seconds=max(3600.0, 2 * settings.AGENT_RUN_TIMEOUT_SECONDS))
     for row in await _repo().recent_unconfirmed(since):
         hid = row["harness_run_id"]
-        if hid in _confirmed_idle:
+        if hid in st.confirmed_idle:
             continue
         try:
-            st = await agent_harness.get_run_status(
+            gw_run = await agent_harness.get_run_status(
                 settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
             )
         except Exception:
             continue
-        status = str(st.get("status") or "")
+        status = str(gw_run.get("status") or "")
         if status in agent_harness.ACTIVE_GATEWAY_STATUSES:
             await agent_harness.stop_run(
                 settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
@@ -326,7 +312,7 @@ async def gateway_stray_run() -> str | None:
                 f"gateway still reports harness run {hid} (agent run {row['run_id']}) as {status!r}; "
                 "stop requested — not starting another run until it ends"
             )
-        _confirmed_idle.add(hid)
+        st.confirmed_idle.add(hid)
     return None
 
 
@@ -349,7 +335,7 @@ async def start_run(
     ``before_create`` (async, optional) runs under the run lock right before the run row is
     inserted — a caller-specific admission check (the copilot's per-principal in-flight limit).
     """
-    global _active
+    st = state()
     if not settings.AGENT_URL:
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
     if skill not in AGENT_SKILLS:
@@ -365,9 +351,9 @@ async def start_run(
         timeout = min(timeout, max(1.0, float(timeout_seconds)))
     args = normalize_args(skill, args, session_date)
     session_date = session_date or args.get("session_date")
-    async with _lock:
-        if _active is not None:
-            raise AgentBusy(f"agent run {_active.run_id} ({_active.skill}) is still active")
+    async with st.lock:
+        if st.active is not None:
+            raise AgentBusy(f"agent run {st.active.run_id} ({st.active.skill}) is still active")
         budget = await budget_state()
         if not budget["can_start_run"]:
             from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
@@ -383,7 +369,7 @@ async def start_run(
         await _repo().create(
             run_id=run_id, skill=skill, trigger=trigger, args=args, session_date=session_date, requested_by=requested_by
         )
-        _active = ActiveRun(
+        st.active = ActiveRun(
             run_id,
             skill,
             f"agent:{settings.AGENT_MODEL or 'gateway-default'}",
@@ -392,13 +378,13 @@ async def start_run(
             str(args["environment"]),
         )
     task = asyncio.create_task(_execute(run_id, skill, args, timeout=timeout))
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    st.tasks.add(task)
+    task.add_done_callback(st.tasks.discard)
     return run_id
 
 
 async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: float | None = None) -> None:
-    global _active
+    st = state()
     repo = _repo()
 
     async def _submitted(harness_run_id: str) -> None:
@@ -426,7 +412,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         # Graceful shutdown: the harness has already asked the gateway to stop the run.
         # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
         # retried after the restart instead of being lost for the day.
-        _active = None
+        st.active = None
         from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
 
         try:
@@ -450,7 +436,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         logger.error("agent_tier: run %s crashed: %s", run_id, exc, exc_info=True)
         fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
     finally:
-        _active = None  # writes after this point are refused (run no longer active)
+        st.active = None  # writes after this point are refused (run no longer active)
     _account_tokens(run_id, skill, fields)
     try:
         await repo.finish(run_id, **fields)
@@ -584,9 +570,10 @@ async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
 
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
     """Record a legitimate "nothing to review" outcome for the active run (MCP report_no_op)."""
+    st = state()
     from alt_agi.agent_tier.skill_outputs import is_expected_output  # noqa: PLC0415
 
-    run = _active
+    run = st.active
     if run is None or run.run_id != run_id:
         raise NoOpRefused("no active run")
     produced = await _produced_intelligence(run_id)
@@ -617,7 +604,7 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
 
     produced = await _repo().produced_records(run_id)
     row = await _repo().get(run_id) or {}
-    skill = row.get("skill") or (_active.skill if _active else "")
+    skill = row.get("skill") or getattr(state().active, "skill", "")
     fields: dict[str, Any] = {
         "harness_run_id": result.run_id,
         "status": result.status,
@@ -804,8 +791,6 @@ MISSED_REASON = f"missed: after cutoff {SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')}
 # that instant the import reports ``incomplete``, so the debrief never starts while the
 # import could still deliver, and never waits longer than the import tries.
 
-_deferrals: dict[tuple[str, str], str] = {}  # (skill, session_date) -> why it has not started yet
-
 
 def _as_utc(ts: Any) -> datetime | None:
     if isinstance(ts, datetime):
@@ -843,6 +828,7 @@ def slot_state(attempts: list[dict[str, Any]], now_et: datetime) -> tuple[str, s
 
 async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
     """Today's schedule with the latest attempt (if any) recorded for each entry."""
+    st = state()
     now_et = now_et or datetime.now(_ET)
     session_date = now_et.date().isoformat()
     trading = is_trading_day(now_et)
@@ -852,7 +838,7 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
     for e in entries:
         attempts = await repo.attempts_for(skill=e.skill, trigger="schedule", session_date=session_date)
         run = attempts[-1] if attempts else None
-        state, detail = slot_state(attempts, now_et)
+        slot, detail = slot_state(attempts, now_et)
         items.append(
             {
                 "skill": e.skill,
@@ -864,9 +850,9 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
                 "outcome": run.get("outcome") if run else None,
                 "error": run["error"] if run else None,
                 "attempts": len(attempts),
-                "slot": state,
-                "retry_pending": state in ("open", "retry_wait") and bool(attempts),
-                "deferred": _deferrals.get((e.skill, session_date)),
+                "slot": slot,
+                "retry_pending": slot in ("open", "retry_wait") and bool(attempts),
+                "deferred": st.deferrals.get((e.skill, session_date)),
                 "detail": detail,
             }
         )
@@ -878,9 +864,6 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
         "entries": items,
         "post_close_import": post_close_import.inputs_status(session_date) if trading else None,
     }
-
-
-_schedule_error_logged: str | None = None
 
 
 async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: datetime) -> str | None:
@@ -909,16 +892,16 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
     blocking later slots. A slot never attempted before SCHEDULE_RETRY_CUTOFF is recorded
     as skipped (missed), never started late.
     """
-    global _schedule_error_logged
+    st = state()
     now_et = now_et or datetime.now(_ET)
     if not settings.AGENT_URL or not is_trading_day(now_et):
         return None
     try:
         entries = parse_schedule()
     except ValueError as exc:
-        if _schedule_error_logged != str(exc):
+        if st.schedule_error_logged != str(exc):
             logger.error("agent_tier: schedule disabled — %s", exc)
-            _schedule_error_logged = str(exc)
+            st.schedule_error_logged = str(exc)
         return None
     session_date = now_et.date().isoformat()
     repo = _repo()
@@ -926,17 +909,17 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
         if now_et.time() < entry.at:
             break
         attempts = await repo.attempts_for(skill=entry.skill, trigger="schedule", session_date=session_date)
-        state, detail = slot_state(attempts, now_et)
-        if state in ("taken", "exhausted"):
+        slot, detail = slot_state(attempts, now_et)
+        if slot in ("taken", "exhausted"):
             continue
-        if state == "missed":
+        if slot == "missed":
             await _record_skipped(
                 entry.skill, scheduled_args(entry.skill, session_date), session_date=session_date, reason=MISSED_REASON
             )
             continue
-        if state == "retry_wait":
+        if slot == "retry_wait":
             return None  # sequential: later entries wait for this slot's retry
-        if _active is not None:
+        if st.active is not None:
             return None  # sequential: wait for the active run to finish
         skip = await _schedule_skip_reason(entry, session_date)
         if skip:
@@ -949,7 +932,7 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
             # The debrief waits for the post-close import, but later slots (regime-review,
             # catalyst-review) do not depend on it: they may start meanwhile. The deferred
             # slot is earlier in the order, so it is picked first once it is ready.
-            _deferrals[(entry.skill, session_date)] = wait
+            st.deferrals[(entry.skill, session_date)] = wait
             continue
         # Do not spend a slot attempt while the gateway is down (e.g. alt-agi restarted
         # before the Hermes pod resolves): defer until a probe succeeds. Never raises.
@@ -957,7 +940,7 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
 
         gw = await gateway.probe()
         if not gw.get("up"):
-            _deferrals[(entry.skill, session_date)] = f"agent gateway down: {gw.get('error')}"
+            st.deferrals[(entry.skill, session_date)] = f"agent gateway down: {gw.get('error')}"
             return None
         try:
             run_id = await start_run(
@@ -967,14 +950,14 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
                 requested_by="scheduler",
                 session_date=session_date,
             )
-            _deferrals.pop((entry.skill, session_date), None)
+            st.deferrals.pop((entry.skill, session_date), None)
             if detail:
                 logger.warning("agent_tier: scheduled %s %s", entry.skill, detail)
             return run_id
         except AgentBusy:
             return None  # retry next poll
         except AgentGatewayBusy as exc:
-            _deferrals[(entry.skill, session_date)] = str(exc)
+            st.deferrals[(entry.skill, session_date)] = str(exc)
             logger.warning("agent_tier: scheduled %s deferred — %s", entry.skill, exc)
             return None
         except AgentBudgetExhausted as exc:  # raced with an on-demand run
@@ -1099,9 +1082,10 @@ async def run_scheduler() -> None:
 
 
 async def shutdown() -> None:
-    for task in list(_tasks):
+    st = state()
+    for task in list(st.tasks):
         task.cancel()
-    for task in list(_tasks):
+    for task in list(st.tasks):
         try:
             await task
         except (asyncio.CancelledError, Exception):

@@ -264,7 +264,7 @@ async def test_mixed_audit_only_public_defect_escalates_and_body_leaks_no_paper_
     assert out["environment"] == "paper"                     # record-level scope stays conservative
     envs = {f["details"]["record_ids"][0]: f["environment"] for f in await AgentFindingsRepo(db).list(kind="defect")}
     assert envs == {REC: "public", paper_rec: "paper"}
-    service._active = None
+    service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
     data = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()
     [item] = data["items"]
@@ -305,7 +305,7 @@ async def _mixed_audit_defect(db, client, run_id: str, **regime_defect) -> list[
                         "grounded_in": [ev_pap]}],
             "defects": [defect]})
         assert not res.isError, res.content
-    service._active = None
+    service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
     return await AgentFindingsRepo(db).list(kind="defect")
 
@@ -343,7 +343,7 @@ async def test_pure_public_audit_run_renders_agent_text(db, client):
             "defects": [_defect(statement="Opening gap sign is wrong", expected="a positive gap",
                                 observed="a negative gap", grounded_in=[ev])]})
         assert not res.isError, res.content
-    service._active = None
+    service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
     [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
     assert item["redacted"] is False

@@ -58,9 +58,9 @@ def auth_on(monkeypatch):
     from alt_agi.api import event_risk, ratelimit
     ratelimit.reset()
     event_risk._reset_veto_budget()
-    service._active = None
+    service.state().active = None
     yield
-    service._active = None
+    service.state().active = None
 
 
 def _ctx(source_type: str = "PAPER_ACTUAL", env: str = "paper", session_id: str = "sess-1") -> dict:

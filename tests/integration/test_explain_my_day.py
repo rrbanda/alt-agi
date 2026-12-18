@@ -77,12 +77,12 @@ async def _activate(run_id: str, session_date: str = SESSION, skill: str = "sess
                       args={"session_date": session_date, "strategy_id": "ALT-ORB-01", "environment": "paper"},
                       session_date=session_date, requested_by="test")
     await repo.update(run_id, status="running")
-    service._active = service.ActiveRun(run_id, skill, "agent:hermes-agent", session_date)
+    service.state().active = service.ActiveRun(run_id, skill, "agent:hermes-agent", session_date)
     return run_id
 
 
 async def _finish(db, run_id: str, verified: bool = True) -> None:
-    service._active = None
+    service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=verified)
 
 

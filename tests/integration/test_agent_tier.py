@@ -65,11 +65,11 @@ def auth_on(monkeypatch):
     monkeypatch.setattr(settings, "MCP_ENABLED", True)   # tests that use /mcp enable it explicitly
     from alt_agi.api import ratelimit
     ratelimit.reset()
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
     yield
-    service._active = None
-    service._ledger_owner = None
+    service.state().active = None
+    service.state().ledger_owner = None
 
 
 @pytest_asyncio.fixture
@@ -94,7 +94,7 @@ async def _activate(run_id: str = "agr_testrun0001", skill: str = "session-debri
     await repo.create(run_id=run_id, skill=skill, trigger="test", args={}, session_date="2026-12-15",
                       requested_by="test")
     await repo.update(run_id, status="running")
-    service._active = service.ActiveRun(run_id, skill, "agent:hermes-agent", "2026-12-15")
+    service.state().active = service.ActiveRun(run_id, skill, "agent:hermes-agent", "2026-12-15")
     return run_id
 
 
@@ -201,7 +201,7 @@ async def test_non_agent_cannot_cite_agent_run_id(client):
     assert r.status_code == 422
     assert "only agent principals" in r.text
     # the active run's id is refused even when it does not look like an agr_ id
-    service._active = service.ActiveRun("custom-run-7", "session-debrief", "agent:hermes-agent", None)
+    service.state().active = service.ActiveRun("custom-run-7", "session-debrief", "agent:hermes-agent", None)
     r = await client.post("/v1/intelligence", json=_advisory("borrow-2", "custom-run-7"), headers=H(RESEARCH_TOK))
     assert r.status_code == 422
     # experiments follow the same rule

@@ -46,7 +46,6 @@ import pytest as _pytest
 def reset_module_runtime_state() -> None:
     from alt_agi import events, observability
     from alt_agi.adapters import sec_edgar
-    from alt_agi.agent_tier import gateway, post_close_import, service
     from alt_agi.api import event_risk, ratelimit
     from alt_agi.services import risk
     from alt_agi.pipeline import catalyst_veto, deterministic
@@ -54,25 +53,13 @@ def reset_module_runtime_state() -> None:
     from alt_agi import runtime
 
     # alt_agi.runtime.AppRuntime: every state object moved onto the container
-    # (pipeline runner state + executors, ...) is dropped with the old runtime.
+    # (pipeline runner state + executors, agent-tier active run / lock / tasks /
+    # deferrals, gateway probe cache, post-close import progress, ...) is dropped
+    # with the old runtime.
     runtime.reset_runtime()
     # pipeline/deterministic.py, pipeline/catalyst_veto.py
     deterministic._PENDING_HALT_LIFTS.clear()
     catalyst_veto._cache.clear()
-    # agent_tier/service.py
-    service._active = None
-    service._lock = _asyncio.Lock()
-    service._tasks.clear()
-    service._ledger_owner = None
-    service._confirmed_idle.clear()
-    service._deferrals.clear()
-    service._schedule_error_logged = None
-    # agent_tier/gateway.py (harness status cache)
-    gateway._cache = None
-    gateway._cache_mono = 0.0
-    gateway._lock = _asyncio.Lock()
-    # agent_tier/post_close_import.py
-    post_close_import.reset()
     # services/risk.py (kill-switch read-through cache), api/ratelimit.py
     risk._cache.update(db=None, state=None)
     risk._cache_lock = _asyncio.Lock()
