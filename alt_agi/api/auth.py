@@ -274,6 +274,8 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"POST"}), re.compile(r"/v1/experiments/claim")),
         (frozenset({"POST"}), re.compile(rf"/v1/experiments/{_SEG}/runner-(result|failure)")),
         (frozenset({"GET"}), re.compile(r"/v1/experiments(/.*)?")),
+        # nightly drift replay of vetoed breakouts (skip-lever counterfactuals)
+        (frozenset({"POST"}), re.compile(r"/v1/analytics/levers/skip-replays")),
     ),
     "experiment-promoter": (
         (frozenset({"GET"}), re.compile(rf"/v1/experiments/(promotions|reversals|{_SEG})")),

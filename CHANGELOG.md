@@ -6,11 +6,14 @@ All notable changes to alt-agi are documented here.
 
 ### Added
 
+- **Skip-lever counterfactuals**: `POST /v1/analytics/levers/skip-replays` is open only to the `EXPERIMENT_RUNNER_PRINCIPALS` and the runner role. It stores the alt-backend drift monitor's nightly BAR_MODELED replay of breakouts that `catalyst_veto` / `eligibility_exclusion` vetoed, as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, deterministic id). The lever registry turns these into value verdicts for the skip levers (`value_source: replay`; effect = minus the simulated gross P&L), replacing NOT_MEASURABLE once replays exist
 - **SIGNALS import**: the best-effort post-close import (deterministic id, bounded retries, alongside DECISION) stores alt-backend's SIGNALS snapshot, which has every breakout with its refusal reason and the levers on sizing refusals. The lever registry reports `n_blocked_entries` (entries a lever took below the minimum size) and `n_skipped_signals` (catalyst veto / eligibility exclusion). The Operator Copilot answers "why skipped" from it
 - **Lever guard alert**: the `experiment-promoter` role may POST `/v1/ops/alerts/worker` (also needs `ALT_AGI_WORKER_ALERT_PRINCIPALS`)
 
 ### Fixed
 
+- **Catalyst veto**: 8-K item 3.01 (`DELISTING`) is observe-only too, because voluntary exchange transfers and debt-series notices file it
+- **Debrief on no-fill days** does not wait for a TRADE_OUTCOME the worker never publishes. The TRADE_OUTCOME lookup now accepts account-sourced rows only
 - **Operator Copilot is read-only server-side**: in an operator-copilot run every MCP write tool except `publish_advisory_analysis` is refused, and REST provenance refuses any write citing the run except its AdvisoryAnalysis COPILOT_ANSWER. This includes NOT_RUNNABLE experiments, which the per-run cap did not count
 - **Catalyst veto false positives**: `OFFERING_PRICED` (424B1/4/5) and Form 25 (`DELISTING_FORM25`) are now observe-only (reported in `observed`, no veto), because EDGAR does not say whether they concern equity or a debt series. A whole-request time budget of 12 s (under the worker's 20 s) applies, and a past session is evaluated as of its close
 - **Gate / lever verdict statistics**: HELPS/HURTS now also need at least 30 doubtful trades (gate) and at least 10 sessions with a non-zero effect (gate and levers). The bootstrap over mostly-zero session effects was anti-conservative

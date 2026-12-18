@@ -202,11 +202,43 @@ def signal_counts(signal_snapshots: Iterable[dict[str, Any]]) -> tuple[dict[str,
     return blocked, skipped, len(latest)
 
 
+def skip_replay_effects(replay_snapshots: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{lever_id: {"sessions": {date: effect}, "n": filled replays, "total": Decimal}} from
+    SKIP_REPLAY snapshots (latest per session). effect = −simulated gross P&L of the vetoed
+    breakout (skipping a simulated loser helped)."""
+    out: dict[str, dict[str, Any]] = {}
+    for (_env, sd), snap in sorted(_latest_per_session(replay_snapshots).items()):
+        for it in snap["payload"].get("items") or []:
+            if not isinstance(it, dict) or it.get("lever_id") not in SKIP_DECISION_PREFIX.values():
+                continue
+            if not it.get("sim_filled"):
+                continue
+            pnl = _dec_or_none(it.get("sim_pnl_gross"))
+            if pnl is None:
+                continue
+            lv = out.setdefault(str(it["lever_id"]), {"sessions": {}, "n": 0, "total": Decimal("0")})
+            lv["sessions"][sd] = lv["sessions"].get(sd, Decimal("0")) - pnl
+            lv["n"] += 1
+            lv["total"] -= pnl
+    return out
+
+
+def _dec_or_none(v: Any) -> Decimal | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        d = Decimal(str(v))
+    except Exception:  # noqa: BLE001
+        return None
+    return d if d.is_finite() else None
+
+
 def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iterable[dict[str, Any]],
              cfg: LeverValueConfig | None = None, *, environment: str | None = "paper",
              strategy_id: str | None = None, start: str | None = None, end: str | None = None,
              lever_id: str | None = None,
-             signal_snapshots: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
+             signal_snapshots: Iterable[dict[str, Any]] = (),
+             replay_snapshots: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """The ``LeverRegistry`` report from stored rows. Pure."""
     cfg = cfg or LeverValueConfig()
 
@@ -221,6 +253,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
     trade_snapshots = _in_window(trade_snapshots)
     decision_snapshots = _in_window(decision_snapshots)
     blocked, vetoed, signal_sessions = signal_counts(_in_window(signal_snapshots))
+    replays = skip_replay_effects(_in_window(replay_snapshots))
     trades, skipped = normalize_trades(trade_snapshots)
     decisions = _decisions_with_levers(decision_snapshots)
 
@@ -273,6 +306,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
         n_applied_complete = sum(1 for r in applied if (r["environment"], r["session_date"]) in complete)
         total = sum((r["_effect"] for r in rows), Decimal("0"))
         measurable = cat["kind"] == "size"
+        rep = replays.get(lid) if cat["kind"] == "skip" else None
         obs = observed.get(lid)
         levers_out.append({
             **{k: cat[k] for k in ("lever_id", "source", "kind", "order", "bound", "description")},
@@ -283,10 +317,14 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
             "shares_removed": sum(r["qty_before"] - r["qty_after"] for r in applied),
             "n_blocked_entries": blocked.get(lid, 0),
             "n_skipped_signals": vetoed.get(lid, 0),
-            "total_effect": _money(total) if rows else None,
+            "total_effect": (_money(total) if rows else None) if rep is None else _money(rep["total"]),
+            "value_source": "replay" if rep is not None else ("realized" if measurable else "none"),
             "value": (_verdict(sess_effects, n_applied_complete, cfg) if measurable else
+                      _verdict([float(e) for _, e in sorted(rep["sessions"].items())], rep["n"], cfg)
+                      if rep is not None else
                       {"verdict": "NOT_MEASURABLE",
-                       "reason": "skip lever — excluded symbols have no realized outcome",
+                       "reason": "skip lever — no counterfactual replays of its vetoed breakouts yet "
+                                 "(alt-backend drift monitor posts them nightly)",
                        "evaluable_sessions": 0, "applied_trades": 0, "sessions_helped": 0,
                        "sessions_hurt": 0, "significance": None}),
         })
@@ -334,19 +372,28 @@ async def lever_registry(db, *, environment: str | None = "paper", strategy_id: 
                                            start=start, end=end)
     signals = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id,
                                           start=start, end=end)
+    replays = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id,
+                                          start=start, end=end, snapshot_type="SKIP_REPLAY")
     return evaluate(inputs.trade_snapshots, inputs.decision_snapshots, cfg, environment=environment,
                     strategy_id=strategy_id, start=start, end=end, lever_id=lever_id,
-                    signal_snapshots=signals)
+                    signal_snapshots=signals, replay_snapshots=replays)
 
 
 async def load_signal_snapshots(db, *, environment: str | None, strategy_id: str | None,
-                                start: str | None = None, end: str | None = None) -> list[dict[str, Any]]:
-    """SIGNALS snapshots under the caller's environment isolation (fail closed)."""
+                                start: str | None = None, end: str | None = None,
+                                snapshot_type: str = "SIGNALS") -> list[dict[str, Any]]:
+    """SIGNALS (or SKIP_REPLAY) snapshots under the caller's environment isolation (fail
+    closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
+    explicit account environment, scoped to it."""
     from alt_agi.storage.duckdb_repositories import isolation_clause  # noqa: PLC0415
 
-    iso_sql, iso_params = isolation_clause(environment, True)
+    research = snapshot_type == "SKIP_REPLAY"
+    if research and environment not in ("paper", "live"):
+        return []
+    iso_sql, iso_params = isolation_clause(environment, not research)
     col = "COALESCE(session_date, json_extract_string(payload, '$.session_date'))"
-    sql, params = "", []
+    # replays: only the drift monitor's SHADOW_SIMULATION rows (never fixtures)
+    sql, params = (" AND source_type='SHADOW_SIMULATION'" if research else ""), []
     if strategy_id:
         sql, params = sql + " AND strategy_id=?", [*params, strategy_id]
     if start:
@@ -357,8 +404,8 @@ async def load_signal_snapshots(db, *, environment: str | None, strategy_id: str
     def _do() -> list[dict[str, Any]]:
         rows = db._db.execute(
             f"""SELECT snapshot_id, environment, source_type, session_date, recorded_at, payload
-                FROM snapshots WHERE snapshot_type='SIGNALS' AND {iso_sql}{sql}
-                ORDER BY recorded_at, snapshot_id""", [*iso_params, *params]).fetchall()
+                FROM snapshots WHERE snapshot_type=? AND {iso_sql}{sql}
+                ORDER BY recorded_at, snapshot_id""", [snapshot_type, *iso_params, *params]).fetchall()
         return [{"snapshot_id": r[0], "environment": r[1], "source_type": r[2], "session_date": r[3],
                  "recorded_at": str(r[4]), "payload": r[5]} for r in rows]
     return await db.run_async(_do)

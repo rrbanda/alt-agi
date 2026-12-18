@@ -22,7 +22,8 @@
         "DECISION",
         "TRADE_OUTCOME",
         "UNIVERSE",
-        "SIGNALS"
+        "SIGNALS",
+        "SKIP_REPLAY"
       ],
       "title": "SnapshotType",
       "type": "string"
