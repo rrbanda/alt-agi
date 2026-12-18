@@ -177,7 +177,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_PIPELINE_API_TOKEN` | `""` | plaintext token the in-process pipeline uses (falls back to `API_TOKEN`) |
 | `ALT_AGI_DETERMINISTIC_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | |
 | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | CANDIDATES producers the pipeline ranks (+ pipeline principal + admins) |
-| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker,legacy-api-token,anonymous-test` | TRADE_OUTCOME / DECISION / SIGNALS producers (+ pipeline principal + admins; never role/agent principals) |
+| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker` | TRADE_OUTCOME / DECISION / SIGNALS producers (+ pipeline principal + admins; + `anonymous-test` only when auth is off, + `legacy-api-token` only when `API_TOKEN` is set; never role/agent principals) |
 | `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` / `_BUDGET_WINDOW_SECONDS` | `300` / `60` | per-principal symbols per window on `/v1/market-data/catalyst-vetoes` (429 beyond) |
 | `ALT_AGI_AGENT_PRINCIPALS` | `hermes` | |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | |
