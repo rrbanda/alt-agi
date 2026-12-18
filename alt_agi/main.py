@@ -1,4 +1,5 @@
 """FastAPI application entrypoint — DuckDB persistence."""
+
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as _Request
 
+from alt_agi.api.errors import register_exception_handlers
 from alt_agi.config import settings
 
 # ---------------------------------------------------------------------------
@@ -60,7 +62,11 @@ from alt_agi.api.agent_runs import router as agent_runs_router
 from alt_agi.api.copilot import router as copilot_router
 from alt_agi.api.agent_value import router as agent_value_router
 from alt_agi.api.auth import (
-    LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
+    LEGACY_PRINCIPAL,
+    TokenConfigError,
+    configured_tokens,
+    known_default_tokens_in_use,
+    require_token,
 )
 from alt_agi.api.ratelimit import heavy_analytics_limit, market_data_limit, validate_limits
 from alt_agi.storage import backup as backup_mod
@@ -69,7 +75,7 @@ from alt_agi.ops import freshness as freshness_mod
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
-    format="%(message)s",   # structlog renders the full structured line
+    format="%(message)s",  # structlog renders the full structured line
 )
 logger = logging.getLogger(__name__)
 
@@ -87,18 +93,21 @@ def _pipeline_token_problem() -> str | None:
 
     token = settings.pipeline_token
     if not token:
-        return ("PIPELINE_ENABLED=true but no pipeline token is set "
-                "(ALT_AGI_PIPELINE_API_TOKEN, or legacy ALT_AGI_API_TOKEN)")
+        return (
+            "PIPELINE_ENABLED=true but no pipeline token is set "
+            "(ALT_AGI_PIPELINE_API_TOKEN, or legacy ALT_AGI_API_TOKEN)"
+        )
     principal = authenticate(token)
     if principal is None:
         return "PIPELINE_ENABLED=true but the pipeline token matches no configured API token"
     if not principal.has("write"):
-        return (f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} "
-                "lacks write scope")
+        return f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} lacks write scope"
     producers = deterministic_producers()
     if principal.name not in producers:
-        return (f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} is "
-                f"not in ALT_AGI_DETERMINISTIC_PRODUCERS {sorted(producers)}")
+        return (
+            f"PIPELINE_ENABLED=true but the pipeline token's principal {principal.name!r} is "
+            f"not in ALT_AGI_DETERMINISTIC_PRODUCERS {sorted(producers)}"
+        )
     return None
 
 
@@ -123,6 +132,7 @@ def _agent_tier_problems(tokens) -> list[str]:
     if not settings.mcp_enabled:
         problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
     from alt_agi.agent_tier.service import parse_schedule  # noqa: PLC0415
+
     try:
         if not parse_schedule():
             problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
@@ -130,15 +140,15 @@ def _agent_tier_problems(tokens) -> list[str]:
         problems.append(str(exc))
     if settings.AGENT_DAILY_TOKEN_BUDGET < 0 or settings.AGENT_MAX_TOKENS_PER_RUN < 0:
         problems.append("ALT_AGI_AGENT_*_TOKEN settings must be >= 0 (0 = unlimited)")
-    elif (settings.AGENT_DAILY_TOKEN_BUDGET > 0
-          and settings.AGENT_MAX_TOKENS_PER_RUN > settings.AGENT_DAILY_TOKEN_BUDGET):
+    elif (
+        settings.AGENT_DAILY_TOKEN_BUDGET > 0 and settings.AGENT_MAX_TOKENS_PER_RUN > settings.AGENT_DAILY_TOKEN_BUDGET
+    ):
         problems.append("ALT_AGI_AGENT_MAX_TOKENS_PER_RUN exceeds ALT_AGI_AGENT_DAILY_TOKEN_BUDGET")
     names = agent_principals()
     agents = [e for e in tokens if e.name in names]
     writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
     if not writers:
-        problems.append(f"no ALT_AGI_AGENT_PRINCIPALS principal {sorted(names)} with write scope "
-                        "in ALT_AGI_API_TOKENS")
+        problems.append(f"no ALT_AGI_AGENT_PRINCIPALS principal {sorted(names)} with write scope in ALT_AGI_API_TOKENS")
     admins = sorted(e.name for e in agents if "admin" in e.scopes)
     if admins:
         problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
@@ -154,7 +164,8 @@ def _agent_tier_problems(tokens) -> list[str]:
                 f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT={env!r} is outside the environments list of agent "
                 f"principal(s) {sorted(e.name for e in restricted)} "
                 f"({sorted(set().union(*(e.environments or () for e in restricted)))}) — scheduled runs "
-                "could not read or publish")
+                "could not read or publish"
+            )
     return problems
 
 
@@ -165,9 +176,12 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     token must hold exactly the write scope (never admin: role tokens live in host env files)."""
     from alt_agi.api.experiments import promoter_principals, runner_principals  # noqa: PLC0415
     from alt_agi.api.provenance import _csv, agent_principals, deterministic_producers  # noqa: PLC0415
+
     problems = []
-    for role, names in (("EXPERIMENT_RUNNER_PRINCIPALS", runner_principals()),
-                        ("EXPERIMENT_PROMOTER_PRINCIPALS", promoter_principals())):
+    for role, names in (
+        ("EXPERIMENT_RUNNER_PRINCIPALS", runner_principals()),
+        ("EXPERIMENT_PROMOTER_PRINCIPALS", promoter_principals()),
+    ):
         clash = sorted(names & (agent_principals() | deterministic_producers()))
         if clash:
             problems.append(f"ALT_AGI_{role} {clash} overlap agent principals / deterministic producers")
@@ -175,8 +189,10 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     # is judged on, so one identity must not hold both roles.
     clash = sorted(runner_principals() & promoter_principals())
     if clash:
-        problems.append(f"ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS and ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS "
-                        f"overlap: {clash} (runner and promoter must be distinct principals)")
+        problems.append(
+            f"ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS and ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS "
+            f"overlap: {clash} (runner and promoter must be distinct principals)"
+        )
     # The issue filer records escalated agent findings as GitHub issues: never an agent
     # principal (the agent must not confirm its own findings; the endpoint 403s it anyway).
     clash = sorted(settings.issue_filer_principals & agent_principals())
@@ -193,8 +209,7 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     clash = sorted(workers & agent_principals())
     if clash:
         problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} overlap agent principals")
-    roles = (runner_principals() | promoter_principals() | set(settings.issue_filer_principals)
-             | monitoring)
+    roles = runner_principals() | promoter_principals() | set(settings.issue_filer_principals) | monitoring
     clash = sorted(workers & roles)
     if clash:
         problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} are role principals (confined)")
@@ -202,29 +217,35 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     # a role principal is confined away from the endpoint, a deterministic producer is the pipeline.
     clash = sorted(set(settings.copilot_principals) & (agent_principals() | deterministic_producers() | roles))
     if clash:
-        problems.append(f"ALT_AGI_COPILOT_PRINCIPALS {clash} overlap agent / role principals or "
-                        "deterministic producers")
+        problems.append(
+            f"ALT_AGI_COPILOT_PRINCIPALS {clash} overlap agent / role principals or deterministic producers"
+        )
     clash = sorted(roles & _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS))
     if clash:
         problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
     bad_scopes = sorted(e.name for e in tokens if e.name in roles and set(e.scopes) != {"write"})
     if bad_scopes:
-        problems.append(f"role principal(s) {bad_scopes} must hold exactly the write scope in "
-                        "ALT_AGI_API_TOKENS (not read-only, not admin)")
+        problems.append(
+            f"role principal(s) {bad_scopes} must hold exactly the write scope in "
+            "ALT_AGI_API_TOKENS (not read-only, not admin)"
+        )
     return problems
 
 
 def _pipeline_environment_problem() -> str | None:
     """PIPELINE_ENVIRONMENTS the pipeline principal may not read (every poll would 403)."""
     from alt_agi.api.auth import authenticate  # noqa: PLC0415
+
     principal = authenticate(settings.pipeline_token) if settings.pipeline_token else None
     allowed = getattr(principal, "environments", None)
     if principal is None or allowed is None:
         return None
     denied = [e for e in settings.pipeline_environments if e not in allowed]
     if denied:
-        return (f"ALT_AGI_PIPELINE_ENVIRONMENTS includes {denied} but the pipeline principal "
-                f"{principal.name!r} is restricted to {sorted(allowed)}")
+        return (
+            f"ALT_AGI_PIPELINE_ENVIRONMENTS includes {denied} but the pipeline principal "
+            f"{principal.name!r} is restricted to {sorted(allowed)}"
+        )
     return None
 
 
@@ -247,7 +268,8 @@ def _validate_startup_config() -> None:
     if settings.API_TOKEN:
         logger.warning(
             "config: ALT_AGI_API_TOKEN is DEPRECATED (single shared full-access token, principal=%s). "
-            "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.", LEGACY_PRINCIPAL,
+            "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.",
+            LEGACY_PRINCIPAL,
         )
 
     origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
@@ -269,15 +291,18 @@ def _validate_startup_config() -> None:
         if settings.agent_required:
             problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
         else:
-            logger.warning("config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
-                           "requires the advisory agent tier ON in every deployment")
+            logger.warning(
+                "config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
+                "requires the advisory agent tier ON in every deployment"
+            )
         if problems:
             raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
         if not origins:
             logger.info("config: ALT_AGI_CORS_ORIGINS empty — browser cross-origin access blocked")
     elif defaults_in_use:
-        logger.warning("config: known default token in use for %s — never use in production",
-                       ", ".join(defaults_in_use))
+        logger.warning(
+            "config: known default token in use for %s — never use in production", ", ".join(defaults_in_use)
+        )
     if settings.ENVIRONMENT != "production" and settings.PIPELINE_ENABLED and tokens and settings.require_auth:
         pipeline_problem = _pipeline_token_problem()
         if pipeline_problem:
@@ -291,13 +316,15 @@ def _validate_startup_config() -> None:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
     try:
         from alt_agi.observability import AGENT_TIER_REQUIRED  # noqa: PLC0415
+
         AGENT_TIER_REQUIRED.set(1 if settings.agent_required else 0)
     except Exception:
         pass
     if settings.ENVIRONMENT != "production" and not settings.is_test:
         for problem in _agent_tier_problems(tokens):
-            logger.warning("config: agent tier %s: %s",
-                           "REQUIRED" if settings.agent_required else "mandated ON", problem)
+            logger.warning(
+                "config: agent tier %s: %s", "REQUIRED" if settings.agent_required else "mandated ON", problem
+            )
     if settings.mcp_enabled and not settings.AGENT_URL:
         logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
 
@@ -308,23 +335,26 @@ async def lifespan(app: FastAPI):
     db = DuckDatabase(settings.db_url)
     await asyncio.get_event_loop().run_in_executor(None, db.connect)
     set_duck(db)
-    logger.info(
-        "Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url
-    )
+    logger.info("Intelligence API started env=%s db=%s (DuckDB)", settings.ENVIRONMENT, settings.db_url)
     # Restore the persisted kill-switch state (a halted system stays halted).
     halt_state = await load_halt_state(db, force=True)
     logger.info("risk: trading_allowed=%s (restored from DuckDB)", halt_state["trading_allowed"])
 
     backup_task = None
     if settings.BACKUP_SCHEDULE_ENABLED and settings.db_url != ":memory:":
-        backup_task = asyncio.create_task(backup_mod.run_backup_schedule(
-            get_duck, settings.BACKUP_DIR, settings.BACKUP_RETENTION_COUNT,
-            settings.BACKUP_SCHEDULE_TIME_ET,
-        ))
+        backup_task = asyncio.create_task(
+            backup_mod.run_backup_schedule(
+                get_duck,
+                settings.BACKUP_DIR,
+                settings.BACKUP_RETENTION_COUNT,
+                settings.BACKUP_SCHEDULE_TIME_ET,
+            )
+        )
 
     purge_task = None
     if settings.PURGE_SCHEDULE_ENABLED and settings.db_url != ":memory:":
         from alt_agi.ops.purge import run_purge_schedule  # noqa: PLC0415
+
         purge_task = asyncio.create_task(run_purge_schedule(get_duck, settings.PURGE_SCHEDULE_TIME_ET))
 
     # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
@@ -343,17 +373,22 @@ async def lifespan(app: FastAPI):
     # The loop always runs (gateway probe + agent metrics, so a missing tier is visible
     # to the alert rules); it schedules runs only when AGENT_URL is set.
     from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
+
     agent_task = asyncio.create_task(agent_service.run_scheduler())
     if settings.AGENT_URL:
-        logger.info("Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)",
-                    settings.AGENT_SCHEDULE)
+        logger.info(
+            "Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)", settings.AGENT_SCHEDULE
+        )
     else:
-        logger.warning("Agent tier NOT configured (ALT_AGI_AGENT_URL unset) — mandated ON; "
-                       "scheduled-run alerts will fire on trading days")
+        logger.warning(
+            "Agent tier NOT configured (ALT_AGI_AGENT_URL unset) — mandated ON; "
+            "scheduled-run alerts will fire on trading days"
+        )
 
     async with contextlib.AsyncExitStack() as stack:
         if settings.mcp_enabled:
             from alt_agi.mcp_server.asgi import mcp_lifespan  # noqa: PLC0415
+
             await stack.enter_async_context(mcp_lifespan())
         yield
 
@@ -383,14 +418,20 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
 )
 
+# Domain exceptions (ConflictError, Forbidden, ...) -> HTTP, in one place.
+register_exception_handlers(app)
+
 # Rate limiting — per-principal limits on upstream-provider fan-out endpoints only.
 # Applied as router dependencies below (see alt_agi/api/ratelimit.py).
 
 # Prometheus metrics — GET /metrics. Requires a read-scope token unless
 # ALT_AGI_METRICS_PUBLIC=true (scraper on a trusted network).
-from prometheus_fastapi_instrumentator import Instrumentator  # noqa: PLC0415, E402
+from prometheus_fastapi_instrumentator import Instrumentator  # noqa: E402
+
 Instrumentator().instrument(app).expose(
-    app, include_in_schema=True, tags=["observability"],
+    app,
+    include_in_schema=True,
+    tags=["observability"],
     dependencies=[] if settings.METRICS_PUBLIC else [Depends(require_token)],
 )
 
@@ -426,6 +467,7 @@ def _safe_request_id(raw: str | None) -> str:
 
 class _RequestIDMiddleware(BaseHTTPMiddleware):
     """Log every HTTP request with timing; attach X-Request-ID for correlation."""
+
     async def dispatch(self, request: _Request, call_next):
         structlog.contextvars.clear_contextvars()
         request_id = _safe_request_id(request.headers.get("X-Request-ID"))
@@ -449,6 +491,7 @@ app.add_middleware(AdminAuditMiddleware)
 app.add_middleware(_RequestIDMiddleware)
 # Outermost: reject oversized bodies before any middleware (audit) reads them.
 from alt_agi.api.bodylimit import BodySizeLimitMiddleware  # noqa: E402
+
 app.add_middleware(BodySizeLimitMiddleware)
 
 app.include_router(health_router)
@@ -479,4 +522,5 @@ app.include_router(agent_value_router)
 # or derived from AGENT_URL), so the flag is evaluated at request time.
 from starlette.routing import Route as _Route  # noqa: E402
 from alt_agi.mcp_server.asgi import McpEndpoint  # noqa: E402
+
 app.router.routes.append(_Route("/mcp", endpoint=McpEndpoint(), include_in_schema=False))

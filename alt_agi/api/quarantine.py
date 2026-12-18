@@ -9,23 +9,26 @@ Quarantining a snapshot cascades: every intelligence record that cites it in
 QUARANTINED_FIXTURE in the same transaction and gets its own quarantine_log
 entry (original source_type preserved, reason references the snapshot).
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from alt_agi.contracts.core import SourceType
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import require_token
 from alt_agi.storage.duckdb_database import get_duck
 
 router = APIRouter(prefix="/v1/quarantine", tags=["quarantine"])
 
-_KNOWN_PRODUCTION_INSTALLATIONS = set()  # populated from config
+_KNOWN_PRODUCTION_INSTALLATIONS: set[str] = set()  # populated from config
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _quarantine_record(
@@ -40,9 +43,7 @@ async def _quarantine_record(
     def _do():
         db._db.execute("BEGIN")
         try:
-            existing = db._db.execute(
-                "SELECT record_id FROM quarantine_log WHERE record_id=?", [record_id]
-            ).fetchone()
+            existing = db._db.execute("SELECT record_id FROM quarantine_log WHERE record_id=?", [record_id]).fetchone()
             if existing:
                 db._db.execute("ROLLBACK")
                 return {"result": "already_quarantined", "cascaded_intelligence_ids": []}
@@ -71,9 +72,14 @@ async def _quarantine_record(
                     )
                     db._db.execute(
                         "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
-                        [intel_id, "intelligence",
-                         f"CITES_QUARANTINED_SNAPSHOT {record_id}: {reason}",
-                         now, intel_source_type, note],
+                        [
+                            intel_id,
+                            "intelligence",
+                            f"CITES_QUARANTINED_SNAPSHOT {record_id}: {reason}",
+                            now,
+                            intel_source_type,
+                            note,
+                        ],
                     )
                     cascaded.append(intel_id)
             elif record_type == "intelligence":
@@ -111,23 +117,19 @@ async def quarantine_snapshot(
     db = get_duck()
 
     def _get_source_type():
-        row = db._db.execute(
-            "SELECT source_type FROM snapshots WHERE snapshot_id=?", [snapshot_id]
-        ).fetchone()
+        row = db._db.execute("SELECT source_type FROM snapshots WHERE snapshot_id=?", [snapshot_id]).fetchone()
         return row[0] if row else None
 
     orig = await db.run_async(_get_source_type)
     if orig is None:
-        raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
+        raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
 
-    outcome = await _quarantine_record(
-        snapshot_id, "snapshot", reason, orig, note
-    )
+    outcome = await _quarantine_record(snapshot_id, "snapshot", reason, orig, note)
     return {
         "snapshot_id": snapshot_id,
         "result": outcome["result"],
         "original_source_type": orig,
-        "new_source_type": "QUARANTINED_FIXTURE",
+        "new_source_type": SourceType.QUARANTINED_FIXTURE.value,
         "cascaded_intelligence_ids": outcome["cascaded_intelligence_ids"],
     }
 
@@ -147,6 +149,7 @@ async def list_quarantine_log(
             return rows
         except Exception as exc:
             import logging as _logging
+
             _logging.getLogger(__name__).error("quarantine_log query failed: %s", exc)
             return []
 

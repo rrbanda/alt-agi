@@ -1,4 +1,5 @@
 """Build backends/extractors from settings."""
+
 from __future__ import annotations
 
 import logging
@@ -19,6 +20,7 @@ def build_backend(settings: Any) -> ExtractorBackend:
     provider = (settings.EXTRACTOR_PROVIDER or "openai").lower()
     if provider == "nemotron":
         from alt_agi.adapters.nemotron_decision import NemotronDecisionAdapter  # noqa: PLC0415
+
         url = settings.EXTRACTOR_URL or settings.PIPELINE_NEMOTRON_URL
         if not url:
             raise ExtractorConfigError("EXTRACTOR_PROVIDER=nemotron needs EXTRACTOR_URL or PIPELINE_NEMOTRON_URL")
@@ -55,6 +57,7 @@ def build_pipeline_extractor(base_url: str, token: str, settings: Any | None = N
     """
     if settings is None:
         from alt_agi.config import settings as _s  # noqa: PLC0415
+
         settings = _s
     if not settings.EXTRACTOR_ENABLED:
         return None

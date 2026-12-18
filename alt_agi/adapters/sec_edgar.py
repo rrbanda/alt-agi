@@ -7,6 +7,7 @@ Implements: identifiable User-Agent, rate throttling (100ms between requests),
 Data usage: EDGAR full-text search is free and publicly permitted.
 See: https://efts.sec.gov/LATEST/search-index?q= (documented API).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -49,7 +50,7 @@ def _reserve_request_slot() -> float:
 def _cache_get(cache: dict[str, Any], key: str, now: float) -> str | None:
     """Fresh CIK for ``key`` or None (expired entries are dropped)."""
     entry = cache.get(key)
-    if isinstance(entry, str):          # plain value (pre-TTL format): treat as fresh
+    if isinstance(entry, str):  # plain value (pre-TTL format): treat as fresh
         return entry
     if isinstance(entry, tuple) and len(entry) == 2:
         if now - entry[1] < CIK_CACHE_TTL_SECONDS:
@@ -188,8 +189,7 @@ class SecEdgarAdapter:
         return filings
 
     @staticmethod
-    def _parse_recent(recent: dict, cik: str, forms: list[str] | None,
-                      max_results: int) -> list[dict[str, Any]]:
+    def _parse_recent(recent: dict, cik: str, forms: list[str] | None, max_results: int) -> list[dict[str, Any]]:
         filings: list[dict] = []
         forms_field = recent.get("form", [])
         dates_field = recent.get("filingDate", [])
@@ -205,25 +205,24 @@ class SecEdgarAdapter:
                 continue
             if len(filings) >= max_results:
                 break
-            filings.append({
-                "accession_no": accessions[i] if i < len(accessions) else None,
-                "form": form,
-                "filed_at": dates_field[i] if i < len(dates_field) else None,
-                "description": descriptions[i] if i < len(descriptions) else None,
-                "items": [
-                    it.strip() for it in (items_field[i] if i < len(items_field) else "").split(",")
-                    if it.strip()
-                ],
-                "accepted_at": accepted_field[i] if i < len(accepted_field) else None,
-                "source": "SEC_EDGAR",
-                "cik": cik,
-            })
+            filings.append(
+                {
+                    "accession_no": accessions[i] if i < len(accessions) else None,
+                    "form": form,
+                    "filed_at": dates_field[i] if i < len(dates_field) else None,
+                    "description": descriptions[i] if i < len(descriptions) else None,
+                    "items": [
+                        it.strip() for it in (items_field[i] if i < len(items_field) else "").split(",") if it.strip()
+                    ],
+                    "accepted_at": accepted_field[i] if i < len(accepted_field) else None,
+                    "source": "SEC_EDGAR",
+                    "cik": cik,
+                }
+            )
 
         return filings
 
-    async def full_text_search(
-        self, query: str, *, max_results: int = 5
-    ) -> list[dict[str, Any]]:
+    async def full_text_search(self, query: str, *, max_results: int = 5) -> list[dict[str, Any]]:
         """EDGAR full-text search for filings containing query terms."""
         try:
             data = await self._get(
@@ -238,12 +237,14 @@ class SecEdgarAdapter:
         results = []
         for hit in hits[:max_results]:
             src = hit.get("_source", {})
-            results.append({
-                "accession_no": src.get("accession_no"),
-                "entity_name": src.get("entity_name"),
-                "form": src.get("form_type"),
-                "filed_at": src.get("file_date"),
-                "description": src.get("file_num"),
-                "source": "SEC_EDGAR",
-            })
+            results.append(
+                {
+                    "accession_no": src.get("accession_no"),
+                    "entity_name": src.get("entity_name"),
+                    "form": src.get("form_type"),
+                    "filed_at": src.get("file_date"),
+                    "description": src.get("file_num"),
+                    "source": "SEC_EDGAR",
+                }
+            )
         return results

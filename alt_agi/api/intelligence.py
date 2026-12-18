@@ -1,58 +1,44 @@
 """Intelligence record publication and retrieval — DuckDB backed, canonical response."""
+
 from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from pydantic import ValidationError
 
+from alt_agi.contracts.core import SourceType
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
-from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, EvidenceEntry, IntelligenceRecord
+from alt_agi.contracts.registry import TYPED_OUTPUT_SPECS, typed_output_model
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
-    MARKET_WIDE_STRATEGY_ID,
     MARKET_WIDE_TYPED_OUTPUT_TYPES,
-    ConflictError,
     IntelligenceRepo,
     SnapshotRepo,
     is_market_wide,
     isolation_description,
 )
 
-from alt_agi.api.auth import LEGACY_PRINCIPAL  # noqa: E402
-from alt_agi.api.provenance import (  # noqa: E402
+from alt_agi.api.auth import LEGACY_PRINCIPAL
+from alt_agi.api.provenance import (
     OPERATIONAL_TYPED_OUTPUTS,
     deterministic_producers as _deterministic_producers,
     grounding_errors,
     provenance_errors,
 )
-from alt_agi.storage.digests import intelligence_digest  # noqa: E402
+from alt_agi.storage.digests import intelligence_digest
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
-_VALID_TYPED_OUTPUT_TYPES = {
-    "MarketRegimeAssessment",
-    "CatalystAssessment",
-    "CandidateRanking",
-    "PortfolioContext",
-    "StrategyProfileRecommendation",
-    "ExecutionProfileRecommendation",
-    "ExperimentSpecification",
-    "ExperimentResult",
-    "PerformanceEvaluation",
-    "PremktScanResult",
-    "TradeSignal",
-    "PositionSizeRecommendation",
-    "ExecutionAnalysis",
-    "EventCalendar", "EligibilityAssessment",
-    "AdvisoryAnalysis",
-    "",
-}
+# Every registered typed output, plus "" (no typed output).
+_VALID_TYPED_OUTPUT_TYPES = set(TYPED_OUTPUT_SPECS) | {""}
 
 
 def _parse_ts(v: str) -> datetime:
@@ -79,7 +65,7 @@ def parse_known_at(v: str | None) -> datetime | None:
         raise HTTPException(status_code=422, detail="known_at must be an ISO-8601 timestamp")
     if dt.tzinfo is None:
         raise HTTPException(status_code=422, detail="known_at must be timezone-aware")
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 def _intel_repo() -> IntelligenceRepo:
@@ -93,6 +79,7 @@ def _snap_repo() -> SnapshotRepo:
 async def _copilot_filter(principal: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop COPILOT_ANSWER records the principal may not read (GET /v1/copilot/requests rule)."""
     from alt_agi.api.copilot import filter_copilot_answers  # noqa: PLC0415
+
     return await filter_copilot_answers(principal, rows)
 
 
@@ -105,7 +92,9 @@ async def history_query(
     recorded_after: str | None = Query(None),
     recorded_before: str | None = Query(None),
     environment: str | None = Query(None, description="paper | live. Omitted → PUBLIC_OBSERVATION only (fail closed)."),
-    exclude_fixtures: bool = Query(True, description="false → also return research/fixture/quarantined records (audit)"),
+    exclude_fixtures: bool = Query(
+        True, description="false → also return research/fixture/quarantined records (audit)"
+    ),
     known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     limit: int = Query(100, ge=1, le=500),
     _auth=Depends(require_token),
@@ -166,41 +155,9 @@ async def generating_records(_auth=Depends(require_token)) -> dict:
                            "started_at":"2026-11-28T09:35:32+00:00"}],"count":1}
     """
     from alt_agi.storage.duckdb_database import get_generation_registry
+
     entries = get_generation_registry()
     return {"generating": entries, "count": len(entries)}
-
-
-_TYPED_OUTPUT_VALIDATORS: dict[str, type] = {}
-
-
-def _build_validators() -> None:
-    """Lazily populate typed_output validator map from contracts.core Pydantic models."""
-    from alt_agi.contracts.core import (
-        MarketRegimeAssessment, CatalystAssessment, CandidateRanking,
-        PortfolioContext, StrategyProfileRecommendation,
-        ExecutionProfileRecommendation, ExperimentSpecification,
-        ExperimentResult, PremktScanResult, PerformanceEvaluation,
-        TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
-    )
-    _TYPED_OUTPUT_VALIDATORS.update({
-        "MarketRegimeAssessment": MarketRegimeAssessment,
-        "CatalystAssessment": CatalystAssessment,
-        "CandidateRanking": CandidateRanking,
-        "PortfolioContext": PortfolioContext,
-        "StrategyProfileRecommendation": StrategyProfileRecommendation,
-        "ExecutionProfileRecommendation": ExecutionProfileRecommendation,
-        "ExperimentSpecification": ExperimentSpecification,
-        "ExperimentResult": ExperimentResult,
-        "PremktScanResult": PremktScanResult,
-        "PerformanceEvaluation": PerformanceEvaluation,
-        "TradeSignal": TradeSignal,
-        "PositionSizeRecommendation": PositionSizeRecommendation,
-        "ExecutionAnalysis": ExecutionAnalysis,
-    })
-    from alt_agi.contracts.core import EligibilityAssessment, EventCalendar  # noqa: PLC0415
-    _TYPED_OUTPUT_VALIDATORS.update({"EventCalendar": EventCalendar, "EligibilityAssessment": EligibilityAssessment})
-    from alt_agi.contracts.advisory import AdvisoryAnalysis  # noqa: PLC0415
-    _TYPED_OUTPUT_VALIDATORS["AdvisoryAnalysis"] = AdvisoryAnalysis
 
 
 def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: list[str]) -> None:
@@ -209,17 +166,12 @@ def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: li
     Uses contracts/core.py models — the same schemas exported to contracts/v1/*.json.
     Pydantic v2 model_validate handles string→datetime coercion automatically.
     """
-    if not _TYPED_OUTPUT_VALIDATORS:
-        _build_validators()
-
-    model_cls = _TYPED_OUTPUT_VALIDATORS.get(typed_output_type)
+    model_cls = typed_output_model(typed_output_type)
     if model_cls is None:
         return  # unknown or empty type — outer validation already flagged it
 
     if not isinstance(typed_output, dict):
-        errors.append(
-            f"typed_output must be a JSON object for typed_output_type={typed_output_type!r}"
-        )
+        errors.append(f"typed_output must be a JSON object for typed_output_type={typed_output_type!r}")
         return
 
     try:
@@ -228,9 +180,7 @@ def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: li
         msg = str(exc)
         if len(msg) > 300:
             msg = msg[:300] + "..."
-        errors.append(
-            f"typed_output does not conform to {typed_output_type} schema: {msg}"
-        )
+        errors.append(f"typed_output does not conform to {typed_output_type} schema: {msg}")
 
 
 def _normalized_record(body: dict[str, Any]) -> dict[str, Any]:
@@ -238,8 +188,15 @@ def _normalized_record(body: dict[str, Any]) -> dict[str, Any]:
     IntelligenceRecord contract model (the same model exported to contracts/v1)."""
     ctx = body.get("context")
     ctx = dict(ctx) if isinstance(ctx, dict) else {}
-    for f in ("installation_id", "environment", "account_ref", "strategy_id",
-              "strategy_version", "config_digest", "data_feed"):
+    for f in (
+        "installation_id",
+        "environment",
+        "account_ref",
+        "strategy_id",
+        "strategy_version",
+        "config_digest",
+        "data_feed",
+    ):
         if ctx.get(f) is None:
             ctx[f] = ""
     return {
@@ -286,11 +243,15 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
     # source_type is required and must agree with the trading environment so the
     # read-side isolation (LIVE_ACTUAL⇔live, PAPER_ACTUAL⇔paper) cannot be bypassed.
     _valid_source_types = {
-        "LIVE_ACTUAL", "PAPER_ACTUAL", "HISTORICAL_REPLAY",
-        "SHADOW_SIMULATION", "PUBLIC_OBSERVATION",
-        "SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE",
+        SourceType.LIVE_ACTUAL.value,
+        SourceType.PAPER_ACTUAL.value,
+        SourceType.HISTORICAL_REPLAY.value,
+        SourceType.SHADOW_SIMULATION.value,
+        SourceType.PUBLIC_OBSERVATION.value,
+        SourceType.SYNTHETIC_FIXTURE.value,
+        SourceType.QUARANTINED_FIXTURE.value,
     }
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     ctx_source_type = ctx.get("source_type") or ""
     ctx_env = ctx.get("environment") or ""
     if not ctx_source_type:
@@ -317,12 +278,8 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
         errors.append(f"Unsupported typed_output_type: {tot!r}")
 
     # Reject recommendations from INSUFFICIENT_DATA records
-    if status == "INSUFFICIENT_DATA" and tot in (
-        "StrategyProfileRecommendation", "ExecutionProfileRecommendation"
-    ):
-        errors.append(
-            f"typed_output_type {tot!r} cannot be published from an INSUFFICIENT_DATA record"
-        )
+    if status == "INSUFFICIENT_DATA" and tot in ("StrategyProfileRecommendation", "ExecutionProfileRecommendation"):
+        errors.append(f"typed_output_type {tot!r} cannot be published from an INSUFFICIENT_DATA record")
 
     # Validate evidence IDs are unique and no future evidence
     evidence = body.get("evidence", [])
@@ -382,7 +339,9 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
                         continue
                     cr = r.get("contextual_rank")
                     if cr is not None and (not isinstance(cr, int) or cr < 1):
-                        errors.append(f"CandidateRanking.rankings[{r.get('symbol')}].contextual_rank must be a positive integer")
+                        errors.append(
+                            f"CandidateRanking.rankings[{r.get('symbol')}].contextual_rank must be a positive integer"
+                        )
 
     # A COMPLETE record must carry its typed output — consumers act on it.
     if status == "COMPLETE" and body.get("typed_output") is None:
@@ -402,14 +361,12 @@ def _environment_consistency_errors(source_type: str, environment: str) -> list[
     required_env = ENVIRONMENT_BOUND_SOURCE_TYPES.get(source_type)
     if required_env and environment != required_env:
         errors.append(
-            f"context.source_type {source_type} requires context.environment={required_env!r}, "
-            f"got {environment!r}"
+            f"context.source_type {source_type} requires context.environment={required_env!r}, got {environment!r}"
         )
     return errors
 
 
-def _may_supersede(producer: str, owner: str | None, is_admin: bool,
-                   deterministic: set[str]) -> bool:
+def _may_supersede(producer: str, owner: str | None, is_admin: bool, deterministic: set[str]) -> bool:
     """Supersession ownership rule.
 
     - A principal may supersede its own records; admin may supersede anything.
@@ -447,17 +404,24 @@ async def create_intelligence(
     elif not market_wide and body_ctx.get("strategy_id") == MARKET_WIDE_STRATEGY_ID:
         # The reserved id is shared with every strategy on read; only PUBLIC_OBSERVATION
         # records of a market-wide typed output type may carry it.
-        raise HTTPException(status_code=422, detail={"errors": [
-            f"strategy_id {MARKET_WIDE_STRATEGY_ID!r} is reserved for PUBLIC_OBSERVATION "
-            f"records of {sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)}; got "
-            f"typed_output_type={body.get('typed_output_type')!r} "
-            f"source_type={body_ctx.get('source_type')!r}"
-        ]})
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "errors": [
+                    f"strategy_id {MARKET_WIDE_STRATEGY_ID!r} is reserved for PUBLIC_OBSERVATION "
+                    f"records of {sorted(MARKET_WIDE_TYPED_OUTPUT_TYPES)}; got "
+                    f"typed_output_type={body.get('typed_output_type')!r} "
+                    f"source_type={body_ctx.get('source_type')!r}"
+                ]
+            },
+        )
 
     # Principals with an environments list may only write records they could read.
-    enforce_record_access(getattr(request.state, "principal", None),
-                          (body.get("context") or {}).get("source_type"),
-                          (body.get("context") or {}).get("environment"))
+    enforce_record_access(
+        getattr(request.state, "principal", None),
+        (body.get("context") or {}).get("source_type"),
+        (body.get("context") or {}).get("environment"),
+    )
 
     # Verify referenced snapshots exist and check cross-scope strategy_id
     snap_ids = body.get("input_snapshot_ids", [])
@@ -476,7 +440,9 @@ async def create_intelligence(
                 try:
                     snap = await snap_repo.get_by_id(sid)
                 except Exception as exc:
-                    raise HTTPException(status_code=503, detail=f"Database error reading snapshot {sid!r}: {exc}") from exc
+                    raise HTTPException(
+                        status_code=503, detail=f"Database error reading snapshot {sid!r}: {exc}"
+                    ) from exc
                 if snap:
                     snap_ctx = snap.get("context", {})
                     snap_strat = snap_ctx.get("strategy_id", "")
@@ -487,7 +453,7 @@ async def create_intelligence(
             if scope_errors:
                 raise HTTPException(status_code=422, detail={"errors": scope_errors})
         source_types = await snap_repo.get_source_types(snap_ids)
-        quarantined = [sid for sid in snap_ids if source_types.get(sid) == "QUARANTINED_FIXTURE"]
+        quarantined = [sid for sid in snap_ids if source_types.get(sid) == SourceType.QUARANTINED_FIXTURE.value]
         if quarantined:
             raise HTTPException(
                 status_code=422,
@@ -506,31 +472,38 @@ async def create_intelligence(
     producer_is_deterministic = producer in deterministic_producers
     claimed_model = body.get("model_id", "deterministic") or "deterministic"
     if claimed_model == "deterministic" and not producer_is_deterministic:
-        raise HTTPException(status_code=403, detail=(
-            f"principal {producer!r} may not publish model_id='deterministic' "
-            f"(reserved for: {sorted(deterministic_producers)})"
-        ))
-    _typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"principal {producer!r} may not publish model_id='deterministic' "
+                f"(reserved for: {sorted(deterministic_producers)})"
+            ),
+        )
+    _typed = typed_raw if isinstance(typed_raw := body.get("typed_output"), dict) else {}
     prov_errors = await provenance_errors(
-        producer=producer, model_id=claimed_model,
+        producer=producer,
+        model_id=claimed_model,
         producer_run_id=body.get("producer_run_id"),
         typed_output_type=body.get("typed_output_type", ""),
         analysis_kind=_typed.get("analysis_kind"),
     )
     if not prov_errors:
         prov_errors = await grounding_errors(
-            producer=producer, producer_run_id=body.get("producer_run_id"),
-            kind="intelligence", body=body)
+            producer=producer, producer_run_id=body.get("producer_run_id"), kind="intelligence", body=body
+        )
     if prov_errors:
         raise HTTPException(status_code=422, detail={"errors": prov_errors})
     # Operational records (shared market-wide / consumed by the ORB worker) come only
     # from the deterministic producers' identity, whatever model_id they declare.
     tot = body.get("typed_output_type", "")
     if tot in OPERATIONAL_TYPED_OUTPUTS and not producer_is_deterministic:
-        raise HTTPException(status_code=403, detail=(
-            f"principal {producer!r} may not publish operational typed output {tot!r} "
-            f"(reserved for: {sorted(deterministic_producers)})"
-        ))
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"principal {producer!r} may not publish operational typed output {tot!r} "
+                f"(reserved for: {sorted(deterministic_producers)})"
+            ),
+        )
 
     row = {
         "intelligence_id": body["intelligence_id"],
@@ -600,10 +573,7 @@ async def create_intelligence(
         if sup_errors:
             raise HTTPException(status_code=422, detail={"errors": sup_errors})
 
-    try:
-        result = await intel_repo.insert(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await intel_repo.insert(row)  # ConflictError -> 409 (alt_agi.api.errors)
 
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
@@ -612,6 +582,7 @@ async def create_intelligence(
     # Publish SSE events — fire-and-forget, never blocks or rolls back the insert
     try:
         from alt_agi import events as _events  # noqa: PLC0415
+
         # Market-wide records broadcast to every strategy's subscribers (None = all).
         _strategy_id = None if market_wide else (body.get("context") or {}).get("strategy_id")
         _session_date = (body.get("context") or {}).get("session_date")
@@ -661,26 +632,37 @@ async def create_intelligence(
 async def _record_agent_findings(body: dict[str, Any], producer: str) -> None:
     from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.storage.agent_findings import AgentFindingsRepo  # noqa: PLC0415
+
     if not is_agent_principal(producer):
         return
     from alt_agi.agent_tier.evidence import claim_environments  # noqa: PLC0415
     from alt_agi.storage.agent_findings import extract_findings  # noqa: PLC0415
+
     ctx = body.get("context") or {}
     try:
         typed = body.get("typed_output") or {}
         # Each finding's environment comes from the evidence IT cites (a public-only defect
         # of a mixed audit stays public); the record's own scope is unchanged.
         item_envs = await claim_environments(
-            extract_findings(typed), run_id=body["producer_run_id"], skill=body.get("skill_name"),
-            record_environment=ctx.get("environment"))
+            extract_findings(typed),
+            run_id=body["producer_run_id"],
+            skill=body.get("skill_name"),
+            record_environment=ctx.get("environment"),
+        )
         await AgentFindingsRepo(get_duck()).record_from_advisory(
-            intelligence_id=body["intelligence_id"], run_id=body["producer_run_id"],
-            typed_output=typed, skill=body.get("skill_name"),
-            session_date=ctx.get("session_date"), strategy_id=ctx.get("strategy_id"),
-            environment=ctx.get("environment"), item_environments=item_envs)
+            intelligence_id=body["intelligence_id"],
+            run_id=body["producer_run_id"],
+            typed_output=typed,
+            skill=body.get("skill_name"),
+            session_date=ctx.get("session_date"),
+            strategy_id=ctx.get("strategy_id"),
+            environment=ctx.get("environment"),
+            item_environments=item_envs,
+        )
     except Exception:
         logging.getLogger(__name__).warning(
-            "agent findings extraction failed for %s", body.get("intelligence_id"), exc_info=True)
+            "agent findings extraction failed for %s", body.get("intelligence_id"), exc_info=True
+        )
 
 
 @router.get("")
@@ -690,14 +672,16 @@ async def list_intelligence(
     environment: str | None = Query(
         None,
         description="paper | live. LIVE_ACTUAL is returned only for live, PAPER_ACTUAL only for paper; "
-                    "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
+        "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
     ),
     account_ref: str | None = Query(None),
     session_date: str | None = Query(None),
     source_type: str | None = Query(None),
     typed_output_type: str | None = Query(None),
     as_of_before: str | None = Query(None),
-    updated_since: str | None = Query(None, description="ISO-8601 timestamp — return only records recorded after this time (incremental sync)"),
+    updated_since: str | None = Query(
+        None, description="ISO-8601 timestamp — return only records recorded after this time (incremental sync)"
+    ),
     exclude_expired: bool = Query(True),
     exclude_fixtures: bool = Query(True, description="false → also return research/fixture records (admin/audit)"),
     exclude_superseded: bool = Query(True, description="Exclude records superseded by a newer Hermes-enhanced record"),
@@ -775,7 +759,7 @@ async def export_intelligence(
         raise HTTPException(status_code=422, detail="format must be 'jsonl' or 'json'")
 
     known = parse_known_at(known_at)
-    anchor = known or _dt.datetime.now(_dt.timezone.utc)
+    anchor = known or _dt.datetime.now(_dt.UTC)
     cutoff = (anchor - _dt.timedelta(days=days)).isoformat()
     repo = _intel_repo()
     rows = await repo.historical_query(
@@ -790,16 +774,21 @@ async def export_intelligence(
     rows = await _copilot_filter(_auth, rows)
 
     if format == "jsonl":
+
         def _gen():
             for r in rows:
                 yield json.dumps(r, default=str) + "\n"
+
         return StreamingResponse(
             _gen(),
             media_type="application/x-ndjson",
             headers={"Content-Disposition": f'attachment; filename="intelligence-{strategy_id}-{days}d.jsonl"'},
         )
     return {
-        "items": rows, "count": len(rows), "strategy_id": strategy_id, "days": days,
+        "items": rows,
+        "count": len(rows),
+        "strategy_id": strategy_id,
+        "days": days,
         "isolation": isolation_description(environment, True),
     }
 
@@ -809,15 +798,20 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     repo = _intel_repo()
     row = await repo.get_by_id(intelligence_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
+        raise NotFound(detail=f"Intelligence record {intelligence_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     from alt_agi.api.copilot import copilot_answer_readable  # noqa: PLC0415
+
     if not await copilot_answer_readable(_auth, row):
-        raise HTTPException(status_code=403, detail={
-            "error": "COPILOT_FORBIDDEN", "principal": getattr(_auth, "name", None),
-            "detail": "a COPILOT_ANSWER is readable only by its requester, "
-                      "ALT_AGI_COPILOT_PRINCIPALS or admin"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "COPILOT_FORBIDDEN",
+                "principal": getattr(_auth, "name", None),
+                "detail": "a COPILOT_ANSWER is readable only by its requester, ALT_AGI_COPILOT_PRINCIPALS or admin",
+            },
+        )
     return row
 
 
@@ -832,8 +826,8 @@ premarket_router = APIRouter(prefix="/v1/premarket-scan", tags=["premarket-scan"
 async def get_premarket_scan(
     session_date: str | None = Query(None),
     strategy_id: str | None = Query(
-        None, description="Optional. The scan is market-wide (strategy_id __market__) and is "
-                          "returned for any strategy_id.",
+        None,
+        description="Optional. The scan is market-wide (strategy_id __market__) and is returned for any strategy_id.",
     ),
     known_at: str | None = Query(None, description=KNOWN_AT_DESCRIPTION),
     _auth=Depends(require_token),
@@ -854,8 +848,7 @@ async def get_premarket_scan(
 
     known = parse_known_at(known_at)
     # Session dates are US/Eastern trading days, not UTC calendar days.
-    today = session_date or (known or datetime.now(timezone.utc)).astimezone(
-        ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    today = session_date or (known or datetime.now(UTC)).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     repo = _intel_repo()
     # PremktScanResult is PUBLIC_OBSERVATION, so the fail-closed default isolation
     # (no environment → PUBLIC_OBSERVATION only) is exactly the right scope.
@@ -876,8 +869,7 @@ async def get_premarket_scan(
             "session_date": today,
             "candidates": [],
             "limitations": [
-                "No pre-market scan available for this session — "
-                "alt-backend will use ADV-based universe fallback"
+                "No pre-market scan available for this session — alt-backend will use ADV-based universe fallback"
             ],
         }
     record = rows[0]
@@ -896,9 +888,8 @@ async def get_premarket_scan(
             "available": False,
             "session_date": today,
             "candidates": [],
-            "limitations": limitations + [
-                "No valid candidates in stored scan — alt-backend will use ADV-based universe fallback"
-            ],
+            "limitations": limitations
+            + ["No valid candidates in stored scan — alt-backend will use ADV-based universe fallback"],
         }
     return {
         "available": True,

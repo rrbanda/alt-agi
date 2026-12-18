@@ -7,6 +7,7 @@ POST /v1/agent/runs          (admin) — run one named agent skill now with JSON
      Admin, not write: it spends LLM budget and drives an agent that holds a write
      token, and the agent's own (write) principal must not be able to spawn runs.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier import service
 from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
@@ -60,7 +62,8 @@ def principal_environments(principal: Any) -> frozenset[str] | None:
 
 def run_environment(row: dict[str, Any]) -> str:
     from alt_agi.config import settings  # noqa: PLC0415
-    args = row.get("args") if isinstance(row.get("args"), dict) else {}
+
+    args = args_raw if isinstance(args_raw := row.get("args"), dict) else {}
     return str(args.get("environment") or settings.AGENT_SCHEDULE_ENVIRONMENT or "paper")
 
 
@@ -75,25 +78,34 @@ async def list_agent_runs(
 ) -> dict:
     """Runs visible to the caller: a token with an ``environments`` list sees only runs
     whose account environment is in it (ENVIRONMENT_FORBIDDEN for other environment=)."""
-    items = await AgentRunRepo(get_duck()).list(skill=skill, status=status,
-                                                session_date=session_date, limit=limit,
-                                                environments=principal_environments(_auth),
-                                                environment=environment)
+    items = await AgentRunRepo(get_duck()).list(
+        skill=skill,
+        status=status,
+        session_date=session_date,
+        limit=limit,
+        environments=principal_environments(_auth),
+        environment=environment,
+    )
     from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+
     items = [redact_run(r, _auth) for r in items]
     active = service.current_run()
-    return {"items": items, "count": len(items),
-            "active_run_id": active.run_id if active else None,
-            "allowed_skills": sorted(service.AGENT_SKILLS)}
+    return {
+        "items": items,
+        "count": len(items),
+        "active_run_id": active.run_id if active else None,
+        "allowed_skills": sorted(service.AGENT_SKILLS),
+    }
 
 
 @router.get("/runs/{run_id}")
 async def get_agent_run(run_id: str, _auth=Depends(require_token)) -> dict:
     row = await AgentRunRepo(get_duck()).get(run_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"agent run {run_id!r} not found")
+        raise NotFound(detail=f"agent run {run_id!r} not found")
     enforce_environment(_auth, run_environment(row))
     from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+
     return redact_run(row, _auth)
 
 
@@ -106,7 +118,9 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         args.setdefault("session_date", body.session_date)
     try:
         run_id = await service.start_run(
-            body.skill, args, trigger="on_demand",
+            body.skill,
+            args,
+            trigger="on_demand",
             requested_by=getattr(principal, "name", "unknown"),
             session_date=body.session_date or args.get("session_date"),
         )
@@ -120,5 +134,4 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except service.AgentBudgetExhausted as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
-    return {"run_id": run_id, "status": "queued",
-            "message": "Agent run started — poll GET /v1/agent/runs/{run_id}"}
+    return {"run_id": run_id, "status": "queued", "message": "Agent run started — poll GET /v1/agent/runs/{run_id}"}

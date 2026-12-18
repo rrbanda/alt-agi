@@ -13,6 +13,7 @@ model alone:
 4. After the model replies, ``validate_citations`` rejects outputs citing ids that
    were not in the input and outputs whose evidence rests only on flagged items.
 """
+
 from __future__ import annotations
 
 import re
@@ -48,10 +49,29 @@ REDACTION = "[REDACTED-INSTRUCTION]"
 # Press-release wires and established financial outlets. Matching is on the
 # source/domain string (Marketaux supplies a domain such as "reuters.com").
 _NEWSWIRE_SOURCES = (
-    "businesswire", "prnewswire", "globenewswire", "accesswire", "newsfile",
-    "reuters", "bloomberg", "wsj", "dowjones", "dow jones", "barrons", "marketwatch",
-    "cnbc", "ft.com", "financial times", "apnews", "associated press", "nasdaq.com",
-    "seekingalpha", "benzinga", "investors.com", "fiercebiotech", "fiercepharma",
+    "businesswire",
+    "prnewswire",
+    "globenewswire",
+    "accesswire",
+    "newsfile",
+    "reuters",
+    "bloomberg",
+    "wsj",
+    "dowjones",
+    "dow jones",
+    "barrons",
+    "marketwatch",
+    "cnbc",
+    "ft.com",
+    "financial times",
+    "apnews",
+    "associated press",
+    "nasdaq.com",
+    "seekingalpha",
+    "benzinga",
+    "investors.com",
+    "fiercebiotech",
+    "fiercepharma",
 )
 
 
@@ -89,13 +109,15 @@ def sanitize_item(item: InputItem) -> InputItem:
     text = _normalize(item.text, MAX_TEXT_CHARS)
     title, t_flag = redact_instructions(title)
     text, x_flag = redact_instructions(text)
-    return item.model_copy(update={
-        "title": title,
-        "text": text,
-        "source": _normalize(item.source, 80),
-        "credibility": credibility_for(item.kind, item.source),
-        "instruction_like": item.instruction_like or t_flag or x_flag,
-    })
+    return item.model_copy(
+        update={
+            "title": title,
+            "text": text,
+            "source": _normalize(item.source, 80),
+            "credibility": credibility_for(item.kind, item.source),
+            "instruction_like": item.instruction_like or t_flag or x_flag,
+        }
+    )
 
 
 def validate_citations(

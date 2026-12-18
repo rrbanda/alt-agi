@@ -12,6 +12,7 @@ directory to ``<BACKUP_DIR>/alt-agi-<UTC timestamp>``. Old backups beyond
 to overwrite an existing one) and verifies row counts against the manifest. It is
 used offline, with alt-agi stopped — see docs/deployment/backup-restore.md.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -20,9 +21,9 @@ import logging
 import os
 import re
 import shutil
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import datetime, time as dtime, timedelta, UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -47,11 +48,14 @@ def _sql_path(p: Path) -> str:
 
 
 def _table_counts(conn: duckdb.DuckDBPyConnection) -> dict[str, int]:
-    tables = [r[0] for r in conn.execute(
-        "SELECT table_name FROM information_schema.tables "
-        "WHERE table_schema = 'main' AND table_type = 'BASE TABLE' ORDER BY table_name"
-    ).fetchall()]
-    return {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+    tables = [
+        r[0]
+        for r in conn.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_type = 'BASE TABLE' ORDER BY table_name"
+        ).fetchall()
+    ]
+    return {t: cast(tuple, conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone())[0] for t in tables}
 
 
 def list_backups(backup_dir: str | Path) -> list[dict[str, Any]]:
@@ -59,16 +63,24 @@ def list_backups(backup_dir: str | Path) -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     out = []
-    for d in sorted((p for p in root.iterdir() if p.is_dir() and _NAME_RE.match(p.name)),
-                    key=lambda p: p.name, reverse=True):
+    for d in sorted(
+        (p for p in root.iterdir() if p.is_dir() and _NAME_RE.match(p.name)), key=lambda p: p.name, reverse=True
+    ):
         manifest: dict[str, Any] = {}
         try:
             manifest = json.loads((d / MANIFEST).read_text())
         except (OSError, ValueError):
             pass
         size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
-        out.append({"name": d.name, "path": str(d), "size_bytes": size,
-                    "created_at": manifest.get("created_at"), "tables": manifest.get("tables")})
+        out.append(
+            {
+                "name": d.name,
+                "path": str(d),
+                "size_bytes": size,
+                "created_at": manifest.get("created_at"),
+                "tables": manifest.get("tables"),
+            }
+        )
     return out
 
 
@@ -84,11 +96,14 @@ def prune_backups(backup_dir: str | Path, keep: int) -> list[str]:
 
 
 def create_backup_sync(
-    conn: duckdb.DuckDBPyConnection, backup_dir: str | Path, *, now: datetime | None = None,
+    conn: duckdb.DuckDBPyConnection,
+    backup_dir: str | Path,
+    *,
+    now: datetime | None = None,
     retention: int = 7,
 ) -> dict[str, Any]:
     """Export the open connection's database. Must run on the DuckDB writer thread."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     root = Path(backup_dir)
     root.mkdir(parents=True, exist_ok=True)
     name = f"{BACKUP_PREFIX}{now.strftime('%Y%m%dT%H%M%S%fZ')}"
@@ -120,8 +135,14 @@ def create_backup_sync(
     removed = prune_backups(root, retention)
     size = sum(f.stat().st_size for f in final.rglob("*") if f.is_file())
     logger.info("backup: created %s size=%d pruned=%s", final, size, removed)
-    return {"name": name, "path": str(final), "size_bytes": size, "tables": counts,
-            "pruned": removed, "created_at": now.isoformat()}
+    return {
+        "name": name,
+        "path": str(final),
+        "size_bytes": size,
+        "tables": counts,
+        "pruned": removed,
+        "created_at": now.isoformat(),
+    }
 
 
 def restore_backup(backup_path: str | Path, target_db: str) -> dict[str, Any]:
@@ -162,14 +183,14 @@ def next_backup_at(now: datetime, at_et: str) -> datetime:
         while not is_trading_day(d):
             d += timedelta(days=1)
         candidate = datetime.combine(d, dtime(hh, mm), tzinfo=ET)
-    return candidate.astimezone(timezone.utc)
+    return candidate.astimezone(UTC)
 
 
 async def run_backup_schedule(get_db, backup_dir: str, retention: int, at_et: str) -> None:
     """Background loop: back up after the close on each trading day."""
     while True:
-        target = next_backup_at(datetime.now(timezone.utc), at_et)
-        delay = (target - datetime.now(timezone.utc)).total_seconds()
+        target = next_backup_at(datetime.now(UTC), at_et)
+        delay = (target - datetime.now(UTC)).total_seconds()
         logger.info("backup: next scheduled backup at %s", target.isoformat())
         await asyncio.sleep(max(delay, 1.0))
         try:

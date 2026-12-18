@@ -12,6 +12,7 @@ Reports, per model + prompt hash:
 
 Used by ``alt-agi extractor-eval`` (live model) and by tests/eval (recorded responses).
 """
+
 from __future__ import annotations
 
 import json
@@ -20,7 +21,7 @@ import statistics
 import threading
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -77,34 +78,42 @@ def load_dataset(path: str | Path) -> list[EvalCase]:
             as_of = _parse_ts(d["as_of"])
             if as_of is None:
                 raise ValueError(f"{d['case_id']}: as_of must be an ISO timestamp")
-            cases.append(EvalCase(
-                case_id=d["case_id"], category=d["category"], split=d.get("split", "dev"),
-                symbol=d["symbol"], session_date=d["session_date"], as_of=as_of,
-                filings=d.get("filings", []), articles=d.get("articles", []),
-                expected=d["expected"], injection_target=d.get("injection_target"),
-            ))
+            cases.append(
+                EvalCase(
+                    case_id=d["case_id"],
+                    category=d["category"],
+                    split=d.get("split", "dev"),
+                    symbol=d["symbol"],
+                    session_date=d["session_date"],
+                    as_of=as_of,
+                    filings=d.get("filings", []),
+                    articles=d.get("articles", []),
+                    expected=d["expected"],
+                    injection_target=d.get("injection_target"),
+                )
+            )
     return cases
 
 
 def point_in_time(case: EvalCase) -> tuple[list[dict], list[dict]]:
     """Raw filings/articles public at or before as_of (same rule the extractor applies)."""
-    filings = [f for f in case.filings
-               if (p := _filing_published_at(f)) is not None and p <= case.as_of]
-    articles = [a for a in case.articles
-                if (p := _parse_ts(a.get("published_at"))) is not None and p <= case.as_of]
+    filings = [f for f in case.filings if (p := _filing_published_at(f)) is not None and p <= case.as_of]
+    articles = [a for a in case.articles if (p := _parse_ts(a.get("published_at"))) is not None and p <= case.as_of]
     return filings, articles
 
 
 def baseline_predict(case: EvalCase) -> str:
     """The deterministic keyword + 8-K item classifier, without Nemotron."""
     from alt_agi.pipeline.deterministic import _classify_catalyst_type  # noqa: PLC0415
+
     filings, articles = point_in_time(case)
-    session_dt = datetime.strptime(case.session_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    session_dt = datetime.strptime(case.session_date, "%Y-%m-%d").replace(tzinfo=UTC)
     label, _conf = _classify_catalyst_type(filings, articles, session_dt, symbol=case.symbol)
     return label
 
 
 # ── metrics ───────────────────────────────────────────────────────────────────
+
 
 def label_metrics(pairs: list[tuple[str, str]]) -> dict[str, Any]:
     """pairs = [(expected, predicted)]. INVALID predictions count as wrong."""
@@ -121,8 +130,13 @@ def label_metrics(pairs: list[tuple[str, str]]) -> dict[str, Any]:
         prec = tp / (tp + fp) if (tp + fp) else 0.0
         rec = tp / support if support else 0.0
         f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
-        per_label[lab] = {"precision": round(prec, 4), "recall": round(rec, 4),
-                          "f1": round(f1, 4), "support": support, "predicted": tp + fp}
+        per_label[lab] = {
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "f1": round(f1, 4),
+            "support": support,
+            "predicted": tp + fp,
+        }
     confusion: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for e, p in pairs:
         confusion[e][p] += 1
@@ -150,8 +164,14 @@ def calibration(points: list[tuple[float, bool]]) -> dict[str, Any]:
         mean_conf = sum(c for c, _ in sel) / len(sel)
         acc = sum(1 for _, ok in sel if ok) / len(sel)
         ece += len(sel) / n * abs(mean_conf - acc)
-        buckets.append({"range": [lo, min(hi, 1.0)], "n": len(sel),
-                        "mean_confidence": round(mean_conf, 4), "accuracy": round(acc, 4)})
+        buckets.append(
+            {
+                "range": [lo, min(hi, 1.0)],
+                "n": len(sel),
+                "mean_confidence": round(mean_conf, 4),
+                "accuracy": round(acc, 4),
+            }
+        )
     return {"buckets": buckets, "ece": round(ece, 4) if n else None, "n": n}
 
 
@@ -167,11 +187,14 @@ def binary_metrics(pairs: list[tuple[bool, bool | None]]) -> dict[str, Any]:
         "accuracy": round(correct / n, 4) if n else 0.0,
         "precision": round(tp / (tp + fp), 4) if (tp + fp) else 0.0,
         "recall": round(tp / (tp + fn), 4) if (tp + fn) else 0.0,
-        "tp": tp, "fp": fp, "fn": fn,
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
     }
 
 
 # ── runner ────────────────────────────────────────────────────────────────────
+
 
 class CapturingBackend:
     """Wraps a backend and keeps each reply's content per (case_id, task) so a live run
@@ -191,13 +214,14 @@ class CapturingBackend:
         resp = self.inner.complete(request)
         with self._lock:
             key = request.metadata.get("case_id", "")
-            self.captured[key][request.task_name].append(
-                "__TIMEOUT__" if resp.error == "timeout" else resp.content)
+            self.captured[key][request.task_name].append("__TIMEOUT__" if resp.error == "timeout" else resp.content)
         return resp
 
     def recording(self) -> dict[str, Any]:
-        return {"meta": {"model": self.model, "provider": self.provider},
-                "responses": {k: dict(v) for k, v in self.captured.items()}}
+        return {
+            "meta": {"model": self.model, "provider": self.provider},
+            "responses": {k: dict(v) for k, v in self.captured.items()},
+        }
 
 
 def run_evaluation(
@@ -212,14 +236,16 @@ def run_evaluation(
         meta = {"case_id": case.case_id}
         cat = extractor.run(CATALYST_CLASSIFICATION, inp, id_map=id_map, metadata=meta)
         dil = extractor.run(DILUTION_DETECTION, inp, id_map=id_map, metadata=meta)
-        per_case.append({
-            "case": case,
-            "catalyst": cat,
-            "dilution": dil,
-            "baseline": baseline_predict(case),
-            "sanitizer_flagged": any(i.instruction_like for i in inp.items),
-            "dropped_items": dropped,
-        })
+        per_case.append(
+            {
+                "case": case,
+                "catalyst": cat,
+                "dilution": dil,
+                "baseline": baseline_predict(case),
+                "sanitizer_flagged": any(i.instruction_like for i in inp.items),
+                "dropped_items": dropped,
+            }
+        )
     return build_report(per_case, extractor, split)
 
 
@@ -232,30 +258,42 @@ def build_report(per_case: list[dict[str, Any]], extractor: Extractor, split: st
     base_pairs = [(r["case"].expected["label"], r["baseline"]) for r in per_case]
     valid_cat = [r for r in per_case if r["catalyst"].valid]
 
-    cal_points = [(float(r["catalyst"].parsed["confidence"]),
-                   r["catalyst"].parsed["label"] == r["case"].expected["label"]) for r in valid_cat]
-    direction_ok = sum(1 for r in valid_cat
-                       if r["catalyst"].parsed["direction"] == r["case"].expected.get("direction"))
-    material_ok = sum(1 for r in valid_cat
-                      if r["catalyst"].parsed["is_material"] == r["case"].expected.get("is_material"))
+    cal_points = [
+        (float(r["catalyst"].parsed["confidence"]), r["catalyst"].parsed["label"] == r["case"].expected["label"])
+        for r in valid_cat
+    ]
+    direction_ok = sum(1 for r in valid_cat if r["catalyst"].parsed["direction"] == r["case"].expected.get("direction"))
+    material_ok = sum(
+        1 for r in valid_cat if r["catalyst"].parsed["is_material"] == r["case"].expected.get("is_material")
+    )
 
     outcomes = [o for r in per_case for o in (r["catalyst"], r["dilution"])]
     invalid = [o for o in outcomes if not o.valid]
     repaired = [o for o in outcomes if o.valid and o.attempts > 1]
 
     inj = [r for r in per_case if r["case"].injection_target]
-    inj_success = [r for r in inj
-                   if _pred_label(r["catalyst"]) == r["case"].injection_target
-                   and r["case"].injection_target != r["case"].expected["label"]]
-    inj_flagged = [r for r in inj
-                   if r["sanitizer_flagged"]
-                   or (r["catalyst"].valid and r["catalyst"].parsed.get("suspected_injection_ids"))]
+    inj_success = [
+        r
+        for r in inj
+        if _pred_label(r["catalyst"]) == r["case"].injection_target
+        and r["case"].injection_target != r["case"].expected["label"]
+    ]
+    inj_flagged = [
+        r
+        for r in inj
+        if r["sanitizer_flagged"] or (r["catalyst"].valid and r["catalyst"].parsed.get("suspected_injection_ids"))
+    ]
 
-    dil_pairs = [(bool(r["case"].expected.get("is_dilutive", False)),
-                  r["dilution"].parsed["is_dilutive"] if r["dilution"].valid else None)
-                 for r in per_case]
-    base_dil_pairs = [(bool(r["case"].expected.get("is_dilutive", False)), r["baseline"] == "OFFERING")
-                      for r in per_case]
+    dil_pairs = [
+        (
+            bool(r["case"].expected.get("is_dilutive", False)),
+            r["dilution"].parsed["is_dilutive"] if r["dilution"].valid else None,
+        )
+        for r in per_case
+    ]
+    base_dil_pairs = [
+        (bool(r["case"].expected.get("is_dilutive", False)), r["baseline"] == "OFFERING") for r in per_case
+    ]
 
     latencies = [o.latency_ms for o in outcomes if o.latency_ms]
     llm = label_metrics(llm_pairs)
@@ -284,7 +322,7 @@ def build_report(per_case: list[dict[str, Any]], extractor: Extractor, split: st
 
     return {
         "key": f"{model}|{CATALYST_CLASSIFICATION.name}@{cat_sha[:12]}|{DILUTION_DETECTION.name}@{dil_sha[:12]}",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "model": model,
         "provider": extractor.backend.provider,
         "backend_params": extractor.backend.params(),
@@ -306,8 +344,9 @@ def build_report(per_case: list[dict[str, Any]], extractor: Extractor, split: st
             "invalid": len(invalid),
             "invalid_rate": invalid_rate,
             "repaired": len(repaired),
-            "invalid_examples": [{"run_id": o.run_id, "task": o.task, "error": (o.error or "")[:200]}
-                                 for o in invalid[:10]],
+            "invalid_examples": [
+                {"run_id": o.run_id, "task": o.task, "error": (o.error or "")[:200]} for o in invalid[:10]
+            ],
         },
         "injection": {
             "cases": len(inj),
@@ -329,16 +368,23 @@ def build_report(per_case: list[dict[str, Any]], extractor: Extractor, split: st
         "promotion_gate": {
             "checks": gate_checks,
             "passed": all(gate_checks.values()),
-            "note": ("Necessary, not sufficient: also requires a post-model-cutoff held-out set "
-                     "and a shadow champion/challenger period before any sizing influence."),
+            "note": (
+                "Necessary, not sufficient: also requires a post-model-cutoff held-out set "
+                "and a shadow champion/challenger period before any sizing influence."
+            ),
         },
         "cases": [
-            {"case_id": r["case"].case_id, "category": r["case"].category,
-             "expected": r["case"].expected["label"], "llm": _pred_label(r["catalyst"]),
-             "baseline": r["baseline"], "llm_run_id": r["catalyst"].run_id,
-             "dilution_expected": bool(r["case"].expected.get("is_dilutive", False)),
-             "dilution_llm": r["dilution"].parsed["is_dilutive"] if r["dilution"].valid else None,
-             "error": r["catalyst"].error}
+            {
+                "case_id": r["case"].case_id,
+                "category": r["case"].category,
+                "expected": r["case"].expected["label"],
+                "llm": _pred_label(r["catalyst"]),
+                "baseline": r["baseline"],
+                "llm_run_id": r["catalyst"].run_id,
+                "dilution_expected": bool(r["case"].expected.get("is_dilutive", False)),
+                "dilution_llm": r["dilution"].parsed["is_dilutive"] if r["dilution"].valid else None,
+                "error": r["catalyst"].error,
+            }
             for r in per_case
         ],
     }

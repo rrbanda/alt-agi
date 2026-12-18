@@ -11,17 +11,20 @@ compact separators, UTF-8) with ``provenance.generated_at`` and
 ``provenance.content_digest`` removed — the same stored data always gives the same digest,
 so a card can be pinned (e.g. in a PR body) and re-verified later.
 """
+
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.contracts.experiments import EvaluationThresholds, EvaluationWindow, ExperimentStatus
 
-PROOF_CARD_VERSION = 1
-HYPOTHESIS_NOTE = ("free text written by the proposer; the server did not verify it — only the "
-                   "verdicts, metrics and pins below are server-computed")
+PROOF_CARD_VERSION: Final = 1
+HYPOTHESIS_NOTE = (
+    "free text written by the proposer; the server did not verify it — only the "
+    "verdicts, metrics and pins below are server-computed"
+)
 
 
 class _Strict(BaseModel):
@@ -29,11 +32,11 @@ class _Strict(BaseModel):
 
 
 class ProofProposer(_Strict):
-    created_by: str | None = None                # authenticated principal that created the experiment
+    created_by: str | None = None  # authenticated principal that created the experiment
     producer_run_id: str | None = None
-    agent_produced: bool                         # producer_run_id is an alt-agi agent run (agr_…)
-    skill: str | None = None                     # the agent run's skill (from the run ledger)
-    run_found: bool                              # the run id exists in the agent run ledger
+    agent_produced: bool  # producer_run_id is an alt-agi agent run (agr_…)
+    skill: str | None = None  # the agent run's skill (from the run ledger)
+    run_found: bool  # the run id exists in the agent run ledger
 
 
 class ProofIdentity(_Strict):
@@ -66,16 +69,16 @@ class ProofGap(_Strict):
 
 class ProofParameterChange(_Strict):
     name: str
-    old_value: Any = None                        # the catalog ``current`` at catalog_version
+    old_value: Any = None  # the catalog ``current`` at catalog_version
     proposed_value: Any = None
-    old_value_known: bool                        # the parameter is in that catalog version
+    old_value_known: bool  # the parameter is in that catalog version
     description: str | None = None
-    fidelity_ok: bool | None = None              # None: unknown (no catalog / not stamped)
+    fidelity_ok: bool | None = None  # None: unknown (no catalog / not stamped)
     blocking_gaps: list[ProofGap] = Field(default_factory=list)
 
 
 class ProofChange(_Strict):
-    runnable: bool                               # a catalog-validated variant (variant_digest set)
+    runnable: bool  # a catalog-validated variant (variant_digest set)
     base_preset: str | None = None
     catalog_version: str | None = None
     catalog_found: bool
@@ -92,14 +95,14 @@ class ProofFidelity(_Strict):
 
 
 class ProofEvidenceQuality(_Strict):
-    provisional: bool | None = None              # lifecycle flag (None: no verdict yet)
+    provisional: bool | None = None  # lifecycle flag (None: no verdict yet)
     provisional_reasons: list[str] = Field(default_factory=list)
     # "plan": stamped into the plan at the latest claim (authoritative); "catalog": derived
     # from the experiment's catalog version (not claimed yet); "none": unknown.
     fidelity_source: Literal["plan", "catalog", "none"]
     fidelity: ProofFidelity | None = None
     param_fidelity: dict[str, bool] = Field(default_factory=dict)
-    fidelity_blocking: list[str] = Field(default_factory=list)   # v1.6 rule applied to the overrides
+    fidelity_blocking: list[str] = Field(default_factory=list)  # v1.6 rule applied to the overrides
     primary_engine_ref: str | None = None
     primary_engine_ref_clean: bool | None = None
     primary_engine_digest: str | None = None
@@ -141,7 +144,7 @@ class ProofCornerMetrics(_Strict):
 
 
 class ProofCorner(_Strict):
-    name: str                                    # "single" when the runner posted no corners
+    name: str  # "single" when the runner posted no corners
     verdict: str | None = None
     metrics: ProofCornerMetrics
     checks: dict[str, bool] = Field(default_factory=dict)
@@ -154,8 +157,8 @@ class ProofPhaseResult(_Strict):
     recorded_at: str | None = None
     window: dict[str, Any] | None = None
     catalog_version: str | None = None
-    verdict: str | None = None                   # combined verdict (all corners must agree)
-    corners_agree: bool | None = None            # None: no corners posted
+    verdict: str | None = None  # combined verdict (all corners must agree)
+    corners_agree: bool | None = None  # None: no corners posted
     corner_sensitivity: str | None = None
     provisional: bool | None = None
     provisional_reasons: list[str] = Field(default_factory=list)
@@ -167,7 +170,7 @@ class ProofPhaseResult(_Strict):
     baseline_digest: str | None = None
     thresholds: dict[str, Any] | None = None
     corners: list[ProofCorner] = Field(default_factory=list)
-    forward: dict[str, Any] | None = None        # v1.7: days, min_days, actionable, transition, reason
+    forward: dict[str, Any] | None = None  # v1.7: days, min_days, actionable, transition, reason
     live_trades: dict[str, Any] | None = None
 
 
@@ -223,6 +226,7 @@ class ProofProvenance(_Strict):
 
 class ExperimentProofCard(_Strict):
     """GET /v1/experiments/{id}/proof — see module docstring."""
+
     schema_version: Literal["v1"] = "v1"
     card_version: Literal[1] = PROOF_CARD_VERSION
     kind: Literal["ExperimentProofCard"] = "ExperimentProofCard"

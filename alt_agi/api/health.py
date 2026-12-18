@@ -1,8 +1,9 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from fastapi import APIRouter, Depends, Query
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.config import settings
 from alt_agi.market_calendar import session_date_et
@@ -24,17 +25,18 @@ async def health() -> dict:
     db = get_duck()
     try:
         db_ok = await asyncio.wait_for(db.ready(), timeout=2.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         db_ok = False
     schema_version = None
     if db_ok:
         try:
             schema_version = await asyncio.wait_for(db.current_schema_version(), timeout=2.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             db_ok = False
     # Agent tier: cached gateway probe only — /health never calls the gateway, and the
     # tier's state never changes alt-agi's own status.
     from alt_agi.agent_tier import gateway  # noqa: PLC0415
+
     gw = gateway.cached()
     agent_tier = {
         "required": settings.agent_required,
@@ -74,7 +76,7 @@ async def trading_ready(
     """
     enforce_environment(_auth, environment)
     db = get_duck()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today = session_date_et(now)
     blockers: list[str] = []
     notes: list[str] = []
@@ -147,7 +149,7 @@ async def trading_ready(
         status = rec.get("status")
         complete = status == "COMPLETE"
         source_type = (rec.get("context") or {}).get("source_type", "")
-        is_fixture = source_type in ("SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE")
+        is_fixture = source_type in (SourceType.SYNTHETIC_FIXTURE.value, SourceType.QUARANTINED_FIXTURE.value)
         valid_until_str = rec.get("valid_until")
         expired = True
         if valid_until_str:
@@ -181,9 +183,7 @@ async def trading_ready(
             )
     else:
         checks["candidate_ranking"] = {"ok": False}
-        blockers.append(
-            "NO_CANDIDATE_RANKING_TODAY — pipeline has not produced opportunity-ranking for this session"
-        )
+        blockers.append("NO_CANDIDATE_RANKING_TODAY — pipeline has not produced opportunity-ranking for this session")
 
     # 5. Pre-market scan (informational — not a blocker, pipeline is fail-open on missing gap data)
     premarket_records = await intel_repo.list(

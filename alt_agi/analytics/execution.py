@@ -5,6 +5,7 @@ Signed slippage convention:
   SELL: adverse = fill_price < reference_price (received less than expected)
   Positive slippage = adverse for the trader.
 """
+
 from __future__ import annotations
 
 import math
@@ -219,19 +220,21 @@ def per_order_metrics(orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 slip = None
         sub, fil = _parse_dt(o.get("submitted_at")), _parse_dt(o.get("filled_at"))
         latency = execution_latency_seconds(sub, fil) if sub and fil else None
-        rows.append({
-            "order_id": o.get("order_id"),
-            "symbol": o.get("symbol", ""),
-            "side": side,
-            "outcome": _OUTCOME_BY_STATUS.get(str(o.get("status", "")).lower(), "UNKNOWN"),
-            "requested_qty": req if o.get("requested_qty") is not None else None,
-            "filled_qty": done if o.get("filled_qty") is not None else None,
-            "fill_ratio": fill_ratio(done, req) if req > 0 else None,
-            "reference_price": _d(ref) if ref else None,
-            "fill_price": _d(fp) if fp else None,
-            "slippage_bps": slip,
-            "latency_seconds": latency,
-        })
+        rows.append(
+            {
+                "order_id": o.get("order_id"),
+                "symbol": o.get("symbol", ""),
+                "side": side,
+                "outcome": _OUTCOME_BY_STATUS.get(str(o.get("status", "")).lower(), "UNKNOWN"),
+                "requested_qty": req if o.get("requested_qty") is not None else None,
+                "filled_qty": done if o.get("filled_qty") is not None else None,
+                "fill_ratio": fill_ratio(done, req) if req > 0 else None,
+                "reference_price": _d(ref) if ref else None,
+                "fill_price": _d(fp) if fp else None,
+                "slippage_bps": slip,
+                "latency_seconds": latency,
+            }
+        )
     return rows
 
 

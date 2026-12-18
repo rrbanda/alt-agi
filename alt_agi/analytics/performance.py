@@ -4,10 +4,12 @@ All monetary inputs must be Decimal.
 Unknown/unavailable costs must remain None — never coerced to zero.
 Undefined ratios remain None with a documented reason.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 
 def _d(x) -> Decimal:
@@ -46,7 +48,9 @@ def trade_statistics(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "all_costs_known": True,
         }
 
-    wins, losses, breakevens = [], [], []
+    wins: list[Decimal] = []
+    losses: list[Decimal] = []
+    breakevens: list[Decimal] = []
     gross_total = Decimal(0)
     net_total: Decimal | None = Decimal(0)
     all_costs_known = True
@@ -72,7 +76,7 @@ def trade_statistics(trades: Sequence[dict[str, Any]]) -> dict[str, Any]:
     expectancy = gross_total / _d(n)
     avg_win = sum(wins) / _d(len(wins)) if wins else None
     avg_loss = sum(losses) / _d(len(losses)) if losses else None
-    gross_loss = sum(losses)
+    gross_loss = sum(losses, Decimal(0))
     profit_factor = (sum(wins) / abs(gross_loss)) if losses else None
 
     return {
@@ -103,12 +107,10 @@ def maximum_drawdown(equity_curve: Sequence[Decimal]) -> Decimal:
     mdd = Decimal(0)
     for eq in equity_curve[1:]:
         eq = _d(eq)
-        if eq > peak:
-            peak = eq
+        peak = max(peak, eq)
         if peak > 0:
             dd = (peak - eq) / peak
-            if dd > mdd:
-                mdd = dd
+            mdd = max(mdd, dd)
     return mdd
 
 
@@ -294,7 +296,7 @@ def garch_vol_forecast(
         # arch expects percentage-scale returns (multiply by 100)
         log_returns = np.array([float(r) * 100 for r in returns])
 
-        model = arch_model(log_returns, vol="Garch", p=1, q=1, dist="t", rescale=False)
+        model = arch_model(log_returns, vol="garch", p=1, q=1, dist="t", rescale=False)
         with _w.catch_warnings():
             _w.simplefilter("ignore")
             fit_result = model.fit(disp="off", show_warning=False)

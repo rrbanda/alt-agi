@@ -10,17 +10,19 @@ independently from public data on demand.
 
 Rate: yfinance is free and unauthenticated. Results cached 5 minutes.
 """
+
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timezone
+from datetime import date, datetime, UTC
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import (
     cache_get,
     cache_put,
@@ -33,9 +35,9 @@ logger = logging.getLogger(__name__)
 
 _CACHE: dict[str, tuple[float, Any]] = {}
 _ET = ZoneInfo("America/New_York")
-_SMA_LOOKBACK_SESSIONS = 210   # enough sessions for SMA200 with a small buffer
-_CACHE_TTL = 300.0        # 5 minutes — matches Marketaux adapter
-_CACHE_TTL_EARNINGS = 3600.0   # 1 hour for per-symbol earnings data
+_SMA_LOOKBACK_SESSIONS = 210  # enough sessions for SMA200 with a small buffer
+_CACHE_TTL = 300.0  # 5 minutes — matches Marketaux adapter
+_CACHE_TTL_EARNINGS = 3600.0  # 1 hour for per-symbol earnings data
 
 DEFAULT_SYMBOLS = ["SPY", "QQQ", "IWM", "^VIX"]
 
@@ -47,11 +49,12 @@ _PROVIDER = "yahoo-finance"
 def _yf_timeout() -> float:
     """Per-request yfinance HTTP timeout (seconds) — ALT_AGI_YAHOO_TIMEOUT_SECONDS."""
     from alt_agi.config import settings  # noqa: PLC0415
+
     return float(settings.YAHOO_TIMEOUT_SECONDS)
 
 
 def _now_utc() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _d(x) -> Decimal:
@@ -88,13 +91,25 @@ def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict
     try:
         import yfinance as yf  # noqa: PLC0415
     except ImportError:
-        return with_errors({
-            "available": False,
-            "symbol": symbol,
-            "limitations": ["YFINANCE_NOT_INSTALLED: add yfinance>=0.2.40 to dependencies"],
-            "retrieved_at": _now_utc(),
-        }, [data_error(_PROVIDER, "unavailable", "yfinance is not installed", retryable=False,
-                       absence="price bars", symbol=symbol, reason="not_installed")])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "limitations": ["YFINANCE_NOT_INSTALLED: add yfinance>=0.2.40 to dependencies"],
+                "retrieved_at": _now_utc(),
+            },
+            [
+                data_error(
+                    _PROVIDER,
+                    "unavailable",
+                    "yfinance is not installed",
+                    retryable=False,
+                    absence="price bars",
+                    symbol=symbol,
+                    reason="not_installed",
+                )
+            ],
+        )
 
     # Map canonical symbol names to yfinance-required format (e.g. VIX → ^VIX)
     yf_symbol = _TICKER_MAP.get(symbol, symbol)
@@ -105,17 +120,25 @@ def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict
         # sessions * 7/5 plus a holiday buffer).
         fetch_sessions = max(days, _SMA_LOOKBACK_SESSIONS)
         df = ticker.history(
-            period=f"{fetch_sessions * 7 // 5 + 20}d", auto_adjust=True, actions=False,
+            period=f"{fetch_sessions * 7 // 5 + 20}d",
+            auto_adjust=True,
+            actions=False,
             timeout=_yf_timeout(),
         )
         if df is None or df.empty:
-            return with_errors({
-                "available": False,
-                "symbol": symbol,
-                "limitations": [f"NO_DATA: yfinance returned empty dataframe for {symbol}"],
-                "retrieved_at": _now_utc(),
-            }, [data_error(_PROVIDER, "unavailable", f"empty response for {symbol}",
-                           absence="price bars", symbol=symbol)])
+            return with_errors(
+                {
+                    "available": False,
+                    "symbol": symbol,
+                    "limitations": [f"NO_DATA: yfinance returned empty dataframe for {symbol}"],
+                    "retrieved_at": _now_utc(),
+                },
+                [
+                    data_error(
+                        _PROVIDER, "unavailable", f"empty response for {symbol}", absence="price bars", symbol=symbol
+                    )
+                ],
+            )
 
         df = df.sort_index()
         if before is not None:
@@ -187,12 +210,15 @@ def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict
 
     except Exception as exc:
         logger.debug("yfinance fetch failed symbol=%s: %s", symbol, exc)
-        return with_errors({
-            "available": False,
-            "symbol": symbol,
-            "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {exc}"],
-            "retrieved_at": _now_utc(),
-        }, [error_from_exception(_PROVIDER, exc, absence="price bars", symbol=symbol)])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {exc}"],
+                "retrieved_at": _now_utc(),
+            },
+            [error_from_exception(_PROVIDER, exc, absence="price bars", symbol=symbol)],
+        )
 
 
 def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any]:
@@ -200,53 +226,93 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
     try:
         import yfinance as yf  # noqa: PLC0415
     except ImportError:
-        return with_errors({
-            "available": False, "symbol": symbol, "interval": interval,
-            "bars": [], "limitations": ["YFINANCE_NOT_INSTALLED"],
-            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-        }, [data_error(_PROVIDER, "unavailable", "yfinance is not installed", retryable=False,
-                       absence="intraday bars", symbol=symbol, reason="not_installed")])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "interval": interval,
+                "bars": [],
+                "limitations": ["YFINANCE_NOT_INSTALLED"],
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                "retrieved_at": _now_utc(),
+            },
+            [
+                data_error(
+                    _PROVIDER,
+                    "unavailable",
+                    "yfinance is not installed",
+                    retryable=False,
+                    absence="intraday bars",
+                    symbol=symbol,
+                    reason="not_installed",
+                )
+            ],
+        )
     yf_symbol = _TICKER_MAP.get(symbol, symbol)
     try:
         period_map = {1: "1d", 2: "2d", 3: "5d", 4: "5d", 5: "5d"}
         period = period_map.get(days, "5d")
         ticker = yf.Ticker(yf_symbol)
-        df = ticker.history(period=period, interval=interval, auto_adjust=True, actions=False,
-                            timeout=_yf_timeout())
+        df = ticker.history(period=period, interval=interval, auto_adjust=True, actions=False, timeout=_yf_timeout())
         if df is None or df.empty:
-            return with_errors({
-                "available": False, "symbol": symbol, "interval": interval,
-                "bars": [],
-                "limitations": [f"NO_DATA: yfinance returned no intraday data for {symbol}"],
-                "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-            }, [data_error(_PROVIDER, "unavailable", f"empty intraday response for {symbol}",
-                           absence="intraday bars", symbol=symbol)])
+            return with_errors(
+                {
+                    "available": False,
+                    "symbol": symbol,
+                    "interval": interval,
+                    "bars": [],
+                    "limitations": [f"NO_DATA: yfinance returned no intraday data for {symbol}"],
+                    "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                    "retrieved_at": _now_utc(),
+                },
+                [
+                    data_error(
+                        _PROVIDER,
+                        "unavailable",
+                        f"empty intraday response for {symbol}",
+                        absence="intraday bars",
+                        symbol=symbol,
+                    )
+                ],
+            )
 
         bars = []
         for ts, row in df.iterrows():
-            bars.append({
-                "t": ts.isoformat(),
-                "o": str(round(float(row["Open"]), 6)),
-                "h": str(round(float(row["High"]), 6)),
-                "l": str(round(float(row["Low"]), 6)),
-                "c": str(round(float(row["Close"]), 6)),
-                "v": int(row["Volume"]),
-            })
+            bars.append(
+                {
+                    "t": ts.isoformat(),
+                    "o": str(round(float(row["Open"]), 6)),
+                    "h": str(round(float(row["High"]), 6)),
+                    "l": str(round(float(row["Low"]), 6)),
+                    "c": str(round(float(row["Close"]), 6)),
+                    "v": int(row["Volume"]),
+                }
+            )
 
         return {
-            "available": True, "symbol": symbol, "interval": interval,
-            "bar_count": len(bars), "bars": bars,
-            "limitations": [], "source_type": "PUBLIC_OBSERVATION",
+            "available": True,
+            "symbol": symbol,
+            "interval": interval,
+            "bar_count": len(bars),
+            "bars": bars,
+            "limitations": [],
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
         }
     except Exception as exc:
         logger.debug("intraday fetch failed symbol=%s interval=%s: %s", symbol, interval, exc)
-        return with_errors({
-            "available": False, "symbol": symbol, "interval": interval,
-            "bars": [],
-            "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
-            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-        }, [error_from_exception(_PROVIDER, exc, absence="intraday bars", symbol=symbol)])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "interval": interval,
+                "bars": [],
+                "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                "retrieved_at": _now_utc(),
+            },
+            [error_from_exception(_PROVIDER, exc, absence="intraday bars", symbol=symbol)],
+        )
 
 
 def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
@@ -255,21 +321,48 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
         import yfinance as yf  # noqa: PLC0415
         import pandas as pd  # noqa: PLC0415
     except ImportError:
-        return with_errors({
-            "available": False, "symbol": symbol, "limitations": ["YFINANCE_NOT_INSTALLED"],
-            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-        }, [data_error(_PROVIDER, "unavailable", "yfinance is not installed", retryable=False,
-                       absence="scheduled earnings", symbol=symbol, reason="not_installed")])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "limitations": ["YFINANCE_NOT_INSTALLED"],
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                "retrieved_at": _now_utc(),
+            },
+            [
+                data_error(
+                    _PROVIDER,
+                    "unavailable",
+                    "yfinance is not installed",
+                    retryable=False,
+                    absence="scheduled earnings",
+                    symbol=symbol,
+                    reason="not_installed",
+                )
+            ],
+        )
     try:
         ticker = yf.Ticker(symbol)
         cal = ticker.calendar  # dict or DataFrame depending on yfinance version
         if cal is None or (hasattr(cal, "empty") and cal.empty):
-            return with_errors({
-                "available": False, "symbol": symbol,
-                "limitations": ["NO_EARNINGS_DATA: yfinance returned no calendar data"],
-                "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-            }, [data_error(_PROVIDER, "unavailable", f"no calendar data returned for {symbol}",
-                           absence="scheduled earnings", symbol=symbol)])
+            return with_errors(
+                {
+                    "available": False,
+                    "symbol": symbol,
+                    "limitations": ["NO_EARNINGS_DATA: yfinance returned no calendar data"],
+                    "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                    "retrieved_at": _now_utc(),
+                },
+                [
+                    data_error(
+                        _PROVIDER,
+                        "unavailable",
+                        f"no calendar data returned for {symbol}",
+                        absence="scheduled earnings",
+                        symbol=symbol,
+                    )
+                ],
+            )
 
         # yfinance ≥0.2.x returns a dict; older versions returned a DataFrame
         if isinstance(cal, dict):
@@ -316,16 +409,21 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
             "revenue_low": _decimal_str(cal_dict.get("Revenue Low")),
             "revenue_high": _decimal_str(cal_dict.get("Revenue High")),
             "limitations": [],
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
         }
     except Exception as exc:
         logger.debug("earnings calendar fetch failed symbol=%s: %s", symbol, exc)
-        return with_errors({
-            "available": False, "symbol": symbol,
-            "limitations": [f"EARNINGS_FETCH_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
-            "source_type": "PUBLIC_OBSERVATION", "retrieved_at": _now_utc(),
-        }, [error_from_exception(_PROVIDER, exc, absence="scheduled earnings", symbol=symbol)])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "limitations": [f"EARNINGS_FETCH_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
+                "retrieved_at": _now_utc(),
+            },
+            [error_from_exception(_PROVIDER, exc, absence="scheduled earnings", symbol=symbol)],
+        )
 
 
 def _bars_key(symbol: str, days: int, before: date | None) -> str:
@@ -385,16 +483,19 @@ class YahooFinanceAdapter:
         if missing:
             loop = asyncio.get_event_loop()
             extra = (before,) if before is not None else ()
-            tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days, *extra)
-                     for symbol in missing]
+            tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days, *extra) for symbol in missing]
             raw_results = await asyncio.gather(*tasks, return_exceptions=True)
             for symbol, result in zip(missing, raw_results):
                 if isinstance(result, Exception):
-                    result = with_errors({
-                        "available": False,
-                        "symbol": symbol,
-                        "limitations": [f"{symbol}: GATHER_ERROR: {result}"],
-                    }, [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)])
+                    result = with_errors(
+                        {
+                            "available": False,
+                            "symbol": symbol,
+                            "limitations": [f"{symbol}: GATHER_ERROR: {result}"],
+                        },
+                        [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)],
+                    )
+                result = cast("dict[str, Any]", result)  # an Exception was converted above
                 cache_put(_CACHE, _bars_key(symbol, days, before), now, result, _CACHE_TTL)
                 symbol_data[symbol] = result
                 ages.append(0)
@@ -409,7 +510,7 @@ class YahooFinanceAdapter:
         data_errors = [e for sd in ordered.values() for e in sd.get("data_errors") or []]
         output: dict[str, Any] = {
             "symbols": ordered,
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
             "limitations": all_limitations,
             "data_errors": data_errors,
@@ -434,7 +535,7 @@ class YahooFinanceAdapter:
         vix = data["symbols"].get("^VIX", {})
 
         result: dict[str, Any] = {
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": data["retrieved_at"],
             "limitations": list(data["limitations"]),
             "cache_age_seconds": data.get("cache_age_seconds", 0),
@@ -442,35 +543,41 @@ class YahooFinanceAdapter:
         }
 
         if spy.get("available"):
-            result.update({
-                "spy_returns": spy.get("returns", []),
-                "spy_realized_vol_annualized": spy.get("realized_vol_annualized"),
-                "spy_latest_close": spy.get("latest_close"),
-                "spy_latest_date": spy.get("latest_date"),
-                "spy_sma_50": spy.get("sma_50"),
-                "spy_sma_200": spy.get("sma_200"),
-                "spy_above_sma_50": spy.get("above_sma_50"),
-                "spy_above_sma_200": spy.get("above_sma_200"),
-                "spy_available": True,
-            })
+            result.update(
+                {
+                    "spy_returns": spy.get("returns", []),
+                    "spy_realized_vol_annualized": spy.get("realized_vol_annualized"),
+                    "spy_latest_close": spy.get("latest_close"),
+                    "spy_latest_date": spy.get("latest_date"),
+                    "spy_sma_50": spy.get("sma_50"),
+                    "spy_sma_200": spy.get("sma_200"),
+                    "spy_above_sma_50": spy.get("above_sma_50"),
+                    "spy_above_sma_200": spy.get("above_sma_200"),
+                    "spy_available": True,
+                }
+            )
         else:
             result["spy_available"] = False
             result["limitations"].extend(spy.get("limitations", ["SPY data unavailable"]))
 
         if qqq.get("available"):
-            result.update({
-                "qqq_returns": qqq.get("returns", []),
-                "qqq_realized_vol_annualized": qqq.get("realized_vol_annualized"),
-                "qqq_available": True,
-            })
+            result.update(
+                {
+                    "qqq_returns": qqq.get("returns", []),
+                    "qqq_realized_vol_annualized": qqq.get("realized_vol_annualized"),
+                    "qqq_available": True,
+                }
+            )
         else:
             result["qqq_available"] = False
 
         if vix.get("available"):
-            result.update({
-                "vix_latest_close": vix.get("latest_close"),
-                "vix_available": True,
-            })
+            result.update(
+                {
+                    "vix_latest_close": vix.get("latest_close"),
+                    "vix_available": True,
+                }
+            )
         else:
             result["vix_available"] = False
 
@@ -500,10 +607,8 @@ class YahooFinanceAdapter:
             return cached
 
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None, _fetch_intraday_sync, symbol, interval, days
-        )
-        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)   # failures: backoff window only
+        result = await loop.run_in_executor(None, _fetch_intraday_sync, symbol, interval, days)
+        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)  # failures: backoff window only
         return {**result, "cache_age_seconds": 0}
 
     async def earnings_calendar(self, symbol: str) -> dict[str, Any]:
@@ -520,7 +625,7 @@ class YahooFinanceAdapter:
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, _fetch_earnings_sync, symbol)
-        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL_EARNINGS)   # failures: backoff window only
+        cache_put(_CACHE, cache_key, now, result, _CACHE_TTL_EARNINGS)  # failures: backoff window only
         return {**result, "cache_age_seconds": 0}
 
     async def sector_uptrend_data(self) -> dict[str, Any]:
@@ -537,10 +642,21 @@ class YahooFinanceAdapter:
             limitations: list of any per-symbol issues
         """
         tickers = {
-            "SPY": "S&P 500", "QQQ": "Nasdaq 100", "IWM": "Small Caps", "DIA": "Dow Jones",
-            "XLK": "Technology", "XLF": "Financials", "XLE": "Energy", "XLV": "Healthcare",
-            "XLI": "Industrials", "XLY": "Discretionary", "XLP": "Staples", "XLU": "Utilities",
-            "XLRE": "Real Estate", "XLB": "Materials", "XLC": "Communications",
+            "SPY": "S&P 500",
+            "QQQ": "Nasdaq 100",
+            "IWM": "Small Caps",
+            "DIA": "Dow Jones",
+            "XLK": "Technology",
+            "XLF": "Financials",
+            "XLE": "Energy",
+            "XLV": "Healthcare",
+            "XLI": "Industrials",
+            "XLY": "Discretionary",
+            "XLP": "Staples",
+            "XLU": "Utilities",
+            "XLRE": "Real Estate",
+            "XLB": "Materials",
+            "XLC": "Communications",
         }
 
         # 252 days gives reliable SMA200
@@ -564,7 +680,7 @@ class YahooFinanceAdapter:
             result[sym] = {
                 "label": label,
                 "close": sym_data.get("latest_close"),
-                "ema50": sym_data.get("sma_50"),    # SMA50 proxy for EMA50
+                "ema50": sym_data.get("sma_50"),  # SMA50 proxy for EMA50
                 "ema200": sym_data.get("sma_200"),  # SMA200 proxy for EMA200
                 "above_ema50": sym_data.get("above_sma_50"),
                 "above_ema200": sym_data.get("above_sma_200"),
@@ -572,7 +688,7 @@ class YahooFinanceAdapter:
 
         return {
             "sectors": result,
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
             "limitations": limitations,
             "cache_age_seconds": data.get("cache_age_seconds", 0),
@@ -581,6 +697,7 @@ class YahooFinanceAdapter:
 
 
 # ── Off-market sync helpers — called directly from thread executor context ─────
+
 
 def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
     """Fetch after-hours price data from prior session for one symbol via yfinance.
@@ -597,8 +714,9 @@ def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
 
         ET = ZoneInfo("America/New_York")
         ticker = yf.Ticker(symbol)
-        df = ticker.history(period="2d", interval="1m", prepost=True, auto_adjust=True, actions=False,
-                            timeout=_yf_timeout())
+        df = ticker.history(
+            period="2d", interval="1m", prepost=True, auto_adjust=True, actions=False, timeout=_yf_timeout()
+        )
         if df is None or df.empty:
             return {"available": False, "symbol": symbol, "limitations": ["NO_DATA"]}
 
@@ -610,11 +728,7 @@ def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
         prior_date = None
         for days_back in range(1, 5):
             candidate = session_dt - _td(days=days_back)
-            mask = (
-                (df.index.date == candidate)
-                & (df.index.time >= _time(16, 0))
-                & (df.index.time < _time(20, 0))
-            )
+            mask = (df.index.date == candidate) & (df.index.time >= _time(16, 0)) & (df.index.time < _time(20, 0))
             if mask.any():
                 ah_df = df[mask]
                 prior_date = candidate
@@ -624,9 +738,7 @@ def _fetch_ah_data_sync(symbol: str, session_date: str) -> dict[str, Any]:
             return {"available": False, "symbol": symbol, "limitations": ["NO_AH_DATA_PRIOR_SESSION"]}
 
         reg_close_mask = (
-            (df.index.date == prior_date)
-            & (df.index.time >= _time(15, 55))
-            & (df.index.time <= _time(16, 1))
+            (df.index.date == prior_date) & (df.index.time >= _time(15, 55)) & (df.index.time <= _time(16, 1))
         )
         reg_close_df = df[reg_close_mask]
 
@@ -677,6 +789,7 @@ def fetch_ah_data_batch_sync(symbols: list[str], session_date: str) -> dict[str,
     if not symbols:
         return result
     from concurrent.futures import TimeoutError as _FuturesTimeout  # noqa: PLC0415
+
     with ThreadPoolExecutor(max_workers=min(len(symbols), 8)) as pool:
         futures = {pool.submit(_fetch_ah_data_sync, sym, session_date): sym for sym in symbols}
         try:
@@ -708,9 +821,17 @@ def _fetch_spy_premarket_gap_sync() -> dict[str, Any]:
         ET = ZoneInfo("America/New_York")
         ticker = yf.Ticker("SPY")
         from concurrent.futures import ThreadPoolExecutor as _TP, TimeoutError as _FT  # noqa: PLC0415
+
         with _TP(max_workers=1) as _p:
-            _fut = _p.submit(ticker.history, period="2d", interval="1m", prepost=True,
-                             auto_adjust=True, actions=False, timeout=_yf_timeout())
+            _fut = _p.submit(
+                ticker.history,
+                period="2d",
+                interval="1m",
+                prepost=True,
+                auto_adjust=True,
+                actions=False,
+                timeout=_yf_timeout(),
+            )
             try:
                 df = _fut.result(timeout=15)
             except _FT:
@@ -727,14 +848,9 @@ def _fetch_spy_premarket_gap_sync() -> dict[str, Any]:
         prior_date = all_dates[-2]
 
         reg_close_df = df[
-            (df.index.date == prior_date)
-            & (df.index.time >= _time(15, 55))
-            & (df.index.time <= _time(16, 1))
+            (df.index.date == prior_date) & (df.index.time >= _time(15, 55)) & (df.index.time <= _time(16, 1))
         ]
-        premarket_df = df[
-            (df.index.date == today)
-            & (df.index.time < _time(9, 30))
-        ]
+        premarket_df = df[(df.index.date == today) & (df.index.time < _time(9, 30))]
 
         if reg_close_df.empty or premarket_df.empty:
             return {"available": False, "gap_pct": 0.0, "direction": "flat"}

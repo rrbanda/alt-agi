@@ -31,6 +31,7 @@
                           (LOW-QUALITY: capped, see agent_tier/experiment_no_op.py; a value
                           report should not count them as useful work)
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -39,18 +40,40 @@ from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
-OUTCOME_KEYS = ("proposed", "queued", "not_runnable", "evaluated", "improved", "no_effect", "worse",
-                "inconclusive", "provisional", "provisional_improved", "promotable", "not_replicated",
-                "pr_opened", "promoted", "rejected", "ambiguity_sensitive", "fidelity_bracket_sensitive",
-                "monitoring", "forward_confirmed", "reversal_proposed", "reverted", "no_ops", "duplicate_no_ops")
+OUTCOME_KEYS = (
+    "proposed",
+    "queued",
+    "not_runnable",
+    "evaluated",
+    "improved",
+    "no_effect",
+    "worse",
+    "inconclusive",
+    "provisional",
+    "provisional_improved",
+    "promotable",
+    "not_replicated",
+    "pr_opened",
+    "promoted",
+    "rejected",
+    "ambiguity_sensitive",
+    "fidelity_bracket_sensitive",
+    "monitoring",
+    "forward_confirmed",
+    "reversal_proposed",
+    "reverted",
+    "no_ops",
+    "duplicate_no_ops",
+)
 
 
 # The experiment's producing run: the lifecycle copy, else the spec's (legacy rows).
 _RUN_ID_SQL = "COALESCE(l.producer_run_id, json_extract_string(e.spec, '$.producer_run_id'))"
 
 
-def _scope(since: datetime | None, agent_only: bool, run_ids: Iterable[str] | None,
-           *, run_col: str, time_col: str) -> tuple[str, list[Any]]:
+def _scope(
+    since: datetime | None, agent_only: bool, run_ids: Iterable[str] | None, *, run_col: str, time_col: str
+) -> tuple[str, list[Any]]:
     where: list[str] = []
     params: list[Any] = []
     if since is not None:
@@ -68,9 +91,9 @@ def _scope(since: datetime | None, agent_only: bool, run_ids: Iterable[str] | No
     return (" WHERE " + " AND ".join(where)) if where else "", params
 
 
-async def experiment_outcome_counts(db: DuckDatabase, *, since: datetime | None = None,
-                                    agent_only: bool = False,
-                                    run_ids: Iterable[str] | None = None) -> dict[str, int]:
+async def experiment_outcome_counts(
+    db: DuckDatabase, *, since: datetime | None = None, agent_only: bool = False, run_ids: Iterable[str] | None = None
+) -> dict[str, int]:
     """Outcome counts (see module doc). Unfiltered by default (every experiment ever).
 
     The agent value report passes ``since`` (its window start; experiments by server
@@ -79,14 +102,22 @@ async def experiment_outcome_counts(db: DuckDatabase, *, since: datetime | None 
     filter, ``run_ids`` (the visible agent runs)."""
     exp_where, exp_params = _scope(since, agent_only, run_ids, run_col=_RUN_ID_SQL, time_col="e.recorded_at")
     run_where, run_params = _scope(since, agent_only, run_ids, run_col="run_id", time_col="started_at")
-    scoped = (f"(SELECT l.* FROM experiment_lifecycle l "
-              f"JOIN experiments e ON e.experiment_id = l.experiment_id{exp_where})")
+    scoped = (
+        f"(SELECT l.* FROM experiment_lifecycle l JOIN experiments e ON e.experiment_id = l.experiment_id{exp_where})"
+    )
     filtered = bool(exp_where)
-    proposed = (f"(SELECT count(*) FROM experiments e LEFT JOIN experiment_lifecycle l "
-                f"ON l.experiment_id = e.experiment_id{exp_where})") if filtered else "(SELECT count(*) FROM experiments)"
+    proposed = (
+        (
+            f"(SELECT count(*) FROM experiments e LEFT JOIN experiment_lifecycle l "
+            f"ON l.experiment_id = e.experiment_id{exp_where})"
+        )
+        if filtered
+        else "(SELECT count(*) FROM experiments)"
+    )
 
     def _do():
-        return db._db.execute(f"""
+        return db._db.execute(
+            f"""
             SELECT
               {proposed},
               count(*) FILTER (WHERE status = 'QUEUED'),
@@ -115,14 +146,21 @@ async def experiment_outcome_counts(db: DuckDatabase, *, since: datetime | None 
               count(*) FILTER (WHERE status IN ('REVERSAL_PROPOSED', 'REVERSAL_PR_OPENED')),
               count(*) FILTER (WHERE status = 'REVERTED')
             FROM {scoped if filtered else "experiment_lifecycle"}
-        """, (exp_params * 2) if filtered else []).fetchone()
+        """,
+            (exp_params * 2) if filtered else [],
+        ).fetchone()
+
     def _no_ops():
         extra = run_where.replace(" WHERE ", " AND ", 1)
-        return db._db.execute(f"""
+        return db._db.execute(
+            f"""
             SELECT count(*) FILTER (WHERE justification IS NOT NULL),
                    count(*) FILTER (WHERE justification = 'duplicate')
             FROM (SELECT json_extract_string(outcome_detail, '$.justification') AS justification
                   FROM agent_runs WHERE outcome = 'no_op'{extra})
-        """, run_params).fetchone()
+        """,
+            run_params,
+        ).fetchone()
+
     row = tuple(await db.run_async(_do)) + tuple(await db.run_async(_no_ops))
     return {k: int(v or 0) for k, v in zip(OUTCOME_KEYS, row)}

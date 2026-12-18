@@ -13,11 +13,13 @@ after the current tool call started (a same-step reference to a result the agent
 not been given yet), or its payload was not kept (over the per-entry 256 KB cap or the
 run's entry / byte caps — see storage/evidence_ledger.py); such entries remain citable.
 """
+
 from __future__ import annotations
 
 import math
 import re
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -33,16 +35,19 @@ class RefError(ValueError):
 
 class InputRef(BaseModel):
     """A reference into a recorded payload, or an explicitly agent-given literal."""
+
     model_config = ConfigDict(extra="forbid")
 
     ref: str | None = Field(default=None, max_length=80, description="evidence id (ev_...) from this run")
-    path: str = Field(default="", max_length=MAX_PATH,
-                      description="path into the recorded payload, e.g. analytics.returns[-20:]")
+    path: str = Field(
+        default="", max_length=MAX_PATH, description="path into the recorded payload, e.g. analytics.returns[-20:]"
+    )
     given: float | list[float] | None = Field(
-        default=None, description="Agent-supplied literal; recorded from=given and flagged, never as derived")
+        default=None, description="Agent-supplied literal; recorded from=given and flagged, never as derived"
+    )
 
     @model_validator(mode="after")
-    def _one_of(self) -> "InputRef":
+    def _one_of(self) -> InputRef:
         if (self.ref is None) == (self.given is None):
             raise ValueError("an input is either {'ref': 'ev_…', 'path': …} or {'given': …}, not both/neither")
         if self.given is not None and self.path:
@@ -76,7 +81,7 @@ def resolve_path(payload: Any, path: str) -> Any:
                     raise RefError(f"path {path!r}: index {index} out of range ({len(v)} items)") from None
             if star is not None:
                 return list(v)
-            return v[int(start) if start else None:int(stop) if stop else None]
+            return v[int(start) if start else None : int(stop) if stop else None]
 
         if mapped and (field is not None or index is not None):
             value = [step(v) for v in value]
@@ -105,10 +110,12 @@ def as_numbers(name: str, value: Any) -> list[float]:
     return out
 
 
-async def resolve_inputs(named: dict[str, InputRef | None], *, run_id: str | None,
-                         floor_seq: int) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+async def resolve_inputs(
+    named: Mapping[str, InputRef | None], *, run_id: str | None, floor_seq: int
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     """Resolve named inputs → (values, inputs provenance list, derived_from ids)."""
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
+
     wanted = [i.ref for i in named.values() if i is not None and i.ref]
     if wanted and run_id is None:
         raise RefError("evidence references resolve only inside an alt-agi agent run")
@@ -123,24 +130,28 @@ async def resolve_inputs(named: dict[str, InputRef | None], *, run_id: str | Non
             values[name] = item.given
             inputs.append({"name": name, "value": item.given, "from": "given", "flag": GIVEN_FLAG})
             continue
-        entry = entries.get(item.ref)
+        entry = entries.get(cast(str, item.ref))  # InputRef._one_of: given is None, so ref is set
         if entry is None:
             raise RefError(f"{name}: unknown evidence id {item.ref!r}")
         if entry["run_id"] != run_id:
             raise RefError(f"{name}: evidence id {item.ref!r} was recorded by another agent run")
         if entry["seq"] > floor_seq:
-            raise RefError(f"{name}: {item.ref!r} comes from a call made in this same step — it had "
-                           "not been returned when this call was made; call again with ids you have received")
+            raise RefError(
+                f"{name}: {item.ref!r} comes from a call made in this same step — it had "
+                "not been returned when this call was made; call again with ids you have received"
+            )
         if not entry.get("payload_kept"):
             from alt_agi.storage.evidence_ledger import drop_reason  # noqa: PLC0415
-            raise RefError(f"{name}: {item.ref!r} cannot be referenced by path — its payload was not "
-                           f"kept: {drop_reason(entry)}. It can still be cited (grounded_in / evidence_ids)")
+
+            raise RefError(
+                f"{name}: {item.ref!r} cannot be referenced by path — its payload was not "
+                f"kept: {drop_reason(entry)}. It can still be cited (grounded_in / evidence_ids)"
+            )
         values[name] = resolve_path(entry["payload"], item.path)
         # The resolved scalar is recorded so a cited calc credits its operands in numeric
         # grounding (they came from referenced evidence); lists are not repeated here.
-        inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref",
-                       "value": _scalar(values[name])})
-        derived.append(item.ref)
+        inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref", "value": _scalar(values[name])})
+        derived.append(cast(str, item.ref))
     return values, inputs, list(dict.fromkeys(derived))
 
 

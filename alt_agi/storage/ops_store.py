@@ -10,11 +10,12 @@ deletes their rows, and ``/v1/db/purge`` does not touch them. ``risk_halt_state`
 is a single-row-per-scope cache of the latest event (UPSERT), rebuilt from the
 same transaction that appends the event.
 """
+
 from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
@@ -75,11 +76,11 @@ def init_ops_schema(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(v: Any) -> Any:
-    return v.astimezone(timezone.utc).isoformat() if isinstance(v, datetime) else v
+    return v.astimezone(UTC).isoformat() if isinstance(v, datetime) else v
 
 
 class OpsRepo:
@@ -99,19 +100,32 @@ class OpsRepo:
             ).fetchone()
             if row is None:
                 return {
-                    "trading_allowed": True, "halt_reason": None, "halted_at": None,
-                    "reinstated_at": None, "set_by": None, "updated_at": None,
+                    "trading_allowed": True,
+                    "halt_reason": None,
+                    "halted_at": None,
+                    "reinstated_at": None,
+                    "set_by": None,
+                    "updated_at": None,
                 }
             return {
-                "trading_allowed": bool(row[0]), "halt_reason": row[1],
-                "halted_at": _iso(row[2]), "reinstated_at": _iso(row[3]),
-                "set_by": row[4], "updated_at": _iso(row[5]),
+                "trading_allowed": bool(row[0]),
+                "halt_reason": row[1],
+                "halted_at": _iso(row[2]),
+                "reinstated_at": _iso(row[3]),
+                "set_by": row[4],
+                "updated_at": _iso(row[5]),
             }
+
         return await self._db.run_async(_do)
 
     async def set_halt(
-        self, *, halt: bool, reason: str | None, actor: str,
-        request_id: str | None = None, scope: str = GLOBAL_SCOPE,
+        self,
+        *,
+        halt: bool,
+        reason: str | None,
+        actor: str,
+        request_id: str | None = None,
+        scope: str = GLOBAL_SCOPE,
     ) -> dict[str, Any]:
         """Append a HALT/REINSTATE event and update the current state atomically."""
         now = _now()
@@ -155,14 +169,23 @@ class OpsRepo:
             ).fetchall()
             cols = ["event_id", "scope", "action", "reason", "actor", "request_id", "occurred_at"]
             return [{c: _iso(v) for c, v in zip(cols, r)} for r in rows]
+
         return await self._db.run_async(_do)
 
     # ── Admin audit log ───────────────────────────────────────────────────────
 
     async def append_admin_audit(
-        self, *, actor: str, authenticated: bool, method: str, path: str,
-        params: dict[str, Any], status_code: int | None, outcome: str,
-        request_id: str | None, client_ip: str | None,
+        self,
+        *,
+        actor: str,
+        authenticated: bool,
+        method: str,
+        path: str,
+        params: dict[str, Any],
+        status_code: int | None,
+        outcome: str,
+        request_id: str | None,
+        client_ip: str | None,
     ) -> str:
         audit_id = str(uuid.uuid4())
         now = _now()
@@ -171,9 +194,21 @@ class OpsRepo:
         def _do() -> None:
             self._db._db.execute(
                 "INSERT INTO admin_audit_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [audit_id, now, actor, authenticated, method, path, payload,
-                 status_code, outcome, request_id, client_ip],
+                [
+                    audit_id,
+                    now,
+                    actor,
+                    authenticated,
+                    method,
+                    path,
+                    payload,
+                    status_code,
+                    outcome,
+                    request_id,
+                    client_ip,
+                ],
             )
+
         await self._db.run_async(_do)
         return audit_id
 
@@ -185,8 +220,19 @@ class OpsRepo:
                 "ORDER BY occurred_at DESC LIMIT ?",
                 [limit],
             ).fetchall()
-            cols = ["audit_id", "occurred_at", "actor", "authenticated", "method", "path",
-                    "params", "status_code", "outcome", "request_id", "client_ip"]
+            cols = [
+                "audit_id",
+                "occurred_at",
+                "actor",
+                "authenticated",
+                "method",
+                "path",
+                "params",
+                "status_code",
+                "outcome",
+                "request_id",
+                "client_ip",
+            ]
             out = []
             for r in rows:
                 d = {c: _iso(v) for c, v in zip(cols, r)}
@@ -196,4 +242,5 @@ class OpsRepo:
                     pass
                 out.append(d)
             return out
+
         return await self._db.run_async(_do)

@@ -15,6 +15,7 @@ Configuration:
 The adapter always retrieves full snapshot detail via /snapshots/{id} after
 listing — it does not attempt to construct snapshots from listing metadata alone.
 """
+
 from __future__ import annotations
 
 import logging
@@ -121,9 +122,7 @@ class BackendAdapter:
 
         Each returned dict is suitable for direct ingestion into alt-agi.
         """
-        listing = await self.list_snapshots(
-            snapshot_type=snapshot_type, session_date=session_date
-        )
+        listing = await self.list_snapshots(snapshot_type=snapshot_type, session_date=session_date)
         full_snapshots = []
         for item in listing:
             snap_id = item.get("snapshot_id")

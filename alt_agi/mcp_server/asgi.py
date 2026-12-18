@@ -8,6 +8,7 @@
   agent tier's interface, every other consumer uses the REST API (403 otherwise).
 - Per-principal rate limit ``ALT_AGI_RATE_LIMIT_MCP`` (429 + Retry-After).
 """
+
 from __future__ import annotations
 
 import json
@@ -18,6 +19,7 @@ from alt_agi.api.auth import authenticate, configured_tokens
 from alt_agi.api.provenance import is_agent_principal
 from alt_agi.config import settings
 from alt_agi.mcp_server.server import mcp
+
 
 async def _reject(send, status: int, message: str, retry_after: int | None = None) -> None:
     body = json.dumps({"detail": message}).encode()
@@ -62,8 +64,7 @@ class McpEndpoint:
             limit_key = principal.name
         retry_after = ratelimit.hit("mcp", settings.RATE_LIMIT_MCP, limit_key)
         if retry_after is not None:
-            await _reject(send, 429, "RATE_LIMITED: MCP request limit reached; retry later",
-                          retry_after=retry_after)
+            await _reject(send, 429, "RATE_LIMITED: MCP request limit reached; retry later", retry_after=retry_after)
             return
         await mcp.session_manager.handle_request(scope, receive, send)
 

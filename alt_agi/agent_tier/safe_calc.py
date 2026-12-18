@@ -11,12 +11,13 @@ Numeric literals written in the expression are returned as ``constants`` so the 
 can record them as agent-given (``from="given"``); only the unit-conversion constants
 in ``UNIT_CONSTANTS`` are not flagged.
 """
+
 from __future__ import annotations
 
 import ast
 import math
 import statistics
-from typing import Any
+from typing import Any, cast
 
 MAX_EXPRESSION = 500
 MAX_NODES = 200
@@ -68,8 +69,12 @@ FUNCTIONS: dict[str, Any] = {
 }
 
 _BINOPS = {
-    ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
-    ast.Div: lambda a, b: a / b, ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b,
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.FloorDiv: lambda a, b: a // b,
+    ast.Mod: lambda a, b: a % b,
 }
 
 
@@ -111,6 +116,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
     for name, value in variables.items():
         if isinstance(value, list) and len(value) > MAX_LIST:
             raise CalcError(f"variable {name!r} has more than {MAX_LIST} values")
+
     def ev(node: ast.AST) -> Any:
         if isinstance(node, ast.Expression):
             return ev(node.body)
@@ -134,7 +140,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
                 if abs(b) > MAX_EXPONENT:
                     raise CalcError(f"exponent larger than {MAX_EXPONENT}")
                 try:
-                    return a ** b
+                    return a**b
                 except (OverflowError, ZeroDivisionError, ValueError) as exc:
                     raise CalcError(f"power: {exc}") from None
             fn = _BINOPS.get(type(node.op))
@@ -154,8 +160,8 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
             if isinstance(sl, ast.Slice):
                 if sl.step is not None:
                     raise CalcError("slice steps are not allowed")
-                return target[_const_int(sl.lower):_const_int(sl.upper)]
-            idx = _const_int(sl)
+                return target[_const_int(sl.lower) : _const_int(sl.upper)]
+            idx = cast(int, _const_int(sl))  # sl is not None, so an int (or CalcError)
             try:
                 return target[idx]
             except IndexError:
@@ -175,17 +181,28 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
         raise CalcError(f"{type(node).__name__} is not allowed")
 
     # Subscript indexes and round()'s digits are not data: not reported as constants.
-    index_consts = {id(n) for s in ast.walk(tree) if isinstance(s, ast.Subscript)
-                    for n in ast.walk(s.slice) if isinstance(n, ast.Constant)}
-    index_consts |= {id(n) for c in ast.walk(tree)
-                     if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "round"
-                     for a in c.args[1:] for n in ast.walk(a) if isinstance(n, ast.Constant)}
+    index_consts = {
+        id(n)
+        for s in ast.walk(tree)
+        if isinstance(s, ast.Subscript)
+        for n in ast.walk(s.slice)
+        if isinstance(n, ast.Constant)
+    }
+    index_consts |= {
+        id(n)
+        for c in ast.walk(tree)
+        if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "round"
+        for a in c.args[1:]
+        for n in ast.walk(a)
+        if isinstance(n, ast.Constant)
+    }
     result = ev(tree)
     if isinstance(result, list):
         raise CalcError("expression must produce a single number (wrap lists in a function)")
     result = _num(result)
     if not math.isfinite(result):
         raise CalcError("result is not finite")
-    data_consts = [float(n.value) for n in ast.walk(tree)
-                   if isinstance(n, ast.Constant) and id(n) not in index_consts]
+    data_consts = [
+        float(cast(float, n.value)) for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in index_consts
+    ]
     return result, data_consts

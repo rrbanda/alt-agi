@@ -1,8 +1,9 @@
 """Portfolio analytics — exposure, concentration, correlations."""
+
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Sequence
+from collections.abc import Sequence
 
 
 def _d(x) -> Decimal:
@@ -27,7 +28,7 @@ def _qty(p: dict) -> Decimal:
 
 def gross_exposure(positions: Sequence[dict]) -> Decimal:
     """Sum of |notional| for all positions. notional = price * qty."""
-    return sum(abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions)
+    return sum((abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions), Decimal(0))
 
 
 def net_exposure(positions: Sequence[dict]) -> Decimal:
@@ -46,10 +47,7 @@ def position_weights(positions: Sequence[dict], equity: Decimal) -> dict[str, De
     """Symbol → weight as fraction of equity. Returns {} if equity is 0."""
     if equity == 0:
         return {}
-    return {
-        p["symbol"]: abs(_d(p.get("notional") or _price(p) * _qty(p))) / equity
-        for p in positions
-    }
+    return {p["symbol"]: abs(_d(p.get("notional") or _price(p) * _qty(p))) / equity for p in positions}
 
 
 def sector_weights(positions: Sequence[dict], sectors: dict[str, str], equity: Decimal) -> dict[str, Decimal]:

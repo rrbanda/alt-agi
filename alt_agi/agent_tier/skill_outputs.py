@@ -21,6 +21,7 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from typing import Any
 @dataclass(frozen=True)
 class SkillSpec:
     kinds: tuple[str, ...]
-    scope: str = "account"                 # account | public
+    scope: str = "account"  # account | public
     typed: tuple[str, ...] = ()
     no_op_reads: tuple[tuple[str, dict[str, Any]], ...] = field(default_factory=tuple)
     experiments: bool = False
@@ -42,9 +43,11 @@ class SkillSpec:
 
     def describe_no_op(self) -> str:
         if self.no_op_rule == "experiment_queue":
-            return ("cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
-                    "or of a get_experiment_catalog / list_experiments read showing queue.full=true or "
-                    "catalog=null")
+            return (
+                "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
+                "or of a get_experiment_catalog / list_experiments read showing queue.full=true or "
+                "catalog=null"
+            )
         if not self.no_op_reads:
             return "this skill has no no-op outcome — publish its analysis"
         parts = []
@@ -59,33 +62,47 @@ SKILL_SPECS: dict[str, SkillSpec] = {
         kinds=("SESSION_DEBRIEF",),
         # Nothing happened at all: no records and no executions for the date. "No
         # trades" with records present is a debrief observation, not a no-op.
-        no_op_reads=(("list_intelligence", {}), ("list_snapshots", {"snapshot_type": "EXECUTIONS"}))),
+        no_op_reads=(("list_intelligence", {}), ("list_snapshots", {"snapshot_type": "EXECUTIONS"})),
+    ),
     "regime-review": SkillSpec(
-        kinds=("REGIME_REVIEW",), scope="public",
-        no_op_reads=(("list_intelligence", {"skill_name": "market-regime"}),)),
+        kinds=("REGIME_REVIEW",), scope="public", no_op_reads=(("list_intelligence", {"skill_name": "market-regime"}),)
+    ),
     "catalyst-review": SkillSpec(
-        kinds=("CATALYST_REVIEW",), scope="public",
-        no_op_reads=(("list_intelligence", {"skill_name": "catalyst-research"}),)),
+        kinds=("CATALYST_REVIEW",),
+        scope="public",
+        no_op_reads=(("list_intelligence", {"skill_name": "catalyst-research"}),),
+    ),
     "performance-evaluation": SkillSpec(
-        kinds=("PERFORMANCE_ANALYSIS",),
-        no_op_reads=(("list_snapshots", {"snapshot_type": "PERFORMANCE"}),)),
+        kinds=("PERFORMANCE_ANALYSIS",), no_op_reads=(("list_snapshots", {"snapshot_type": "PERFORMANCE"}),)
+    ),
     "execution-analysis": SkillSpec(
-        kinds=("EXECUTION_ANALYSIS",), typed=("ExecutionAnalysis",),
-        no_op_reads=(("list_snapshots", {"snapshot_type": "EXECUTIONS"}),)),
+        kinds=("EXECUTION_ANALYSIS",),
+        typed=("ExecutionAnalysis",),
+        no_op_reads=(("list_snapshots", {"snapshot_type": "EXECUTIONS"}),),
+    ),
     "portfolio-analysis": SkillSpec(
-        kinds=("PORTFOLIO_ANALYSIS",),
-        no_op_reads=(("list_snapshots", {"snapshot_type": "PORTFOLIO"}),)),
+        kinds=("PORTFOLIO_ANALYSIS",), no_op_reads=(("list_snapshots", {"snapshot_type": "PORTFOLIO"}),)
+    ),
     # Nightly audit of the day's deterministic records. No-op only when NONE of the
     # deterministic skills produced a record for the date (each list read returned 0).
     "pipeline-audit": SkillSpec(
-        kinds=("PIPELINE_AUDIT",), scope="public",
-        no_op_reads=tuple(("list_intelligence", {"skill_name": s}) for s in (
-            "market-regime", "premarket-scan", "catalyst-research", "opportunity-ranking",
-            "event-calendar", "eligibility"))),
+        kinds=("PIPELINE_AUDIT",),
+        scope="public",
+        no_op_reads=tuple(
+            ("list_intelligence", {"skill_name": s})
+            for s in (
+                "market-regime",
+                "premarket-scan",
+                "catalyst-research",
+                "opportunity-ranking",
+                "event-calendar",
+                "eligibility",
+            )
+        ),
+    ),
     "quantitative-research": SkillSpec(kinds=("RESEARCH",)),
     # Scheduled research slot: one runnable experiment variant, or a justified no-op.
-    "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",), experiments=True,
-                                       no_op_rule="experiment_queue"),
+    "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",), experiments=True, no_op_rule="experiment_queue"),
     # On-demand Strategy Copilot (POST /v1/copilot/requests only): 0–3 catalog experiments
     # and exactly one COPILOT_ANSWER. Experiments alone do not verify the run — the user
     # needs the answer; no no-op (an answer that proposes nothing is still an answer).

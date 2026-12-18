@@ -5,6 +5,7 @@ GET  /v1/extractors/runs           — audit log of extractor runs, filterable (
 GET  /v1/extractors/runs/{run_id}  — one run including input and raw response (read)
 POST /v1/extractors/runs           — record a run (write; used by the pipeline recorder)
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -15,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.api.auth import require_scope
 from alt_agi.api.provenance import forbid_agent_principal
-from alt_agi.extractors.store import ExtractorRunConflict, ExtractorRunRepo
+from alt_agi.extractors.store import ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -48,11 +49,12 @@ class ExtractorRunIn(BaseModel):
 async def list_tasks(_p=Depends(require_scope("read"))) -> dict:
     """Registered extractor tasks. Any prompt or schema edit changes prompt_sha256 and
     requires re-evaluation before the output may be promoted."""
-    return {"tasks": [
-        {"name": t.name, "version": t.version, "prompt_sha256": t.prompt_sha256,
-         "output_schema": t.json_schema()}
-        for t in TASKS.values()
-    ]}
+    return {
+        "tasks": [
+            {"name": t.name, "version": t.version, "prompt_sha256": t.prompt_sha256, "output_schema": t.json_schema()}
+            for t in TASKS.values()
+        ]
+    }
 
 
 @router.post("/runs", status_code=201)
@@ -63,10 +65,7 @@ async def record_run(body: ExtractorRunIn, _p=Depends(require_scope("write"))) -
         raise HTTPException(422, detail="valid runs must include parsed output")
     if not body.valid and not body.error:
         raise HTTPException(422, detail="invalid runs must include an error")
-    try:
-        result = await ExtractorRunRepo(get_duck()).insert(row)
-    except ExtractorRunConflict as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
+    result = await ExtractorRunRepo(get_duck()).insert(row)  # ExtractorRunConflict -> 409 (alt_agi.api.errors)
     return {"run_id": body.run_id, "created": result == "created"}
 
 
@@ -91,10 +90,19 @@ async def list_runs(
         if ts is not None and ts.tzinfo is None:
             raise HTTPException(422, detail=f"{name} must be timezone-aware")
     items, total = await ExtractorRunRepo(get_duck()).list(
-        task=task, task_version=task_version, prompt_sha256=prompt_sha256, model=model,
-        provider=provider, valid=valid, intelligence_id=intelligence_id,
-        input_digest=input_digest, since=since, until=until,
-        include_payload=include_payload, limit=limit, offset=offset,
+        task=task,
+        task_version=task_version,
+        prompt_sha256=prompt_sha256,
+        model=model,
+        provider=provider,
+        valid=valid,
+        intelligence_id=intelligence_id,
+        input_digest=input_digest,
+        since=since,
+        until=until,
+        include_payload=include_payload,
+        limit=limit,
+        offset=offset,
     )
     return {"items": items, "count": len(items), "total": total, "limit": limit, "offset": offset}
 

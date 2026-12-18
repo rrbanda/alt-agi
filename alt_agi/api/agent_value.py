@@ -12,9 +12,10 @@ GET  /v1/agent/findings/escalations         — eligible defects not yet filed (
 POST /v1/agent/findings/{id}/issue-filed    — record the GitHub issue (idempotent; audited)
 POST /v1/agent/findings/{id}/issue-state    — sync open/closed + state_reason (audited)
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Literal
 
 import logging
@@ -22,6 +23,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
+from alt_agi.contracts.core import SourceType
+from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier.value import agent_value
 from alt_agi.api.agent_runs import principal_environments
 from alt_agi.api.auth import enforce_record_access, require_token
@@ -38,8 +41,10 @@ class FindingReview(BaseModel):
     verdict: Literal["confirmed", "rejected", "actioned", "duplicate"]
     note: str = Field(min_length=1, max_length=2000, description="Why — shown in the audit trail")
     actioned_ref: str | None = Field(
-        default=None, max_length=200,
-        description="What was done: commit SHA, PR URL/number or experiment id (required for actioned)")
+        default=None,
+        max_length=200,
+        description="What was done: commit SHA, PR URL/number or experiment id (required for actioned)",
+    )
 
     @model_validator(mode="after")
     def _actioned_needs_ref(self):
@@ -63,10 +68,15 @@ async def list_findings(
         raise HTTPException(status_code=422, detail=f"status must be one of {list(STATUSES)}")
     if kind and kind not in KINDS:
         raise HTTPException(status_code=422, detail=f"kind must be one of {list(KINDS)}")
-    since = datetime.now(timezone.utc) - timedelta(days=window_days) if window_days else None
-    items = await AgentFindingsRepo(get_duck()).list(status=status, kind=kind, since=since, limit=limit,
-                                                     environments=principal_environments(_auth),
-                                                     environment=environment)
+    since = datetime.now(UTC) - timedelta(days=window_days) if window_days else None
+    items = await AgentFindingsRepo(get_duck()).list(
+        status=status,
+        kind=kind,
+        since=since,
+        limit=limit,
+        environments=principal_environments(_auth),
+        environment=environment,
+    )
     return {"items": items, "count": len(items)}
 
 
@@ -94,25 +104,37 @@ def _require_issue_filer(principal) -> None:
     escalate or grade its own findings)."""
     from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
+
     name = getattr(principal, "name", None)
     if is_agent_principal(name):
-        raise HTTPException(status_code=403, detail={"code": "AGENT_WRITE_FORBIDDEN",
-                                                     "message": "agent principals cannot escalate findings"})
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "AGENT_WRITE_FORBIDDEN", "message": "agent principals cannot escalate findings"},
+        )
     is_admin = bool(getattr(principal, "has", None)) and principal.has("admin")
     if not is_admin and name not in settings.issue_filer_principals:
-        raise HTTPException(status_code=403, detail={
-            "code": "ISSUE_FILER_REQUIRED",
-            "message": "only ALT_AGI_ISSUE_FILER_PRINCIPALS or admin may read escalations / record issues"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ISSUE_FILER_REQUIRED",
+                "message": "only ALT_AGI_ISSUE_FILER_PRINCIPALS or admin may read escalations / record issues",
+            },
+        )
 
 
 async def _audit(request: Request, principal, params: dict, status_code: int) -> None:
     try:
         await OpsRepo(get_duck()).append_admin_audit(
-            actor=getattr(principal, "name", "unknown"), authenticated=bool(getattr(principal, "authenticated", False)),
-            method=request.method, path=request.url.path, params=params, status_code=status_code,
+            actor=getattr(principal, "name", "unknown"),
+            authenticated=bool(getattr(principal, "authenticated", False)),
+            method=request.method,
+            path=request.url.path,
+            params=params,
+            status_code=status_code,
             outcome="ALLOWED" if status_code < 400 else "ERROR",
             request_id=getattr(request.state, "request_id", None),
-            client_ip=request.client.host if request.client else None)
+            client_ip=request.client.host if request.client else None,
+        )
     except Exception as exc:  # never let auditing break the response
         logger.error("issue-filer audit write failed path=%s: %s", request.url.path, exc)
 
@@ -128,28 +150,38 @@ async def list_escalations(limit: int = Query(20, ge=1, le=100), principal=Depen
     The filer must file only the returned items."""
     from alt_agi.agent_tier.escalation import et_day_bounds, render_issue, select_escalations  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
+
     _require_issue_filer(principal)
     severities = settings.auto_escalate_severities
     repo = AgentFindingsRepo(get_duck())
     rows = await repo.escalation_candidates(
-        severities, environments=principal_environments(principal),
-        escalate_environments=settings.auto_escalate_environments)
+        severities,
+        environments=principal_environments(principal),
+        escalate_environments=settings.auto_escalate_environments,
+    )
     day, start, end = et_day_bounds()
     filed_today = await repo.issues_filed_between(start, end)
-    chosen, caps = select_escalations(rows, filed_today, max_per_day=settings.AGENT_MAX_ESCALATIONS_PER_DAY,
-                                      limit=limit)
+    chosen, caps = select_escalations(
+        rows, filed_today, max_per_day=settings.AGENT_MAX_ESCALATIONS_PER_DAY, limit=limit
+    )
     items = [await render_issue(r) for r in chosen]
-    return {"enabled": bool(severities), "severities": list(severities),
-            "environments": sorted(settings.auto_escalate_environments),
-            "max_per_day": settings.AGENT_MAX_ESCALATIONS_PER_DAY, "day_et": day.isoformat(), **caps,
-            "items": items, "count": len(items)}
+    return {
+        "enabled": bool(severities),
+        "severities": list(severities),
+        "environments": sorted(settings.auto_escalate_environments),
+        "max_per_day": settings.AGENT_MAX_ESCALATIONS_PER_DAY,
+        "day_et": day.isoformat(),
+        **caps,
+        "items": items,
+        "count": len(items),
+    }
 
 
 async def _finding_for_filer(finding_id: str, principal) -> dict:
     _require_issue_filer(principal)
     row = await AgentFindingsRepo(get_duck()).get(finding_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     _enforce_finding(principal, row)
     return row
 
@@ -165,10 +197,15 @@ async def issue_filed(finding_id: str, body: IssueFiled, request: Request, princ
     existing = await repo.get_issue(finding_id)
     if existing is not None and existing["issue_url"] != body.issue_url:
         await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 409)
-        raise HTTPException(status_code=409, detail={"message": "a different issue is already recorded",
-                                                     "issue": existing})
-    issue, created = await repo.record_issue(finding_id, issue_url=body.issue_url, issue_number=body.issue_number,
-                                             filed_by=getattr(principal, "name", "unknown"))
+        raise HTTPException(
+            status_code=409, detail={"message": "a different issue is already recorded", "issue": existing}
+        )
+    issue, created = await repo.record_issue(
+        finding_id,
+        issue_url=body.issue_url,
+        issue_number=body.issue_number,
+        filed_by=getattr(principal, "name", "unknown"),
+    )
     await _audit(request, principal, {"finding_id": finding_id, **body.model_dump(), "created": created}, 200)
     return {"created": created, "issue": issue, "finding": await repo.get(finding_id)}
 
@@ -183,14 +220,15 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
         stored = await repo.get_issue(finding_id)
         if stored is not None and stored["issue_url"] != body.issue_url:
             await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 409)
-            raise HTTPException(status_code=409, detail={"message": "issue_url does not match the recorded issue",
-                                                         "issue": stored})
+            raise HTTPException(
+                status_code=409, detail={"message": "issue_url does not match the recorded issue", "issue": stored}
+            )
     issue = await repo.apply_issue_state(
-        finding_id, state=body.state, state_reason=body.state_reason,
-        updated_by=getattr(principal, "name", "unknown"))
+        finding_id, state=body.state, state_reason=body.state_reason, updated_by=getattr(principal, "name", "unknown")
+    )
     if issue is None:
         await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 404)
-        raise HTTPException(status_code=404, detail=f"no issue recorded for finding {finding_id!r}")
+        raise NotFound(detail=f"no issue recorded for finding {finding_id!r}")
     await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 200)
     return {"issue": issue, "finding": await AgentFindingsRepo(get_duck()).get(finding_id)}
 
@@ -199,7 +237,7 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
 async def get_finding(finding_id: str, _auth=Depends(require_token)) -> dict:
     row = await AgentFindingsRepo(get_duck()).get(finding_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     _enforce_finding(_auth, row)
     row["issue"] = await AgentFindingsRepo(get_duck()).get_issue(finding_id)
     return row
@@ -207,7 +245,7 @@ async def get_finding(finding_id: str, _auth=Depends(require_token)) -> dict:
 
 def _enforce_finding(principal, row: dict) -> None:
     env = row.get("environment")
-    enforce_record_access(principal, "PUBLIC_OBSERVATION" if env == "public" else None, env)
+    enforce_record_access(principal, SourceType.PUBLIC_OBSERVATION.value if env == "public" else None, env)
 
 
 @router.post("/findings/{finding_id}/review")
@@ -216,11 +254,14 @@ async def review_finding(finding_id: str, body: FindingReview, principal=Depends
     if existing is not None:
         _enforce_finding(principal, existing)
     row = await AgentFindingsRepo(get_duck()).review(
-        finding_id, verdict=body.verdict, note=body.note.strip(),
+        finding_id,
+        verdict=body.verdict,
+        note=body.note.strip(),
         reviewer=getattr(principal, "name", "unknown"),
-        actioned_ref=(body.actioned_ref or "").strip() or None)
+        actioned_ref=(body.actioned_ref or "").strip() or None,
+    )
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     return row
 
 
@@ -233,10 +274,11 @@ async def value_report(
     """Value report over the runs / findings / experiments the caller may see (token
     ``environments`` list honoured, like every other read)."""
     from alt_agi.agent_tier.value import value_verdict  # noqa: PLC0415
+
     envs = principal_environments(_auth)
     report = await agent_value(window_days, environments=envs, environment=environment)
     try:
         report["verdict"] = await value_verdict(environments=envs, environment=environment)
-    except ValueError as exc:   # misconfigured AGENT_VALUE_START_DATE
+    except ValueError as exc:  # misconfigured AGENT_VALUE_START_DATE
         report["verdict"] = {"verdict": None, "error": str(exc)}
     return report

@@ -2,21 +2,35 @@
 
 Run: python -m alt_agi.contracts.export_schemas
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from alt_agi.contracts.core import (
-    SourceSnapshot, IntelligenceRecord, MarketRegimeAssessment,
-    CatalystAssessment, CandidateRanking, PortfolioContext,
-    StrategyProfileRecommendation, ExecutionProfileRecommendation,
-    ExperimentSpecification, ExperimentResult,
-    IntelligenceConsumptionEvent, TradeOutcomeFeedback,
-    PremktScanResult, PerformanceEvaluation,
-    TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
-    EventCalendar, EligibilityAssessment,
+    SourceSnapshot,
+    IntelligenceRecord,
+    MarketRegimeAssessment,
+    CatalystAssessment,
+    CandidateRanking,
+    PortfolioContext,
+    StrategyProfileRecommendation,
+    ExecutionProfileRecommendation,
+    ExperimentSpecification,
+    ExperimentResult,
+    IntelligenceConsumptionEvent,
+    TradeOutcomeFeedback,
+    PremktScanResult,
+    PerformanceEvaluation,
+    TradeSignal,
+    PositionSizeRecommendation,
+    ExecutionAnalysis,
+    EventCalendar,
+    EligibilityAssessment,
 )
 from alt_agi.contracts.advisory import AdvisoryAnalysis, CopilotAnswer
 from alt_agi.contracts.experiments import ExperimentCatalog, RunnerResult
@@ -25,7 +39,7 @@ from alt_agi.contracts.intel_gate import IntelligenceGateValue
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
-_MODELS = {
+_MODELS: dict[str, type[BaseModel]] = {
     "source_snapshot": SourceSnapshot,
     "intelligence_record": IntelligenceRecord,
     "market_regime_assessment": MarketRegimeAssessment,
@@ -70,7 +84,7 @@ def export_schemas() -> dict[str, str]:
         print(f"  Exported {name}.json  hash={hashes[name]}")
     index = {"schema_version": "v1", "schemas": hashes}
     (CONTRACTS_DIR / "index.json").write_text(json.dumps(index, indent=2, sort_keys=True))
-    print(f"  Exported index.json")
+    print("  Exported index.json")
     return hashes
 
 

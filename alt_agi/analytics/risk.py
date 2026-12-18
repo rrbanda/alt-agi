@@ -1,4 +1,5 @@
 """Risk analytics — position sizing and halt-signal evaluation."""
+
 from __future__ import annotations
 
 from decimal import Decimal

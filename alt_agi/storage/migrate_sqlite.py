@@ -6,12 +6,13 @@ Usage:
 Preserves all records including Stage A acceptance test evidence.
 Records that fail the corrected contract are preserved as historical audit data.
 """
+
 from __future__ import annotations
 
 import argparse
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import duckdb
@@ -19,27 +20,63 @@ import duckdb
 logger = logging.getLogger(__name__)
 
 SQLITE_SNAP_COLS = [
-    "snapshot_id", "snapshot_type", "installation_id", "environment",
-    "account_ref", "strategy_id", "strategy_version", "config_digest",
-    "session_id", "session_date", "data_feed", "source_type", "quality",
-    "content_digest", "observed_at", "available_at", "recorded_at",
-    "payload_json", "limitations_json", "source_ref",
+    "snapshot_id",
+    "snapshot_type",
+    "installation_id",
+    "environment",
+    "account_ref",
+    "strategy_id",
+    "strategy_version",
+    "config_digest",
+    "session_id",
+    "session_date",
+    "data_feed",
+    "source_type",
+    "quality",
+    "content_digest",
+    "observed_at",
+    "available_at",
+    "recorded_at",
+    "payload_json",
+    "limitations_json",
+    "source_ref",
 ]
 
 SQLITE_INTEL_COLS = [
-    "intelligence_id", "producer_run_id", "skill_name", "skill_version",
-    "model_id", "installation_id", "environment", "account_ref",
-    "strategy_id", "strategy_version", "config_digest", "session_id",
-    "session_date", "data_feed", "source_type", "input_snapshot_ids_json",
-    "as_of", "valid_until", "status", "evidence_json", "findings_json",
-    "metrics_json", "typed_output_json", "typed_output_type", "summary",
-    "limitations_json AS lim_json", "supersedes_id", "recorded_at",
+    "intelligence_id",
+    "producer_run_id",
+    "skill_name",
+    "skill_version",
+    "model_id",
+    "installation_id",
+    "environment",
+    "account_ref",
+    "strategy_id",
+    "strategy_version",
+    "config_digest",
+    "session_id",
+    "session_date",
+    "data_feed",
+    "source_type",
+    "input_snapshot_ids_json",
+    "as_of",
+    "valid_until",
+    "status",
+    "evidence_json",
+    "findings_json",
+    "metrics_json",
+    "typed_output_json",
+    "typed_output_type",
+    "summary",
+    "limitations_json AS lim_json",
+    "supersedes_id",
+    "recorded_at",
 ]
 
 
 def _parse_ts(s: str) -> datetime:
     s = s.replace("Z", "+00:00")
-    return datetime.fromisoformat(s).astimezone(timezone.utc)
+    return datetime.fromisoformat(s).astimezone(UTC)
 
 
 def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
@@ -63,6 +100,7 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
     # Bring the target to the current schema via the same migration runner the
     # service uses (even for dry-run so we can check existence)
     from alt_agi.storage.duckdb_database import apply_schema, backfill_digests
+
     duck = duckdb.connect(duckdb_path)
     apply_schema(duck)
 
@@ -94,13 +132,20 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
                     "recorded_at, payload, limitations, source_ref) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
-                        snap_id, snap["snapshot_type"],
-                        snap["installation_id"], snap["environment"],
-                        snap["account_ref"], snap["strategy_id"],
-                        snap["strategy_version"], snap["config_digest"],
-                        snap["session_id"], snap["session_date"],
-                        snap["data_feed"], snap["source_type"],
-                        snap["quality"], snap["content_digest"],
+                        snap_id,
+                        snap["snapshot_type"],
+                        snap["installation_id"],
+                        snap["environment"],
+                        snap["account_ref"],
+                        snap["strategy_id"],
+                        snap["strategy_version"],
+                        snap["config_digest"],
+                        snap["session_id"],
+                        snap["session_date"],
+                        snap["data_feed"],
+                        snap["source_type"],
+                        snap["quality"],
+                        snap["content_digest"],
                         _parse_ts(snap["observed_at"]),
                         _parse_ts(snap["available_at"]),
                         _parse_ts(snap["recorded_at"]),
@@ -196,7 +241,7 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
             report["intelligence"]["migrated"] += 1
             logger.info("migrated intelligence %s%s", intel_id, f" [audit_only: {audit_note}]" if audit_note else "")
         except Exception as e:
-            report["intelligence"]["errors"].append(f"{intel.get('intelligence_id','?')}: {e}")
+            report["intelligence"]["errors"].append(f"{intel.get('intelligence_id', '?')}: {e}")
 
     # ── Migrate experiments ───────────────────────────────────────────────
     try:
@@ -204,7 +249,9 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
             "SELECT experiment_id, hypothesis, spec_json, created_at, recorded_at FROM experiments"
         ).fetchall()
         for exp in exps:
-            existing = duck.execute("SELECT experiment_id FROM experiments WHERE experiment_id=?", [exp["experiment_id"]]).fetchone()
+            existing = duck.execute(
+                "SELECT experiment_id FROM experiments WHERE experiment_id=?", [exp["experiment_id"]]
+            ).fetchone()
             if existing:
                 report["experiments"]["skipped"] += 1
                 continue
@@ -212,8 +259,13 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
                 duck.execute(
                     "INSERT INTO experiments (experiment_id, hypothesis, spec, created_at, recorded_at) "
                     "VALUES (?,?,?,?,?)",
-                    [exp["experiment_id"], exp["hypothesis"], exp["spec_json"],
-                     _parse_ts(exp["created_at"]), _parse_ts(exp["recorded_at"])],
+                    [
+                        exp["experiment_id"],
+                        exp["hypothesis"],
+                        exp["spec_json"],
+                        _parse_ts(exp["created_at"]),
+                        _parse_ts(exp["recorded_at"]),
+                    ],
                 )
             report["experiments"]["migrated"] += 1
 
@@ -221,13 +273,20 @@ def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:
             "SELECT result_id, experiment_id, source_type, result_json, recorded_at FROM experiment_results"
         ).fetchall()
         for res in results:
-            existing = duck.execute("SELECT result_id FROM experiment_results WHERE result_id=?", [res["result_id"]]).fetchone()
+            existing = duck.execute(
+                "SELECT result_id FROM experiment_results WHERE result_id=?", [res["result_id"]]
+            ).fetchone()
             if not existing and not dry_run:
                 duck.execute(
                     "INSERT INTO experiment_results (result_id, experiment_id, source_type, result, "
                     "recorded_at) VALUES (?,?,?,?,?)",
-                    [res["result_id"], res["experiment_id"], res["source_type"],
-                     res["result_json"], _parse_ts(res["recorded_at"])],
+                    [
+                        res["result_id"],
+                        res["experiment_id"],
+                        res["source_type"],
+                        res["result_json"],
+                        _parse_ts(res["recorded_at"]),
+                    ],
                 )
                 report["experiments"]["migrated"] += 1
     except Exception as e:
@@ -249,4 +308,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     report = migrate(args.sqlite, args.duckdb, dry_run=args.dry_run)
     import json as _json
+
     print(_json.dumps(report, indent=2))

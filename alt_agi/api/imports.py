@@ -2,6 +2,7 @@
 
 Uses the same canonical validation path as normal snapshot publication.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -50,8 +51,8 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
                 detail={
                     "error": "PROVENANCE_REJECTED",
                     "detail": "Backend exporter is a test deployment (installation_id in test set). "
-                              "Data cannot be imported as PAPER_ACTUAL. Deploy the reader against the "
-                              "authoritative production database.",
+                    "Data cannot be imported as PAPER_ACTUAL. Deploy the reader against the "
+                    "authoritative production database.",
                     "provenance_warning": cap.get("provenance_warning"),
                     "installation_id": cap.get("installation_id"),
                 },
@@ -74,9 +75,7 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     try:
         # Use import_snapshots() which fetches full payload via /snapshots/{id}
         # (listing returns only metadata; full detail requires individual retrieval)
-        snapshots = await adapter.import_snapshots(
-            snapshot_type=snapshot_type, session_date=session_date
-        )
+        snapshots = await adapter.import_snapshots(snapshot_type=snapshot_type, session_date=session_date)
     except BackendUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
@@ -89,8 +88,7 @@ async def import_from_backend(body: dict[str, Any], _auth=Depends(require_token)
     return await store_backend_snapshots(snapshots, produced_by=getattr(_auth, "name", None))
 
 
-async def store_backend_snapshots(snapshots: list[dict[str, Any]], *,
-                                  produced_by: str | None = None) -> dict[str, Any]:
+async def store_backend_snapshots(snapshots: list[dict[str, Any]], *, produced_by: str | None = None) -> dict[str, Any]:
     """Validate and store backend snapshots through the canonical snapshot path.
 
     Shared by POST /v1/import/backend and the post-close import (agent_tier/post_close_import.py).
@@ -99,6 +97,7 @@ async def store_backend_snapshots(snapshots: list[dict[str, Any]], *,
     Returns {"imported", "skipped", "rejected", "total", "snapshot_ids"}.
     """
     from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
+
     producer = produced_by or pipeline_principal_name()
     repo = _snap_repo()
     imported = 0

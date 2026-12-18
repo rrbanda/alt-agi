@@ -8,6 +8,7 @@ at this repository's skills/ directory.
 This endpoint serves repository metadata for tooling and documentation.
 Do not build agent invocation workflows on top of this endpoint.
 """
+
 from __future__ import annotations
 
 from pathlib import Path

@@ -6,13 +6,15 @@ changes the hash, and the promotion policy (docs/concepts/extractors.md) require
 re-running the evaluation for every new hash before its output may be promoted.
 Bump ``version`` whenever the prompt or schema changes so the run log is readable.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from datetime import datetime, timedelta, UTC
+from typing import Any
+from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
@@ -140,20 +142,24 @@ class ExtractorTask:
 
     @property
     def prompt_sha256(self) -> str:
-        blob = json.dumps({
-            "task": self.name,
-            "version": self.version,
-            "system": self.system_prompt,
-            "user_template": self.user_template,
-            "repair_template": REPAIR_TEMPLATE,
-            "schema": self.json_schema(),
-        }, sort_keys=True, separators=(",", ":"))
+        blob = json.dumps(
+            {
+                "task": self.name,
+                "version": self.version,
+                "system": self.system_prompt,
+                "user_template": self.user_template,
+                "repair_template": REPAIR_TEMPLATE,
+                "schema": self.json_schema(),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         return hashlib.sha256(blob.encode()).hexdigest()
 
     def render_user(self, inp: ExtractionInput) -> str:
         return self.user_template.format(
             symbol=inp.symbol,
-            as_of=inp.as_of.astimezone(timezone.utc).isoformat(),
+            as_of=inp.as_of.astimezone(UTC).isoformat(),
             items_json=render_items_json(inp.items),
         )
 
@@ -161,6 +167,7 @@ class ExtractorTask:
 def _strictify(schema: dict[str, Any]) -> dict[str, Any]:
     """OpenAI strict json_schema mode requires every property listed in `required`
     and additionalProperties=false on every object."""
+
     def walk(node: Any) -> None:
         if isinstance(node, dict):
             # Keywords some strict-mode providers reject; Pydantic still enforces them.
@@ -177,6 +184,7 @@ def _strictify(schema: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(node, list):
             for v in node:
                 walk(v)
+
     out = json.loads(json.dumps(schema))
     walk(out)
     return out
@@ -191,7 +199,7 @@ def render_items_json(items: list[InputItem]) -> str:
             "kind": it.kind,
             "source": it.source,
             "credibility": it.credibility.value,
-            "published_at": it.published_at.astimezone(timezone.utc).isoformat() if it.published_at else None,
+            "published_at": it.published_at.astimezone(UTC).isoformat() if it.published_at else None,
         }
         if it.kind == "sec_filing":
             row["form"] = it.form
@@ -240,12 +248,11 @@ DILUTION_DETECTION = ExtractorTask(
     requires_evidence=lambda out: bool(out.is_dilutive),
 )
 
-TASKS: dict[str, ExtractorTask] = {
-    t.name: t for t in (CATALYST_CLASSIFICATION, DILUTION_DETECTION)
-}
+TASKS: dict[str, ExtractorTask] = {t.name: t for t in (CATALYST_CLASSIFICATION, DILUTION_DETECTION)}
 
 
 # ── Input construction (point-in-time) ─────────────────────────────────────────
+
 
 def _parse_ts(value: Any) -> datetime | None:
     if not value:
@@ -255,7 +262,7 @@ def _parse_ts(value: Any) -> datetime | None:
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts
 
 
@@ -306,12 +313,20 @@ def build_input(
     for n, (pub, f, ref) in enumerate(dated_filings[:MAX_FILINGS], start=1):
         iid = f"F{n}"
         id_map[iid] = ref
-        items.append(sanitize_item(InputItem(
-            item_id=iid, kind="sec_filing", source="SEC_EDGAR", published_at=pub,
-            form=str(f.get("form") or ""), items=[str(x) for x in (f.get("items") or [])],
-            title=str(f.get("description") or f.get("form") or ""),
-            text=str(f.get("text") or ""),
-        )))
+        items.append(
+            sanitize_item(
+                InputItem(
+                    item_id=iid,
+                    kind="sec_filing",
+                    source="SEC_EDGAR",
+                    published_at=pub,
+                    form=str(f.get("form") or ""),
+                    items=[str(x) for x in (f.get("items") or [])],
+                    title=str(f.get("description") or f.get("form") or ""),
+                    text=str(f.get("text") or ""),
+                )
+            )
+        )
 
     dated_news = []
     for a in articles:
@@ -330,10 +345,18 @@ def build_input(
     for n, (pub, a, ref) in enumerate(dated_news[:MAX_NEWS], start=1):
         iid = f"N{n}"
         id_map[iid] = ref
-        items.append(sanitize_item(InputItem(
-            item_id=iid, kind="news", source=str(a.get("source") or ""), published_at=pub,
-            title=str(a.get("title") or ""), text=str(a.get("description") or ""),
-        )))
+        items.append(
+            sanitize_item(
+                InputItem(
+                    item_id=iid,
+                    kind="news",
+                    source=str(a.get("source") or ""),
+                    published_at=pub,
+                    title=str(a.get("title") or ""),
+                    text=str(a.get("description") or ""),
+                )
+            )
+        )
 
     return ExtractionInput(symbol=symbol, as_of=as_of, items=items), id_map, dropped
 

@@ -20,11 +20,12 @@ read principal). An alert that names an account environment — the worker's
 carries it, and principals with an ``environments`` list only see neutral alerts and
 alerts in their environments (GET and the ``ops_alert`` SSE event).
 """
+
 from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -46,7 +47,7 @@ _MAX_STR = 4096
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _clip(v: str | None, n: int = _MAX_STR) -> str | None:
@@ -65,7 +66,7 @@ def _account_env(raw: Any) -> str | None:
 
 # ── Alertmanager webhook v4 ──────────────────────────────────────────────────
 
-_ZERO_TIME_YEAR = 1970   # Alertmanager sends 0001-01-01T00:00:00Z for "no end"
+_ZERO_TIME_YEAR = 1970  # Alertmanager sends 0001-01-01T00:00:00Z for "no end"
 
 
 class AlertmanagerAlert(BaseModel):
@@ -101,12 +102,13 @@ class AlertmanagerAlert(BaseModel):
             return None
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return None if v.year < _ZERO_TIME_YEAR else v.astimezone(timezone.utc)
+        return None if v.year < _ZERO_TIME_YEAR else v.astimezone(UTC)
 
 
 class AlertmanagerWebhook(BaseModel):
     """Alertmanager webhook_config payload (version "4"). Unknown top-level/alert keys are
     ignored (forward compatible); every known field is type-checked."""
+
     model_config = ConfigDict(extra="ignore")
     version: Literal["4"]
     groupKey: str = Field(..., max_length=_MAX_STR)
@@ -122,9 +124,11 @@ class AlertmanagerWebhook(BaseModel):
 
 # ── Worker (alt-backend app/alerting.py) ─────────────────────────────────────
 
+
 class WorkerAlert(BaseModel):
     """alt-backend ``notify(event, message, severity="critical", **fields)`` payload:
     ``{"text", "event", "severity", "environment", **{k: str(v) for k, v in fields}}``."""
+
     model_config = ConfigDict(extra="allow")
     text: str = Field(..., min_length=1, max_length=_MAX_STR)
     event: str = Field(..., min_length=1, max_length=128)
@@ -154,7 +158,7 @@ def worker_message(alert: WorkerAlert, fields: dict[str, str]) -> str:
     text = alert.text
     prefix = f"[{alert.severity.upper()}] altoguarda/{alert.environment or 'paper'} {alert.event}: "
     if text.startswith(prefix):
-        text = text[len(prefix):]
+        text = text[len(prefix) :]
     detail = " ".join(f"{k}={v}" for k, v in sorted(fields.items()))
     if detail and text.endswith(f" ({detail})"):
         text = text[: -len(f" ({detail})")]
@@ -172,11 +176,25 @@ def worker_fingerprint(alert: WorkerAlert, fields: dict[str, str], environment: 
 
 # ── Ingest ───────────────────────────────────────────────────────────────────
 
+
 def _sse(alert: dict[str, Any]) -> None:
-    data = {k: alert.get(k) for k in ("fingerprint", "source", "alertname", "severity", "status",
-                                       "summary", "starts_at", "ends_at", "last_seen", "resolved_reason")}
+    data = {
+        k: alert.get(k)
+        for k in (
+            "fingerprint",
+            "source",
+            "alertname",
+            "severity",
+            "status",
+            "summary",
+            "starts_at",
+            "ends_at",
+            "last_seen",
+            "resolved_reason",
+        )
+    }
     if alert.get("environment"):
-        data["environment"] = alert["environment"]   # filtered for env-restricted subscribers
+        data["environment"] = alert["environment"]  # filtered for env-restricted subscribers
     event_bus.publish_nowait("ops_alert", data)
 
 
@@ -190,34 +208,51 @@ async def ingest_alertmanager(db, payload: AlertmanagerWebhook, *, received_by: 
         if a.labels["alertname"] == WATCHDOG:
             if a.status == "firing":
                 heartbeats += 1
-            await repo.record_heartbeat(source="alertmanager", received_by=received_by, now=now,
-                                        payload=raw, group_key=payload.groupKey,
-                                        beat=a.status == "firing")
+            await repo.record_heartbeat(
+                source="alertmanager",
+                received_by=received_by,
+                now=now,
+                payload=raw,
+                group_key=payload.groupKey,
+                beat=a.status == "firing",
+            )
             continue
-        rows.append({
-            "fingerprint": f"alertmanager:{a.fingerprint}", "source": "alertmanager",
-            "alertname": _clip(a.labels["alertname"], 256), "severity": _severity(a.labels.get("severity")),
-            "status": a.status, "environment": _account_env(a.labels.get("environment")),
-            "labels": a.labels, "annotations": a.annotations,
-            "summary": _clip(a.annotations.get("summary") or a.annotations.get("description")
-                             or a.labels["alertname"]),
-            "starts_at": a.startsAt, "ends_at": a.endsAt if a.status == "resolved" else None,
-            "payload": raw,
-        })
-    results = await repo.upsert(rows, received_by=received_by, group_key=payload.groupKey, now=now) \
-        if rows else []
+        rows.append(
+            {
+                "fingerprint": f"alertmanager:{a.fingerprint}",
+                "source": "alertmanager",
+                "alertname": _clip(a.labels["alertname"], 256),
+                "severity": _severity(a.labels.get("severity")),
+                "status": a.status,
+                "environment": _account_env(a.labels.get("environment")),
+                "labels": a.labels,
+                "annotations": a.annotations,
+                "summary": _clip(
+                    a.annotations.get("summary") or a.annotations.get("description") or a.labels["alertname"]
+                ),
+                "starts_at": a.startsAt,
+                "ends_at": a.endsAt if a.status == "resolved" else None,
+                "payload": raw,
+            }
+        )
+    results = await repo.upsert(rows, received_by=received_by, group_key=payload.groupKey, now=now) if rows else []
     for r in results:
         if r["changed"]:
             _sse(r["alert"])
     await refresh(db)
-    return {"received": len(payload.alerts), "stored": len(results), "heartbeats": heartbeats,
-            "changed": sum(1 for r in results if r["changed"]),
-            "replays": sum(1 for r in results if r["replay"]),
-            "ignored_out_of_order": sum(1 for r in results if r["ignored"])}
+    return {
+        "received": len(payload.alerts),
+        "stored": len(results),
+        "heartbeats": heartbeats,
+        "changed": sum(1 for r in results if r["changed"]),
+        "replays": sum(1 for r in results if r["replay"]),
+        "ignored_out_of_order": sum(1 for r in results if r["ignored"]),
+    }
 
 
-async def ingest_worker(db, payload: WorkerAlert, *, received_by: str,
-                        environment: str | None = None) -> dict[str, Any]:
+async def ingest_worker(
+    db, payload: WorkerAlert, *, received_by: str, environment: str | None = None
+) -> dict[str, Any]:
     """``environment``: the account environment to record (the endpoint resolves it from
     the payload and the principal's environments list); defaults to the payload's."""
     fields = payload.fields()
@@ -226,38 +261,60 @@ async def ingest_worker(db, payload: WorkerAlert, *, received_by: str,
     fp = worker_fingerprint(payload, fields, env or payload.environment or "")
     now = _now()
     ttl = timedelta(minutes=settings.WORKER_ALERT_TTL_MINUTES)
-    labels = {"event": payload.event, "severity": _severity(payload.severity), **fields}
+    labels: dict[str, Any] = {"event": payload.event, "severity": _severity(payload.severity), **fields}
     if env or payload.environment:
         labels["environment"] = env or payload.environment
     row = {
-        "fingerprint": fp, "source": "worker", "alertname": payload.event,
-        "severity": _severity(payload.severity), "status": "firing",
-        "environment": env, "labels": labels,
-        "annotations": {"message": message}, "summary": payload.text,
-        "starts_at": now, "ends_at": now + ttl,
+        "fingerprint": fp,
+        "source": "worker",
+        "alertname": payload.event,
+        "severity": _severity(payload.severity),
+        "status": "firing",
+        "environment": env,
+        "labels": labels,
+        "annotations": {"message": message},
+        "summary": payload.text,
+        "starts_at": now,
+        "ends_at": now + ttl,
         "payload": payload.model_dump(mode="json"),
     }
-    [result] = await OpsAlertRepo(db).upsert([row], received_by=received_by, group_key=None, now=now,
-                                             refresh_window=ttl)
+    [result] = await OpsAlertRepo(db).upsert(
+        [row], received_by=received_by, group_key=None, now=now, refresh_window=ttl
+    )
     if result["changed"]:
         _sse(result["alert"])
     await refresh(db)
-    return {"fingerprint": fp, "status": result["alert"]["status"], "deduplicated": result["duplicate"],
-            "auto_resolves_at": result["alert"]["ends_at"]}
+    return {
+        "fingerprint": fp,
+        "status": result["alert"]["status"],
+        "deduplicated": result["duplicate"],
+        "auto_resolves_at": result["alert"]["ends_at"],
+    }
 
 
 # ── State / monitoring ───────────────────────────────────────────────────────
+
 
 def monitoring_status(heartbeat: datetime | None, now: datetime | None = None) -> dict[str, Any]:
     now = now or _now()
     stale_after = settings.MONITORING_HEARTBEAT_STALE_SECONDS
     if heartbeat is None:
-        return {"heartbeat_at": None, "age_seconds": None, "healthy": False, "status": "never",
-                "stale_after_seconds": stale_after}
+        return {
+            "heartbeat_at": None,
+            "age_seconds": None,
+            "healthy": False,
+            "status": "never",
+            "stale_after_seconds": stale_after,
+        }
     age = max((now - heartbeat).total_seconds(), 0.0)
     healthy = age <= stale_after
-    return {"heartbeat_at": heartbeat.astimezone(timezone.utc).isoformat(), "age_seconds": round(age, 1),
-            "healthy": healthy, "status": "ok" if healthy else "stale", "stale_after_seconds": stale_after}
+    return {
+        "heartbeat_at": heartbeat.astimezone(UTC).isoformat(),
+        "age_seconds": round(age, 1),
+        "healthy": healthy,
+        "status": "ok" if healthy else "stale",
+        "stale_after_seconds": stale_after,
+    }
 
 
 async def refresh(db) -> None:
@@ -266,10 +323,11 @@ async def refresh(db) -> None:
     never on read paths."""
     repo = OpsAlertRepo(db)
     now = _now()
-    stale_after = timedelta(seconds=ALERTMANAGER_STALE_FACTOR
-                            * settings.ALERTMANAGER_REPEAT_INTERVAL_SECONDS)
-    for alert in [*await repo.expire_worker_alerts(now),
-                  *await repo.expire_stale_alertmanager_alerts(now, stale_after)]:
+    stale_after = timedelta(seconds=ALERTMANAGER_STALE_FACTOR * settings.ALERTMANAGER_REPEAT_INTERVAL_SECONDS)
+    for alert in [
+        *await repo.expire_worker_alerts(now),
+        *await repo.expire_stale_alertmanager_alerts(now, stale_after),
+    ]:
         _sse(alert)
     try:
         counts = await repo.firing_counts()
@@ -284,16 +342,20 @@ async def refresh(db) -> None:
         logger.warning("ops alerts: gauge refresh failed: %s", exc)
 
 
-async def summary(db, *, environments: frozenset[str] | None, status: str = "firing",
-                  severities: list[str] | None = None, since: datetime | None = None,
-                  limit: int = 100) -> dict[str, Any]:
+async def summary(
+    db,
+    *,
+    environments: frozenset[str] | None,
+    status: str = "firing",
+    severities: list[str] | None = None,
+    since: datetime | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
     repo = OpsAlertRepo(db)
-    alerts = await repo.list(status=status, severities=severities, since=since, limit=limit,
-                             environments=environments)
+    alerts = await repo.list(status=status, severities=severities, since=since, limit=limit, environments=environments)
     counts = await repo.firing_counts(environments)
     return {
         "monitoring": monitoring_status(await repo.heartbeat()),
         "alerts": alerts,
-        "counts": {"firing_by_severity": counts, "firing_total": sum(counts.values()),
-                   "returned": len(alerts)},
+        "counts": {"firing_by_severity": counts, "firing_total": sum(counts.values()), "returned": len(alerts)},
     }

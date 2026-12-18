@@ -9,6 +9,7 @@ ExperimentResult) that a human promotes.
 Kept in its own module (not contracts/core.py) so the agent tier can evolve without
 touching the operational contract models.
 """
+
 from __future__ import annotations
 
 from enum import Enum
@@ -67,6 +68,7 @@ class AuditCheck(BaseModel):
     writes: including this run's read of every listed record). ``not_checked`` records
     a check that could not be performed (data gap) and says why in ``note``.
     """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     check: str = Field(min_length=1, max_length=300, description="What was checked (e.g. opening-gap sign)")
@@ -83,6 +85,7 @@ class Defect(BaseModel):
     in ``statement`` / ``expected`` / ``observed`` must appear in the cited evidence).
     Extracted into agent_findings as kind ``defect`` with the severity and record ids.
     """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     statement: str = Field(min_length=1, max_length=2000)
@@ -103,7 +106,7 @@ ExplanationTier = Literal["approved", "doubtful", "unranked"]
 
 
 class TradeExplanation(BaseModel):
-    """"Explain my day": one plain-English, evidence-grounded explanation of a trade the
+    """ "Explain my day": one plain-English, evidence-grounded explanation of a trade the
     session took (``entered``) or a notable signal it did not take (``skipped``).
 
     SESSION_DEBRIEF only. Account data (paper/live) — never published as public data.
@@ -114,6 +117,7 @@ class TradeExplanation(BaseModel):
     recorded for that symbol in the cited evidence. Unknown reasons are written as
     "reason not recorded", never guessed.
     """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     symbol: str = Field(pattern=r"^[A-Z][A-Z0-9.]{0,9}$")
@@ -126,7 +130,7 @@ class TradeExplanation(BaseModel):
     exit_reason: CloseReason | None = None
     # entered only: the TRADE_OUTCOME gross_pnl (USD).
     pnl: float | None = None
-    tier: ExplanationTier | None = None   # None = not recorded
+    tier: ExplanationTier | None = None  # None = not recorded
     # Plain-English account of the trade for a non-quant reader.
     explanation: str = Field(min_length=1, max_length=2000)
     grounded_in: list[str] = Field(default_factory=list, max_length=50)
@@ -135,17 +139,22 @@ class TradeExplanation(BaseModel):
     def _action_shape(self):
         if self.action == "entered":
             if not self.entry_reason.strip():
-                raise ValueError(f"{self.symbol}: an entered trade needs entry_reason "
-                                 "(\"reason not recorded\" when the evidence has none)")
+                raise ValueError(
+                    f"{self.symbol}: an entered trade needs entry_reason "
+                    '("reason not recorded" when the evidence has none)'
+                )
             if self.exit_reason is None or self.pnl is None:
-                raise ValueError(f"{self.symbol}: an entered trade needs exit_reason and pnl "
-                                 "(copied from TRADE_OUTCOME)")
+                raise ValueError(
+                    f"{self.symbol}: an entered trade needs exit_reason and pnl (copied from TRADE_OUTCOME)"
+                )
             if self.skip_reason:
                 raise ValueError(f"{self.symbol}: skip_reason is only for skipped signals")
         else:
             if not self.skip_reason.strip():
-                raise ValueError(f"{self.symbol}: a skipped signal needs skip_reason "
-                                 "(\"reason not recorded\" when the evidence has none)")
+                raise ValueError(
+                    f"{self.symbol}: a skipped signal needs skip_reason "
+                    '("reason not recorded" when the evidence has none)'
+                )
             if self.exit_reason is not None or self.pnl is not None:
                 raise ValueError(f"{self.symbol}: a skipped signal has no exit_reason / pnl")
         return self
@@ -156,6 +165,7 @@ class ExplanationCoverage(BaseModel):
     TRADE_OUTCOME the debrief cites: ``complete`` = every closed trade is explained,
     ``incomplete`` = some are not (``missing_symbols``), ``not_assessed`` = no
     TRADE_OUTCOME was cited (none published, or not read)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     status: Literal["complete", "incomplete", "not_assessed"]
@@ -169,10 +179,26 @@ class ExplanationCoverage(BaseModel):
 
 # Why part of a copilot request could not become an experiment (fixed enum).
 # NO_DATA (operator-copilot): the data that would answer this part is not recorded / readable.
-CopilotReasonCode = Literal["NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE", "FIDELITY_BLOCKED",
-                            "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER"]
-COPILOT_REASON_CODES: tuple[str, ...] = ("NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
-                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER")
+CopilotReasonCode = Literal[
+    "NOT_IN_CATALOG",
+    "OUT_OF_BOUNDS",
+    "NOT_BACKTESTABLE",
+    "FIDELITY_BLOCKED",
+    "DUPLICATE",
+    "AMBIGUOUS",
+    "NO_DATA",
+    "OTHER",
+]
+COPILOT_REASON_CODES: tuple[str, ...] = (
+    "NOT_IN_CATALOG",
+    "OUT_OF_BOUNDS",
+    "NOT_BACKTESTABLE",
+    "FIDELITY_BLOCKED",
+    "DUPLICATE",
+    "AMBIGUOUS",
+    "NO_DATA",
+    "OTHER",
+)
 COPILOT_MAX_PROPOSALS = 3
 COPILOT_REQUEST_ID_PATTERN = r"^cop_[0-9a-f]{32}$"
 CopilotParamValue = bool | int | float | str | list[str] | None
@@ -183,6 +209,7 @@ class CopilotProposal(BaseModel):
     the experiment must exist, have been created by THIS run (producer_run_id) through an
     agent principal, be runnable at creation (a validated catalog variant) and in the run's
     strategy; ``parameters`` must equal the experiment's stored variant overrides."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     experiment_id: str = Field(min_length=1, max_length=200)
@@ -194,6 +221,7 @@ class CopilotNotPossible(BaseModel):
     """A part of the request that did not become an experiment, and why.
     ``request_fragment`` quotes the user's request (server-checked: a verbatim substring,
     case and whitespace aside)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     request_fragment: str = Field(min_length=1, max_length=500)
@@ -213,6 +241,7 @@ class CopilotAnswer(BaseModel):
     ``rationale`` and ``reason`` are grounded (cited evidence, proposal parameters, or numbers
     quoted in a ``request_fragment``). Verdicts are never the copilot's: they come from the
     deterministic experiment loop (proof card)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     request_id: str = Field(pattern=COPILOT_REQUEST_ID_PATTERN)
@@ -260,8 +289,10 @@ class AdvisoryAnalysis(BaseModel):
                 raise ValueError("a COPILOT_ANSWER analysis needs copilot_answer")
             if self.observations or self.hypotheses or self.disagreements or self.open_questions:
                 # nothing a copilot answer says becomes an agent finding / escalated issue
-                raise ValueError("a COPILOT_ANSWER carries only copilot_answer (no observations, "
-                                 "hypotheses, disagreements or open_questions)")
+                raise ValueError(
+                    "a COPILOT_ANSWER carries only copilot_answer (no observations, "
+                    "hypotheses, disagreements or open_questions)"
+                )
         elif self.copilot_answer is not None:
             raise ValueError("copilot_answer is only allowed on a COPILOT_ANSWER analysis")
         return self
@@ -269,9 +300,9 @@ class AdvisoryAnalysis(BaseModel):
     @model_validator(mode="after")
     def _explanations_shape(self):
         if self.analysis_kind != AdvisoryKind.SESSION_DEBRIEF and (
-                self.trade_explanations or self.explanation_coverage is not None):
-            raise ValueError("trade_explanations / explanation_coverage are only allowed on a "
-                             "SESSION_DEBRIEF analysis")
+            self.trade_explanations or self.explanation_coverage is not None
+        ):
+            raise ValueError("trade_explanations / explanation_coverage are only allowed on a SESSION_DEBRIEF analysis")
         return self
 
     @model_validator(mode="after")

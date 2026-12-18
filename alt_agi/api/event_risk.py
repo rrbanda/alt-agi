@@ -8,15 +8,17 @@ record of what was known premarket). With ``live=true`` — or when nothing has 
 published — the typed output is computed on demand from the adapters and returned
 with ``published=false`` (it is not stored).
 """
+
 from __future__ import annotations
 
 import asyncio
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.market_calendar import previous_trading_day, session_date_et
 from alt_agi.storage.duckdb_database import get_duck
@@ -29,6 +31,7 @@ def _provider_executor():
     """Provider calls run on the bounded pipeline pool, never the default executor
     that API handlers share (a hung upstream must not starve the API)."""
     from alt_agi.pipeline.runner import get_executor  # noqa: PLC0415
+
     return get_executor()
 
 
@@ -44,8 +47,13 @@ def _session(session_date: str | None) -> str:
 
 async def _latest(typed_output_type: str, session_date: str) -> dict | None:
     rows = await IntelligenceRepo(get_duck()).list(
-        typed_output_type=typed_output_type, session_date=session_date, environment=None,
-        exclude_expired=False, exclude_fixtures=True, exclude_superseded=True, limit=1,
+        typed_output_type=typed_output_type,
+        session_date=session_date,
+        environment=None,
+        exclude_expired=False,
+        exclude_fixtures=True,
+        exclude_superseded=True,
+        limit=1,
     )
     return rows[0] if rows else None
 
@@ -60,7 +68,7 @@ def _published(rec: dict, key: str) -> dict:
         "status": rec.get("status"),
         key: rec.get("typed_output"),
         "limitations": rec.get("limitations", []),
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
 
 
@@ -87,13 +95,22 @@ async def event_calendar(
     syms = _symbols(symbols)
     if not syms:
         scan = await _latest("PremktScanResult", sd)
-        syms = [c.get("symbol") for c in ((scan or {}).get("typed_output") or {}).get("candidates", [])
-                if c.get("symbol")]
+        syms = [
+            c.get("symbol") for c in ((scan or {}).get("typed_output") or {}).get("candidates", []) if c.get("symbol")
+        ]
     from alt_agi.pipeline.event_risk import build_event_calendar  # noqa: PLC0415
+
     typed, limitations, macro_ok = await asyncio.get_running_loop().run_in_executor(
-        _provider_executor(), build_event_calendar, sd, syms, datetime.now(timezone.utc))
-    return {"available": macro_ok, "published": False, "session_date": sd, "event_calendar": typed,
-            "limitations": limitations, "source_type": "PUBLIC_OBSERVATION"}
+        _provider_executor(), build_event_calendar, sd, syms, datetime.now(UTC)
+    )
+    return {
+        "available": macro_ok,
+        "published": False,
+        "session_date": sd,
+        "event_calendar": typed,
+        "limitations": limitations,
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
+    }
 
 
 @router.get("/eligibility")
@@ -121,15 +138,30 @@ async def eligibility(
         by_sym = {str(r.get("symbol", "")).upper(): r for r in rows}
         rows = [by_sym.get(s, {"symbol": s}) for s in wanted]
     if not rows:
-        return {"available": False, "published": False, "session_date": sd, "eligibility": None,
-                "limitations": ["NO_SYMBOLS: no premarket scan for this session and no symbols given"],
-                "source_type": "PUBLIC_OBSERVATION"}
+        return {
+            "available": False,
+            "published": False,
+            "session_date": sd,
+            "eligibility": None,
+            "limitations": ["NO_SYMBOLS: no premarket scan for this session and no symbols given"],
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
+        }
     from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
+
     typed, limitations, halts_ok = await asyncio.get_running_loop().run_in_executor(
-        _provider_executor(), lambda: build_eligibility(sd, rows, datetime.now(timezone.utc),
-                                        scan_intelligence_id=(scan or {}).get("intelligence_id")))
-    return {"available": halts_ok, "published": False, "session_date": sd, "eligibility": typed,
-            "limitations": limitations, "source_type": "PUBLIC_OBSERVATION"}
+        _provider_executor(),
+        lambda: build_eligibility(
+            sd, rows, datetime.now(UTC), scan_intelligence_id=(scan or {}).get("intelligence_id")
+        ),
+    )
+    return {
+        "available": halts_ok,
+        "published": False,
+        "session_date": sd,
+        "eligibility": typed,
+        "limitations": limitations,
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
+    }
 
 
 # Per-principal symbol budget for the catalyst veto: principal -> [(monotonic ts, symbols)].
@@ -146,6 +178,7 @@ def _charge_veto_budget(principal: str, n_symbols: int, now: float | None = None
     """Charge ``n_symbols`` to ``principal``'s rolling window. Returns None when within
     CATALYST_VETO_SYMBOL_BUDGET, else the seconds until enough budget frees up (not charged)."""
     from alt_agi.config import settings  # noqa: PLC0415
+
     window = float(settings.CATALYST_VETO_BUDGET_WINDOW_SECONDS)
     budget = settings.CATALYST_VETO_SYMBOL_BUDGET
     t = time.monotonic() if now is None else now
@@ -173,17 +206,20 @@ def _veto_session(session_date: str | None) -> str:
     today = date.fromisoformat(session_date_et())
     allowed = {today.isoformat(), previous_trading_day(today).isoformat()}
     if sd not in allowed:
-        raise HTTPException(status_code=422, detail=(
-            f"session_date must be today ({today.isoformat()}, ET) or the previous trading day "
-            f"({previous_trading_day(today).isoformat()})"))
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"session_date must be today ({today.isoformat()}, ET) or the previous trading day "
+                f"({previous_trading_day(today).isoformat()})"
+            ),
+        )
     return sd
 
 
 @router.get("/catalyst-vetoes")
 async def catalyst_vetoes(
     symbols: str = Query(..., max_length=400, description="Comma-separated symbols (at most 30)"),
-    session_date: str | None = Query(None, description="YYYY-MM-DD ET: today (default) or the "
-                                                       "previous trading day"),
+    session_date: str | None = Query(None, description="YYYY-MM-DD ET: today (default) or the previous trading day"),
     _auth=Depends(require_token),
 ) -> dict:
     """Intraday catalyst veto for the ORB worker's remaining candidates: SEC filings
@@ -196,13 +232,19 @@ async def catalyst_vetoes(
     if not syms:
         raise HTTPException(status_code=422, detail="symbols is required")
     from alt_agi.pipeline import catalyst_veto  # noqa: PLC0415
+
     if len(set(syms)) > catalyst_veto.MAX_SYMBOLS:
         raise HTTPException(status_code=422, detail=f"at most {catalyst_veto.MAX_SYMBOLS} symbols")
     retry = _charge_veto_budget(getattr(_auth, "name", None) or "anonymous", len(set(syms)))
     if retry is not None:
-        raise HTTPException(status_code=429, headers={"Retry-After": str(int(retry + 0.999))}, detail={
-            "error": "CATALYST_VETO_BUDGET_EXCEEDED",
-            "detail": "per-principal catalyst-veto symbol budget exhausted "
-                      "(ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET per "
-                      "ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS)"})
+        raise HTTPException(
+            status_code=429,
+            headers={"Retry-After": str(int(retry + 0.999))},
+            detail={
+                "error": "CATALYST_VETO_BUDGET_EXCEEDED",
+                "detail": "per-principal catalyst-veto symbol budget exhausted "
+                "(ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET per "
+                "ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS)",
+            },
+        )
     return await catalyst_veto.check_symbols(date.fromisoformat(sd), syms)

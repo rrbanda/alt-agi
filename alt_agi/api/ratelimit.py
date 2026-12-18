@@ -18,6 +18,7 @@ Key = authenticated principal name (falls back to client IP), so the pipeline,
 the ORB worker and the agent each get their own budget. Storage is in-process
 memory — correct for alt-agi's single-process model.
 """
+
 from __future__ import annotations
 
 import time
@@ -73,17 +74,19 @@ def _check(request: Request, bucket: str, spec: str) -> None:
     if not settings.RATE_LIMIT_ENABLED or not spec:
         return
     principal = resolve_principal(request)  # raises 401 before consuming budget
-    key = principal.name if principal.authenticated else (
-        request.client.host if request.client else "unknown"
-    )
+    key = principal.name if principal.authenticated else (request.client.host if request.client else "unknown")
     item = _parsed(spec)
     if not _limiter.hit(item, bucket, key):
         stats = _limiter.get_window_stats(item, bucket, key)
         retry_after = max(1, int(stats.reset_time - time.time()))
         raise HTTPException(
             status_code=429,
-            detail={"error": "RATE_LIMITED", "bucket": bucket, "limit": spec,
-                    "detail": "Upstream-provider protection limit reached; retry later."},
+            detail={
+                "error": "RATE_LIMITED",
+                "bucket": bucket,
+                "limit": spec,
+                "detail": "Upstream-provider protection limit reached; retry later.",
+            },
             headers={"Retry-After": str(retry_after)},
         )
 
@@ -103,8 +106,13 @@ async def heavy_analytics_limit(request: Request) -> None:
 
 def validate_limits() -> None:
     """Fail fast on unparsable limit strings (called at startup)."""
-    for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS", "RATE_LIMIT_MCP",
-                 "RATE_LIMIT_OPS_ALERTS", "RATE_LIMIT_COPILOT"):
+    for name in (
+        "RATE_LIMIT_MARKET_DATA",
+        "RATE_LIMIT_HEAVY_ANALYTICS",
+        "RATE_LIMIT_MCP",
+        "RATE_LIMIT_OPS_ALERTS",
+        "RATE_LIMIT_COPILOT",
+    ):
         spec = getattr(settings, name)
         if spec:
             try:

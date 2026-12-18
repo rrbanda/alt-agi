@@ -26,18 +26,20 @@ Experiment loop (docs/concepts/experiment-loop.md):
 Verdicts, replication scheduling and promotion state are deterministic server logic;
 the agent only proposes.
 """
+
 from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from datetime import date, datetime, timedelta, UTC
+from typing import Any, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from alt_agi.contracts.errors import EnvironmentForbidden, NotFound
 from alt_agi.analytics.experiment_eval import (
     build_evaluation_plan,
     changed_params,
@@ -82,11 +84,10 @@ from alt_agi.contracts.experiments import (
     reference_corner,
 )
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
+from alt_agi.storage.duckdb_repositories import ExperimentRepo
 from alt_agi.storage.experiment_loop import (
     CatalogChanged,
     ExperimentLoopRepo,
-    LifecycleError,
     QueueFull,
     RunLimit,
 )
@@ -94,9 +95,21 @@ from alt_agi.storage.experiment_loop import (
 router = APIRouter(prefix="/v1/experiments", tags=["experiments"])
 
 # Fields only the server sets on an experiment (422 when a client sends them).
-SERVER_FIELDS = ("evaluation_plan", "verdict", "replication_verdict", "attempts", "claim_id",
-                 "status_reasons", "pr_url", "replication_result", "primary_result", "promoted_at",
-                 "forward_state", "forward_verdict", "reversal_pr_url")
+SERVER_FIELDS = (
+    "evaluation_plan",
+    "verdict",
+    "replication_verdict",
+    "attempts",
+    "claim_id",
+    "status_reasons",
+    "pr_url",
+    "replication_result",
+    "primary_result",
+    "promoted_at",
+    "forward_state",
+    "forward_verdict",
+    "reversal_pr_url",
+)
 BACKTEST_CAVEATS = [
     "an experiment can reach PROMOTABLE only if no unbracketed engine-vs-live fidelity gap affects "
     "all parameters or one it overrides (catalog fidelity gaps / per-parameter fidelity_ok); otherwise "
@@ -140,29 +153,42 @@ def _require_role(principal: Any, allowed: set[str], role: str) -> str:
     principal nor a deterministic producer (a misconfigured overlap fails closed)."""
     name = getattr(principal, "name", None)
     if name not in allowed:
-        raise HTTPException(status_code=403, detail={
-            "error": f"{role.upper().replace('-', '_')}_ONLY", "principal": name,
-            "detail": f"only {role} principals {sorted(allowed)} may call this endpoint"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": f"{role.upper().replace('-', '_')}_ONLY",
+                "principal": name,
+                "detail": f"only {role} principals {sorted(allowed)} may call this endpoint",
+            },
+        )
     if is_agent_principal(name) or name in deterministic_producers():
-        raise HTTPException(status_code=403, detail={
-            "error": "ROLE_CONFLICT", "principal": name,
-            "detail": f"{name!r} is also an agent principal or deterministic producer — "
-                      f"a {role} must be a dedicated principal"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "ROLE_CONFLICT",
+                "principal": name,
+                "detail": f"{name!r} is also an agent principal or deterministic producer — "
+                f"a {role} must be a dedicated principal",
+            },
+        )
     return name
 
 
 def _thresholds() -> dict[str, Any]:
-    return {"min_trades": settings.EXPERIMENT_MIN_TRADES,
-            "min_oos_trades": settings.EXPERIMENT_MIN_OOS_TRADES,
-            "min_delta_r": settings.EXPERIMENT_MIN_DELTA_R,
-            "max_p": settings.EXPERIMENT_MAX_P,
-            "max_dd_worsening": settings.EXPERIMENT_MAX_DD_WORSENING,
-            "sharpe_tolerance": settings.EXPERIMENT_SHARPE_TOLERANCE}
+    return {
+        "min_trades": settings.EXPERIMENT_MIN_TRADES,
+        "min_oos_trades": settings.EXPERIMENT_MIN_OOS_TRADES,
+        "min_delta_r": settings.EXPERIMENT_MIN_DELTA_R,
+        "max_p": settings.EXPERIMENT_MAX_P,
+        "max_dd_worsening": settings.EXPERIMENT_MAX_DD_WORSENING,
+        "sharpe_tolerance": settings.EXPERIMENT_SHARPE_TOLERANCE,
+    }
 
 
 def _validation_422(exc: ValidationError) -> HTTPException:
-    return HTTPException(status_code=422, detail={"errors": [
-        f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]})
+    return HTTPException(
+        status_code=422, detail={"errors": [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]}
+    )
 
 
 def _tz_aware_error(field: str, value: Any) -> str | None:
@@ -196,7 +222,7 @@ def _metrics_errors(name: str, metrics: Any) -> list[str]:
     return errors
 
 
-_RESULT_ENVIRONMENT = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+_RESULT_ENVIRONMENT = {SourceType.LIVE_ACTUAL.value: "live", SourceType.PAPER_ACTUAL.value: "paper"}
 
 
 def _result_visible(principal: Any, source_type: str | None) -> bool:
@@ -210,6 +236,7 @@ def _result_visible(principal: Any, source_type: str | None) -> bool:
 
 # ── catalog ──────────────────────────────────────────────────────────────────
 
+
 @router.put("/catalog")
 async def put_catalog(body: dict[str, Any], principal=Depends(require_token)) -> JSONResponse:
     name = _require_role(principal, runner_principals(), "experiment-runner")
@@ -217,10 +244,7 @@ async def put_catalog(body: dict[str, Any], principal=Depends(require_token)) ->
         catalog = ExperimentCatalog.model_validate(body)
     except ValidationError as exc:
         raise _validation_422(exc) from None
-    try:
-        out = await _loop().put_catalog(catalog.model_dump(mode="json"), name)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    out = await _loop().put_catalog(catalog.model_dump(mode="json"), name)  # ConflictError -> 409
     return JSONResponse(status_code=201 if out["created"] else 200, content=out)
 
 
@@ -232,13 +256,18 @@ async def get_catalog(_auth=Depends(require_token)) -> dict:
     latest = await loop.latest_catalog()
     queue = await loop.queue_state(settings.EXPERIMENT_MAX_QUEUED)
     if latest is None:
-        return {"catalog": None, "queue": queue,
-                "detail": "no catalog published — no experiment is runnable yet"}
-    return {**latest, "fidelity": effective_fidelity(latest["catalog"]),
-            "param_fidelity": param_fidelity(latest["catalog"]), "queue": queue, "caveats": BACKTEST_CAVEATS}
+        return {"catalog": None, "queue": queue, "detail": "no catalog published — no experiment is runnable yet"}
+    return {
+        **latest,
+        "fidelity": effective_fidelity(latest["catalog"]),
+        "param_fidelity": param_fidelity(latest["catalog"]),
+        "queue": queue,
+        "caveats": BACKTEST_CAVEATS,
+    }
 
 
 # ── create ───────────────────────────────────────────────────────────────────
+
 
 async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str, Any]:
     raw_variant = body.get("variant")
@@ -251,28 +280,42 @@ async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str
     latest = await _loop().latest_catalog()
     catalog = latest["catalog"] if latest else None
     normalized, reasons = validate_variant(variant, catalog)
-    lifecycle: dict[str, Any] = {"created_by": producer,
-                                 "producer_run_id": (body.get("producer_run_id") or "").strip() or None}
+    lifecycle: dict[str, Any] = {
+        "created_by": producer,
+        "producer_run_id": (body.get("producer_run_id") or "").strip() or None,
+    }
     plan = None
     if normalized is not None:
+        catalog = cast(dict[str, Any], catalog)  # normalized is None whenever catalog is None
         window = catalog["data_window"]
         plan = build_evaluation_plan(
             catalog_version=catalog["catalog_version"],
-            data_start=date.fromisoformat(window["start"]), data_end=date.fromisoformat(window["end"]),
+            data_start=date.fromisoformat(window["start"]),
+            data_end=date.fromisoformat(window["end"]),
             window_years=settings.EXPERIMENT_WINDOW_YEARS,
             split_fraction=settings.EXPERIMENT_SPLIT_FRACTION,
             min_replication_days=settings.EXPERIMENT_MIN_REPLICATION_DAYS,
-            thresholds=_thresholds())
+            thresholds=_thresholds(),
+        )
         if plan is None:
             reasons = ["catalog data_window has fewer than 2 trading days — nothing to backtest"]
     if normalized is not None and plan is not None:
-        lifecycle.update(status="QUEUED", phase="primary", status_reasons=[], variant=normalized,
-                         variant_digest=variant_digest(normalized, catalog),
-                         catalog_version=normalized["catalog_version"],
-                         evaluation_plan=EvaluationPlan.model_validate(plan).model_dump(mode="json"))
+        lifecycle.update(
+            status="QUEUED",
+            phase="primary",
+            status_reasons=[],
+            variant=normalized,
+            variant_digest=variant_digest(normalized, cast(dict[str, Any], catalog)),
+            catalog_version=normalized["catalog_version"],
+            evaluation_plan=EvaluationPlan.model_validate(plan).model_dump(mode="json"),
+        )
     else:
-        lifecycle.update(status="NOT_RUNNABLE", status_reasons=reasons, variant=variant,
-                         catalog_version=(variant or {}).get("catalog_version"))
+        lifecycle.update(
+            status="NOT_RUNNABLE",
+            status_reasons=reasons,
+            variant=variant,
+            catalog_version=(variant or {}).get("catalog_version"),
+        )
     return lifecycle
 
 
@@ -281,6 +324,7 @@ def _max_per_run(producer_run_id: Any) -> int:
     COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3), 0 for
     an operator-copilot run (read-only)."""
     from alt_agi.agent_tier.service import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, current_run  # noqa: PLC0415
+
     run = current_run()
     if run is not None and run.run_id == (producer_run_id or "").strip():
         if run.skill == COPILOT_SKILL:
@@ -296,8 +340,9 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
     if not experiment_id:
         raise HTTPException(status_code=422, detail="experiment_id required")
     if not isinstance(experiment_id, str) or not EXPERIMENT_ID_RE.fullmatch(experiment_id):
-        raise HTTPException(status_code=422, detail=(
-            "experiment_id must be 1-200 characters of letters, digits, '.', '_', ':' or '-'"))
+        raise HTTPException(
+            status_code=422, detail=("experiment_id must be 1-200 characters of letters, digits, '.', '_', ':' or '-'")
+        )
     for f in ["hypothesis", "baseline_strategy_id", "created_at"]:
         if not body.get(f):
             raise HTTPException(status_code=422, detail=f"Missing required field: {f}")
@@ -308,56 +353,81 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
     if body.get("status") not in (None, "PROPOSED"):
         server_set.append("status")
     if server_set:
-        raise HTTPException(status_code=422, detail={"errors": [
-            f"{f} is server-assigned and may not be supplied" for f in server_set]})
+        raise HTTPException(
+            status_code=422, detail={"errors": [f"{f} is server-assigned and may not be supplied" for f in server_set]}
+        )
     producer = getattr(_auth, "name", None)
     prov = await provenance_errors(
-        producer=producer, model_id=body.get("model_id"),
+        producer=producer,
+        model_id=body.get("model_id"),
         producer_run_id=body.get("producer_run_id"),
     )
     if not prov:
         prov = await grounding_errors(
-            producer=producer, producer_run_id=body.get("producer_run_id"),
-            kind="experiment", body=body)
+            producer=producer, producer_run_id=body.get("producer_run_id"), kind="experiment", body=body
+        )
     if prov:
         raise HTTPException(status_code=422, detail={"errors": prov})
 
     lifecycle = await _lifecycle_for(body, producer)
-    spec = {k: v for k, v in body.items() if k != "status"}   # status is server-owned
+    spec = {k: v for k, v in body.items() if k != "status"}  # status is server-owned
     try:
         out = await _loop().create(
-            spec=spec, lifecycle=lifecycle, enforce_agent_limits=is_agent_principal(producer),
-            max_queued=settings.EXPERIMENT_MAX_QUEUED, max_per_run=_max_per_run(body.get("producer_run_id")))
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+            spec=spec,
+            lifecycle=lifecycle,
+            enforce_agent_limits=is_agent_principal(producer),
+            max_queued=settings.EXPERIMENT_MAX_QUEUED,
+            max_per_run=_max_per_run(body.get("producer_run_id")),
+        )  # ConflictError -> 409 (alt_agi.api.errors)
     except QueueFull as exc:
-        raise HTTPException(status_code=409, detail={
-            "error": "EXPERIMENT_QUEUE_FULL", "active": exc.active, "max_queued": exc.limit,
-            "detail": f"{exc} — wait for the runner to drain the queue"}) from exc
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "EXPERIMENT_QUEUE_FULL",
+                "active": exc.active,
+                "max_queued": exc.limit,
+                "detail": f"{exc} — wait for the runner to drain the queue",
+            },
+        ) from exc
     except RunLimit as exc:
-        raise HTTPException(status_code=409, detail={
-            "error": "EXPERIMENT_RUN_LIMIT", "count": exc.count, "max_per_run": exc.limit,
-            "detail": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "EXPERIMENT_RUN_LIMIT", "count": exc.count, "max_per_run": exc.limit, "detail": str(exc)},
+        ) from exc
     except CatalogChanged as exc:
         raise HTTPException(status_code=409, detail={"error": "CATALOG_CHANGED", "detail": str(exc)}) from exc
     if out["result"] == "duplicate":
         existing = await _loop().get(out["experiment_id"]) or {}
-        return JSONResponse(status_code=200, content={
-            "created": False, "duplicate": True, "experiment_id": out["experiment_id"],
-            "requested_experiment_id": experiment_id, "status": out["status"],
-            "verdict": existing.get("verdict"), "replication_verdict": existing.get("replication_verdict"),
-            "detail": "an identical variant (same base_preset, catalog_version and overrides) "
-                      "already exists — no new experiment was created"})
-    response: dict[str, Any] = {"created": out["result"] == "created", "experiment_id": experiment_id,
-                                "status": out["status"]}
+        return JSONResponse(
+            status_code=200,
+            content={
+                "created": False,
+                "duplicate": True,
+                "experiment_id": out["experiment_id"],
+                "requested_experiment_id": experiment_id,
+                "status": out["status"],
+                "verdict": existing.get("verdict"),
+                "replication_verdict": existing.get("replication_verdict"),
+                "detail": "an identical variant (same base_preset, catalog_version and overrides) "
+                "already exists — no new experiment was created",
+            },
+        )
+    response: dict[str, Any] = {
+        "created": out["result"] == "created",
+        "experiment_id": experiment_id,
+        "status": out["status"],
+    }
     if out["result"] == "created":
-        response.update(status_reasons=lifecycle.get("status_reasons") or [],
-                        variant=lifecycle.get("variant"),
-                        evaluation_plan=lifecycle.get("evaluation_plan"))
+        response.update(
+            status_reasons=lifecycle.get("status_reasons") or [],
+            variant=lifecycle.get("variant"),
+            evaluation_plan=lifecycle.get("evaluation_plan"),
+        )
     return response
 
 
 # ── runner ───────────────────────────────────────────────────────────────────
+
 
 def _forward_claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     """v1.7 FORWARD claim: baseline = the old values, variant = the promoted values, both
@@ -368,33 +438,46 @@ def _forward_claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
     variant = exp.get("variant") or {}
     base_preset = variant.get("base_preset") or "production"
     return {
-        "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
-        "phase": "forward", "window": window, "catalog_version": claim.get("catalog_version"),
+        "claim_id": exp["claim_id"],
+        "claim_expires_at": exp.get("claim_expires_at"),
+        "phase": "forward",
+        "window": window,
+        "catalog_version": claim.get("catalog_version"),
         "trading_dates": segment_dates(window) if window else None,
         "required_corners": claim.get("required_corners"),
         "pinned": None,
-        "variant": {"base_preset": base_preset, "catalog_version": claim.get("catalog_version"),
-                    "overrides": claim.get("variant_overrides") or {},
-                    **({"playbook": claim["playbook"]} if claim.get("playbook") else {})},
+        "variant": {
+            "base_preset": base_preset,
+            "catalog_version": claim.get("catalog_version"),
+            "overrides": claim.get("variant_overrides") or {},
+            **({"playbook": claim["playbook"]} if claim.get("playbook") else {}),
+        },
         "baseline": {"base_preset": base_preset, "overrides": claim.get("baseline_overrides") or {}},
-        "forward": {"promoted_at": exp.get("promoted_at"), "days": (window or {}).get("trading_days"),
-                    "min_days": claim.get("min_days"),
-                    "informational": ((window or {}).get("trading_days") or 0) < (claim.get("min_days") or 0),
-                    "catalog_current": claim.get("catalog_current"), "engine_ref": claim.get("engine_ref"),
-                    "thresholds": claim.get("thresholds"), "fidelity": claim.get("fidelity"),
-                    "param_fidelity": claim.get("param_fidelity"),
-                    "data_dir_note": "forward bars go to the runner's FORWARD_DATA_DIR, never backtest_data/"},
+        "forward": {
+            "promoted_at": exp.get("promoted_at"),
+            "days": (window or {}).get("trading_days"),
+            "min_days": claim.get("min_days"),
+            "informational": ((window or {}).get("trading_days") or 0) < (claim.get("min_days") or 0),
+            "catalog_current": claim.get("catalog_current"),
+            "engine_ref": claim.get("engine_ref"),
+            "thresholds": claim.get("thresholds"),
+            "fidelity": claim.get("fidelity"),
+            "param_fidelity": claim.get("param_fidelity"),
+            "data_dir_note": "forward bars go to the runner's FORWARD_DATA_DIR, never backtest_data/",
+        },
         "attempt": int((exp.get("forward_state") or {}).get("attempts") or 0) + 1,
         "experiment": {k: v for k, v in exp.items() if k != "claim_id"},
     }
 
 
 def _forward_cfg() -> dict[str, Any]:
-    return {"every_days": settings.EXPERIMENT_FORWARD_EVERY_DAYS,
-            "confirmed_every_days": settings.EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS,
-            "min_days": settings.EXPERIMENT_FORWARD_MIN_DAYS,
-            "min_trades": settings.EXPERIMENT_FORWARD_MIN_TRADES,
-            "min_oos_trades": settings.EXPERIMENT_FORWARD_MIN_OOS_TRADES}
+    return {
+        "every_days": settings.EXPERIMENT_FORWARD_EVERY_DAYS,
+        "confirmed_every_days": settings.EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS,
+        "min_days": settings.EXPERIMENT_FORWARD_MIN_DAYS,
+        "min_trades": settings.EXPERIMENT_FORWARD_MIN_TRADES,
+        "min_oos_trades": settings.EXPERIMENT_FORWARD_MIN_OOS_TRADES,
+    }
 
 
 def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
@@ -404,15 +487,23 @@ def _claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
         return _forward_claim_payload(exp)
     window = plan.get(phase)
     return {
-        "claim_id": exp["claim_id"], "claim_expires_at": exp.get("claim_expires_at"),
-        "phase": phase, "window": window, "catalog_version": exp.get("catalog_version"),
+        "claim_id": exp["claim_id"],
+        "claim_expires_at": exp.get("claim_expires_at"),
+        "phase": phase,
+        "window": window,
+        "catalog_version": exp.get("catalog_version"),
         # every ``daily`` series of the result must list exactly these dates
         "trading_dates": segment_dates(window) if window else None,
         "required_corners": plan.get("required_corners"),
-        "pinned": {"engine_digest": plan.get("primary_engine_digest"), "baseline_digest": plan.get("baseline_digest"),
-                   "engine_ref": plan.get("primary_engine_ref")}
-        if phase == "replication" else None,
-        "variant": exp.get("variant"), "attempt": int(exp.get("attempts") or 0) + 1,
+        "pinned": {
+            "engine_digest": plan.get("primary_engine_digest"),
+            "baseline_digest": plan.get("baseline_digest"),
+            "engine_ref": plan.get("primary_engine_ref"),
+        }
+        if phase == "replication"
+        else None,
+        "variant": exp.get("variant"),
+        "attempt": int(exp.get("attempts") or 0) + 1,
         "experiment": {k: v for k, v in exp.items() if k != "claim_id"},
     }
 
@@ -425,10 +516,18 @@ def _claim_phases(body: Any) -> frozenset[str]:
         return DEFAULT_CLAIM_PHASES
     known = {p.value for p in ExperimentPhase}
     phases = body.get("phases") if isinstance(body, dict) else None
-    if (not isinstance(body, dict) or set(body) - {"phases"} or not isinstance(phases, list) or not phases
-            or len(phases) > len(known) or any(not isinstance(p, str) or p not in known for p in phases)):
-        raise HTTPException(status_code=422, detail={"errors": [
-            f'body must be {{"phases": [...]}} with a non-empty subset of {sorted(known)}']})
+    if (
+        not isinstance(body, dict)
+        or set(body) - {"phases"}
+        or not isinstance(phases, list)
+        or not phases
+        or len(phases) > len(known)
+        or any(not isinstance(p, str) or p not in known for p in phases)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={"errors": [f'body must be {{"phases": [...]}} with a non-empty subset of {sorted(known)}']},
+        )
     return frozenset(phases)
 
 
@@ -440,17 +539,21 @@ async def claim_experiment(body: dict[str, Any] | None = Body(default=None), pri
     that cannot run it."""
     name = _require_role(principal, runner_principals(), "experiment-runner")
     phases = _claim_phases(body)
-    exp = await _loop().claim(principal=name, ttl=timedelta(hours=settings.EXPERIMENT_CLAIM_TTL_HOURS),
-                              max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS,
-                              forward=_forward_cfg() if "forward" in phases else None,
-                              phases=sorted(phases - {"forward"}))
+    exp = await _loop().claim(
+        principal=name,
+        ttl=timedelta(hours=settings.EXPERIMENT_CLAIM_TTL_HOURS),
+        max_attempts=settings.EXPERIMENT_MAX_ATTEMPTS,
+        forward=_forward_cfg() if "forward" in phases else None,
+        phases=sorted(phases - {"forward"}),
+    )
     if exp is None:
         return Response(status_code=204)
     return _claim_payload(exp)
 
 
-def _evaluate_posted(posted: RunnerResult, window: dict[str, Any], thresholds: dict[str, Any],
-                     required_corners: list[str] | None = None) -> dict[str, Any]:
+def _evaluate_posted(
+    posted: RunnerResult, window: dict[str, Any], thresholds: dict[str, Any], required_corners: list[str] | None = None
+) -> dict[str, Any]:
     """Validate the daily coverage of ``arms`` and every posted corner against ``window``
     (422 on any error), evaluate each corner with the same pure functions and combine them
     (v1.5 rule generalised in v1.6: a verdict only when every corner agrees). When the
@@ -458,54 +561,83 @@ def _evaluate_posted(posted: RunnerResult, window: dict[str, Any], thresholds: d
     if required_corners:
         missing = sorted(set(required_corners) - set(posted.modes or {}))
         if missing:
-            raise HTTPException(status_code=422, detail={"errors": [
-                f"modes must cover the catalog's required_corners; missing {missing}"]})
+            raise HTTPException(
+                status_code=422,
+                detail={"errors": [f"modes must cover the catalog's required_corners; missing {missing}"]},
+            )
     arms = posted.arms.model_dump(mode="json")
     coverage = daily_coverage_errors(arms, window)
-    corner_arms = ({name: a.model_dump(mode="json") for name, a in sorted(posted.modes.items())}
-                   if posted.modes is not None else None)
+    corner_arms = (
+        {name: a.model_dump(mode="json") for name, a in sorted(posted.modes.items())}
+        if posted.modes is not None
+        else None
+    )
     for name, c_arms in (corner_arms or {}).items():
         coverage += [f"modes.{name}: {e}" for e in daily_coverage_errors(c_arms, window)]
     if coverage:
         raise HTTPException(status_code=422, detail={"errors": coverage})
     sensitivity = None
+    corner_evals: dict[str, dict[str, Any]] | None
+    mode_verdicts: dict[str, Any] | None
     if corner_arms is not None:
         corner_evals = {name: evaluate_arms(a, thresholds) for name, a in corner_arms.items()}
         mode_verdicts = {name: e["verdict"] for name, e in corner_evals.items()}
         combined = combine_mode_verdicts(mode_verdicts)
-        ref = reference_corner(posted.modes, posted.arms)
+        ref = reference_corner(cast(dict[str, Any], posted.modes), posted.arms)
         evaluation = dict(corner_evals[ref], verdict=combined, mode_verdicts=mode_verdicts)
         if len(set(mode_verdicts.values())) > 1:
             sensitivity = corner_sensitivity_label(mode_verdicts)
-            evaluation["reasons"] = [f"{sensitivity}: " + ", ".join(f"{n} {v}" for n, v in mode_verdicts.items())
-                                     ] + list(evaluation["reasons"])
+            evaluation["reasons"] = [
+                f"{sensitivity}: " + ", ".join(f"{n} {v}" for n, v in mode_verdicts.items())
+            ] + list(evaluation["reasons"])
         evaluation["corner_sensitivity"] = sensitivity
     else:
         corner_evals = mode_verdicts = None
         evaluation = dict(evaluate_arms(arms, thresholds), mode_verdicts=None, corner_sensitivity=None)
-    return {"arms": arms, "corner_arms": corner_arms, "corner_evals": corner_evals,
-            "mode_verdicts": mode_verdicts, "evaluation": evaluation, "sensitivity": sensitivity}
+    return {
+        "arms": arms,
+        "corner_arms": corner_arms,
+        "corner_evals": corner_evals,
+        "mode_verdicts": mode_verdicts,
+        "evaluation": evaluation,
+        "sensitivity": sensitivity,
+    }
 
 
 def _strip_daily(arms: dict[str, Any]) -> dict[str, Any]:
-    return {arm: {seg: {k: v for k, v in m.items() if k != "daily"} for seg, m in segs.items()}
-            for arm, segs in arms.items()}
+    return {
+        arm: {seg: {k: v for k, v in m.items() if k != "daily"} for seg, m in segs.items()}
+        for arm, segs in arms.items()
+    }
 
 
-def _result_body(experiment_id: str, result_id: str, phase: str, window: dict[str, Any], posted: RunnerResult,
-                 ev: dict[str, Any], *, provisional: bool, provisional_reasons: list[str], fidelity: dict[str, Any],
-                 name: str) -> dict[str, Any]:
+def _result_body(
+    experiment_id: str,
+    result_id: str,
+    phase: str,
+    window: dict[str, Any],
+    posted: RunnerResult,
+    ev: dict[str, Any],
+    *,
+    provisional: bool,
+    provisional_reasons: list[str],
+    fidelity: dict[str, Any],
+    name: str,
+) -> dict[str, Any]:
     arms, evaluation, corner_arms = ev["arms"], ev["evaluation"], ev["corner_arms"]
     base_full = {k: v for k, v in arms["baseline"]["full"].items() if k != "daily"}
     var_full = {k: v for k, v in arms["variant"]["full"].items() if k != "daily"}
-    limitations = assess_limitations(is_bar_modeled=posted.label == "BAR_MODELED", volume_approximated=False,
-                                     no_intraday_capital_reuse=False,
-                                     sample_size=min(base_full["n_trades"], var_full["n_trades"]),
-                                     out_of_sample=True)
+    limitations = assess_limitations(
+        is_bar_modeled=posted.label == "BAR_MODELED",
+        volume_approximated=False,
+        no_intraday_capital_reuse=False,
+        sample_size=min(base_full["n_trades"], var_full["n_trades"]),
+        out_of_sample=True,
+    )
     result = {
         "result_id": result_id,
         "experiment_id": experiment_id,
-        "source_type": "HISTORICAL_REPLAY",
+        "source_type": SourceType.HISTORICAL_REPLAY.value,
         "baseline_metrics": base_full,
         "variant_metrics": var_full,
         "comparison": compare_experiments(base_full, var_full, sorted(base_full)),
@@ -533,8 +665,9 @@ def _result_body(experiment_id: str, result_id: str, phase: str, window: dict[st
         "mode_arms": ({m: _strip_daily(a) for m, a in corner_arms.items()} if corner_arms is not None else None),
         "mode_evaluations": ev["corner_evals"],
         "mode_verdicts": ev["mode_verdicts"],
-        "mode_daily_digests": ({m: daily_digest(a) for m, a in corner_arms.items()}
-                               if corner_arms is not None else None),
+        "mode_daily_digests": (
+            {m: daily_digest(a) for m, a in corner_arms.items()} if corner_arms is not None else None
+        ),
         "claim_id": posted.claim_id,
         "model_id": "deterministic",
         "produced_by": name,
@@ -544,8 +677,9 @@ def _result_body(experiment_id: str, result_id: str, phase: str, window: dict[st
     return result
 
 
-def _common_provisional(posted: RunnerResult, fidelity: dict[str, Any], param_ok: dict[str, bool] | None,
-                        overridden: Any, has_corners: bool) -> list[str]:
+def _common_provisional(
+    posted: RunnerResult, fidelity: dict[str, Any], param_ok: dict[str, bool] | None, overridden: Any, has_corners: bool
+) -> list[str]:
     """Fidelity (v1.6 per-parameter gating), engine provenance and corner availability."""
     reasons = fidelity_provisional_reasons(fidelity, param_ok, overridden)
     if not is_clean_engine_ref(posted.engine_ref):
@@ -566,16 +700,19 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         raise _validation_422(exc) from None
     exp = await _loop().get(experiment_id, include_claim=True)
     if exp is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     phase = exp.get("phase") or "primary"
     if posted.phase is not None and posted.phase.value != phase:
-        raise HTTPException(status_code=422, detail=f"phase {posted.phase.value!r} does not match the "
-                                                    f"claimed phase {phase!r}")
+        raise HTTPException(
+            status_code=422, detail=f"phase {posted.phase.value!r} does not match the claimed phase {phase!r}"
+        )
     if phase == "forward":
         return await _forward_result(experiment_id, exp, posted, name)
     if posted.catalog_version != exp.get("catalog_version"):
-        raise HTTPException(status_code=422, detail=f"catalog_version {posted.catalog_version!r} is not the "
-                                                    f"experiment's {exp.get('catalog_version')!r}")
+        raise HTTPException(
+            status_code=422,
+            detail=f"catalog_version {posted.catalog_version!r} is not the experiment's {exp.get('catalog_version')!r}",
+        )
     plan = exp.get("evaluation_plan") or {}
     if not plan.get(phase):
         raise HTTPException(status_code=409, detail=f"experiment has no {phase} window in its evaluation plan")
@@ -586,8 +723,9 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     # affecting "all" or an overridden parameter (fidelity_ok=false) make it provisional.
     fidelity = normalize_fidelity(plan.get("fidelity"))
     overridden = changed_params(exp.get("variant"))
-    provisional_reasons = _common_provisional(posted, fidelity, plan.get("param_fidelity"), overridden,
-                                              ev["corner_arms"] is not None)
+    provisional_reasons = _common_provisional(
+        posted, fidelity, plan.get("param_fidelity"), overridden, ev["corner_arms"] is not None
+    )
     engine_digest_ok = is_valid_engine_digest(posted.engine_digest)
     # Replication must run the same engine code (engine_digest, not engine_ref — v1.4) on the
     # same baseline as the primary.
@@ -598,30 +736,54 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         if posted.baseline_digest != plan.get("baseline_digest"):
             replication_blockers.append("baseline changed (baseline_digest differs from the primary's)")
     provisional = bool(provisional_reasons or replication_blockers)
-    result = _result_body(experiment_id, f"{experiment_id}-{phase}", phase, plan[phase], posted, ev,
-                          provisional=provisional, provisional_reasons=provisional_reasons + replication_blockers,
-                          fidelity=fidelity, name=name)
-    try:
-        out = await _loop().record_result(
-            experiment_id, claim_id=posted.claim_id, phase=phase, result=result, verdict=evaluation["verdict"],
-            provisional_gaps=provisional_reasons or None,
-            replication_blockers=replication_blockers or None,
-            mode_verdicts=ev["mode_verdicts"],
-            plan_pins={"primary_engine_ref": posted.engine_ref, "baseline_digest": posted.baseline_digest,
-                       "primary_engine_digest": posted.engine_digest if engine_digest_ok else None}
-            if phase == "primary" else None,
-            sensitivity=ev["sensitivity"])
-    except (ConflictError, LifecycleError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    payload = {"created": out["created"], "result_id": result["result_id"], "phase": phase,
-               "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
-               "provisional": provisional, "provisional_reasons": result["provisional_reasons"],
-               "fidelity": fidelity, "mode_verdicts": ev["mode_verdicts"]}
+    result = _result_body(
+        experiment_id,
+        f"{experiment_id}-{phase}",
+        phase,
+        plan[phase],
+        posted,
+        ev,
+        provisional=provisional,
+        provisional_reasons=provisional_reasons + replication_blockers,
+        fidelity=fidelity,
+        name=name,
+    )
+    out = await _loop().record_result(
+        experiment_id,
+        claim_id=posted.claim_id,
+        phase=phase,
+        result=result,
+        verdict=evaluation["verdict"],
+        provisional_gaps=provisional_reasons or None,
+        replication_blockers=replication_blockers or None,
+        mode_verdicts=ev["mode_verdicts"],
+        plan_pins={
+            "primary_engine_ref": posted.engine_ref,
+            "baseline_digest": posted.baseline_digest,
+            "primary_engine_digest": posted.engine_digest if engine_digest_ok else None,
+        }
+        if phase == "primary"
+        else None,
+        sensitivity=ev["sensitivity"],
+    )  # ConflictError / LifecycleError -> 409 (alt_agi.api.errors)
+    payload = {
+        "created": out["created"],
+        "result_id": result["result_id"],
+        "phase": phase,
+        "verdict": evaluation["verdict"],
+        "evaluation": evaluation,
+        "status": out["status"],
+        "provisional": provisional,
+        "provisional_reasons": result["provisional_reasons"],
+        "fidelity": fidelity,
+        "mode_verdicts": ev["mode_verdicts"],
+    }
     return payload if out["created"] else JSONResponse(status_code=200, content=payload)
 
 
-def forward_transition(evaluation: dict[str, Any], corner_evals: dict[str, Any] | None, *, days: int,
-                       min_days: int, provisional: bool) -> tuple[str | None, str]:
+def forward_transition(
+    evaluation: dict[str, Any], corner_evals: dict[str, Any] | None, *, days: int, min_days: int, provisional: bool
+) -> tuple[str | None, str]:
     """v1.7 forward verdict rule → (transition, reason).
 
     Before ``min_days`` trading days, or provisional (fidelity gap on a promoted parameter,
@@ -656,39 +818,71 @@ async def _forward_result(experiment_id: str, exp: dict[str, Any], posted: Runne
     if exp.get("claim_id") is None or not claim:
         raise HTTPException(status_code=409, detail="no active forward claim")
     if posted.catalog_version != claim.get("catalog_version"):
-        raise HTTPException(status_code=422, detail=f"catalog_version {posted.catalog_version!r} is not the "
-                                                    f"forward claim's {claim.get('catalog_version')!r}")
+        raise HTTPException(
+            status_code=422,
+            detail=f"catalog_version {posted.catalog_version!r} is not the "
+            f"forward claim's {claim.get('catalog_version')!r}",
+        )
     window = claim["window"]
     ev = _evaluate_posted(posted, window, claim["thresholds"], claim.get("required_corners"))
     evaluation = ev["evaluation"]
     fidelity = normalize_fidelity(claim.get("fidelity"))
-    provisional_reasons = _common_provisional(posted, fidelity, claim.get("param_fidelity"),
-                                              (claim.get("playbook") or {}).get("set")
-                                              or claim.get("variant_overrides") or {},
-                                              ev["corner_arms"] is not None)
+    provisional_reasons = _common_provisional(
+        posted,
+        fidelity,
+        claim.get("param_fidelity"),
+        (claim.get("playbook") or {}).get("set") or claim.get("variant_overrides") or {},
+        ev["corner_arms"] is not None,
+    )
     days = int(window["trading_days"])
     min_days = int(claim.get("min_days") or settings.EXPERIMENT_FORWARD_MIN_DAYS)
-    transition, reason = forward_transition(evaluation, ev["corner_evals"], days=days, min_days=min_days,
-                                            provisional=bool(provisional_reasons))
-    evaluation["forward"] = {"days": days, "min_days": min_days, "actionable": days >= min_days and not
-                             provisional_reasons, "transition": transition, "reason": reason,
-                             "baseline_overrides": claim.get("baseline_overrides"),
-                             "variant_overrides": claim.get("variant_overrides")}
-    result = _result_body(experiment_id, f"{experiment_id}-forward-{window['end']}", "forward", window, posted, ev,
-                          provisional=bool(provisional_reasons), provisional_reasons=provisional_reasons,
-                          fidelity=fidelity, name=name)
+    transition, reason = forward_transition(
+        evaluation, ev["corner_evals"], days=days, min_days=min_days, provisional=bool(provisional_reasons)
+    )
+    evaluation["forward"] = {
+        "days": days,
+        "min_days": min_days,
+        "actionable": days >= min_days and not provisional_reasons,
+        "transition": transition,
+        "reason": reason,
+        "baseline_overrides": claim.get("baseline_overrides"),
+        "variant_overrides": claim.get("variant_overrides"),
+    }
+    result = _result_body(
+        experiment_id,
+        f"{experiment_id}-forward-{window['end']}",
+        "forward",
+        window,
+        posted,
+        ev,
+        provisional=bool(provisional_reasons),
+        provisional_reasons=provisional_reasons,
+        fidelity=fidelity,
+        name=name,
+    )
     result["acceptance_met"] = transition == "FORWARD_CONFIRMED"
-    try:
-        out = await _loop().record_forward_result(
-            experiment_id, claim_id=posted.claim_id, result=result, verdict=evaluation["verdict"],
-            mode_verdicts=ev["mode_verdicts"], transition=transition, days=days)
-    except (ConflictError, LifecycleError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    payload = {"created": out["created"], "result_id": result["result_id"], "phase": "forward",
-               "verdict": evaluation["verdict"], "evaluation": evaluation, "status": out["status"],
-               "forward": evaluation["forward"], "provisional": bool(provisional_reasons),
-               "provisional_reasons": provisional_reasons, "fidelity": fidelity,
-               "mode_verdicts": ev["mode_verdicts"]}
+    out = await _loop().record_forward_result(
+        experiment_id,
+        claim_id=posted.claim_id,
+        result=result,
+        verdict=evaluation["verdict"],
+        mode_verdicts=ev["mode_verdicts"],
+        transition=transition,
+        days=days,
+    )  # ConflictError / LifecycleError -> 409 (alt_agi.api.errors)
+    payload = {
+        "created": out["created"],
+        "result_id": result["result_id"],
+        "phase": "forward",
+        "verdict": evaluation["verdict"],
+        "evaluation": evaluation,
+        "status": out["status"],
+        "forward": evaluation["forward"],
+        "provisional": bool(provisional_reasons),
+        "provisional_reasons": provisional_reasons,
+        "fidelity": fidelity,
+        "mode_verdicts": ev["mode_verdicts"],
+    }
     return payload if out["created"] else JSONResponse(status_code=200, content=payload)
 
 
@@ -700,15 +894,13 @@ async def runner_failure(experiment_id: str, body: dict[str, Any], principal=Dep
     except ValidationError as exc:
         raise _validation_422(exc) from None
     if await _loop().get(experiment_id) is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
-    try:
-        return await _loop().record_failure(experiment_id, posted.claim_id, posted.error,
-                                            settings.EXPERIMENT_MAX_ATTEMPTS)
-    except LifecycleError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
+    # LifecycleError -> 409 (alt_agi.api.errors)
+    return await _loop().record_failure(experiment_id, posted.claim_id, posted.error, settings.EXPERIMENT_MAX_ATTEMPTS)
 
 
 # ── promotion ────────────────────────────────────────────────────────────────
+
 
 @router.get("/promotions")
 async def list_promotions(_auth=Depends(require_token)) -> dict:
@@ -723,18 +915,23 @@ async def list_promotions(_auth=Depends(require_token)) -> dict:
         catalog = await loop.catalog_by_version(exp.get("catalog_version") or "") or {}
         params = {p["name"]: p for p in catalog.get("params") or []}
         results = await loop.results([exp.get("primary_result_id"), exp.get("replication_result_id")])
-        items.append({
-            "experiment_id": exp["experiment_id"], "status": exp["status"], "hypothesis": exp["hypothesis"],
-            "variant": variant,
-            "current_values": {k: params.get(k, {}).get("current") for k in overrides},
-            "parameter_descriptions": {k: params.get(k, {}).get("description") for k in overrides},
-            "engine_ref": catalog.get("engine_ref"),
-            "evaluation_plan": exp.get("evaluation_plan"),
-            "primary_result": results.get(exp.get("primary_result_id") or ""),
-            "replication_result": results.get(exp.get("replication_result_id") or ""),
-            "pr_url": exp.get("pr_url"), "caveats": BACKTEST_CAVEATS,
-            "producer_run_id": exp.get("producer_run_id"),
-        })
+        items.append(
+            {
+                "experiment_id": exp["experiment_id"],
+                "status": exp["status"],
+                "hypothesis": exp["hypothesis"],
+                "variant": variant,
+                "current_values": {k: params.get(k, {}).get("current") for k in overrides},
+                "parameter_descriptions": {k: params.get(k, {}).get("description") for k in overrides},
+                "engine_ref": catalog.get("engine_ref"),
+                "evaluation_plan": exp.get("evaluation_plan"),
+                "primary_result": results.get(exp.get("primary_result_id") or ""),
+                "replication_result": results.get(exp.get("replication_result_id") or ""),
+                "pr_url": exp.get("pr_url"),
+                "caveats": BACKTEST_CAVEATS,
+                "producer_run_id": exp.get("producer_run_id"),
+            }
+        )
     return {"items": items, "count": len(items)}
 
 
@@ -753,19 +950,27 @@ async def list_reversals(_auth=Depends(require_token)) -> dict:
         fstate = exp.get("forward_state") or {}
         history = fstate.get("history") or []
         results = await loop.results([exp.get("forward_result_id")])
-        items.append({
-            "experiment_id": exp["experiment_id"], "status": exp["status"], "hypothesis": exp["hypothesis"],
-            "variant": exp.get("variant"),
-            "promoted_values": fstate.get("new_values"), "revert_to": fstate.get("old_values"),
-            "promotion_pr_url": exp.get("pr_url"), "promoted_at": exp.get("promoted_at"),
-            "forward_verdict": exp.get("forward_verdict"), "forward_mode_verdicts": exp.get("forward_mode_verdicts"),
-            "forward_days": exp.get("forward_days"),
-            "forward_result": results.get(exp.get("forward_result_id") or ""),
-            "forward_history": history,
-            "reversal_pr_url": exp.get("reversal_pr_url"),
-            "marker": f"{REVERT_MARKER}: {exp['experiment_id']}",
-            "status_reasons": exp.get("status_reasons"), "caveats": BACKTEST_CAVEATS,
-        })
+        items.append(
+            {
+                "experiment_id": exp["experiment_id"],
+                "status": exp["status"],
+                "hypothesis": exp["hypothesis"],
+                "variant": exp.get("variant"),
+                "promoted_values": fstate.get("new_values"),
+                "revert_to": fstate.get("old_values"),
+                "promotion_pr_url": exp.get("pr_url"),
+                "promoted_at": exp.get("promoted_at"),
+                "forward_verdict": exp.get("forward_verdict"),
+                "forward_mode_verdicts": exp.get("forward_mode_verdicts"),
+                "forward_days": exp.get("forward_days"),
+                "forward_result": results.get(exp.get("forward_result_id") or ""),
+                "forward_history": history,
+                "reversal_pr_url": exp.get("reversal_pr_url"),
+                "marker": f"{REVERT_MARKER}: {exp['experiment_id']}",
+                "status_reasons": exp.get("status_reasons"),
+                "caveats": BACKTEST_CAVEATS,
+            }
+        )
     return {"items": items, "count": len(items)}
 
 
@@ -773,9 +978,8 @@ async def _transition(coro):
     try:
         return await coro
     except KeyError:
-        raise HTTPException(status_code=404, detail="Experiment not found") from None
-    except LifecycleError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise NotFound(detail="Experiment not found") from None
+    # LifecycleError -> 409 (alt_agi.api.errors)
 
 
 @router.post("/{experiment_id}/promotion-pr")
@@ -786,8 +990,10 @@ async def record_promotion_pr(experiment_id: str, body: dict[str, Any], principa
     except ValidationError as exc:
         raise _validation_422(exc) from None
     out = await _transition(_loop().set_pr(experiment_id, posted.pr_url, name))
-    return JSONResponse(status_code=201 if out["created"] else 200,
-                        content={**out, "experiment_id": experiment_id, "pr_url": posted.pr_url})
+    return JSONResponse(
+        status_code=201 if out["created"] else 200,
+        content={**out, "experiment_id": experiment_id, "pr_url": posted.pr_url},
+    )
 
 
 @router.post("/{experiment_id}/promotion-status")
@@ -810,8 +1016,10 @@ async def record_reversal_pr(experiment_id: str, body: dict[str, Any], principal
     except ValidationError as exc:
         raise _validation_422(exc) from None
     out = await _transition(_loop().set_reversal_pr(experiment_id, posted.pr_url, name))
-    return JSONResponse(status_code=201 if out["created"] else 200,
-                        content={**out, "experiment_id": experiment_id, "pr_url": posted.pr_url})
+    return JSONResponse(
+        status_code=201 if out["created"] else 200,
+        content={**out, "experiment_id": experiment_id, "pr_url": posted.pr_url},
+    )
 
 
 @router.post("/{experiment_id}/reversal-status")
@@ -827,28 +1035,27 @@ async def record_reversal_status(experiment_id: str, body: dict[str, Any], princ
 
 
 @router.post("/{experiment_id}/promotion")
-async def admin_promotion_override(experiment_id: str, body: dict[str, Any],
-                                   principal=Depends(require_token)) -> dict:
+async def admin_promotion_override(experiment_id: str, body: dict[str, Any], principal=Depends(require_token)) -> dict:
     """Admin override (admin scope, admin_audit_log): REJECTED only."""
     try:
         posted = AdminPromotionDecision.model_validate(body)
     except ValidationError as exc:
         raise _validation_422(exc) from None
-    out = await _transition(_loop().admin_reject(experiment_id, posted.reference,
-                                                 getattr(principal, "name", "unknown")))
+    out = await _transition(
+        _loop().admin_reject(experiment_id, posted.reference, getattr(principal, "name", "unknown"))
+    )
     return {**out, "experiment_id": experiment_id}
 
 
 # ── results (free-form, agent / researcher) ──────────────────────────────────
 
+
 @router.post("/{experiment_id}/results", status_code=201)
-async def add_experiment_result(
-    experiment_id: str, body: dict[str, Any], _auth=Depends(require_token)
-) -> dict:
+async def add_experiment_result(experiment_id: str, body: dict[str, Any], _auth=Depends(require_token)) -> dict:
     repo = _repo()
     spec = await repo.get_spec(experiment_id)
     if spec is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
 
     result_id = body.get("result_id")
     if not result_id:
@@ -856,8 +1063,10 @@ async def add_experiment_result(
     if str(result_id).endswith(RESERVED_RESULT_SUFFIXES) or _FORWARD_RESULT_ID.search(str(result_id)):
         # Runner results are stored as <experiment_id>-primary / -replication; a client id
         # with that suffix could squat another experiment's slot.
-        raise HTTPException(status_code=422, detail="result ids ending in -primary / -replication / "
-                                                    "-forward-<date> are reserved for runner results")
+        raise HTTPException(
+            status_code=422,
+            detail="result ids ending in -primary / -replication / -forward-<date> are reserved for runner results",
+        )
 
     errors: list[str] = []
     source_type = body.get("source_type") or ""
@@ -865,13 +1074,15 @@ async def add_experiment_result(
     if source_type not in valid_source_types:
         errors.append(f"source_type must be one of {sorted(valid_source_types)}, got {source_type!r}")
     elif not _result_visible(_auth, source_type):
-        raise HTTPException(status_code=403, detail={
-            "error": "ENVIRONMENT_FORBIDDEN", "principal": getattr(_auth, "name", None),
-            "detail": f"{source_type} results are outside this principal's environments"})
-    if body.get("experiment_id") not in (None, experiment_id):
-        errors.append(
-            f"body experiment_id {body.get('experiment_id')!r} does not match path {experiment_id!r}"
+        raise EnvironmentForbidden(
+            {
+                "error": "ENVIRONMENT_FORBIDDEN",
+                "principal": getattr(_auth, "name", None),
+                "detail": f"{source_type} results are outside this principal's environments",
+            },
         )
+    if body.get("experiment_id") not in (None, experiment_id):
+        errors.append(f"body experiment_id {body.get('experiment_id')!r} does not match path {experiment_id!r}")
     baseline_metrics = body.get("baseline_metrics", {})
     variant_metrics = body.get("variant_metrics", {})
     errors += _metrics_errors("baseline_metrics", baseline_metrics)
@@ -883,12 +1094,16 @@ async def add_experiment_result(
     ):
         errors.append("sample_size must be a non-negative integer")
     prov = await provenance_errors(
-        producer=getattr(_auth, "name", None), model_id=body.get("model_id"),
+        producer=getattr(_auth, "name", None),
+        model_id=body.get("model_id"),
         producer_run_id=body.get("producer_run_id"),
     )
     errors += prov or await grounding_errors(
-        producer=getattr(_auth, "name", None), producer_run_id=body.get("producer_run_id"),
-        kind="experiment_result", body=body)
+        producer=getattr(_auth, "name", None),
+        producer_run_id=body.get("producer_run_id"),
+        kind="experiment_result",
+        body=body,
+    )
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
     metrics_to_compare = body.get("metrics_to_compare", list(baseline_metrics.keys()))
@@ -924,10 +1139,7 @@ async def add_experiment_result(
         "source_type": source_type,
         "result": result,
     }
-    try:
-        status = await repo.insert_result(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    status = await repo.insert_result(row)  # ConflictError -> 409
     return {"created": status == "created", "result_id": result_id, "comparison": comparison}
 
 
@@ -943,8 +1155,9 @@ STATUS_VALUES = frozenset(s.value for s in ExperimentStatus)
 async def list_experiments(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    status: str | None = Query(None, description="Comma-separated lifecycle statuses "
-                                                 "(QUEUED, RUNNING, EVALUATED, PROMOTABLE, ...)"),
+    status: str | None = Query(
+        None, description="Comma-separated lifecycle statuses (QUEUED, RUNNING, EVALUATED, PROMOTABLE, ...)"
+    ),
     _auth=Depends(require_token),
 ) -> dict:
     statuses = [s.strip().upper() for s in status.split(",") if s.strip()] if status else None
@@ -953,8 +1166,7 @@ async def list_experiments(
         raise HTTPException(status_code=422, detail=f"unknown status {bad}; one of {sorted(STATUS_VALUES)}")
     loop = _loop()
     rows = await loop.list(statuses=statuses, limit=limit, offset=offset)
-    return {"items": rows, "count": len(rows),
-            "queue": await loop.queue_state(settings.EXPERIMENT_MAX_QUEUED)}
+    return {"items": rows, "count": len(rows), "queue": await loop.queue_state(settings.EXPERIMENT_MAX_QUEUED)}
 
 
 PROOF_FORMATS = ("json", "markdown")
@@ -964,11 +1176,11 @@ async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
     if not run_id:
         return None
     from alt_agi.storage.agent_runs import AgentRunRepo  # noqa: PLC0415
+
     return await AgentRunRepo(get_duck()).get(run_id)
 
 
-async def _hypothesis_disclosure(card: dict[str, Any],
-                                 run: dict[str, Any] | None = None) -> tuple[bool, str]:
+async def _hypothesis_disclosure(card: dict[str, Any], run: dict[str, Any] | None = None) -> tuple[bool, str]:
     """(show the hypothesis in markdown?, withheld line). The markdown goes into PUBLIC PR
     bodies: the proposer's free text is shown only when the proposing agent run read no
     non-public evidence (``run_exposure``). Fail closed: no run id, an unknown run, a
@@ -976,6 +1188,7 @@ async def _hypothesis_disclosure(card: dict[str, Any],
     run that read account data → withheld (the JSON card, authenticated, keeps it)."""
     from alt_agi.agent_tier.evidence import run_exposure  # noqa: PLC0415
     from alt_agi.agent_tier.service import COPILOT_SKILLS, COPILOT_TRIGGER  # noqa: PLC0415
+
     exp_id = quote(str(card["identity"]["experiment_id"]), safe="")
     tail = f"; full text: GET /v1/experiments/{exp_id}/proof (authenticated)"
     proposer = card["identity"]["proposer"]
@@ -983,8 +1196,11 @@ async def _hypothesis_disclosure(card: dict[str, Any],
         return False, "Agent rationale withheld (no proposing agent run is recorded)" + tail
     if not proposer["run_found"]:
         return False, "Agent rationale withheld (the proposing run is unknown)" + tail
-    if (run or {}).get("trigger") == COPILOT_TRIGGER or (run or {}).get("skill") in COPILOT_SKILLS \
-            or proposer.get("skill") in COPILOT_SKILLS:
+    if (
+        (run or {}).get("trigger") == COPILOT_TRIGGER
+        or (run or {}).get("skill") in COPILOT_SKILLS
+        or proposer.get("skill") in COPILOT_SKILLS
+    ):
         return False, "Agent rationale withheld (proposed by a copilot run from a private request)" + tail
     if (await run_exposure(proposer["producer_run_id"])).read_non_public:
         return False, "Agent rationale withheld (the proposing run read account data)" + tail
@@ -1008,19 +1224,24 @@ async def get_experiment_proof(
     loop = _loop()
     exp = await loop.get(experiment_id)
     if exp is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     ids = [exp.get("primary_result_id"), exp.get("replication_result_id"), *forward_result_ids(exp)]
-    results = {rid: r for rid, r in (await loop.results([i for i in ids if i])).items()
-               if _result_visible(_auth, r.get("source_type")) and r.get("experiment_id") == experiment_id}
+    results = {
+        rid: r
+        for rid, r in (await loop.results([i for i in ids if i])).items()
+        if _result_visible(_auth, r.get("source_type")) and r.get("experiment_id") == experiment_id
+    }
     catalog = await loop.catalog_by_version(exp["catalog_version"]) if exp.get("catalog_version") else None
     run = await _proposing_run(exp.get("producer_run_id") or (exp.get("spec") or {}).get("producer_run_id"))
-    card = build_card(exp, results, catalog, run, caveats=BACKTEST_CAVEATS,
-                      generated_at=datetime.now(timezone.utc).isoformat())
+    card = build_card(exp, results, catalog, run, caveats=BACKTEST_CAVEATS, generated_at=datetime.now(UTC).isoformat())
     digest = card["provenance"]["content_digest"]
     if format == "markdown":
         show, withheld = await _hypothesis_disclosure(card, run)
-        return Response(content=render_markdown(card, show_hypothesis=show, withheld_reason=withheld),
-                        media_type="text/markdown; charset=utf-8", headers={"X-Proof-Card-Digest": digest})
+        return Response(
+            content=render_markdown(card, show_hypothesis=show, withheld_reason=withheld),
+            media_type="text/markdown; charset=utf-8",
+            headers={"X-Proof-Card-Digest": digest},
+        )
     return JSONResponse(content=card, headers={"X-Proof-Card-Digest": digest})
 
 
@@ -1028,7 +1249,6 @@ async def get_experiment_proof(
 async def get_experiment(experiment_id: str, _auth=Depends(require_token)) -> dict:
     spec = await _loop().get(experiment_id)
     if spec is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
-    results = [r for r in await _repo().list_results(experiment_id)
-               if _result_visible(_auth, r.get("source_type"))]
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
+    results = [r for r in await _repo().list_results(experiment_id) if _result_visible(_auth, r.get("source_type"))]
     return {"spec": spec, "results": results}

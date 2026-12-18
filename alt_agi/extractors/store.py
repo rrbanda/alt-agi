@@ -4,14 +4,17 @@ Schema migration 6 (registered in storage/duckdb_database.MIGRATIONS). Rows are
 append-only: same run_id + same content is idempotent, same run_id + different
 content raises ConflictError (HTTP 409). ``created_at`` is server-assigned.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, UTC
+from typing import Any, cast
 
 import duckdb
+
+from alt_agi.contracts.errors import Conflict
 
 EXTRACTOR_RUNS_DDL = [
     """
@@ -42,15 +45,28 @@ EXTRACTOR_RUNS_DDL = [
 
 _JSON_COLS = ("params", "input", "parsed")
 _COLUMNS = (
-    "run_id", "task", "task_version", "prompt_sha256", "model", "provider", "params",
-    "input_digest", "input", "raw_response", "parsed", "valid", "error", "latency_ms",
-    "created_at", "intelligence_id",
+    "run_id",
+    "task",
+    "task_version",
+    "prompt_sha256",
+    "model",
+    "provider",
+    "params",
+    "input_digest",
+    "input",
+    "raw_response",
+    "parsed",
+    "valid",
+    "error",
+    "latency_ms",
+    "created_at",
+    "intelligence_id",
 )
 _HEAVY = ("input", "raw_response", "params")
 
 
-class ExtractorRunConflict(Exception):
-    pass
+class ExtractorRunConflict(Conflict):
+    """Same run_id, different content: uncaught it becomes HTTP 409 (alt_agi.api.errors)."""
 
 
 def migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
@@ -60,17 +76,13 @@ def migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
 
 def _digest(row: dict[str, Any]) -> str:
     body = {k: row.get(k) for k in _COLUMNS if k != "created_at"}
-    return hashlib.sha256(
-        json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
 def insert_run_sync(conn: duckdb.DuckDBPyConnection, row: dict[str, Any]) -> str:
     """Insert one run. Returns "created" or "exists"; raises ExtractorRunConflict."""
     digest = _digest(row)
-    existing = conn.execute(
-        "SELECT content_digest FROM extractor_runs WHERE run_id = ?", [row["run_id"]]
-    ).fetchone()
+    existing = conn.execute("SELECT content_digest FROM extractor_runs WHERE run_id = ?", [row["run_id"]]).fetchone()
     if existing:
         if existing[0] == digest:
             return "exists"
@@ -81,13 +93,23 @@ def insert_run_sync(conn: duckdb.DuckDBPyConnection, row: dict[str, Any]) -> str
            created_at, intelligence_id, content_digest)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         [
-            row["run_id"], row["task"], row["task_version"], row["prompt_sha256"],
-            row["model"], row["provider"], json.dumps(row.get("params") or {}, default=str),
-            row["input_digest"], json.dumps(row.get("input") or {}, default=str),
+            row["run_id"],
+            row["task"],
+            row["task_version"],
+            row["prompt_sha256"],
+            row["model"],
+            row["provider"],
+            json.dumps(row.get("params") or {}, default=str),
+            row["input_digest"],
+            json.dumps(row.get("input") or {}, default=str),
             row.get("raw_response"),
             json.dumps(row["parsed"], default=str) if row.get("parsed") is not None else None,
-            bool(row["valid"]), row.get("error"), row.get("latency_ms"),
-            datetime.now(timezone.utc), row.get("intelligence_id"), digest,
+            bool(row["valid"]),
+            row.get("error"),
+            row.get("latency_ms"),
+            datetime.now(UTC),
+            row.get("intelligence_id"),
+            digest,
         ],
     )
     return "created"
@@ -99,7 +121,7 @@ def _row_to_dict(cols: list[str], values: tuple) -> dict[str, Any]:
         if c in _JSON_COLS and isinstance(v, str):
             v = json.loads(v)
         elif isinstance(v, datetime):
-            v = v.astimezone(timezone.utc).isoformat()
+            v = v.astimezone(UTC).isoformat()
         out[c] = v
     return out
 
@@ -123,10 +145,15 @@ def list_runs_sync(
 ) -> tuple[list[dict[str, Any]], int]:
     where: list[str] = []
     args: list[Any] = []
-    for col, val in (("task", task), ("task_version", task_version),
-                     ("prompt_sha256", prompt_sha256), ("model", model),
-                     ("provider", provider), ("intelligence_id", intelligence_id),
-                     ("input_digest", input_digest)):
+    for col, val in (
+        ("task", task),
+        ("task_version", task_version),
+        ("prompt_sha256", prompt_sha256),
+        ("model", model),
+        ("provider", provider),
+        ("intelligence_id", intelligence_id),
+        ("input_digest", input_digest),
+    ):
         if val is not None:
             where.append(f"{col} = ?")
             args.append(val)
@@ -141,10 +168,9 @@ def list_runs_sync(
         args.append(until)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     cols = [c for c in _COLUMNS if include_payload or c not in _HEAVY]
-    total = conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone()[0]
+    total = cast(tuple, conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone())[0]
     rows = conn.execute(
-        f"SELECT {', '.join(cols)} FROM extractor_runs{clause} "
-        f"ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",
+        f"SELECT {', '.join(cols)} FROM extractor_runs{clause} ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",
         args + [limit, offset],
     ).fetchall()
     return [_row_to_dict(cols, r) for r in rows], total
@@ -152,9 +178,7 @@ def list_runs_sync(
 
 def get_run_sync(conn: duckdb.DuckDBPyConnection, run_id: str) -> dict[str, Any] | None:
     cols = list(_COLUMNS)
-    row = conn.execute(
-        f"SELECT {', '.join(cols)} FROM extractor_runs WHERE run_id = ?", [run_id]
-    ).fetchone()
+    row = conn.execute(f"SELECT {', '.join(cols)} FROM extractor_runs WHERE run_id = ?", [run_id]).fetchone()
     return _row_to_dict(cols, row) if row else None
 
 

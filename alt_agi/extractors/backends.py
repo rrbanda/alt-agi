@@ -9,6 +9,7 @@
 A backend returns raw text and never raises for provider errors; it reports them
 in ``BackendResponse.error`` so the extractor can record a failed run.
 """
+
 from __future__ import annotations
 
 import json
@@ -39,9 +40,9 @@ class BackendRequest:
 
 @dataclass
 class BackendResponse:
-    content: str                 # text the extractor parses as the task JSON
-    raw: str                     # provider response body as received (stored for audit)
-    model: str                   # model id/version reported by the provider (or configured)
+    content: str  # text the extractor parses as the task JSON
+    raw: str  # provider response body as received (stored for audit)
+    model: str  # model id/version reported by the provider (or configured)
     latency_ms: int
     error: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)  # e.g. system_fingerprint, citation_mode
@@ -109,8 +110,7 @@ class OpenAICompatibleBackend:
         if self._response_format == "json_schema":
             body["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": request.schema_name, "strict": True,
-                                "schema": request.json_schema},
+                "json_schema": {"name": request.schema_name, "strict": True, "schema": request.json_schema},
             }
         elif self._response_format == "json_object":
             body["response_format"] = {"type": "json_object"}
@@ -128,31 +128,42 @@ class OpenAICompatibleBackend:
             raw = resp.text
             latency = int((time.monotonic() - t0) * 1000)
             if not resp.is_success:
-                return BackendResponse("", raw[:4000], self.model, latency,
-                                       error=f"HTTP {resp.status_code}")
+                return BackendResponse("", raw[:4000], self.model, latency, error=f"HTTP {resp.status_code}")
             data = resp.json()
             choice = (data.get("choices") or [{}])[0]
             msg = choice.get("message") or {}
             if msg.get("tool_calls"):
-                return BackendResponse("", raw, data.get("model") or self.model, latency,
-                                       error="model attempted a tool call; tools are not permitted")
+                return BackendResponse(
+                    "",
+                    raw,
+                    data.get("model") or self.model,
+                    latency,
+                    error="model attempted a tool call; tools are not permitted",
+                )
             content = msg.get("content") or ""
             if not content and msg.get("refusal"):
-                return BackendResponse("", raw, data.get("model") or self.model, latency,
-                                       error="model refused")
+                return BackendResponse("", raw, data.get("model") or self.model, latency, error="model refused")
             return BackendResponse(
-                content=content, raw=raw, model=data.get("model") or self.model,
+                content=content,
+                raw=raw,
+                model=data.get("model") or self.model,
                 latency_ms=latency,
-                meta={"system_fingerprint": data.get("system_fingerprint"),
-                      "finish_reason": choice.get("finish_reason"),
-                      "usage": data.get("usage")},
+                meta={
+                    "system_fingerprint": data.get("system_fingerprint"),
+                    "finish_reason": choice.get("finish_reason"),
+                    "usage": data.get("usage"),
+                },
             )
         except httpx.TimeoutException:
-            return BackendResponse("", raw, self.model, int((time.monotonic() - t0) * 1000),
-                                   error="timeout")
+            return BackendResponse("", raw, self.model, int((time.monotonic() - t0) * 1000), error="timeout")
         except (httpx.HTTPError, ValueError) as exc:
-            return BackendResponse("", raw[:4000], self.model, int((time.monotonic() - t0) * 1000),
-                                   error=f"{type(exc).__name__}: {exc}"[:300])
+            return BackendResponse(
+                "",
+                raw[:4000],
+                self.model,
+                int((time.monotonic() - t0) * 1000),
+                error=f"{type(exc).__name__}: {exc}"[:300],
+            )
 
 
 class NemotronBackend:
@@ -162,6 +173,7 @@ class NemotronBackend:
     cannot cite individual items, so evidence is attributed to the whole context
     (every non-flagged input item) and ``citation_mode=whole_context`` is recorded.
     """
+
     provider = "nemotron-decision"
 
     def __init__(self, adapter: Any, model: str = "nemotron-3.5-decision-8b") -> None:
@@ -169,27 +181,33 @@ class NemotronBackend:
         self.model = model
 
     def params(self) -> dict[str, Any]:
-        return {"endpoint": "/v1/systemone", "question_type": "choice",
-                "citation_mode": "whole_context"}
+        return {"endpoint": "/v1/systemone", "question_type": "choice", "citation_mode": "whole_context"}
 
     def _questions(self, task_name: str) -> dict[str, dict[str, Any]]:
         if task_name == "catalyst_classification":
             return {
-                "label": {"instructions": "What type of pre-market catalyst is this? "
-                          "Negative events dominate; a secondary sale by selling shareholders "
-                          "is not a company offering.",
-                          "criteria": {c.value: None for c in CatalystLabel}},
-                "direction": {"instructions": "Expected price impact of the catalyst?",
-                              "criteria": {d.value: None for d in Direction}},
-                "is_material": {"instructions": "Is this a material, credibly-sourced catalyst "
-                                "that explains a gap today?",
-                                "criteria": {"yes": None, "no": None}},
+                "label": {
+                    "instructions": "What type of pre-market catalyst is this? "
+                    "Negative events dominate; a secondary sale by selling shareholders "
+                    "is not a company offering.",
+                    "criteria": {c.value: None for c in CatalystLabel},
+                },
+                "direction": {
+                    "instructions": "Expected price impact of the catalyst?",
+                    "criteria": {d.value: None for d in Direction},
+                },
+                "is_material": {
+                    "instructions": "Is this a material, credibly-sourced catalyst that explains a gap today?",
+                    "criteria": {"yes": None, "no": None},
+                },
             }
         if task_name == "dilution_detection":
             return {
-                "instrument": {"instructions": "Is the company issuing NEW shares or "
-                               "equity-linked securities? Choose the instrument, or NONE.",
-                               "criteria": {i.value: None for i in DilutionInstrument}},
+                "instrument": {
+                    "instructions": "Is the company issuing NEW shares or "
+                    "equity-linked securities? Choose the instrument, or NONE.",
+                    "criteria": {i.value: None for i in DilutionInstrument},
+                },
             }
         raise ValueError(f"NemotronBackend does not support task {task_name!r}")
 
@@ -209,9 +227,13 @@ class NemotronBackend:
         latency = int((time.monotonic() - t0) * 1000)
         if not answers:
             return BackendResponse("", "", self.model, latency, error=err)
-        raw = json.dumps({qid: {"choice": r.label, "confidence": r.confidence,
-                                "probabilities": r.probabilities}
-                          for qid, r in answers.items()}, sort_keys=True)
+        raw = json.dumps(
+            {
+                qid: {"choice": r.label, "confidence": r.confidence, "probabilities": r.probabilities}
+                for qid, r in answers.items()
+            },
+            sort_keys=True,
+        )
         ids = [i.item_id for i in request.extraction_input.items if not i.instruction_like]
         try:
             if request.task_name == "catalyst_classification":
@@ -237,8 +259,7 @@ class NemotronBackend:
                 }
         except KeyError as exc:
             return BackendResponse("", raw, self.model, latency, error=f"missing answer {exc}")
-        return BackendResponse(json.dumps(out), raw, self.model, latency,
-                               meta={"citation_mode": "whole_context"})
+        return BackendResponse(json.dumps(out), raw, self.model, latency, meta={"citation_mode": "whole_context"})
 
 
 class RecordedBackend:
@@ -247,6 +268,7 @@ class RecordedBackend:
     ``responses[key][task_name]`` is a list of raw content strings; successive calls
     for the same key/task (e.g. a repair attempt) consume them in order.
     """
+
     provider = "recorded"
 
     def __init__(self, responses: dict[str, dict[str, list[str]]], model: str = "recorded") -> None:
@@ -255,7 +277,7 @@ class RecordedBackend:
         self._cursor: dict[tuple[str, str], int] = {}
 
     @classmethod
-    def from_file(cls, path: str) -> "RecordedBackend":
+    def from_file(cls, path: str) -> RecordedBackend:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         return cls(data["responses"], model=data.get("meta", {}).get("model", "recorded"))

@@ -3,16 +3,19 @@
 All timestamps must be timezone-aware UTC datetimes.
 All monetary/financial quantities use Decimal where precision matters.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from alt_agi.contracts import registry as _registry
 
 from alt_agi.contracts.experiments import (
     EvaluationPlan,
@@ -33,12 +36,12 @@ SCHEMA_VERSION = "v1"
 # record), strategy-filtered reads always include them, and their SSE events go to
 # every strategy's subscribers.
 MARKET_WIDE_STRATEGY_ID = "__market__"
-MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset({
-    "MarketRegimeAssessment", "PremktScanResult", "EventCalendar", "EligibilityAssessment",
-})
+# Derived from the typed-output registry (TypedOutputSpec.market_wide).
+MARKET_WIDE_TYPED_OUTPUT_TYPES = _registry.MARKET_WIDE_TYPED_OUTPUT_TYPES
 
 
 # ── Shared identity context ───────────────────────────────────────────────────
+
 
 class StrategyContext(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -52,7 +55,7 @@ class StrategyContext(BaseModel):
     session_id: str | None = None
     session_date: str | None = None  # YYYY-MM-DD ET
     data_feed: str
-    source_type: "SourceType"
+    source_type: SourceType
 
 
 class SourceType(str, Enum):
@@ -66,16 +69,33 @@ class SourceType(str, Enum):
     - HISTORICAL_REPLAY and SHADOW_SIMULATION are research-only; never operational.
     - SYNTHETIC_FIXTURE and QUARANTINED_FIXTURE are always excluded from retrieval.
     """
-    LIVE_ACTUAL = "LIVE_ACTUAL"           # real broker execution, real money
-    PAPER_ACTUAL = "PAPER_ACTUAL"         # Alpaca Paper simulation
-    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"   # backtest replay (BAR_MODELED)
-    SHADOW_SIMULATION = "SHADOW_SIMULATION"   # hypothetical/counterfactual
-    PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION" # public market data, shareable
-    SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"   # test/dev, always excluded
+
+    LIVE_ACTUAL = "LIVE_ACTUAL"  # real broker execution, real money
+    PAPER_ACTUAL = "PAPER_ACTUAL"  # Alpaca Paper simulation
+    HISTORICAL_REPLAY = "HISTORICAL_REPLAY"  # backtest replay (BAR_MODELED)
+    SHADOW_SIMULATION = "SHADOW_SIMULATION"  # hypothetical/counterfactual
+    PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION"  # public market data, shareable
+    SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"  # test/dev, always excluded
     QUARANTINED_FIXTURE = "QUARANTINED_FIXTURE"  # corrupted, always excluded
 
 
+# Operational retrieval: account observations + public data. Everything else is research /
+# test data, returned only with exclude_fixtures=false (storage isolation_clause()).
+OPERATIONAL_SOURCE_TYPES = frozenset(
+    {SourceType.LIVE_ACTUAL.value, SourceType.PAPER_ACTUAL.value, SourceType.PUBLIC_OBSERVATION.value}
+)
+NON_OPERATIONAL_SOURCE_TYPES = frozenset(
+    {
+        SourceType.SYNTHETIC_FIXTURE.value,
+        SourceType.QUARANTINED_FIXTURE.value,
+        SourceType.HISTORICAL_REPLAY.value,
+        SourceType.SHADOW_SIMULATION.value,
+    }
+)
+
+
 # ── Data quality ──────────────────────────────────────────────────────────────
+
 
 class DataQuality(str, Enum):
     COMPLETE = "COMPLETE"
@@ -84,6 +104,7 @@ class DataQuality(str, Enum):
 
 
 # ── Snapshot types ────────────────────────────────────────────────────────────
+
 
 class SnapshotType(str, Enum):
     SESSION = "SESSION"
@@ -111,6 +132,7 @@ class SnapshotType(str, Enum):
 
 # ── Candidate payload ─────────────────────────────────────────────────────────
 
+
 class CandidateEntry(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -133,7 +155,7 @@ class CandidateEntry(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("freeze_timestamp must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class CandidatesPayload(BaseModel):
@@ -150,16 +172,18 @@ class CandidatesPayload(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("freeze_timestamp must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 # ── Universe payload ──────────────────────────────────────────────────────────
+
 
 class UniverseSymbol(BaseModel):
     """One symbol in the ORB session universe (alt-backend ``orb_universe`` row).
 
     Prices/ATR/ADV are Decimal-serialized strings in the backend export.
     """
+
     model_config = ConfigDict(frozen=True)
 
     symbol: str
@@ -168,7 +192,7 @@ class UniverseSymbol(BaseModel):
     adv20: Decimal | None = None
     prior_close: Decimal | None = None
     rank: int | None = None
-    source: str = "scan"   # scan | adv_fallback | etf_floor (open set: backend may add sources)
+    source: str = "scan"  # scan | adv_fallback | etf_floor (open set: backend may add sources)
     added_at: datetime | None = None
 
     @field_validator("added_at")
@@ -178,11 +202,12 @@ class UniverseSymbol(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("added_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class UniversePayload(BaseModel):
     """Payload of a UNIVERSE snapshot."""
+
     model_config = ConfigDict(frozen=True)
 
     symbols: list[UniverseSymbol]
@@ -191,6 +216,7 @@ class UniversePayload(BaseModel):
 
 
 # ── Portfolio payload ─────────────────────────────────────────────────────────
+
 
 class PortfolioPosition(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -219,6 +245,7 @@ class PortfolioPayload(BaseModel):
 
 # ── Execution payload ─────────────────────────────────────────────────────────
 
+
 class OrderRecord(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -242,7 +269,7 @@ class OrderRecord(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class ExecutionsPayload(BaseModel):
@@ -253,6 +280,7 @@ class ExecutionsPayload(BaseModel):
 
 
 # ── Performance payload ───────────────────────────────────────────────────────
+
 
 class ClosedTrade(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -273,7 +301,7 @@ class ClosedTrade(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class PerformancePayload(BaseModel):
@@ -292,6 +320,7 @@ class PerformancePayload(BaseModel):
 
 
 # ── Generic snapshot ──────────────────────────────────────────────────────────
+
 
 class SourceSnapshot(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -316,16 +345,17 @@ class SourceSnapshot(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
     @model_validator(mode="after")
-    def available_not_before_observed(self) -> "SourceSnapshot":
+    def available_not_before_observed(self) -> SourceSnapshot:
         if self.available_at < self.observed_at:
             raise ValueError("available_at cannot be before observed_at")
         return self
 
 
 # ── Intelligence record ───────────────────────────────────────────────────────
+
 
 class IntelligenceStatus(str, Enum):
     COMPLETE = "COMPLETE"
@@ -348,7 +378,7 @@ class EvidenceEntry(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class IntelligenceRecord(BaseModel):
@@ -378,10 +408,10 @@ class IntelligenceRecord(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
     @model_validator(mode="after")
-    def validate_expiry(self) -> "IntelligenceRecord":
+    def validate_expiry(self) -> IntelligenceRecord:
         if self.valid_until <= self.as_of:
             raise ValueError("valid_until must be after as_of")
         for m_key, m_val in self.metrics.items():
@@ -391,6 +421,7 @@ class IntelligenceRecord(BaseModel):
 
 
 # ── Typed intelligence outputs ────────────────────────────────────────────────
+
 
 class MarketDirection(str, Enum):
     BULLISH = "BULLISH"
@@ -415,10 +446,10 @@ class VolatilityLevel(str, Enum):
 class TailScenario(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    scenario: str              # e.g. "elevated_tail_risk", "vol_spike_continuation"
-    trigger: str               # observable condition that defined this scenario
-    prob_estimate: float       # probability estimate — not a forecast, an order-of-magnitude signal
-    description: str           # plain-language implication for ORB trading
+    scenario: str  # e.g. "elevated_tail_risk", "vol_spike_continuation"
+    trigger: str  # observable condition that defined this scenario
+    prob_estimate: float  # probability estimate — not a forecast, an order-of-magnitude signal
+    description: str  # plain-language implication for ORB trading
 
 
 class MarketRegimeAssessment(BaseModel):
@@ -557,12 +588,14 @@ class ExecutionProfileRecommendation(ProfileRecommendation):
 
 # ── Experiment ────────────────────────────────────────────────────────────────
 
+
 class ThesisChallenge(BaseModel):
     """The challenge a hypothesis must survive before it becomes an experiment.
 
     Built from the SAME evidence as the hypothesis (``challenge_evidence`` ⊆ the
     experiment's ``supporting_evidence``), so the counter-case cannot cherry-pick.
     """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     devils_advocate: str = Field(min_length=1, max_length=2000)
@@ -605,7 +638,7 @@ class ExperimentSpecification(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("created_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class ExperimentResult(BaseModel):
@@ -659,10 +692,11 @@ class ExperimentResult(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("recorded_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 # ── Pre-market scan result ────────────────────────────────────────────────────
+
 
 class PremktCandidate(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -681,18 +715,21 @@ class PremktCandidate(BaseModel):
 
 class PremktScanResult(BaseModel):
     """Typed output for pre-market gap scanner — published before 09:28 ET."""
+
     model_config = ConfigDict(frozen=True)
 
     session_date: str  # YYYY-MM-DD ET
-    scan_time: str     # ISO-8601 UTC
+    scan_time: str  # ISO-8601 UTC
     candidates: list[PremktCandidate]
     total_scanned: int
 
 
 # ── Performance evaluation ────────────────────────────────────────────────────
 
+
 class PerformanceEvaluation(BaseModel):
     """Typed output for performance-evaluation skill — computed from closed trades."""
+
     model_config = ConfigDict(frozen=True)
 
     # Always present
@@ -701,7 +738,7 @@ class PerformanceEvaluation(BaseModel):
     loss_count: int
     breakeven_count: int
     all_costs_known: bool
-    gross_realized_pnl: str | None = None   # Decimal serialized as string
+    gross_realized_pnl: str | None = None  # Decimal serialized as string
     net_realized_pnl: str | None = None
     # Rate metrics (null when trade_count=0)
     win_rate: str | None = None
@@ -724,17 +761,19 @@ class PerformanceEvaluation(BaseModel):
 
 # ── Execution analysis ────────────────────────────────────────────────────────
 
+
 class ExecutionOutcome(str, Enum):
     FILLED = "FILLED"
     PARTIALLY_FILLED = "PARTIALLY_FILLED"
     REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
-    OPEN = "OPEN"          # submitted, no terminal status yet
+    OPEN = "OPEN"  # submitted, no terminal status yet
     UNKNOWN = "UNKNOWN"
 
 
 class ExecutionOrderMetrics(BaseModel):
     """Per-order execution quality row (POST /v1/analytics/execution ``orders[]``)."""
+
     model_config = ConfigDict(frozen=True)
 
     order_id: str | None = None
@@ -742,12 +781,12 @@ class ExecutionOrderMetrics(BaseModel):
     side: str
     outcome: ExecutionOutcome
     requested_qty: Decimal | None = None
-    filled_qty: Decimal | None = None          # broker cumulative quantity, never summed increments
-    fill_ratio: Decimal | None = None          # null when requested_qty is 0/unknown
+    filled_qty: Decimal | None = None  # broker cumulative quantity, never summed increments
+    fill_ratio: Decimal | None = None  # null when requested_qty is 0/unknown
     reference_price: Decimal | None = None
     fill_price: Decimal | None = None
-    slippage_bps: Decimal | None = None        # positive = adverse; null without a reference price
-    latency_seconds: Decimal | None = None     # submitted_at → filled_at; null if either missing
+    slippage_bps: Decimal | None = None  # positive = adverse; null without a reference price
+    latency_seconds: Decimal | None = None  # submitted_at → filled_at; null if either missing
 
     @field_validator("outcome", mode="before")
     @classmethod
@@ -762,9 +801,10 @@ class ExecutionAnalysis(BaseModel):
     analytics response through and add ``evidence_ids``. Decimal values may be sent
     as strings (the analytics endpoint serializes Decimals as strings).
     """
+
     model_config = ConfigDict(frozen=True)
 
-    session_date: str | None = None            # YYYY-MM-DD ET
+    session_date: str | None = None  # YYYY-MM-DD ET
     total_orders: int
     filled: int = 0
     partially_filled: int = 0
@@ -777,13 +817,13 @@ class ExecutionAnalysis(BaseModel):
     mean_latency_seconds: Decimal | None = None
     max_latency_seconds: Decimal | None = None
     market_impact_estimate_bps: Decimal | None = None
-    no_trade: bool = False                     # True when no orders were submitted
+    no_trade: bool = False  # True when no orders were submitted
     orders: list[ExecutionOrderMetrics] = Field(default_factory=list)
     methodology_id: str = "execution-analysis-v1"
     evidence_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def counts_consistent(self) -> "ExecutionAnalysis":
+    def counts_consistent(self) -> ExecutionAnalysis:
         if self.total_orders < 0:
             raise ValueError("total_orders must be >= 0")
         classified = self.filled + self.partially_filled + self.rejected + self.cancelled
@@ -795,6 +835,7 @@ class ExecutionAnalysis(BaseModel):
 
 
 # ── Trade signal — actionable output for execution engines ────────────────────
+
 
 class SignalDirection(str, Enum):
     LONG = "LONG"
@@ -808,15 +849,16 @@ class TradeSignal(BaseModel):
     Published after opportunity-ranking when intelligence justifies an entry.
     Execution engines consume this directly; no interpretation of CandidateRanking needed.
     """
+
     model_config = ConfigDict(frozen=True)
 
     symbol: str
     direction: SignalDirection
     # Prices are strings (Decimal-serialized) so JSON stays portable across languages
-    entry_price: str | None = None          # limit/market reference price
-    stop_loss: str | None = None            # hard stop price
-    target_price: str | None = None         # first profit target
-    max_size_fraction: str | None = None    # max fraction of account equity (e.g. "0.05")
+    entry_price: str | None = None  # limit/market reference price
+    stop_loss: str | None = None  # hard stop price
+    target_price: str | None = None  # first profit target
+    max_size_fraction: str | None = None  # max fraction of account equity (e.g. "0.05")
     signal_expires_at: datetime | None = None
     candidate_snapshot_id: str | None = None
     ranking_intelligence_id: str | None = None
@@ -833,7 +875,7 @@ class TradeSignal(BaseModel):
             v = datetime.fromisoformat(v.replace("Z", "+00:00"))
         if v.tzinfo is None:
             raise ValueError("signal_expires_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class PositionSizeRecommendation(BaseModel):
@@ -842,28 +884,30 @@ class PositionSizeRecommendation(BaseModel):
     Published by the opportunity-ranking or position-sizing skill alongside a TradeSignal.
     Execution engines use max_shares/max_notional directly; no sizing logic in the engine.
     """
+
     model_config = ConfigDict(frozen=True)
 
     symbol: str
-    account_equity: str                     # Decimal string
-    risk_per_trade_pct: str                 # e.g. "0.01" = 1% risk per trade
-    atr: str                                # Average True Range used for stop distance
-    stop_distance: str                      # entry_price - stop_loss
-    max_shares: int | None = None           # shares (integer positions)
-    max_notional: str | None = None         # Decimal string — dollar amount
-    kelly_fraction: str | None = None       # raw Kelly fraction before cap
+    account_equity: str  # Decimal string
+    risk_per_trade_pct: str  # e.g. "0.01" = 1% risk per trade
+    atr: str  # Average True Range used for stop distance
+    stop_distance: str  # entry_price - stop_loss
+    max_shares: int | None = None  # shares (integer positions)
+    max_notional: str | None = None  # Decimal string — dollar amount
+    kelly_fraction: str | None = None  # raw Kelly fraction before cap
     methodology_id: str = "position-size-v1"
     evidence_ids: list[str] = Field(default_factory=list)
 
 
 # ── Event calendar & eligibility (premarket, PUBLIC_OBSERVATION) ─────────────
 
+
 def _aware_utc(v: datetime | None) -> datetime | None:
     if v is None:
         return v
     if v.tzinfo is None:
         raise ValueError("timestamps must be timezone-aware")
-    return v.astimezone(timezone.utc)
+    return v.astimezone(UTC)
 
 
 class EventImportance(str, Enum):
@@ -883,20 +927,21 @@ class MarketEventType(str, Enum):
     GDP = "GDP"
     PCE = "PCE"
     MONTHLY_OPEX = "MONTHLY_OPEX"
-    QUARTERLY_OPEX = "QUARTERLY_OPEX"        # triple witching (Mar/Jun/Sep/Dec)
-    INDEX_REBALANCE = "INDEX_REBALANCE"      # S&P 500 / Nasdaq-100 quarterly, effective after close
+    QUARTERLY_OPEX = "QUARTERLY_OPEX"  # triple witching (Mar/Jun/Sep/Dec)
+    INDEX_REBALANCE = "INDEX_REBALANCE"  # S&P 500 / Nasdaq-100 quarterly, effective after close
     EARLY_CLOSE = "EARLY_CLOSE"
 
 
 class EarningsTiming(str, Enum):
-    BMO = "BMO"                      # before market open
-    AMC = "AMC"                      # after market close
+    BMO = "BMO"  # before market open
+    AMC = "AMC"  # after market close
     DURING_MARKET = "DURING_MARKET"
     UNKNOWN = "UNKNOWN"
 
 
 class EventSourceStatus(BaseModel):
     """Per-source fetch outcome — makes gaps in the calendar explicit."""
+
     model_config = ConfigDict(frozen=True)
 
     name: str
@@ -910,28 +955,30 @@ class EventSourceStatus(BaseModel):
 
 class MarketEvent(BaseModel):
     """A market-wide scheduled event on the session date (times in ET)."""
+
     model_config = ConfigDict(frozen=True)
 
     event_id: str
     event_type: MarketEventType
     title: str
-    scheduled_at: datetime | None = None     # UTC instant; None for all-day items
-    time_et: str | None = None               # "08:30" ET, None for all-day items
+    scheduled_at: datetime | None = None  # UTC instant; None for all-day items
+    time_et: str | None = None  # "08:30" ET, None for all-day items
     importance: EventImportance
-    during_regular_session: bool             # inside 09:30–close on the session date
+    during_regular_session: bool  # inside 09:30–close on the session date
     source: str
     source_url: str | None = None
-    retrieved_at: datetime                   # point-in-time: when the source was read
+    retrieved_at: datetime  # point-in-time: when the source was read
 
     _tz = field_validator("scheduled_at", "retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
 
 
 class SymbolEarningsEvent(BaseModel):
     """An earnings report relevant to the session for one scan symbol."""
+
     model_config = ConfigDict(frozen=True)
 
     symbol: str
-    report_date: str                         # YYYY-MM-DD ET
+    report_date: str  # YYYY-MM-DD ET
     timing: EarningsTiming
     # True when the report moves today's open: BMO today, or AMC on the previous
     # trading day. AMC today reports after the ORB worker is flat.
@@ -949,7 +996,7 @@ class OddsOutcome(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str
-    price: float = Field(ge=0.0, le=1.0)     # implied probability at retrieved_at
+    price: float = Field(ge=0.0, le=1.0)  # implied probability at retrieved_at
 
 
 class EventOdds(BaseModel):
@@ -958,6 +1005,7 @@ class EventOdds(BaseModel):
     Point-in-time snapshot of a FIXED, configured Polymarket market taken at
     ``retrieved_at`` (the source keeps no queryable history). No decision reads it.
     """
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     event_type: MarketEventType
@@ -978,18 +1026,19 @@ class EventOdds(BaseModel):
 
 class EventCalendar(BaseModel):
     """Typed output — event/calendar risk for one ET session date (premarket)."""
+
     model_config = ConfigDict(frozen=True)
 
-    session_date: str                        # YYYY-MM-DD ET
+    session_date: str  # YYYY-MM-DD ET
     generated_at: datetime
     is_trading_day: bool
     is_early_close: bool
-    session_close_et: str | None             # "16:00", "13:00", None on non-trading days
+    session_close_et: str | None  # "16:00", "13:00", None on non-trading days
     market_events: list[MarketEvent]
     earnings: list[SymbolEarningsEvent]
     symbols_checked: list[str]
-    high_importance_in_session: bool         # any HIGH event during regular hours
-    high_importance_premarket: bool          # any HIGH event 04:00–09:30 ET (e.g. 08:30 CPI)
+    high_importance_in_session: bool  # any HIGH event during regular hours
+    high_importance_premarket: bool  # any HIGH event 04:00–09:30 ET (e.g. 08:30 CPI)
     sources: list[EventSourceStatus]
     methodology_id: str = "event-calendar-v1"
     # LOG-ONLY prediction-market odds (Polymarket) for today's FOMC decision / CPI release,
@@ -1007,10 +1056,10 @@ class HaltStatus(str, Enum):
 
 
 class LiquidityTier(str, Enum):
-    TIER_1 = "TIER_1"        # avg dollar volume >= $500M
-    TIER_2 = "TIER_2"        # >= $100M
-    TIER_3 = "TIER_3"        # >= $20M
-    ILLIQUID = "ILLIQUID"    # < $20M
+    TIER_1 = "TIER_1"  # avg dollar volume >= $500M
+    TIER_2 = "TIER_2"  # >= $100M
+    TIER_3 = "TIER_3"  # >= $20M
+    ILLIQUID = "ILLIQUID"  # < $20M
     UNKNOWN = "UNKNOWN"
 
 
@@ -1025,10 +1074,10 @@ class CorporateAction(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     action_type: CorporateActionType
-    ex_date: str                              # YYYY-MM-DD
+    ex_date: str  # YYYY-MM-DD
     ratio: str | None = None
     value: float | None = None
-    sessions_from_session_date: int | None = None   # signed trading-day distance
+    sessions_from_session_date: int | None = None  # signed trading-day distance
     source: str
     retrieved_at: datetime
 
@@ -1040,7 +1089,7 @@ class SymbolEligibility(BaseModel):
 
     symbol: str
     eligible: bool
-    reasons: list[str]                        # machine-readable codes, e.g. HALTED, SPLIT_WITHIN_2_SESSIONS
+    reasons: list[str]  # machine-readable codes, e.g. HALTED, SPLIT_WITHIN_2_SESSIONS
     halt_status: HaltStatus
     halt_reason_code: str | None = None
     halted_at: datetime | None = None
@@ -1060,6 +1109,7 @@ class EligibilityAssessment(BaseModel):
 
     Log-only for the ORB worker until it adopts the contract (see AGENTS.md).
     """
+
     model_config = ConfigDict(frozen=True)
 
     session_date: str
@@ -1076,6 +1126,7 @@ class EligibilityAssessment(BaseModel):
 
 # ── Consumption and feedback ──────────────────────────────────────────────────
 
+
 class ConsumptionResult(str, Enum):
     APPLIED = "APPLIED"
     SHADOW_ONLY = "SHADOW_ONLY"
@@ -1085,6 +1136,7 @@ class ConsumptionResult(str, Enum):
 
 class IntelligenceConsumptionEvent(BaseModel):
     """Generated by the backend consumer; not fabricated by the agent."""
+
     model_config = ConfigDict(frozen=True)
 
     decision_id: str
@@ -1103,6 +1155,7 @@ class IntelligenceConsumptionEvent(BaseModel):
 
 class TradeOutcomeFeedback(BaseModel):
     """Links actual trading outcomes to intelligence decisions."""
+
     model_config = ConfigDict(frozen=True)
 
     feedback_id: str
@@ -1121,6 +1174,7 @@ class TradeOutcomeFeedback(BaseModel):
 
 
 # ── Utility ───────────────────────────────────────────────────────────────────
+
 
 def content_digest(obj: Any) -> str:
     """SHA-256 hex digest of JSON-serialized object (sort_keys, default=str)."""

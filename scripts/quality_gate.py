@@ -21,6 +21,7 @@ Gates
 Coverage has its own floor (pyproject [tool.coverage.report] fail_under), enforced by
 the pytest run in CI.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -56,9 +57,11 @@ def _save(name: str, data: dict) -> None:
 
 # ── measurements ────────────────────────────────────────────────────────────
 
+
 def measure_ruff() -> dict:
-    proc = _run(["ruff", "check", "--config", "quality/ruff-expanded.toml", SRC,
-                 "--output-format", "json", "--exit-zero"])
+    proc = _run(
+        ["ruff", "check", "--config", "quality/ruff-expanded.toml", SRC, "--output-format", "json", "--exit-zero"]
+    )
     counts = Counter(v["code"] or "syntax" for v in json.loads(proc.stdout or "[]"))
     return {"total": sum(counts.values()), "by_rule": dict(sorted(counts.items()))}
 
@@ -87,9 +90,13 @@ def measure_complexity() -> dict:
     files = {p: round(v["mi"], 2) for p, v in sorted(mi.items()) if v["mi"] < MI_LIMIT}
     avg = _run(["radon", "cc", "-a", "-s", SRC]).stdout.strip().splitlines()[-1]
     m = re.search(r"Average complexity: ([A-F])", avg)
-    return {"cc_threshold": CC_LIMIT, "functions_cc_ge_threshold": functions,
-            "mi_threshold": MI_LIMIT, "files_mi_lt_threshold": files,
-            "average_grade": m.group(1) if m else "F"}
+    return {
+        "cc_threshold": CC_LIMIT,
+        "functions_cc_ge_threshold": functions,
+        "mi_threshold": MI_LIMIT,
+        "files_mi_lt_threshold": files,
+        "average_grade": m.group(1) if m else "F",
+    }
 
 
 def measure_mypy() -> dict:
@@ -101,16 +108,22 @@ def measure_mypy() -> dict:
 
 # ── comparisons ─────────────────────────────────────────────────────────────
 
+
 def check_ruff(base: dict, now: dict) -> list[str]:
-    worse = [f"{rule}: {n} > baseline {base['by_rule'].get(rule, 0)}"
-             for rule, n in now["by_rule"].items() if n > base["by_rule"].get(rule, 0)]
+    worse = [
+        f"{rule}: {n} > baseline {base['by_rule'].get(rule, 0)}"
+        for rule, n in now["by_rule"].items()
+        if n > base["by_rule"].get(rule, 0)
+    ]
     return [f"ruff (expanded) rule count increased — {w}" for w in worse]
 
 
 def check_format(base: dict, now: dict) -> list[str]:
     if now["would_reformat"] > base["would_reformat"]:
-        return [f"ruff format: {now['would_reformat']} files need formatting > baseline "
-                f"{base['would_reformat']} (format new/touched files with `ruff format`)"]
+        return [
+            f"ruff format: {now['would_reformat']} files need formatting > baseline "
+            f"{base['would_reformat']} (format new/touched files with `ruff format`)"
+        ]
     return []
 
 
@@ -126,12 +139,11 @@ def check_complexity(base: dict, now: dict) -> list[str]:
     for path, mi in now["files_mi_lt_threshold"].items():
         if path not in bm:
             out.append(f"maintainability: new file with MI {mi} < {MI_LIMIT}: {path}")
-        elif mi < bm[path] - 0.5:   # small tolerance: MI moves with any edit to the file
+        elif mi < bm[path] - 0.5:  # small tolerance: MI moves with any edit to the file
             out.append(f"maintainability: {path} MI {mi} < baseline {bm[path]}")
     if now["average_grade"] > base["average_grade"]:
         out.append(f"complexity: average grade {now['average_grade']} worse than {base['average_grade']}")
-    xenon = _run(["xenon", "--max-absolute", "F", "--max-modules", "F",
-                  "--max-average", base["average_grade"], SRC])
+    xenon = _run(["xenon", "--max-absolute", "F", "--max-modules", "F", "--max-average", base["average_grade"], SRC])
     if xenon.returncode != 0:
         out.append("xenon: " + (xenon.stderr.strip() or xenon.stdout.strip()))
     return out
@@ -140,8 +152,9 @@ def check_complexity(base: dict, now: dict) -> list[str]:
 def check_mypy(base: dict, now: dict) -> list[str]:
     if now["total"] > base["total"]:
         grew = {c: n for c, n in now["by_code"].items() if n > base["by_code"].get(c, 0)}
-        return [f"mypy: {now['total']} errors > baseline {base['total']} (increased: {grew}); "
-                "run `uv run mypy` to see them"]
+        return [
+            f"mypy: {now['total']} errors > baseline {base['total']} (increased: {grew}); run `uv run mypy` to see them"
+        ]
     return []
 
 

@@ -5,11 +5,12 @@ Not just counts — actual content comparison.
 
 Usage: python -m alt_agi.storage.verify_migration --sqlite /tmp/alt-agi-live.db --duckdb /tmp/alt-agi-data/intelligence.duckdb
 """
+
 from __future__ import annotations
 
 import argparse
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import duckdb
@@ -19,10 +20,10 @@ def _norm_ts(v):
     if v is None:
         return None
     if isinstance(v, datetime):
-        return v.astimezone(timezone.utc).isoformat()
+        return v.astimezone(UTC).isoformat()
     s = str(v).replace("Z", "+00:00")
     try:
-        return datetime.fromisoformat(s).astimezone(timezone.utc).isoformat()
+        return datetime.fromisoformat(s).astimezone(UTC).isoformat()
     except Exception:
         return str(v)
 

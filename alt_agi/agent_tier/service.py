@@ -34,6 +34,7 @@ Provenance flow
    review of findings (agent_tier/value.py).
    Anything else is stored with ``verified=false`` and an explanatory ``error``.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -54,25 +55,33 @@ from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 
 # Skills the agent tier may run (directories under skills/). The former ORB hot-path
 # skills (market-regime, catalyst-research, opportunity-ranking) are retired.
-AGENT_SKILLS = frozenset({
-    "session-debrief",
-    "performance-evaluation",
-    "execution-analysis",
-    "portfolio-analysis",
-    "quantitative-research",
-    "strategy-optimization",
-    "regime-review",
-    "catalyst-review",
-    "pipeline-audit",
-    "strategy-copilot",
-    "operator-copilot",
-})
+AGENT_SKILLS = frozenset(
+    {
+        "session-debrief",
+        "performance-evaluation",
+        "execution-analysis",
+        "portfolio-analysis",
+        "quantitative-research",
+        "strategy-optimization",
+        "regime-review",
+        "catalyst-review",
+        "pipeline-audit",
+        "strategy-copilot",
+        "operator-copilot",
+    }
+)
 
 # Runs only through POST /v1/copilot/requests (trigger "copilot"): it needs a request id and
 # the user's text, so it is neither schedulable nor startable via POST /v1/agent/runs.
@@ -81,7 +90,6 @@ COPILOT_SKILL = "strategy-copilot"
 OPERATOR_COPILOT_SKILL = "operator-copilot"
 COPILOT_SKILLS = frozenset({COPILOT_SKILL, OPERATOR_COPILOT_SKILL})
 COPILOT_TRIGGER = "copilot"
-
 
 
 class AgentTierDisabled(RuntimeError):
@@ -142,6 +150,7 @@ def ledger_run_for(principal: str | None) -> ActiveRun | None:
     """
     global _ledger_owner
     from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+
     run = _active
     if run is None or not is_agent_principal(principal):
         return None
@@ -188,6 +197,7 @@ def load_skill_text(skill: str) -> str | None:
 
 # ── cost controls ────────────────────────────────────────────────────────────
 
+
 def _et_midnight(now_et: datetime) -> datetime:
     return datetime.combine(now_et.date(), dtime(0, 0), tzinfo=_ET)
 
@@ -204,28 +214,46 @@ async def budget_state(now_et: datetime | None = None) -> dict[str, Any]:
         # Unlimited (default): usage is reported, never used to refuse a run.
         try:
             from alt_agi.observability import AGENT_BUDGET_REMAINING  # noqa: PLC0415
+
             AGENT_BUDGET_REMAINING.set(-1)
         except Exception:
             pass
-        return {"date": now_et.date().isoformat(), "daily_budget_tokens": None,
-                "max_tokens_per_run": per_run or None, "used_tokens": used, "remaining_tokens": None,
-                "runs_today": len(rows), "can_start_run": True, "unlimited": True}
+        return {
+            "date": now_et.date().isoformat(),
+            "daily_budget_tokens": None,
+            "max_tokens_per_run": per_run or None,
+            "used_tokens": used,
+            "remaining_tokens": None,
+            "runs_today": len(rows),
+            "can_start_run": True,
+            "unlimited": True,
+        }
     remaining = budget - used
     needed = min(per_run, budget) if per_run else 1
     try:
         from alt_agi.observability import AGENT_BUDGET_REMAINING  # noqa: PLC0415
+
         AGENT_BUDGET_REMAINING.set(max(0, remaining))
     except Exception:
         pass
-    return {"date": now_et.date().isoformat(), "daily_budget_tokens": budget,
-            "max_tokens_per_run": per_run, "used_tokens": used, "remaining_tokens": max(0, remaining),
-            "runs_today": len(rows), "can_start_run": remaining >= needed, "unlimited": False}
+    return {
+        "date": now_et.date().isoformat(),
+        "daily_budget_tokens": budget,
+        "max_tokens_per_run": per_run,
+        "used_tokens": used,
+        "remaining_tokens": max(0, remaining),
+        "runs_today": len(rows),
+        "can_start_run": remaining >= needed,
+        "unlimited": False,
+    }
 
 
 def _budget_reason(state: dict[str, Any]) -> str:
-    return (f"daily token budget exhausted: {state['used_tokens']} of {state['daily_budget_tokens']} "
-            f"tokens used today ({state['date']} ET); {state['remaining_tokens']} left is less than one "
-            f"run's cap of {state['max_tokens_per_run']}")
+    return (
+        f"daily token budget exhausted: {state['used_tokens']} of {state['daily_budget_tokens']} "
+        f"tokens used today ({state['date']} ET); {state['remaining_tokens']} left is less than one "
+        f"run's cap of {state['max_tokens_per_run']}"
+    )
 
 
 def normalize_args(skill: str, args: dict[str, Any], session_date: str | None) -> dict[str, Any]:
@@ -240,8 +268,10 @@ def normalize_args(skill: str, args: dict[str, Any], session_date: str | None) -
         raise InvalidRunArgs(f"environment must be paper or live, got {out['environment']!r}")
     allowed = agent_principal_environments()
     if allowed is not None and out["environment"] not in allowed:
-        raise InvalidRunArgs(f"environment {out['environment']!r} is outside the agent principal's "
-                             f"environments {sorted(allowed)} — its reads and writes would be refused")
+        raise InvalidRunArgs(
+            f"environment {out['environment']!r} is outside the agent principal's "
+            f"environments {sorted(allowed)} — its reads and writes would be refused"
+        )
     if out.get("session_date") and session_date and out["session_date"] != session_date:
         raise InvalidRunArgs("args.session_date and session_date differ")
     return out
@@ -251,6 +281,7 @@ def agent_principal_environments() -> frozenset[str] | None:
     """Union of the environments lists of the agent principals' tokens (None = unrestricted)."""
     from alt_agi.api.auth import configured_tokens  # noqa: PLC0415
     from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+
     try:
         entries = [e for e in configured_tokens() if e.name in agent_principals()]
     except Exception:
@@ -263,7 +294,7 @@ def agent_principal_environments() -> frozenset[str] | None:
     return frozenset(out)
 
 
-_confirmed_idle: set[str] = set()   # harness run ids the gateway reported terminal
+_confirmed_idle: set[str] = set()  # harness run ids the gateway reported terminal
 
 
 async def gateway_stray_run() -> str | None:
@@ -280,23 +311,34 @@ async def gateway_stray_run() -> str | None:
         if hid in _confirmed_idle:
             continue
         try:
-            st = await agent_harness.get_run_status(settings.AGENT_URL, settings.AGENT_API_KEY, hid,
-                                                    runs_path=settings.AGENT_RUNS_PATH)
+            st = await agent_harness.get_run_status(
+                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+            )
         except Exception:
             continue
         status = str(st.get("status") or "")
         if status in agent_harness.ACTIVE_GATEWAY_STATUSES:
-            await agent_harness.stop_run(settings.AGENT_URL, settings.AGENT_API_KEY, hid,
-                                         runs_path=settings.AGENT_RUNS_PATH)
-            return (f"gateway still reports harness run {hid} (agent run {row['run_id']}) as {status!r}; "
-                    "stop requested — not starting another run until it ends")
+            await agent_harness.stop_run(
+                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+            )
+            return (
+                f"gateway still reports harness run {hid} (agent run {row['run_id']}) as {status!r}; "
+                "stop requested — not starting another run until it ends"
+            )
         _confirmed_idle.add(hid)
     return None
 
 
-async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
-                    session_date: str | None = None, timeout_seconds: float | None = None,
-                    before_create=None) -> str:
+async def start_run(
+    skill: str,
+    args: dict[str, Any],
+    *,
+    trigger: str,
+    requested_by: str,
+    session_date: str | None = None,
+    timeout_seconds: float | None = None,
+    before_create=None,
+) -> str:
     """Register and launch a run (fire-and-forget). Returns the alt-agi run id.
 
     Raises AgentBudgetExhausted when one more run does not fit today's token budget,
@@ -312,10 +354,11 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
     if skill not in AGENT_SKILLS:
         raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
     if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
-        raise InvalidRunArgs(f"skill {skill!r} runs only through POST /v1/copilot/requests"
-                             if skill in COPILOT_SKILLS else
-                             f"trigger {COPILOT_TRIGGER!r} is reserved for the copilot skills "
-                             f"{sorted(COPILOT_SKILLS)}")
+        raise InvalidRunArgs(
+            f"skill {skill!r} runs only through POST /v1/copilot/requests"
+            if skill in COPILOT_SKILLS
+            else f"trigger {COPILOT_TRIGGER!r} is reserved for the copilot skills {sorted(COPILOT_SKILLS)}"
+        )
     timeout = settings.AGENT_RUN_TIMEOUT_SECONDS
     if timeout_seconds is not None:
         timeout = min(timeout, max(1.0, float(timeout_seconds)))
@@ -327,6 +370,7 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         budget = await budget_state()
         if not budget["can_start_run"]:
             from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
+
             inc_metric(AGENT_BUDGET_SKIPS, trigger=trigger)
             raise AgentBudgetExhausted(_budget_reason(budget))
         stray = await gateway_stray_run()
@@ -335,10 +379,17 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         if before_create is not None:
             await before_create()
         run_id = new_run_id()
-        await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
-                             session_date=session_date, requested_by=requested_by)
-        _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL or 'gateway-default'}", session_date,
-                            str(args["strategy_id"]), str(args["environment"]))
+        await _repo().create(
+            run_id=run_id, skill=skill, trigger=trigger, args=args, session_date=session_date, requested_by=requested_by
+        )
+        _active = ActiveRun(
+            run_id,
+            skill,
+            f"agent:{settings.AGENT_MODEL or 'gateway-default'}",
+            session_date,
+            str(args["strategy_id"]),
+            str(args["environment"]),
+        )
     task = asyncio.create_task(_execute(run_id, skill, args, timeout=timeout))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -356,13 +407,18 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
 
     try:
         await repo.update(run_id, status="running")
-        _publish("agent_run_started", {"run_id": run_id, "skill": skill,
-                                       "environment": args.get("environment")})
+        _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
-            settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
-            session_ref=run_id, model=settings.AGENT_MODEL or None,
-            total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
-            skill_text=load_skill_text(skill), on_submitted=_submitted,
+            settings.AGENT_URL,
+            settings.AGENT_API_KEY,
+            skill,
+            {**args, "alt_agi_run_id": run_id},
+            session_ref=run_id,
+            model=settings.AGENT_MODEL or None,
+            total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS,
+            runs_path=settings.AGENT_RUNS_PATH,
+            skill_text=load_skill_text(skill),
+            on_submitted=_submitted,
         )
         fields = await _verify(run_id, result)
     except asyncio.CancelledError:
@@ -371,15 +427,21 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         # retried after the restart instead of being lost for the day.
         _active = None
         from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
+
         try:
             produced = await asyncio.shield(repo.produced_records(run_id))
         except BaseException:
             produced = []
         try:
-            await asyncio.shield(repo.finish(
-                run_id, status="error", verified=False, produced_record_ids=produced,
-                error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active "
-                      "(gateway run stop requested)"))
+            await asyncio.shield(
+                repo.finish(
+                    run_id,
+                    status="error",
+                    verified=False,
+                    produced_record_ids=produced,
+                    error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
+                )
+            )
         except BaseException:
             pass
         raise
@@ -394,14 +456,27 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
     except Exception:
         logger.error("agent_tier: failed to record result for run %s", run_id, exc_info=True)
     from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
+
     inc_metric(AGENT_RUNS, status=str(fields.get("status") or "error"))
-    _publish("agent_run_finished", {"run_id": run_id, "skill": skill,
-                                    "environment": args.get("environment"),
-                                    "status": fields.get("status"),
-                                    "verified": fields.get("verified"),
-                                    "outcome": fields.get("outcome")})
-    logger.info("agent_tier: run %s skill=%s status=%s verified=%s outcome=%s", run_id, skill,
-                fields.get("status"), fields.get("verified"), fields.get("outcome"))
+    _publish(
+        "agent_run_finished",
+        {
+            "run_id": run_id,
+            "skill": skill,
+            "environment": args.get("environment"),
+            "status": fields.get("status"),
+            "verified": fields.get("verified"),
+            "outcome": fields.get("outcome"),
+        },
+    )
+    logger.info(
+        "agent_tier: run %s skill=%s status=%s verified=%s outcome=%s",
+        run_id,
+        skill,
+        fields.get("status"),
+        fields.get("verified"),
+        fields.get("outcome"),
+    )
 
 
 def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
@@ -411,6 +486,7 @@ def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
     (runtime.over_token_cap + altagi_agent_runs_over_token_cap_total) is for cost review.
     """
     from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS, inc_metric  # noqa: PLC0415
+
     tokens = run_tokens(fields.get("usage"))
     cap = settings.AGENT_MAX_TOKENS_PER_RUN
     runtime = fields.get("runtime")
@@ -423,8 +499,9 @@ def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
         inc_metric(AGENT_TOKENS, tokens)
     if runtime["over_token_cap"]:
         inc_metric(AGENT_OVER_TOKEN_CAP)
-        logger.warning("agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d",
-                       run_id, skill, tokens, cap)
+        logger.warning(
+            "agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d", run_id, skill, tokens, cap
+        )
 
 
 async def _produced_intelligence(run_id: str) -> list[dict[str, Any]]:
@@ -433,7 +510,10 @@ async def _produced_intelligence(run_id: str) -> list[dict[str, Any]]:
     def _do():
         return db._db.execute(
             "SELECT intelligence_id, skill_name, typed_output_type, typed_output FROM intelligence "
-            "WHERE producer_run_id=?", [run_id]).fetchall()
+            "WHERE producer_run_id=?",
+            [run_id],
+        ).fetchall()
+
     out = []
     for iid, skill, tot, typed in await db.run_async(_do):
         if isinstance(typed, str):
@@ -441,8 +521,7 @@ async def _produced_intelligence(run_id: str) -> list[dict[str, Any]]:
                 typed = json.loads(typed)
             except ValueError:
                 typed = None
-        out.append({"intelligence_id": iid, "skill_name": skill, "typed_output_type": tot,
-                    "typed_output": typed})
+        out.append({"intelligence_id": iid, "skill_name": skill, "typed_output_type": tot, "typed_output": typed})
     return out
 
 
@@ -450,12 +529,14 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     """Why a no-op outcome is not justified by the run's ledger ([] when it is)."""
     from alt_agi.agent_tier.evidence import ledger, load_run_scope  # noqa: PLC0415
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+
     scope = await load_run_scope(run_id)
     if scope is None:
         return [f"unknown run {run_id!r}"]
     spec = spec_for(scope.skill)
     if spec is not None and spec.no_op_rule == "experiment_queue":
         from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
+
         return await experiment_queue_no_op_problems(run_id, evidence_ids)
     if spec is None or not spec.no_op_reads:
         return [f"skill {scope.skill!r} has no no-op outcome — publish its analysis"]
@@ -465,7 +546,7 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     problems = [f"evidence ids {unknown} are not in this run's ledger"] if unknown else []
 
     def _matches(entry: dict[str, Any], tool: str, required: dict[str, Any]) -> bool:
-        a = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+        a = _as_dict(entry.get("args"))
         payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else None
         if entry.get("tool") != tool or payload is None or not entry.get("payload_kept"):
             return False
@@ -473,21 +554,27 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
             return False
         if a.get("environment") not in (None, scope.environment):
             return False
-        if tool == "list_intelligence" and (a.get("strategy_id") != scope.strategy_id
-                                            or a.get("exclude_expired") != "false"):
+        if tool == "list_intelligence" and (
+            a.get("strategy_id") != scope.strategy_id or a.get("exclude_expired") != "false"
+        ):
             return False
         if any(a.get(k) != v for k, v in required.items()):
             return False
         items = payload.get("items")
         return isinstance(items, list) and len(items) == 0
+
     for tool, required in spec.no_op_reads:
         if not any(_matches(e, tool, required) for e in own):
             problems.append(
                 f"no cited zero-row read {tool}({', '.join(f'{k}={v!r}' for k, v in required.items())}) for "
                 f"session_date={scope.session_date!r}, environment={scope.environment!r}"
-                + (", strategy_id=" + repr(scope.strategy_id) + ", include_expired=true"
-                   if tool == "list_intelligence" else "")
-                + f" — required: {spec.describe_no_op()}")
+                + (
+                    ", strategy_id=" + repr(scope.strategy_id) + ", include_expired=true"
+                    if tool == "list_intelligence"
+                    else ""
+                )
+                + f" — required: {spec.describe_no_op()}"
+            )
     return problems
 
 
@@ -495,6 +582,7 @@ async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
     """``experiment:<id>`` for runnable experiments (QUEUED variant) this run created, when
     the skill counts them as its expected output (SkillSpec.experiments)."""
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+
     spec = spec_for(skill)
     if spec is None or not spec.experiments:
         return []
@@ -503,13 +591,17 @@ async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
     def _do():
         return db._db.execute(
             "SELECT experiment_id FROM experiment_lifecycle WHERE producer_run_id=? "
-            "AND variant_digest IS NOT NULL ORDER BY experiment_id", [run_id]).fetchall()
+            "AND variant_digest IS NOT NULL ORDER BY experiment_id",
+            [run_id],
+        ).fetchall()
+
     return [f"experiment:{r[0]}" for r in await db.run_async(_do)]
 
 
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
     """Record a legitimate "nothing to review" outcome for the active run (MCP report_no_op)."""
     from alt_agi.agent_tier.skill_outputs import is_expected_output  # noqa: PLC0415
+
     run = _active
     if run is None or run.run_id != run_id:
         raise NoOpRefused("no active run")
@@ -519,10 +611,12 @@ async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> Non
     if await _runnable_experiments(run.skill, run_id):
         raise NoOpRefused("this run already created a runnable experiment")
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
+
     spec = spec_for(run.skill)
     justification = None
     if spec is not None and spec.no_op_rule == "experiment_queue":
         from alt_agi.agent_tier.experiment_no_op import assess_experiment_no_op  # noqa: PLC0415
+
         problems, justification = await assess_experiment_no_op(run_id, evidence_ids)
     else:
         problems = await no_op_problems(run_id, evidence_ids)
@@ -536,6 +630,7 @@ async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> Non
 
 async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any]:
     from alt_agi.agent_tier.skill_outputs import is_expected_output, spec_for  # noqa: PLC0415
+
     produced = await _repo().produced_records(run_id)
     row = await _repo().get(run_id) or {}
     skill = row.get("skill") or (_active.skill if _active else "")
@@ -543,10 +638,14 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         "harness_run_id": result.run_id,
         "status": result.status,
         "usage": result.usage,
-        "runtime": {**result.runtime, "elapsed_seconds": result.elapsed_seconds,
-                    "events_seen": result.events_seen, "stopped": result.stopped,
-                    "tool_errors": result.tool_errors,
-                    "skill_sha256": result.skill_sha256},
+        "runtime": {
+            **result.runtime,
+            "elapsed_seconds": result.elapsed_seconds,
+            "events_seen": result.events_seen,
+            "stopped": result.stopped,
+            "tool_errors": result.tool_errors,
+            "skill_sha256": result.skill_sha256,
+        },
         "tools_called": result.tools_called,
         "skill_loaded": result.skill_loaded,
         "produced_record_ids": produced,
@@ -559,7 +658,9 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     problems: list[str] = []
     try:
         status = await agent_harness.get_run_status(
-            settings.AGENT_URL, settings.AGENT_API_KEY, result.run_id or "",
+            settings.AGENT_URL,
+            settings.AGENT_API_KEY,
+            result.run_id or "",
             runs_path=settings.AGENT_RUNS_PATH,
         )
         if status.get("status") != "completed":
@@ -569,8 +670,9 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     if not result.skill_loaded:
         problems.append("the skill was not delivered inline and skill_view was not observed")
     intel = await _produced_intelligence(run_id)
-    expected = [p["intelligence_id"] for p in intel
-                if is_expected_output(skill, p["typed_output_type"], p["typed_output"])]
+    expected = [
+        p["intelligence_id"] for p in intel if is_expected_output(skill, p["typed_output_type"], p["typed_output"])
+    ]
     expected += await _runnable_experiments(skill, run_id)
     spec = spec_for(skill)
     no_op = row.get("outcome") == "no_op"
@@ -578,7 +680,7 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         fields["outcome"] = "published"
         fields["runtime"]["expected_records"] = expected
     elif no_op and not produced:
-        detail = row.get("outcome_detail") if isinstance(row.get("outcome_detail"), dict) else {}
+        detail = _as_dict(row.get("outcome_detail"))
         np = await no_op_problems(run_id, list(detail.get("evidence_ids") or []))
         if np:
             problems.append("no-op not justified: " + "; ".join(np))
@@ -588,10 +690,12 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         problems.append("no records carry this producer_run_id (and no justified no-op was reported)")
     else:
         kinds = (list(spec.kinds) + list(spec.typed)) if spec else []
-        problems.append(f"the run published only records that are not its skill's expected output {kinds}"
-                        f": {produced[:10]}")
+        problems.append(
+            f"the run published only records that are not its skill's expected output {kinds}: {produced[:10]}"
+        )
     try:
         from alt_agi.agent_tier.evidence import ledger, run_grounding_problems  # noqa: PLC0415
+
         grounding = await run_grounding_problems(run_id)
         rows = await ledger().list_for_run(run_id)
         fields["runtime"]["evidence_entries"] = len(rows)
@@ -672,11 +776,15 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
         except ValueError:
             raise ValueError(f"AGENT_SCHEDULE time {at!r} for {skill} is not HH:MM") from None
         if t < _CLOSE:
-            raise ValueError(f"AGENT_SCHEDULE time {at} for {skill} is before the 16:00 ET close "
-                             "— the agent tier stays off the order path")
+            raise ValueError(
+                f"AGENT_SCHEDULE time {at} for {skill} is before the 16:00 ET close "
+                "— the agent tier stays off the order path"
+            )
         if t >= SCHEDULE_RETRY_CUTOFF:
-            raise ValueError(f"AGENT_SCHEDULE time {at} for {skill} is at/after the "
-                             f"{SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')} ET schedule cutoff — it would never run")
+            raise ValueError(
+                f"AGENT_SCHEDULE time {at} for {skill} is at/after the "
+                f"{SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')} ET schedule cutoff — it would never run"
+            )
         if any(e.skill == skill for e in entries):
             raise ValueError(f"AGENT_SCHEDULE lists {skill!r} twice")
         entries.append(ScheduleEntry(skill, t))
@@ -684,12 +792,16 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
 
 
 def scheduled_args(skill: str, session_date: str) -> dict[str, Any]:
-    args: dict[str, Any] = {"session_date": session_date, "strategy_id": settings.AGENT_SCHEDULE_STRATEGY_ID,
-                            "environment": settings.AGENT_SCHEDULE_ENVIRONMENT}
+    args: dict[str, Any] = {
+        "session_date": session_date,
+        "strategy_id": settings.AGENT_SCHEDULE_STRATEGY_ID,
+        "environment": settings.AGENT_SCHEDULE_ENVIRONMENT,
+    }
     if skill == "session-debrief":
         # Whether the post-close import delivered EXECUTIONS / PERFORMANCE: lets the debrief
         # tell "no trades" (inputs complete, zero orders) from "inputs missing" (H1b).
         from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
+
         args["inputs"] = post_close_import.inputs_status(session_date)
     return args
 
@@ -708,7 +820,7 @@ MISSED_REASON = f"missed: after cutoff {SCHEDULE_RETRY_CUTOFF.strftime('%H:%M')}
 # that instant the import reports ``incomplete``, so the debrief never starts while the
 # import could still deliver, and never waits longer than the import tries.
 
-_deferrals: dict[tuple[str, str], str] = {}   # (skill, session_date) -> why it has not started yet
+_deferrals: dict[tuple[str, str], str] = {}  # (skill, session_date) -> why it has not started yet
 
 
 def _as_utc(ts: Any) -> datetime | None:
@@ -726,6 +838,7 @@ def slot_state(attempts: list[dict[str, Any]], now_et: datetime) -> tuple[str, s
     """("open" | "taken" | "retry_wait" | "exhausted" | "missed", detail) for one scheduled
     slot. "missed" = never attempted and the cutoff has passed (record a skip, do not run)."""
     from alt_agi.storage.agent_runs import ACTIVE_STATUSES, is_retryable_attempt  # noqa: PLC0415
+
     if not attempts:
         if now_et.time() >= SCHEDULE_RETRY_CUTOFF:
             return "missed", MISSED_REASON
@@ -756,21 +869,31 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
         attempts = await repo.attempts_for(skill=e.skill, trigger="schedule", session_date=session_date)
         run = attempts[-1] if attempts else None
         state, detail = slot_state(attempts, now_et)
-        items.append({"skill": e.skill, "at_et": e.at_et,
-                      "due": trading and now_et.time() >= e.at,
-                      "run_id": run["run_id"] if run else None,
-                      "status": run["status"] if run else None,
-                      "verified": run["verified"] if run else None,
-                      "outcome": run.get("outcome") if run else None,
-                      "error": run["error"] if run else None,
-                      "attempts": len(attempts),
-                      "slot": state,
-                      "retry_pending": state in ("open", "retry_wait") and bool(attempts),
-                      "deferred": _deferrals.get((e.skill, session_date)),
-                      "detail": detail})
+        items.append(
+            {
+                "skill": e.skill,
+                "at_et": e.at_et,
+                "due": trading and now_et.time() >= e.at,
+                "run_id": run["run_id"] if run else None,
+                "status": run["status"] if run else None,
+                "verified": run["verified"] if run else None,
+                "outcome": run.get("outcome") if run else None,
+                "error": run["error"] if run else None,
+                "attempts": len(attempts),
+                "slot": state,
+                "retry_pending": state in ("open", "retry_wait") and bool(attempts),
+                "deferred": _deferrals.get((e.skill, session_date)),
+                "detail": detail,
+            }
+        )
     from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
-    return {"session_date": session_date, "trading_day": trading, "entries": items,
-            "post_close_import": post_close_import.inputs_status(session_date) if trading else None}
+
+    return {
+        "session_date": session_date,
+        "trading_day": trading,
+        "entries": items,
+        "post_close_import": post_close_import.inputs_status(session_date) if trading else None,
+    }
 
 
 _schedule_error_logged: str | None = None
@@ -781,11 +904,12 @@ async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: dat
     if entry.skill != "session-debrief":
         return None
     from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
+
     if post_close_import.settled(session_date, now_et):
         return None
     deadline = post_close_import.give_up_at(session_date)
     if deadline is None or now_et >= deadline:
-        return None   # run with args.inputs.status=incomplete — the skill states the gap
+        return None  # run with args.inputs.status=incomplete — the skill states the gap
     status = post_close_import.inputs_status(session_date, now_et)
     return f"waiting for the post-close import ({status['status']}: {status['detail']})"
 
@@ -822,17 +946,19 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
         if state in ("taken", "exhausted"):
             continue
         if state == "missed":
-            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
-                                  session_date=session_date, reason=MISSED_REASON)
+            await _record_skipped(
+                entry.skill, scheduled_args(entry.skill, session_date), session_date=session_date, reason=MISSED_REASON
+            )
             continue
         if state == "retry_wait":
-            return None   # sequential: later entries wait for this slot's retry
+            return None  # sequential: later entries wait for this slot's retry
         if _active is not None:
             return None  # sequential: wait for the active run to finish
         skip = await _schedule_skip_reason(entry, session_date)
         if skip:
-            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
-                                  session_date=session_date, reason=skip)
+            await _record_skipped(
+                entry.skill, scheduled_args(entry.skill, session_date), session_date=session_date, reason=skip
+            )
             continue
         wait = await _defer_for_inputs(entry, session_date, now_et)
         if wait:
@@ -844,14 +970,19 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
         # Do not spend a slot attempt while the gateway is down (e.g. alt-agi restarted
         # before the Hermes pod resolves): defer until a probe succeeds. Never raises.
         from alt_agi.agent_tier import gateway  # noqa: PLC0415
+
         gw = await gateway.probe()
         if not gw.get("up"):
             _deferrals[(entry.skill, session_date)] = f"agent gateway down: {gw.get('error')}"
             return None
         try:
-            run_id = await start_run(entry.skill, scheduled_args(entry.skill, session_date),
-                                     trigger="schedule", requested_by="scheduler",
-                                     session_date=session_date)
+            run_id = await start_run(
+                entry.skill,
+                scheduled_args(entry.skill, session_date),
+                trigger="schedule",
+                requested_by="scheduler",
+                session_date=session_date,
+            )
             _deferrals.pop((entry.skill, session_date), None)
             if detail:
                 logger.warning("agent_tier: scheduled %s %s", entry.skill, detail)
@@ -862,12 +993,17 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
             _deferrals[(entry.skill, session_date)] = str(exc)
             logger.warning("agent_tier: scheduled %s deferred — %s", entry.skill, exc)
             return None
-        except AgentBudgetExhausted as exc:   # raced with an on-demand run
-            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
-                                  session_date=session_date, reason=str(exc))
+        except AgentBudgetExhausted as exc:  # raced with an on-demand run
+            await _record_skipped(
+                entry.skill, scheduled_args(entry.skill, session_date), session_date=session_date, reason=str(exc)
+            )
         except InvalidRunArgs as exc:
-            await _record_skipped(entry.skill, scheduled_args(entry.skill, session_date),
-                                  session_date=session_date, reason=f"invalid scope: {exc}")
+            await _record_skipped(
+                entry.skill,
+                scheduled_args(entry.skill, session_date),
+                session_date=session_date,
+                reason=f"invalid scope: {exc}",
+            )
     return None
 
 
@@ -876,6 +1012,7 @@ async def _schedule_skip_reason(entry: ScheduleEntry, session_date: str) -> str 
     budget = await budget_state()
     if not budget["can_start_run"]:
         from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
+
         inc_metric(AGENT_BUDGET_SKIPS, trigger="schedule")
         return _budget_reason(budget)
     return None
@@ -883,12 +1020,22 @@ async def _schedule_skip_reason(entry: ScheduleEntry, session_date: str) -> str 
 
 async def _record_skipped(skill: str, args: dict[str, Any], *, session_date: str, reason: str) -> str:
     run_id = new_run_id()
-    await _repo().create_skipped(run_id=run_id, skill=skill, trigger="schedule", args=args,
-                                 session_date=session_date, requested_by="scheduler", reason=reason)
+    await _repo().create_skipped(
+        run_id=run_id,
+        skill=skill,
+        trigger="schedule",
+        args=args,
+        session_date=session_date,
+        requested_by="scheduler",
+        reason=reason,
+    )
     from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
+
     inc_metric(AGENT_RUNS, status="skipped")
-    _publish("agent_run_skipped", {"run_id": run_id, "skill": skill,
-                                   "environment": args.get("environment"), "reason": reason})
+    _publish(
+        "agent_run_skipped",
+        {"run_id": run_id, "skill": skill, "environment": args.get("environment"), "reason": reason},
+    )
     logger.warning("agent_tier: scheduled %s skipped for %s — %s", skill, session_date, reason)
     return run_id
 
@@ -904,10 +1051,15 @@ async def stop_orphans() -> int:
         if not hid or not settings.AGENT_URL:
             continue
         try:
-            ok = await agent_harness.stop_run(settings.AGENT_URL, settings.AGENT_API_KEY, hid,
-                                              runs_path=settings.AGENT_RUNS_PATH)
-            logger.warning("agent_tier: stop of orphaned harness run %s (agent run %s) %s", hid,
-                           o["run_id"], "requested" if ok else "FAILED")
+            ok = await agent_harness.stop_run(
+                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+            )
+            logger.warning(
+                "agent_tier: stop of orphaned harness run %s (agent run %s) %s",
+                hid,
+                o["run_id"],
+                "requested" if ok else "FAILED",
+            )
         except Exception as exc:
             logger.warning("agent_tier: stop of orphaned harness run %s failed: %s", hid, exc)
     return len(orphans)
@@ -921,6 +1073,7 @@ async def run_scheduler() -> None:
     except Exception:
         logger.warning("agent_tier: orphan sweep failed", exc_info=True)
     from alt_agi.agent_tier import gateway, post_close_import  # noqa: PLC0415
+
     while True:
         try:
             await gateway.probe()
@@ -930,13 +1083,15 @@ async def run_scheduler() -> None:
             logger.warning("agent_tier: gateway probe error", exc_info=True)
         try:
             from alt_agi.agent_tier.value import refresh_metrics  # noqa: PLC0415
+
             await refresh_metrics()
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.warning("agent_tier: metrics refresh failed", exc_info=True)
-        try:   # experiment-loop claims past their TTL → QUEUED / FAILED by attempts
+        try:  # experiment-loop claims past their TTL → QUEUED / FAILED by attempts
             from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
+
             await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
         except asyncio.CancelledError:
             raise

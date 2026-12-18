@@ -29,6 +29,7 @@ Steps:
 The token is read from the environment, sent only in the Authorization header and never
 printed or logged. Run it from cron / a systemd timer (e.g. every 30 min after 16:30 ET).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -41,8 +42,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-LABEL_COLORS = {"agent-finding": "5319e7", "severity:blocker": "b60205", "severity:high": "d93f0b",
-                "severity:medium": "fbca04", "severity:low": "c2e0c6"}
+LABEL_COLORS = {
+    "agent-finding": "5319e7",
+    "severity:blocker": "b60205",
+    "severity:high": "d93f0b",
+    "severity:medium": "fbca04",
+    "severity:low": "c2e0c6",
+}
 _ISSUE_URL = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/issues/(\d+)")
 _STORED_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/([1-9]\d*)")
 
@@ -51,14 +57,17 @@ class ApiError(RuntimeError):
     pass
 
 
-def _api(base: str, token: str, method: str, path: str, body: dict | None = None,
-         params: dict | None = None) -> dict:
+def _api(base: str, token: str, method: str, path: str, body: dict | None = None, params: dict | None = None) -> dict:
     url = base.rstrip("/") + path + ("?" + urllib.parse.urlencode(params) if params else "")
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
+    )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:   # noqa: S310 — operator-supplied URL
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 — operator-supplied URL
             return json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:500].decode("utf-8", "replace")
@@ -98,10 +107,26 @@ def _author(issue: dict) -> str:
 
 
 def find_existing(repo: str, finding_id: str, marker: str, filer: str) -> tuple[str, int] | None:
-    out = _gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", "20", "--author", "@me",
-               "--search", f"{finding_id} in:body", "--json", "number,url,body,author"])
+    out = _gh(
+        [
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            "20",
+            "--author",
+            "@me",
+            "--search",
+            f"{finding_id} in:body",
+            "--json",
+            "number,url,body,author",
+        ]
+    )
     for issue in json.loads(out or "[]"):
-        if _author(issue).lower() != filer.lower():     # defence in depth on top of --author @me
+        if _author(issue).lower() != filer.lower():  # defence in depth on top of --author @me
             continue
         if marker in (issue.get("body") or ""):
             return issue["url"], int(issue["number"])
@@ -111,8 +136,19 @@ def find_existing(repo: str, finding_id: str, marker: str, filer: str) -> tuple[
 def ensure_labels(repo: str, labels: list[str]) -> None:
     for label in labels:
         try:
-            _gh(["label", "create", label, "--repo", repo, "--color", LABEL_COLORS.get(label, "ededed"),
-                 "--description", "alt-agi auto-escalated agent finding"])
+            _gh(
+                [
+                    "label",
+                    "create",
+                    label,
+                    "--repo",
+                    repo,
+                    "--color",
+                    LABEL_COLORS.get(label, "ededed"),
+                    "--description",
+                    "alt-agi auto-escalated agent finding",
+                ]
+            )
         except RuntimeError as exc:
             if "already exists" not in str(exc):
                 raise
@@ -138,12 +174,14 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool, filer: str
         return 0, 0
     items = list(data.get("items") or [])
     budget = data.get("remaining_today")
-    if isinstance(budget, int) and budget < len(items):     # defence in depth: never exceed the server cap
-        items = items[:max(0, budget)]
+    if isinstance(budget, int) and budget < len(items):  # defence in depth: never exceed the server cap
+        items = items[: max(0, budget)]
     held = (data.get("held_by_daily_cap") or 0) + (data.get("held_by_record_cap") or 0)
     if held:
-        print(f"{held} eligible finding(s) held by the escalation caps "
-              f"(max {data.get('max_per_day')}/day, {data.get('filed_today')} filed today)")
+        print(
+            f"{held} eligible finding(s) held by the escalation caps "
+            f"(max {data.get('max_per_day')}/day, {data.get('filed_today')} filed today)"
+        )
     filed = failed = 0
     for item in items:
         fid = item.get("finding_id", "?")
@@ -153,9 +191,14 @@ def file_escalations(base: str, token: str, repo: str, dry_run: bool, filer: str
                 print(f"[dry-run] {fid}: {'existing ' + existing[0] if existing else 'would create'} — {item['title']}")
                 continue
             url, number = existing if existing else create_issue(repo, item)
-            res = _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-filed",
-                       body={"issue_url": url, "issue_number": number})
-        except ITEM_ERRORS as exc:   # one bad item never stops the run
+            res = _api(
+                base,
+                token,
+                "POST",
+                f"/v1/agent/findings/{fid}/issue-filed",
+                body={"issue_url": url, "issue_number": number},
+            )
+        except ITEM_ERRORS as exc:  # one bad item never stops the run
             print(f"error: {fid}: {exc}", file=sys.stderr)
             failed += 1
             continue
@@ -172,14 +215,18 @@ def parse_issue_url(url: str) -> tuple[str, int] | None:
 
 def sync_states(base: str, token: str, repo: str, dry_run: bool, filer: str) -> tuple[int, int]:
     """Returns (synced, failed). Listing is fatal; a failing finding is not."""
-    rows = _api(base, token, "GET", "/v1/agent/findings",
-                params={"status": "escalated", "kind": "defect", "limit": "500"}).get("items") or []
+    rows = (
+        _api(
+            base, token, "GET", "/v1/agent/findings", params={"status": "escalated", "kind": "defect", "limit": "500"}
+        ).get("items")
+        or []
+    )
     synced = failed = 0
     for row in rows:
         fid = row.get("finding_id", "?")
         try:
             done = _sync_one(base, token, repo, dry_run, fid, filer)
-        except ITEM_ERRORS as exc:   # json errors are ValueError
+        except ITEM_ERRORS as exc:  # json errors are ValueError
             print(f"error: {fid}: {exc}", file=sys.stderr)
             failed += 1
             continue
@@ -188,7 +235,7 @@ def sync_states(base: str, token: str, repo: str, dry_run: bool, filer: str) -> 
 
 
 def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str, filer: str) -> bool:
-    issue = (_api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {})
+    issue = _api(base, token, "GET", f"/v1/agent/findings/{fid}").get("issue") or {}
     url = str(issue.get("issue_url") or "")
     parsed = parse_issue_url(url)
     if parsed is None:
@@ -201,14 +248,17 @@ def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str, filer: 
     if url_repo.lower() != repo.lower():
         print(f"skip {fid}: issue {url} is not in --repo {repo}", file=sys.stderr)
         return False
-    view = json.loads(_gh(["issue", "view", str(number), "--repo", url_repo,
-                           "--json", "number,url,state,stateReason,author"]) or "{}")
+    view = json.loads(
+        _gh(["issue", "view", str(number), "--repo", url_repo, "--json", "number,url,state,stateReason,author"]) or "{}"
+    )
     if view.get("number") not in (None, number) or (view.get("url") and view["url"] != url):
         print(f"skip {fid}: gh returned a different issue for {url}", file=sys.stderr)
         return False
     if _author(view).lower() != filer.lower():
-        print(f"warning: skip {fid}: issue {url} was authored by {_author(view)[:60]!r}, "
-              f"not the filer {filer!r}", file=sys.stderr)
+        print(
+            f"warning: skip {fid}: issue {url} was authored by {_author(view)[:60]!r}, not the filer {filer!r}",
+            file=sys.stderr,
+        )
         return False
     state = str(view.get("state") or "").lower()
     reason = str(view.get("stateReason") or "").lower() or None
@@ -219,16 +269,24 @@ def _sync_one(base: str, token: str, repo: str, dry_run: bool, fid: str, filer: 
     if dry_run:
         print(f"[dry-run] {fid}: issue {url} is {state} ({reason})")
         return False
-    _api(base, token, "POST", f"/v1/agent/findings/{fid}/issue-state",
-         body={"state": state, "state_reason": reason, "issue_url": url})
+    _api(
+        base,
+        token,
+        "POST",
+        f"/v1/agent/findings/{fid}/issue-state",
+        body={"state": state, "state_reason": reason, "issue_url": url},
+    )
     print(f"{fid}: issue {url} {state} ({reason}) synced")
     return True
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--repo", default=os.environ.get("ALT_AGI_GITHUB_ISSUES_REPO", ""),
-                    help="owner/name of the tracker (or ALT_AGI_GITHUB_ISSUES_REPO)")
+    ap.add_argument(
+        "--repo",
+        default=os.environ.get("ALT_AGI_GITHUB_ISSUES_REPO", ""),
+        help="owner/name of the tracker (or ALT_AGI_GITHUB_ISSUES_REPO)",
+    )
     ap.add_argument("--url", default=os.environ.get("ALT_AGI_URL", "http://localhost:8090"))
     ap.add_argument("--dry-run", action="store_true", help="show what would be filed/synced; change nothing")
     args = ap.parse_args(argv)

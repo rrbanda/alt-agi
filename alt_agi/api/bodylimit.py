@@ -8,6 +8,7 @@ runner results (daily R series for every arm, segment and corner).
 A declared ``Content-Length`` above the cap is rejected before the body is read. A body
 without one (chunked) is buffered up to the cap and rejected as soon as it exceeds it.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,10 +29,17 @@ def body_limit(path: str) -> int:
 
 async def _too_large(send, limit: int) -> None:
     body = json.dumps({"detail": {"error": "REQUEST_TOO_LARGE", "max_bytes": limit}}).encode()
-    await send({"type": "http.response.start", "status": 413,
-                "headers": [(b"content-type", b"application/json"),
-                            (b"content-length", str(len(body)).encode()),
-                            (b"connection", b"close")]})
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"connection", b"close"),
+            ],
+        }
+    )
     await send({"type": "http.response.body", "body": body})
 
 

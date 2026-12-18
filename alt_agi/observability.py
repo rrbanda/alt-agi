@@ -22,13 +22,15 @@ Two kinds of metrics:
    - kill-switch state from the risk module's read-through cache;
    - newest backup timestamp from the backup directory manifests.
 """
+
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from datetime import datetime, time as dtime, timedelta, timezone
-from typing import Any, Iterable
+from datetime import datetime, time as dtime, timedelta, UTC
+from typing import Any
+from collections.abc import Iterable
 
 from prometheus_client import REGISTRY, Counter, Gauge
 from prometheus_client.core import GaugeMetricFamily
@@ -47,133 +49,191 @@ def _get_or_create(cls, name: str, doc: str, labels: tuple[str, ...] = ()):
 
 
 PROVIDER_REQUESTS = _get_or_create(
-    Counter, "altagi_provider_requests",
-    "Upstream public-data provider calls by outcome (ok|error)", ("provider", "outcome"),
+    Counter,
+    "altagi_provider_requests",
+    "Upstream public-data provider calls by outcome (ok|error)",
+    ("provider", "outcome"),
 )
 JOB_LAST_SUCCESS = _get_or_create(
-    Gauge, "altagi_pipeline_job_last_success_timestamp_seconds",
-    "Unix time of the last successful run of a pipeline task", ("task",),
+    Gauge,
+    "altagi_pipeline_job_last_success_timestamp_seconds",
+    "Unix time of the last successful run of a pipeline task",
+    ("task",),
 )
 JOB_CONSECUTIVE_FAILURES = _get_or_create(
-    Gauge, "altagi_pipeline_job_consecutive_failures",
-    "Consecutive failed attempts of a pipeline task since its last success", ("task",),
+    Gauge,
+    "altagi_pipeline_job_consecutive_failures",
+    "Consecutive failed attempts of a pipeline task since its last success",
+    ("task",),
 )
 RECORD_AGE = _get_or_create(
-    Gauge, "altagi_record_age_seconds",
-    "Age of the newest expected record for today's ET session (-1 = none)", ("type",),
+    Gauge,
+    "altagi_record_age_seconds",
+    "Age of the newest expected record for today's ET session (-1 = none)",
+    ("type",),
 )
 RECORD_MISSING = _get_or_create(
-    Gauge, "altagi_expected_record_missing",
-    "1 when an expected record is past its deadline and absent on a trading day", ("type",),
+    Gauge,
+    "altagi_expected_record_missing",
+    "1 when an expected record is past its deadline and absent on a trading day",
+    ("type",),
 )
 RECORD_LATE = _get_or_create(
-    Gauge, "altagi_expected_record_late",
-    "1 when an expected record arrived after its deadline (or is DEGRADED)", ("type",),
+    Gauge,
+    "altagi_expected_record_late",
+    "1 when an expected record arrived after its deadline (or is DEGRADED)",
+    ("type",),
 )
 TRADING_SESSION_TODAY = _get_or_create(
-    Gauge, "altagi_trading_session_today", "1 when today's ET date is an NYSE trading day",
+    Gauge,
+    "altagi_trading_session_today",
+    "1 when today's ET date is an NYSE trading day",
 )
 FRESHNESS_LAST_EVAL = _get_or_create(
-    Gauge, "altagi_freshness_last_evaluation_timestamp_seconds",
+    Gauge,
+    "altagi_freshness_last_evaluation_timestamp_seconds",
     "Unix time the freshness evaluation last ran",
 )
 DB_TABLE_ROWS = _get_or_create(
-    Gauge, "altagi_db_table_rows", "DuckDB row count per table (refreshed every minute)", ("table",),
+    Gauge,
+    "altagi_db_table_rows",
+    "DuckDB row count per table (refreshed every minute)",
+    ("table",),
 )
 DB_ROW_THRESHOLD = _get_or_create(
-    Gauge, "altagi_db_row_threshold", "Configured ALT_AGI_DB_ALERT_ROW_THRESHOLD",
+    Gauge,
+    "altagi_db_row_threshold",
+    "Configured ALT_AGI_DB_ALERT_ROW_THRESHOLD",
 )
 DB_FILE_SIZE = _get_or_create(
-    Gauge, "altagi_db_file_size_bytes", "DuckDB file + WAL size in bytes (refreshed every minute)",
+    Gauge,
+    "altagi_db_file_size_bytes",
+    "DuckDB file + WAL size in bytes (refreshed every minute)",
 )
 DB_VOLUME_SIZE = _get_or_create(
-    Gauge, "altagi_db_volume_size_bytes",
+    Gauge,
+    "altagi_db_volume_size_bytes",
     "Size of the DuckDB volume (ALT_AGI_DB_VOLUME_SIZE_BYTES, else the filesystem total)",
 )
 DB_VOLUME_FREE = _get_or_create(
-    Gauge, "altagi_db_volume_free_bytes", "Free bytes on the filesystem holding the DuckDB file",
+    Gauge,
+    "altagi_db_volume_free_bytes",
+    "Free bytes on the filesystem holding the DuckDB file",
 )
 PURGE_DELETED = _get_or_create(
-    Counter, "altagi_purge_deleted_rows", "Rows deleted by the scheduled retention purge", ("category",),
+    Counter,
+    "altagi_purge_deleted_rows",
+    "Rows deleted by the scheduled retention purge",
+    ("category",),
 )
 PURGE_RUNS = _get_or_create(
-    Counter, "altagi_purge_runs", "Scheduled retention purge runs by outcome", ("outcome",),
+    Counter,
+    "altagi_purge_runs",
+    "Scheduled retention purge runs by outcome",
+    ("outcome",),
 )
 PURGE_LAST_SUCCESS = _get_or_create(
-    Gauge, "altagi_purge_last_success_timestamp_seconds", "Unix time the scheduled purge last succeeded",
+    Gauge,
+    "altagi_purge_last_success_timestamp_seconds",
+    "Unix time the scheduled purge last succeeded",
 )
 
 # ── agent tier (advisory, off the order path) ────────────────────────────────
 AGENT_GATEWAY_UP = _get_or_create(
-    Gauge, "altagi_agent_gateway_up",
+    Gauge,
+    "altagi_agent_gateway_up",
     "1 when the agent gateway answered GET /v1/models with 2xx on the last probe",
 )
 AGENT_TIER_REQUIRED = _get_or_create(
-    Gauge, "altagi_agent_tier_required", "1 when the agent tier is mandatory (AGENT_REQUIRED)",
+    Gauge,
+    "altagi_agent_tier_required",
+    "1 when the agent tier is mandatory (AGENT_REQUIRED)",
 )
 AGENT_GATEWAY_UP.set(0)
 AGENT_RUNS = _get_or_create(
-    Counter, "altagi_agent_runs",
-    "Agent runs that reached a terminal status, by status (skipped = never submitted)", ("status",),
+    Counter,
+    "altagi_agent_runs",
+    "Agent runs that reached a terminal status, by status (skipped = never submitted)",
+    ("status",),
 )
 AGENT_TOKENS = _get_or_create(Counter, "altagi_agent_tokens", "LLM tokens used by finished agent runs")
 BACKEND_DECISION_IMPORTS = _get_or_create(
-    Counter, "altagi_backend_decision_imports",
+    Counter,
+    "altagi_backend_decision_imports",
     "Best-effort post-close DECISION (decision attribution) imports by outcome "
-    "(stored, exists, empty, unavailable, error)", ("outcome",),
+    "(stored, exists, empty, unavailable, error)",
+    ("outcome",),
 )
 AGENT_OVER_TOKEN_CAP = _get_or_create(
-    Counter, "altagi_agent_runs_over_token_cap", "Agent runs whose usage exceeded AGENT_MAX_TOKENS_PER_RUN",
+    Counter,
+    "altagi_agent_runs_over_token_cap",
+    "Agent runs whose usage exceeded AGENT_MAX_TOKENS_PER_RUN",
 )
 AGENT_BUDGET_SKIPS = _get_or_create(
-    Counter, "altagi_agent_budget_skips",
-    "Agent runs refused/skipped because the daily token budget could not fit one more run", ("trigger",),
+    Counter,
+    "altagi_agent_budget_skips",
+    "Agent runs refused/skipped because the daily token budget could not fit one more run",
+    ("trigger",),
 )
 AGENT_BUDGET_EXHAUSTED = _get_or_create(
-    Gauge, "altagi_agent_budget_exhausted",
+    Gauge,
+    "altagi_agent_budget_exhausted",
     "1 when today's remaining token budget cannot fit one more run (AGENT_MAX_TOKENS_PER_RUN)",
 )
 AGENT_FINDINGS = _get_or_create(
-    Gauge, "altagi_agent_findings_total",
-    "Agent findings (deduplicated) by review status (open|confirmed|rejected|actioned|duplicate)", ("status",),
+    Gauge,
+    "altagi_agent_findings_total",
+    "Agent findings (deduplicated) by review status (open|confirmed|rejected|actioned|duplicate)",
+    ("status",),
 )
 AGENT_FINDINGS_OLDEST_OPEN_AGE = _get_or_create(
-    Gauge, "altagi_agent_findings_oldest_open_age_seconds",
+    Gauge,
+    "altagi_agent_findings_oldest_open_age_seconds",
     "Age of the oldest unreviewed (open) agent finding; 0 when none",
 )
 AGENT_SCHEDULED_MISSING = _get_or_create(
-    Gauge, "altagi_agent_scheduled_run_missing",
-    "1 when a scheduled agent run has not started 30 min after its slot on a trading day", ("skill",),
+    Gauge,
+    "altagi_agent_scheduled_run_missing",
+    "1 when a scheduled agent run has not started 30 min after its slot on a trading day",
+    ("skill",),
 )
 AGENT_SCHEDULED_FAILED = _get_or_create(
-    Gauge, "altagi_agent_scheduled_run_failed",
-    "1 when today's scheduled agent run finished without a verified completion", ("skill",),
+    Gauge,
+    "altagi_agent_scheduled_run_failed",
+    "1 when today's scheduled agent run finished without a verified completion",
+    ("skill",),
 )
 AGENT_VALUE_VERDICT = _get_or_create(
-    Gauge, "altagi_agent_value_verdict",
+    Gauge,
+    "altagi_agent_value_verdict",
     "1 for the current autonomous value verdict (COLLECTING|VALUE_SHOWN|NO_VALUE_YET), 0 for the others",
     ("verdict",),
 )
 AGENT_CONFIRMED_DEFECTS = _get_or_create(
-    Gauge, "altagi_agent_confirmed_defects",
+    Gauge,
+    "altagi_agent_confirmed_defects",
     "Agent defects confirmed automatically (auto-filed issue closed as completed) in the assessment window",
 )
 AGENT_ESCALATIONS_PENDING = _get_or_create(
-    Gauge, "altagi_agent_escalations_pending",
+    Gauge,
+    "altagi_agent_escalations_pending",
     "Defect findings eligible for automatic escalation with no GitHub issue recorded yet",
 )
 AGENT_ESCALATIONS_OLDEST_PENDING_AGE = _get_or_create(
-    Gauge, "altagi_agent_escalations_oldest_pending_age_seconds",
+    Gauge,
+    "altagi_agent_escalations_oldest_pending_age_seconds",
     "Age of the oldest eligible-but-unfiled escalation; 0 when none (issue filer not running?)",
 )
 AGENT_BUDGET_REMAINING = _get_or_create(
-    Gauge, "altagi_agent_budget_remaining_tokens",
+    Gauge,
+    "altagi_agent_budget_remaining_tokens",
     "AGENT_DAILY_TOKEN_BUDGET minus tokens used by agent runs started today (ET)",
 )
 
 # ── ops alerts (POST /v1/ops/alerts/*) ───────────────────────────────────────
 OPS_ALERTS_FIRING = _get_or_create(
-    Gauge, "altagi_ops_alerts_firing",
+    Gauge,
+    "altagi_ops_alerts_firing",
     "Firing ops alerts stored in alt-agi (Alertmanager + worker; Watchdog excluded), by severity",
     ("severity",),
 )
@@ -190,7 +250,8 @@ def _monitoring_heartbeat_age() -> float:
 
 
 MONITORING_HEARTBEAT_AGE = _get_or_create(
-    Gauge, "altagi_monitoring_heartbeat_age_seconds",
+    Gauge,
+    "altagi_monitoring_heartbeat_age_seconds",
     "Seconds since the last Alertmanager Watchdog notification (-1 = never received)",
 )
 MONITORING_HEARTBEAT_AGE.set_function(_monitoring_heartbeat_age)
@@ -261,6 +322,7 @@ class _StateCollector:
     def _pipeline() -> Iterable:
         try:
             from alt_agi.pipeline import runner  # noqa: PLC0415
+
             status = runner.get_status()
             runs = list(runner._run_log)  # noqa: SLF001
         except Exception:
@@ -277,6 +339,7 @@ class _StateCollector:
         # so a failing evening cannot keep the alert firing into the next premarket.
         try:
             from alt_agi.market_calendar import session_date_et  # noqa: PLC0415
+
             today = session_date_et()
         except Exception:
             today = None
@@ -310,6 +373,7 @@ class _StateCollector:
     def _kill_switch() -> Iterable:
         try:
             from alt_agi.api import risk  # noqa: PLC0415
+
             state = risk._cache.get("state")  # noqa: SLF001
         except Exception:
             return
@@ -323,6 +387,7 @@ class _StateCollector:
     def _backup() -> Iterable:
         try:
             from alt_agi.config import settings  # noqa: PLC0415
+
             if not settings.BACKUP_SCHEDULE_ENABLED or settings.db_url == ":memory:":
                 return
             newest = newest_backup_timestamp(settings.BACKUP_DIR)
@@ -331,7 +396,7 @@ class _StateCollector:
         enabled = GaugeMetricFamily("altagi_backup_configured", "1 when scheduled backups are enabled")
         enabled.add_metric([], 1.0)
         yield enabled
-        slot = last_scheduled_backup(datetime.now(timezone.utc), settings.BACKUP_SCHEDULE_TIME_ET)
+        slot = last_scheduled_backup(datetime.now(UTC), settings.BACKUP_SCHEDULE_TIME_ET)
         if slot is not None:
             sg = GaugeMetricFamily(
                 "altagi_backup_last_scheduled_timestamp_seconds",
@@ -351,6 +416,7 @@ class _StateCollector:
 def last_scheduled_backup(now: datetime, at_et: str) -> float | None:
     """Most recent past backup slot: ``at_et`` (HH:MM ET) on a trading day, at or before ``now``."""
     from alt_agi.market_calendar import ET, is_trading_day  # noqa: PLC0415
+
     try:
         hh, mm = (int(x) for x in at_et.split(":", 1))
     except ValueError:
@@ -375,8 +441,9 @@ def newest_backup_timestamp(backup_dir: str) -> float | None:
     root = Path(backup_dir)
     if not root.is_dir():
         return None
-    for d in sorted((p for p in root.iterdir() if p.is_dir() and _NAME_RE.match(p.name)),
-                    key=lambda p: p.name, reverse=True):
+    for d in sorted(
+        (p for p in root.iterdir() if p.is_dir() and _NAME_RE.match(p.name)), key=lambda p: p.name, reverse=True
+    ):
         try:
             ts = _iso_to_unix(json.loads((d / MANIFEST).read_text()).get("created_at"))
         except (OSError, ValueError):

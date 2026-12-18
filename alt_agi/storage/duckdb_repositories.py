@@ -7,15 +7,19 @@ Key behaviors:
 - Environment isolation on every operational read (see ``isolation_clause``)
 - Historical audit queries ignore expiry but still honour environment isolation
 """
+
 from __future__ import annotations
 
+import builtins
+
 import json
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, UTC
+from typing import Any, cast
 
 import duckdb
 
-from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES
+from alt_agi.contracts.core import MARKET_WIDE_TYPED_OUTPUT_TYPES, NON_OPERATIONAL_SOURCE_TYPES, SourceType
+from alt_agi.contracts.errors import Conflict
 from alt_agi.storage.digests import (
     experiment_digest,
     experiment_result_digest,
@@ -25,24 +29,22 @@ from alt_agi.storage.digests import (
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 
-class ConflictError(Exception):
-    """Raised when a record with the same ID but different content already exists."""
+class ConflictError(Conflict):
+    """Raised when a record with the same ID but different content already exists.
+
+    A domain ``Conflict``: an uncaught one becomes HTTP 409 ``{"detail": str(exc)}``
+    (alt_agi.api.errors)."""
+
     def __init__(self, record_id: str, message: str | None = None):
         self.record_id = record_id
-        super().__init__(message or f"Conflicting record identity: {record_id}")
+        super().__init__(detail=message or f"Conflicting record identity: {record_id}")
 
 
 # ── Environment isolation ─────────────────────────────────────────────────────
 
-OPERATIONAL_SOURCE_TYPES = frozenset({"LIVE_ACTUAL", "PAPER_ACTUAL", "PUBLIC_OBSERVATION"})
-NON_OPERATIONAL_SOURCE_TYPES = frozenset({
-    "SYNTHETIC_FIXTURE",
-    "QUARANTINED_FIXTURE",
-    "HISTORICAL_REPLAY",
-    "SHADOW_SIMULATION",
-})
+# OPERATIONAL_SOURCE_TYPES / NON_OPERATIONAL_SOURCE_TYPES: contracts.core.
 # Source types bound to a specific trading environment.
-ENVIRONMENT_BOUND_SOURCE_TYPES = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+ENVIRONMENT_BOUND_SOURCE_TYPES = {SourceType.LIVE_ACTUAL.value: "live", SourceType.PAPER_ACTUAL.value: "paper"}
 # Real account observations — never deleted by the scheduled (automatic) purge.
 ACTUAL_SOURCE_TYPES = tuple(sorted(ENVIRONMENT_BOUND_SOURCE_TYPES))
 
@@ -51,9 +53,10 @@ ACTUAL_SOURCE_TYPES = tuple(sorted(ENVIRONMENT_BOUND_SOURCE_TYPES))
 # market regime / premarket scan per session, shared by every strategy. Reads
 # filtered by any strategy_id also return them (strategy_clause).
 
+
 def is_market_wide(source_type: str | None, typed_output_type: str | None) -> bool:
     """True for PUBLIC_OBSERVATION records of a market-wide typed output type."""
-    return source_type == "PUBLIC_OBSERVATION" and typed_output_type in MARKET_WIDE_TYPED_OUTPUT_TYPES
+    return source_type == SourceType.PUBLIC_OBSERVATION.value and typed_output_type in MARKET_WIDE_TYPED_OUTPUT_TYPES
 
 
 def strategy_clause(strategy_id: str, alias: str = "") -> tuple[str, list[Any]]:
@@ -75,6 +78,7 @@ def strategy_clause(strategy_id: str, alias: str = "") -> tuple[str, list[Any]]:
 
 # ── Point-in-time (bitemporal) reads ──────────────────────────────────────────
 
+
 def pit_relation(table: str, known_at: datetime | None) -> tuple[str, str, list[Any]]:
     """``WITH`` prefix and relation name for reading ``table`` as known at ``known_at``.
 
@@ -88,8 +92,9 @@ def pit_relation(table: str, known_at: datetime | None) -> tuple[str, str, list[
     """
     if known_at is None:
         return "", table, []
-    id_col, rtype = {"intelligence": ("intelligence_id", "intelligence"),
-                     "snapshots": ("snapshot_id", "snapshot")}[table]
+    id_col, rtype = {"intelligence": ("intelligence_id", "intelligence"), "snapshots": ("snapshot_id", "snapshot")}[
+        table
+    ]
     name = f"pit_{table}"
     cte = (
         f"WITH {name} AS ("
@@ -105,9 +110,7 @@ def pit_relation(table: str, known_at: datetime | None) -> tuple[str, str, list[
     return cte, name, [known_at, known_at]
 
 
-def isolation_clause(
-    environment: str | None, exclude_fixtures: bool = True, alias: str = ""
-) -> tuple[str, list[Any]]:
+def isolation_clause(environment: str | None, exclude_fixtures: bool = True, alias: str = "") -> tuple[str, list[Any]]:
     """SQL predicate implementing source-type / environment isolation.
 
     - PUBLIC_OBSERVATION: always visible (no account scope).
@@ -137,7 +140,7 @@ def isolation_clause(
 
 def isolation_description(environment: str | None, exclude_fixtures: bool = True) -> dict[str, Any]:
     """Human/machine-readable description of the isolation applied to a read."""
-    allowed = ["PUBLIC_OBSERVATION"]
+    allowed = [SourceType.PUBLIC_OBSERVATION.value]
     for st, env in ENVIRONMENT_BOUND_SOURCE_TYPES.items():
         if environment == env:
             allowed.append(st)
@@ -162,16 +165,16 @@ def isolation_description(environment: str | None, exclude_fixtures: bool = True
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _ts(dt_or_str: Any) -> datetime:
     """Parse timestamp to UTC datetime. Accepts datetime or ISO string."""
     if isinstance(dt_or_str, datetime):
-        return dt_or_str.astimezone(timezone.utc)
+        return dt_or_str.astimezone(UTC)
     if isinstance(dt_or_str, str):
         s = dt_or_str.replace("Z", "+00:00")
-        return datetime.fromisoformat(s).astimezone(timezone.utc)
+        return datetime.fromisoformat(s).astimezone(UTC)
     raise ValueError(f"Cannot parse timestamp: {dt_or_str!r}")
 
 
@@ -190,21 +193,61 @@ def _row_to_dict(row: Any, columns: list[str]) -> dict[str, Any]:
 
 
 _SNAP_COLS = [
-    "snapshot_id", "snapshot_type", "installation_id", "environment",
-    "account_ref", "strategy_id", "strategy_version", "config_digest",
-    "session_id", "session_date", "data_feed", "source_type", "quality",
-    "content_digest", "observed_at", "available_at", "recorded_at",
-    "payload", "limitations", "source_ref", "canonical_digest", "produced_by",
+    "snapshot_id",
+    "snapshot_type",
+    "installation_id",
+    "environment",
+    "account_ref",
+    "strategy_id",
+    "strategy_version",
+    "config_digest",
+    "session_id",
+    "session_date",
+    "data_feed",
+    "source_type",
+    "quality",
+    "content_digest",
+    "observed_at",
+    "available_at",
+    "recorded_at",
+    "payload",
+    "limitations",
+    "source_ref",
+    "canonical_digest",
+    "produced_by",
 ]
 
 _INTEL_COLS = [
-    "intelligence_id", "producer_run_id", "skill_name", "skill_version",
-    "model_id", "installation_id", "environment", "account_ref",
-    "strategy_id", "strategy_version", "config_digest", "session_id",
-    "session_date", "data_feed", "source_type", "input_snapshot_ids",
-    "as_of", "valid_until", "status", "evidence", "findings", "metrics",
-    "typed_output", "typed_output_type", "summary", "limitations",
-    "supersedes_id", "recorded_at", "content_digest", "produced_by",
+    "intelligence_id",
+    "producer_run_id",
+    "skill_name",
+    "skill_version",
+    "model_id",
+    "installation_id",
+    "environment",
+    "account_ref",
+    "strategy_id",
+    "strategy_version",
+    "config_digest",
+    "session_id",
+    "session_date",
+    "data_feed",
+    "source_type",
+    "input_snapshot_ids",
+    "as_of",
+    "valid_until",
+    "status",
+    "evidence",
+    "findings",
+    "metrics",
+    "typed_output",
+    "typed_output_type",
+    "summary",
+    "limitations",
+    "supersedes_id",
+    "recorded_at",
+    "content_digest",
+    "produced_by",
 ]
 
 
@@ -236,10 +279,13 @@ class SnapshotRepo:
                 payload = json.loads(payload)
             except ValueError:
                 payload = None
-        if (not row.get("session_date_inferred") and row.get("session_date")
-                and isinstance(payload, dict) and payload.get("session_date") == row.get("session_date")):
-            alt_canonical = resolve_snapshot_digests({**row, "session_date": None},
-                                                     row.get("content_digest"))[0]
+        if (
+            not row.get("session_date_inferred")
+            and row.get("session_date")
+            and isinstance(payload, dict)
+            and payload.get("session_date") == row.get("session_date")
+        ):
+            alt_canonical = resolve_snapshot_digests({**row, "session_date": None}, row.get("content_digest"))[0]
 
         def _do():
             db = self._db._db
@@ -252,9 +298,7 @@ class SnapshotRepo:
                     db.execute("ROLLBACK")
                     if existing[0] in (canonical, alt_canonical):
                         return "exists"
-                    raise ConflictError(
-                        snap_id, f"Snapshot {snap_id!r} exists with different content"
-                    )
+                    raise ConflictError(snap_id, f"Snapshot {snap_id!r} exists with different content")
                 values = {
                     "snapshot_id": snap_id,
                     "snapshot_type": row["snapshot_type"],
@@ -273,7 +317,9 @@ class SnapshotRepo:
                     "observed_at": _ts(row["observed_at"]),
                     "available_at": _ts(row["available_at"]),
                     "recorded_at": _now_utc(),
-                    "payload": json.dumps(row["payload"], default=str) if not isinstance(row["payload"], str) else row["payload"],
+                    "payload": json.dumps(row["payload"], default=str)
+                    if not isinstance(row["payload"], str)
+                    else row["payload"],
                     "limitations": json.dumps(row.get("limitations", []), default=str),
                     "source_ref": row.get("source_ref", ""),
                     "canonical_digest": canonical,
@@ -346,7 +392,7 @@ class SnapshotRepo:
         offset: int = 0,
         produced_by_in: set[str] | None = None,
         legacy_before: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List snapshots with environment isolation.
 
         produced_by_in: only snapshots whose produced_by is in the set, or (legacy) NULL
@@ -384,22 +430,22 @@ class SnapshotRepo:
 
         def _do():
             return self._db._db.execute(
-                f"{cte}SELECT {','.join(_SNAP_COLS)} FROM {rel} {where} "
-                "ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                f"{cte}SELECT {','.join(_SNAP_COLS)} FROM {rel} {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
                 params,
             ).fetchall()
 
         rows = await self._db.run_async(_do)
         return [self._make_snap_response(r) for r in rows]
 
-    async def verify_ids_exist(self, ids: list[str]) -> list[str]:
+    async def verify_ids_exist(self, ids: builtins.list[str]) -> builtins.list[str]:
         if not ids:
             return []
 
         def _do():
             placeholders = ",".join("?" * len(ids))
             found = {
-                r[0] for r in self._db._db.execute(
+                r[0]
+                for r in self._db._db.execute(
                     f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({placeholders})",
                     ids,
                 ).fetchall()
@@ -408,16 +454,18 @@ class SnapshotRepo:
 
         return await self._db.run_async(_do)
 
-    async def get_source_types(self, ids: list[str]) -> dict[str, str]:
+    async def get_source_types(self, ids: builtins.list[str]) -> dict[str, str]:
         if not ids:
             return {}
 
         def _do():
             placeholders = ",".join("?" * len(ids))
-            return dict(self._db._db.execute(
-                f"SELECT snapshot_id, source_type FROM snapshots WHERE snapshot_id IN ({placeholders})",
-                ids,
-            ).fetchall())
+            return dict(
+                self._db._db.execute(
+                    f"SELECT snapshot_id, source_type FROM snapshots WHERE snapshot_id IN ({placeholders})",
+                    ids,
+                ).fetchall()
+            )
 
         return await self._db.run_async(_do)
 
@@ -498,7 +546,7 @@ class IntelligenceRepo:
                     "supersedes_id": row.get("supersedes_id"),
                     "recorded_at": _now_utc(),
                     "content_digest": content_digest,
-                    "produced_by": row.get("produced_by"),   # server-assigned; not in the digest
+                    "produced_by": row.get("produced_by"),  # server-assigned; not in the digest
                 }
                 db.execute(_insert_sql("intelligence", _INTEL_COLS), [values[c] for c in _INTEL_COLS])
                 db.execute("COMMIT")
@@ -516,9 +564,11 @@ class IntelligenceRepo:
 
     async def get_content_digest(self, intelligence_id: str) -> str | None:
         """Stored server-computed content digest for an id (None when absent)."""
+
         def _do():
             return self._db._db.execute(
-                "SELECT content_digest FROM intelligence WHERE intelligence_id=?", [intelligence_id],
+                "SELECT content_digest FROM intelligence WHERE intelligence_id=?",
+                [intelligence_id],
             ).fetchone()
 
         r = await self._db.run_async(_do)
@@ -526,6 +576,7 @@ class IntelligenceRepo:
 
     async def get_scope(self, intelligence_id: str) -> dict[str, Any] | None:
         """Return the scope columns used to validate supersession, or None."""
+
         def _do():
             return self._db._db.execute(
                 "SELECT strategy_id, environment, skill_name, source_type, produced_by "
@@ -536,8 +587,7 @@ class IntelligenceRepo:
         r = await self._db.run_async(_do)
         if r is None:
             return None
-        return {"strategy_id": r[0], "environment": r[1], "skill_name": r[2],
-                "source_type": r[3], "produced_by": r[4]}
+        return {"strategy_id": r[0], "environment": r[1], "skill_name": r[2], "source_type": r[3], "produced_by": r[4]}
 
     def _make_intel_response(self, row: tuple) -> dict[str, Any]:
         d = _row_to_dict(row, _INTEL_COLS)
@@ -575,7 +625,9 @@ class IntelligenceRepo:
 
     @staticmethod
     def _not_superseded_clause(
-        environment: str | None, exclude_fixtures: bool, relation: str = "intelligence",
+        environment: str | None,
+        exclude_fixtures: bool,
+        relation: str = "intelligence",
     ) -> tuple[str, list[Any]]:
         """Predicate (outer table alias ``i``) excluding superseded records.
 
@@ -613,7 +665,7 @@ class IntelligenceRepo:
         known_at: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List intelligence records with environment isolation (see isolation_clause).
 
         strategy_id also matches market-wide public records (strategy_clause).
@@ -667,8 +719,7 @@ class IntelligenceRepo:
 
         def _do():
             return self._db._db.execute(
-                f"{cte}SELECT {','.join(_INTEL_COLS)} FROM {rel} i {where} "
-                "ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+                f"{cte}SELECT {','.join(_INTEL_COLS)} FROM {rel} i {where} ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
                 params,
             ).fetchall()
 
@@ -688,7 +739,7 @@ class IntelligenceRepo:
         exclude_fixtures: bool = True,
         known_at: datetime | None = None,
         limit: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Historical query — ignores expiry and supersession, honours environment isolation.
 
         known_at: only rows recorded at/before known_at, isolated by the source_type
@@ -761,12 +812,14 @@ class IntelligenceRepo:
                 metrics = json.loads(r[2]) if isinstance(r[2], str) else (r[2] or {})
             except Exception:
                 metrics = {}
-            sessions.append({
-                "session_date": r[0],
-                "skill_name": r[1],
-                "metrics": metrics,
-                "recorded_at": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
-            })
+            sessions.append(
+                {
+                    "session_date": r[0],
+                    "skill_name": r[1],
+                    "metrics": metrics,
+                    "recorded_at": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
+                }
+            )
         return {"sessions": sessions, "count": len(sessions), "strategy_id": strategy_id}
 
     async def timeseries_query(
@@ -776,13 +829,14 @@ class IntelligenceRepo:
         skill_name: str,
         days: int = 90,
         environment: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Return one typed_output row per session_date for dashboard charting.
 
         Picks the latest non-superseded COMPLETE record per session_date.
         """
         import datetime as _dt  # noqa: PLC0415
-        cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)
+
+        cutoff = _dt.datetime.now(_dt.UTC) - _dt.timedelta(days=days)
         iso_sql, iso_params = isolation_clause(environment, True)
         sup_sql, sup_params = self._not_superseded_clause(environment, True)
         st_sql, st_params = strategy_clause(strategy_id)
@@ -814,18 +868,24 @@ class IntelligenceRepo:
                 typed_out = json.loads(r[1]) if isinstance(r[1], str) else (r[1] or {})
             except Exception:
                 typed_out = {}
-            result.append({
-                "session_date": sd,
-                "typed_output": typed_out,
-                "typed_output_type": r[2],
-                "model_id": r[3],
-                "recorded_at": r[4].isoformat() if isinstance(r[4], datetime) else str(r[4]),
-            })
+            result.append(
+                {
+                    "session_date": sd,
+                    "typed_output": typed_out,
+                    "typed_output_type": r[2],
+                    "model_id": r[3],
+                    "recorded_at": r[4].isoformat() if isinstance(r[4], datetime) else str(r[4]),
+                }
+            )
         return result
 
     async def complete_session_dates(
-        self, *, strategy_id: str, environment: str | None, limit: int = 30,
-    ) -> list[str]:
+        self,
+        *,
+        strategy_id: str,
+        environment: str | None,
+        limit: int = 30,
+    ) -> builtins.list[str]:
         """Distinct session dates (desc) with >=1 COMPLETE operational record.
 
         Computed in SQL so the answer does not depend on how many records a
@@ -900,9 +960,7 @@ class ExperimentRepo:
                     db.execute("ROLLBACK")
                     if existing[0] == digest:
                         return "exists"
-                    raise ConflictError(
-                        exp_id, f"Experiment {exp_id!r} already exists with different content"
-                    )
+                    raise ConflictError(exp_id, f"Experiment {exp_id!r} already exists with different content")
                 db.execute(
                     "INSERT INTO experiments (experiment_id, hypothesis, spec, created_at, "
                     "recorded_at, content_digest) VALUES (?,?,?,?,?,?)",
@@ -938,7 +996,11 @@ class ExperimentRepo:
         row = await self._db.run_async(_do)
         if row is None:
             return None
-        d = {"experiment_id": row[0], "hypothesis": row[1], "recorded_at": row[4].isoformat() if isinstance(row[4], datetime) else str(row[4])}
+        d = {
+            "experiment_id": row[0],
+            "hypothesis": row[1],
+            "recorded_at": row[4].isoformat() if isinstance(row[4], datetime) else str(row[4]),
+        }
         try:
             d["spec"] = json.loads(row[2]) if isinstance(row[2], str) else row[2]
         except Exception:
@@ -1072,6 +1134,7 @@ class PurgeRepo:
     @staticmethod
     def _cutoff(days: int | None) -> datetime | None:
         from datetime import timedelta
+
         if not days:
             return None  # 0 / None → category disabled
         if days < 0:
@@ -1079,17 +1142,20 @@ class PurgeRepo:
         return _now_utc() - timedelta(days=days)
 
     @staticmethod
-    def _eligible_predicate(categories: dict[str, str], cutoffs: dict[str, datetime | None],
-                            alias: str = "") -> tuple[str, list[Any]]:
+    def _eligible_predicate(
+        categories: dict[str, str], cutoffs: dict[str, datetime | None], alias: str = ""
+    ) -> tuple[str, list[Any]]:
         parts, params = [], []
         for name, pred in categories.items():
             cut = cutoffs.get(name)
             if cut is None:
                 continue
             if alias:
-                pred = pred.replace("source_type", f"{alias}.source_type") \
-                           .replace("recorded_at", f"{alias}.recorded_at") \
-                           .replace("valid_until", f"{alias}.valid_until")
+                pred = (
+                    pred.replace("source_type", f"{alias}.source_type")
+                    .replace("recorded_at", f"{alias}.recorded_at")
+                    .replace("valid_until", f"{alias}.valid_until")
+                )
             parts.append(f"({pred})")
             params.append(cut)
         if not parts:
@@ -1124,15 +1190,12 @@ class PurgeRepo:
             cats = {name: pred + keep for name, pred in cats.items()}
 
         def _count(pred: str, params: list[Any]) -> int:
-            return self._db._db.execute(
-                f"SELECT COUNT(*) FROM intelligence WHERE {pred}", params
-            ).fetchone()[0]
+            return cast(
+                tuple, self._db._db.execute(f"SELECT COUNT(*) FROM intelligence WHERE {pred}", params).fetchone()
+            )[0]
 
         def _do():
-            counts = {
-                name: (_count(cats[name], [cut]) if cut is not None else 0)
-                for name, cut in cutoffs.items()
-            }
+            counts = {name: (_count(cats[name], [cut]) if cut is not None else 0) for name, cut in cutoffs.items()}
             elig_e, p_e = self._eligible_predicate(cats, cutoffs, "eligible")
             elig_r, p_r = self._eligible_predicate(cats, cutoffs, "ref")
             # Eligible records still referenced as supersedes_id by a surviving record.
@@ -1203,28 +1266,38 @@ class PurgeRepo:
             "old": self._cutoff(snapshot_retention_days),
         }
         cats = self._SNAP_CATEGORIES
-        cited = ("EXISTS (SELECT 1 FROM intelligence i WHERE "
-                 "list_contains(from_json(i.input_snapshot_ids, '[\"VARCHAR\"]'), snapshots.snapshot_id))")
+        cited = (
+            "EXISTS (SELECT 1 FROM intelligence i WHERE "
+            "list_contains(from_json(i.input_snapshot_ids, '[\"VARCHAR\"]'), snapshots.snapshot_id))"
+        )
         actual = f"source_type IN ({', '.join(repr(t) for t in ACTUAL_SOURCE_TYPES)})"
         guard = f"NOT {cited}" + (f" AND NOT ({actual})" if protect_actual else "")
 
         def _count(sql: str, params: list[Any]) -> int:
-            return int(self._db._db.execute(sql, params).fetchone()[0])
+            return int(cast(tuple, self._db._db.execute(sql, params).fetchone())[0])
 
         def _do():
             elig, p = self._eligible_predicate(cats, cutoffs)
             counts = {
-                name: (_count(f"SELECT COUNT(*) FROM snapshots WHERE ({cats[name]}) AND {guard}", [cut])
-                       if cut is not None else 0)
+                name: (
+                    _count(f"SELECT COUNT(*) FROM snapshots WHERE ({cats[name]}) AND {guard}", [cut])
+                    if cut is not None
+                    else 0
+                )
                 for name, cut in cutoffs.items()
             }
             cited_kept = _count(f"SELECT COUNT(*) FROM snapshots WHERE {elig} AND {cited}", p)
-            actual_kept = (_count(f"SELECT COUNT(*) FROM snapshots WHERE {elig} AND NOT {cited} "
-                                  f"AND ({actual})", p) if protect_actual else 0)
+            actual_kept = (
+                _count(f"SELECT COUNT(*) FROM snapshots WHERE {elig} AND NOT {cited} AND ({actual})", p)
+                if protect_actual
+                else 0
+            )
             total = counts["fixture"] + counts["old"]
-            retained = {"cited_snapshots_retained": cited_kept,
-                        "actual_snapshots_retained": actual_kept,
-                        "snapshot_reference_break_count": 0}
+            retained = {
+                "cited_snapshots_retained": cited_kept,
+                "actual_snapshots_retained": actual_kept,
+                "snapshot_reference_break_count": 0,
+            }
 
             if dry_run:
                 return {
@@ -1259,8 +1332,7 @@ class PurgeRepo:
 
         return await self._db.run_async(_do)
 
-    async def purge_agent_audit(self, *, retention_days: int | None = 90,
-                                dry_run: bool = True) -> dict[str, Any]:
+    async def purge_agent_audit(self, *, retention_days: int | None = 90, dry_run: bool = True) -> dict[str, Any]:
         """Purge agent-tier / extractor audit rows older than the retention window.
 
         Eligibility:
@@ -1277,57 +1349,72 @@ class PurgeRepo:
         disabled = cutoff is None
         # Runs cited by an open or escalated finding keep their row and evidence (the finding
         # is still being reviewed / tracked as an issue and must stay verifiable).
-        cited_runs = ("SELECT run_id FROM agent_findings WHERE status IN ('open', 'escalated') "
-                      "UNION SELECT last_run_id FROM agent_findings "
-                      "WHERE status IN ('open', 'escalated') AND last_run_id IS NOT NULL")
-        runs_pred = ("status NOT IN ('queued', 'running') AND started_at < ? "
-                     f"AND COALESCE(finished_at, started_at) < ? AND run_id NOT IN ({cited_runs})")
+        cited_runs = (
+            "SELECT run_id FROM agent_findings WHERE status IN ('open', 'escalated') "
+            "UNION SELECT last_run_id FROM agent_findings "
+            "WHERE status IN ('open', 'escalated') AND last_run_id IS NOT NULL"
+        )
+        runs_pred = (
+            "status NOT IN ('queued', 'running') AND started_at < ? "
+            f"AND COALESCE(finished_at, started_at) < ? AND run_id NOT IN ({cited_runs})"
+        )
         runs_sub = f"SELECT run_id FROM agent_runs WHERE {runs_pred}"
-        orphan_pred = (f"recorded_at < ? AND run_id NOT IN (SELECT run_id FROM agent_runs) "
-                       f"AND run_id NOT IN ({cited_runs})")
+        orphan_pred = (
+            f"recorded_at < ? AND run_id NOT IN (SELECT run_id FROM agent_runs) AND run_id NOT IN ({cited_runs})"
+        )
 
         def _count(sql: str, params: list[Any]) -> int:
-            return int(self._db._db.execute(sql, params).fetchone()[0])
+            return int(cast(tuple, self._db._db.execute(sql, params).fetchone())[0])
 
         def _do():
             if disabled:
                 counts = {"agent_runs": 0, "agent_evidence": 0, "extractor_runs": 0}
-                breaks = {"producer_run_reference_break_count": 0,
-                          "extractor_intelligence_reference_break_count": 0}
+                breaks = {"producer_run_reference_break_count": 0, "extractor_intelligence_reference_break_count": 0}
             else:
                 c2 = [cutoff, cutoff]
                 counts = {
                     "agent_runs": _count(f"SELECT COUNT(*) FROM agent_runs WHERE {runs_pred}", c2),
                     "agent_evidence": _count(
-                        f"SELECT COUNT(*) FROM agent_evidence WHERE run_id IN ({runs_sub}) "
-                        f"OR ({orphan_pred})", [*c2, cutoff]),
-                    "extractor_runs": _count(
-                        "SELECT COUNT(*) FROM extractor_runs WHERE created_at < ?", [cutoff]),
+                        f"SELECT COUNT(*) FROM agent_evidence WHERE run_id IN ({runs_sub}) OR ({orphan_pred})",
+                        [*c2, cutoff],
+                    ),
+                    "extractor_runs": _count("SELECT COUNT(*) FROM extractor_runs WHERE created_at < ?", [cutoff]),
                 }
                 breaks = {
                     "producer_run_reference_break_count": _count(
-                        f"SELECT COUNT(*) FROM intelligence WHERE producer_run_id IN ({runs_sub})", c2),
+                        f"SELECT COUNT(*) FROM intelligence WHERE producer_run_id IN ({runs_sub})", c2
+                    ),
                     "extractor_intelligence_reference_break_count": _count(
                         "SELECT COUNT(*) FROM extractor_runs x WHERE x.created_at < ? AND EXISTS "
                         "(SELECT 1 FROM intelligence i WHERE i.intelligence_id = x.intelligence_id)",
-                        [cutoff]),
+                        [cutoff],
+                    ),
                 }
             total = sum(counts.values())
             disabled_categories = ["agent_audit"] if disabled else []
             if dry_run:
-                return {"dry_run": True, **{f"{t}_eligible": n for t, n in counts.items()},
-                        "total_eligible": total, **breaks, "deleted": 0,
-                        "disabled_categories": disabled_categories}
+                return {
+                    "dry_run": True,
+                    **{f"{t}_eligible": n for t, n in counts.items()},
+                    "total_eligible": total,
+                    **breaks,
+                    "deleted": 0,
+                    "disabled_categories": disabled_categories,
+                }
             if disabled:
-                return {"dry_run": False, **{f"{t}_deleted": 0 for t in counts},
-                        "total_deleted": 0, "disabled_categories": disabled_categories}
+                return {
+                    "dry_run": False,
+                    **{f"{t}_deleted": 0 for t in counts},
+                    "total_deleted": 0,
+                    "disabled_categories": disabled_categories,
+                }
             c2 = [cutoff, cutoff]
             self._db._db.execute("BEGIN")
             try:
                 # Evidence first (it is selected through its run), then the runs.
                 self._db._db.execute(
-                    f"DELETE FROM agent_evidence WHERE run_id IN ({runs_sub}) OR ({orphan_pred})",
-                    [*c2, cutoff])
+                    f"DELETE FROM agent_evidence WHERE run_id IN ({runs_sub}) OR ({orphan_pred})", [*c2, cutoff]
+                )
                 self._db._db.execute(f"DELETE FROM agent_runs WHERE {runs_pred}", c2)
                 self._db._db.execute("DELETE FROM extractor_runs WHERE created_at < ?", [cutoff])
                 self._db._db.execute("COMMIT")
@@ -1349,6 +1436,7 @@ class PurgeRepo:
     async def row_count_alert_check(self, threshold: int = 100000) -> dict[str, Any]:
         """Check if any table exceeds the alert threshold. Log WARNING if so."""
         import logging as _logging
+
         _logger = _logging.getLogger(__name__)
 
         from alt_agi.storage.duckdb_database import MONITORED_TABLES  # noqa: PLC0415
@@ -1369,7 +1457,9 @@ class PurgeRepo:
             for t, c in alerts.items():
                 _logger.warning(
                     "duckdb table %s has %d rows (threshold %d) — consider running POST /v1/db/purge",
-                    t, c, threshold,
+                    t,
+                    c,
+                    threshold,
                 )
         return {
             "counts": counts,

@@ -1,7 +1,7 @@
 """Snapshot publication and retrieval — DuckDB backed, canonical response."""
+
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, datetime
 from typing import Any
@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
+from alt_agi.contracts.core import SourceType
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import (
     evidence_source_error,
@@ -19,7 +21,6 @@ from alt_agi.contracts.core import SnapshotType, SourceSnapshot
 from alt_agi.storage.duckdb_database import SESSION_DATE_INFERRED_TYPES, get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
-    ConflictError,
     SnapshotRepo,
     isolation_description,
 )
@@ -29,9 +30,13 @@ router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
 _VALID_SNAPSHOT_TYPES = {t.value for t in SnapshotType}
 _VALID_QUALITY = {"COMPLETE", "PARTIAL", "UNAVAILABLE"}
 _VALID_SOURCE_TYPES = {
-    "LIVE_ACTUAL", "PAPER_ACTUAL", "HISTORICAL_REPLAY",
-    "SHADOW_SIMULATION", "PUBLIC_OBSERVATION",
-    "SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE",
+    SourceType.LIVE_ACTUAL.value,
+    SourceType.PAPER_ACTUAL.value,
+    SourceType.HISTORICAL_REPLAY.value,
+    SourceType.SHADOW_SIMULATION.value,
+    SourceType.PUBLIC_OBSERVATION.value,
+    SourceType.SYNTHETIC_FIXTURE.value,
+    SourceType.QUARANTINED_FIXTURE.value,
 }
 
 
@@ -69,13 +74,24 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
         except (ValueError, TypeError):
             pass
     ctx = body.get("context") or {}
-    for ctx_field in ("installation_id", "environment", "account_ref", "strategy_id",
-                      "strategy_version", "config_digest", "data_feed", "source_type"):
+    for ctx_field in (
+        "installation_id",
+        "environment",
+        "account_ref",
+        "strategy_id",
+        "strategy_version",
+        "config_digest",
+        "data_feed",
+        "source_type",
+    ):
         if not ctx.get(ctx_field):
             got = "missing" if ctx_field not in ctx else f"got {ctx.get(ctx_field)!r}"
-            hint = (" (the broker account reference scopes environment isolation and "
-                    "provenance; it is required on every snapshot type, incl. TRADE_OUTCOME)"
-                    if ctx_field == "account_ref" else "")
+            hint = (
+                " (the broker account reference scopes environment isolation and "
+                "provenance; it is required on every snapshot type, incl. TRADE_OUTCOME)"
+                if ctx_field == "account_ref"
+                else ""
+            )
             errors.append(f"context.{ctx_field} required: must be a non-empty string, {got}{hint}")
     if ctx.get("source_type") not in _VALID_SOURCE_TYPES and ctx.get("source_type"):
         errors.append(f"context.source_type must be one of {sorted(_VALID_SOURCE_TYPES)}")
@@ -93,8 +109,11 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
     if not errors:
         # Contract-model validation (enum values, tz-aware timestamps, ordering).
         # content_digest is server-computed, so a placeholder satisfies the model.
-        candidate = {**body, "source_ref": body.get("source_ref") or "",
-                     "content_digest": body.get("content_digest") or ""}
+        candidate = {
+            **body,
+            "source_ref": body.get("source_ref") or "",
+            "content_digest": body.get("content_digest") or "",
+        }
         try:
             SourceSnapshot.model_validate(candidate)
         except ValidationError as exc:
@@ -129,7 +148,7 @@ def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
     inferred date is stored in the ``session_date`` column but is not client-supplied
     context, so it is excluded from the canonical digest (replays stay idempotent).
     """
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     if ctx.get("session_date"):
         return ctx.get("session_date"), False
     if body.get("snapshot_type") not in SESSION_DATE_INFERRED_TYPES:
@@ -138,8 +157,9 @@ def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
     return inferred, inferred is not None
 
 
-def snapshot_row(body: dict[str, Any], *, default_source_ref: str = "",
-                 default_quality: str | None = None) -> dict[str, Any]:
+def snapshot_row(
+    body: dict[str, Any], *, default_source_ref: str = "", default_quality: str | None = None
+) -> dict[str, Any]:
     """Flat repository row for a validated snapshot body (shared by POST and import)."""
     context = body.get("context") or {}
     session_date, inferred = resolve_session_date(body)
@@ -181,7 +201,7 @@ async def create_snapshot(
 ) -> dict:
     forbid_agent_principal(_auth, "snapshots (observations)")
     errors = _validate_snapshot(body)
-    _ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    _ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     enforce_record_access(_auth, _ctx.get("source_type"), _ctx.get("environment"))
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
@@ -194,15 +214,16 @@ async def create_snapshot(
     row["produced_by"] = getattr(_auth, "name", None)
 
     repo = _repo()
-    try:
-        result = await repo.insert(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await repo.insert(row)  # ConflictError -> 409 (alt_agi.api.errors)
 
     stored = await repo.get_by_id(snapshot_id)
     if result == "exists":
-        return {"created": False, "snapshot_id": snapshot_id, "snapshot": stored,
-                "canonical_digest": stored.get("canonical_digest") if stored else None}
+        return {
+            "created": False,
+            "snapshot_id": snapshot_id,
+            "snapshot": stored,
+            "canonical_digest": stored.get("canonical_digest") if stored else None,
+        }
     return {
         "created": True,
         "snapshot_id": snapshot_id,
@@ -220,21 +241,23 @@ async def list_snapshots(
     environment: str | None = Query(
         None,
         description="paper | live. PAPER_ACTUAL only for paper, LIVE_ACTUAL only for live; "
-                    "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
+        "PUBLIC_OBSERVATION always. Omitted → PUBLIC_OBSERVATION only (fail closed).",
     ),
     exclude_fixtures: bool = Query(True, description="false → also return research/fixture snapshots"),
     known_at: str | None = Query(
         None,
         description="Point-in-time read (ISO-8601, tz-aware): only snapshots with server "
-                    "recorded_at <= known_at, isolated by the source_type in force then "
-                    "(a quarantine logged after known_at does not hide them). Omitted → current state.",
+        "recorded_at <= known_at, isolated by the source_type in force then "
+        "(a quarantine logged after known_at does not hide them). Omitted → current state.",
     ),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     trusted_candidate_producers: bool = Query(
-        False, description="true → only snapshots produced by a trusted CANDIDATES producer "
-                           "(ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS, the pipeline principal, admins; "
-                           "pre-migration legacy rows) — filtered before limit (pipeline polling)."),
+        False,
+        description="true → only snapshots produced by a trusted CANDIDATES producer "
+        "(ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS, the pipeline principal, admins; "
+        "pre-migration legacy rows) — filtered before limit (pipeline polling).",
+    ),
     _auth=Depends(require_token),
 ) -> dict:
     """List snapshots (newest recorded first) with environment isolation.
@@ -249,8 +272,11 @@ async def list_snapshots(
     if trusted_candidate_producers:
         from alt_agi.api.provenance import candidate_snapshot_producers  # noqa: PLC0415
         from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY  # noqa: PLC0415
-        producer_filter = {"produced_by_in": candidate_snapshot_producers(),
-                           "legacy_before": await get_duck().get_metadata(SNAPSHOT_PRODUCED_BY_SINCE_KEY)}
+
+        producer_filter = {
+            "produced_by_in": candidate_snapshot_producers(),
+            "legacy_before": await get_duck().get_metadata(SNAPSHOT_PRODUCED_BY_SINCE_KEY),
+        }
     rows = await repo.list(
         **producer_filter,
         known_at=known,
@@ -279,7 +305,7 @@ async def get_snapshot(snapshot_id: str, _auth=Depends(require_token)) -> dict:
     repo = _repo()
     row = await repo.get_by_id(snapshot_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
+        raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     return row

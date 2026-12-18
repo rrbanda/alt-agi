@@ -1,4 +1,5 @@
 """Operational endpoints — GET /v1/ops/freshness, ops alerts (/v1/ops/alerts*)."""
+
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -39,9 +40,9 @@ async def freshness(
 
 # ── Ops alerts ────────────────────────────────────────────────────────────────
 
+
 @router.post("/alerts/webhook", dependencies=[Depends(ops_alerts_limit)])
-async def alertmanager_webhook(payload: AlertmanagerWebhook,
-                               principal: Principal = Depends(require_token)) -> dict:
+async def alertmanager_webhook(payload: AlertmanagerWebhook, principal: Principal = Depends(require_token)) -> dict:
     """Alertmanager webhook receiver (``webhook_configs``, payload version "4").
 
     Only ALT_AGI_MONITORING_PRINCIPALS (a role principal confined to this endpoint and
@@ -78,13 +79,16 @@ async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(requ
         # A restricted principal may not create environment-neutral alerts (visible to all).
         allowed = sorted(e for e in principal.environments if e in alerts_mod.ACCOUNT_ENVIRONMENTS)
         if len(allowed) != 1:
-            raise HTTPException(status_code=422, detail={
-                "error": "ENVIRONMENT_REQUIRED",
-                "detail": f"environment must be one of {allowed} for this principal"})
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "ENVIRONMENT_REQUIRED",
+                    "detail": f"environment must be one of {allowed} for this principal",
+                },
+            )
         env = allowed[0]
     try:
-        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name,
-                                              environment=env)
+        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name, environment=env)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
@@ -108,5 +112,6 @@ async def list_alerts(
     if since is not None and since.tzinfo is None:
         raise HTTPException(status_code=422, detail="since must be timezone-aware")
     severities = [s.strip().lower() for s in severity.split(",") if s.strip()] if severity else None
-    return await alerts_mod.summary(get_duck(), environments=principal.environments, status=status,
-                                    severities=severities, since=since, limit=limit)
+    return await alerts_mod.summary(
+        get_duck(), environments=principal.environments, status=status, severities=severities, since=since, limit=limit
+    )

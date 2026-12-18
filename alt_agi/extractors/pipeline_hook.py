@@ -6,6 +6,7 @@ status, category, catalyst_type and catalyst_confidence (which drive the ranking
 boost) are never read or written here. Anything that goes wrong is reported as a
 limitation string and the deterministic items are returned untouched.
 """
+
 from __future__ import annotations
 
 import logging
@@ -20,34 +21,47 @@ from alt_agi.extractors.tasks import TASKS, build_input
 logger = logging.getLogger(__name__)
 
 # Keys this module may add to a catalyst item. Tests assert nothing else changes.
-SHADOW_KEYS = frozenset({
-    "llm_label", "llm_direction", "llm_confidence", "llm_is_material",
-    "llm_evidence_refs", "llm_flags", "extractor_run_id",
-    "llm_dilutive", "llm_dilution_instrument", "llm_dilution_confidence",
-    "dilution_extractor_run_id",
-})
+SHADOW_KEYS = frozenset(
+    {
+        "llm_label",
+        "llm_direction",
+        "llm_confidence",
+        "llm_is_material",
+        "llm_evidence_refs",
+        "llm_flags",
+        "extractor_run_id",
+        "llm_dilutive",
+        "llm_dilution_instrument",
+        "llm_dilution_confidence",
+        "dilution_extractor_run_id",
+    }
+)
 
 
 def _attach(item: dict[str, Any], outcome: ExtractionOutcome) -> None:
     p = outcome.parsed or {}
     refs = [outcome.id_map.get(e, e) for e in p.get("evidence_ids", [])]
     if outcome.task == "catalyst_classification":
-        item.update({
-            "llm_label": p["label"],
-            "llm_direction": p["direction"],
-            "llm_confidence": round(float(p["confidence"]), 4),
-            "llm_is_material": p["is_material"],
-            "llm_evidence_refs": refs,
-            "llm_flags": list(outcome.flags),
-            "extractor_run_id": outcome.run_id,
-        })
+        item.update(
+            {
+                "llm_label": p["label"],
+                "llm_direction": p["direction"],
+                "llm_confidence": round(float(p["confidence"]), 4),
+                "llm_is_material": p["is_material"],
+                "llm_evidence_refs": refs,
+                "llm_flags": list(outcome.flags),
+                "extractor_run_id": outcome.run_id,
+            }
+        )
     elif outcome.task == "dilution_detection":
-        item.update({
-            "llm_dilutive": p["is_dilutive"],
-            "llm_dilution_instrument": p["instrument"],
-            "llm_dilution_confidence": round(float(p["confidence"]), 4),
-            "dilution_extractor_run_id": outcome.run_id,
-        })
+        item.update(
+            {
+                "llm_dilutive": p["is_dilutive"],
+                "llm_dilution_instrument": p["instrument"],
+                "llm_dilution_confidence": round(float(p["confidence"]), 4),
+                "dilution_extractor_run_id": outcome.run_id,
+            }
+        )
 
 
 def annotate_catalysts(
@@ -81,8 +95,13 @@ def annotate_catalysts(
         for task in tasks:
             jobs.append((sym, task, inp, id_map))
 
-    summary = {"limitations": limitations, "annotated": 0, "runs": len(jobs),
-               "failed": 0, "unfinished": 0}
+    summary: dict[str, Any] = {
+        "limitations": limitations,
+        "annotated": 0,
+        "runs": len(jobs),
+        "failed": 0,
+        "unfinished": 0,
+    }
     if not jobs:
         return summary
 
@@ -90,8 +109,9 @@ def annotate_catalysts(
     pool = ThreadPoolExecutor(max_workers=max(1, max_concurrency), thread_name_prefix="extractor")
     try:
         futures = {
-            pool.submit(extractor.run, task, inp, intelligence_id=intelligence_id, id_map=id_map,
-                        metadata={"symbol": sym}): sym
+            pool.submit(
+                extractor.run, task, inp, intelligence_id=intelligence_id, id_map=id_map, metadata={"symbol": sym}
+            ): sym
             for sym, task, inp, id_map in jobs
         }
         done, not_done = wait(futures, timeout=max(0.0, budget_seconds))

@@ -3,6 +3,7 @@
 Produced by ``alt_agi.analytics.intel_gate_value.evaluate`` (deterministic, no LLM).
 See docs/reference/api/analytics.md for the definitions and caveats.
 """
+
 from __future__ import annotations
 
 from typing import Literal
@@ -53,8 +54,8 @@ class GateVerdictBlock(_M):
     reason: str
     evaluable_sessions: int
     gated_trades: int
-    doubtful_trades: int = 0      # the only trades the gate can change (approved effect is 0)
-    nonzero_sessions: int = 0     # complete sessions whose gate effect is not 0
+    doubtful_trades: int = 0  # the only trades the gate can change (approved effect is 0)
+    nonzero_sessions: int = 0  # complete sessions whose gate effect is not 0
     sessions_helped: int
     sessions_hurt: int
     sessions_neutral: int
@@ -131,6 +132,7 @@ class GateDataAvailability(_M):
 
 class IntelligenceGateValue(_M):
     """Does the AI intelligence gate improve results versus trading without it?"""
+
     method_version: str
     environment: str | None
     strategy_id: str | None

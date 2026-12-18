@@ -7,16 +7,18 @@ async event loop unblocked. Results cached 5 minutes.
 Primary use: ORB candidate pre-filter at market open — stocks gapping up with
 elevated relative volume are the starting universe for the ORB strategy.
 """
+
 from __future__ import annotations
 
 import asyncio
 import logging
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import (
     cache_get,
     cache_put,
@@ -44,16 +46,17 @@ def _safe_float(val: Any) -> float | None:
     except (TypeError, ValueError):
         return None
 
+
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_TTL = 300.0
 
 
 def _now_utc_str() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 _ET = ZoneInfo("America/New_York")
-_FULL_SET_LIMIT = 3000   # fetch-all for local ranking; matching sets after floors are far smaller
+_FULL_SET_LIMIT = 3000  # fetch-all for local ranking; matching sets after floors are far smaller
 
 SessionPhase = Literal["premarket", "regular"]
 
@@ -66,7 +69,7 @@ def current_session_phase(now: datetime | None = None) -> SessionPhase:
     premarket_* columns describe today. Callers use this to pick which columns
     represent "today's gap".
     """
-    now_et = (now or datetime.now(timezone.utc)).astimezone(_ET)
+    now_et = (now or datetime.now(UTC)).astimezone(_ET)
     open_et = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
     return "premarket" if now_et < open_et else "regular"
 
@@ -108,12 +111,23 @@ def _run_scan_sync(
     try:
         from tradingview_screener import Query, col  # noqa: PLC0415
     except ImportError:
-        return with_errors({
-            "available": False,
-            "results": [],
-            "limitations": ["TRADINGVIEW_SCREENER_NOT_INSTALLED: pip install tradingview-screener"],
-        }, [data_error("tradingview", "unavailable", "tradingview-screener is not installed",
-                       retryable=False, absence="gappers or movers", reason="not_installed")])
+        return with_errors(
+            {
+                "available": False,
+                "results": [],
+                "limitations": ["TRADINGVIEW_SCREENER_NOT_INSTALLED: pip install tradingview-screener"],
+            },
+            [
+                data_error(
+                    "tradingview",
+                    "unavailable",
+                    "tradingview-screener is not installed",
+                    retryable=False,
+                    absence="gappers or movers",
+                    reason="not_installed",
+                )
+            ],
+        )
 
     phase = phase or current_session_phase()
     gap_field = "premarket_change" if phase == "premarket" else "gap"
@@ -127,7 +141,7 @@ def _run_scan_sync(
         filters = [
             col("exchange").isin(exchanges),
             col("type") == "stock",
-            col("is_primary") == True,   # noqa: E712
+            col("is_primary") == True,  # noqa: E712
             col("close") >= min_price,
             col("average_volume_10d_calc") >= min_volume,
         ]
@@ -144,11 +158,23 @@ def _run_scan_sync(
         q = (
             Query()
             .select(
-                "name", "close", "open", "gap", "change",
-                "relative_volume_10d_calc", "volume",
-                "average_volume_10d_calc", "market_cap_basic",
-                "EMA20", "EMA50", "RSI", "ATR",
-                "premarket_close", "premarket_change", "premarket_gap", "premarket_volume",
+                "name",
+                "close",
+                "open",
+                "gap",
+                "change",
+                "relative_volume_10d_calc",
+                "volume",
+                "average_volume_10d_calc",
+                "market_cap_basic",
+                "EMA20",
+                "EMA50",
+                "RSI",
+                "ATR",
+                "premarket_close",
+                "premarket_change",
+                "premarket_gap",
+                "premarket_volume",
                 "sector",
             )
             .where(*filters)
@@ -161,40 +187,45 @@ def _run_scan_sync(
         results = []
         for _, row in raw.iterrows():
             tv_rvol = _safe_float(row.get("relative_volume_10d_calc"))
-            results.append({
-                "symbol":               row.get("name"),
-                "close":                _safe_float(row.get("close")),
-                "open":                 _safe_float(row.get("open")),
-                "gap_pct":              _safe_float(row.get(gap_field)),
-                "gap_basis":            gap_field,
-                "session_phase":        phase,
-                "prior_session_gap_pct": _safe_float(row.get("gap")) if phase == "premarket" else None,
-                "change_pct":           _safe_float(row.get("change")),
-                "relative_volume":      None if phase == "premarket" else tv_rvol,
-                "prior_session_relative_volume": tv_rvol if phase == "premarket" else None,
-                "volume":               int(v) if (v := _safe_float(row.get("volume"))) is not None else None,
-                "avg_volume_10d":       int(v) if (v := _safe_float(row.get("average_volume_10d_calc"))) is not None else None,
-                "market_cap":           _safe_float(row.get("market_cap_basic")),
-                "rsi":                  _safe_float(row.get("RSI")),
-                "atr":                  _safe_float(row.get("ATR")),
-                "ema20":                _safe_float(row.get("EMA20")),
-                "ema50":                _safe_float(row.get("EMA50")),
-                "premarket_close":      _safe_float(row.get("premarket_close")),
-                "premarket_change_pct": _safe_float(row.get("premarket_change")),
-                "premarket_gap_pct":    _safe_float(row.get("premarket_gap")),
-                "premarket_volume":     _safe_float(row.get("premarket_volume")),
-                "sector":               (str(row.get("sector")) if row.get("sector") not in (None, "") and str(row.get("sector")) != "nan" else None),
-            })
+            results.append(
+                {
+                    "symbol": row.get("name"),
+                    "close": _safe_float(row.get("close")),
+                    "open": _safe_float(row.get("open")),
+                    "gap_pct": _safe_float(row.get(gap_field)),
+                    "gap_basis": gap_field,
+                    "session_phase": phase,
+                    "prior_session_gap_pct": _safe_float(row.get("gap")) if phase == "premarket" else None,
+                    "change_pct": _safe_float(row.get("change")),
+                    "relative_volume": None if phase == "premarket" else tv_rvol,
+                    "prior_session_relative_volume": tv_rvol if phase == "premarket" else None,
+                    "volume": int(v) if (v := _safe_float(row.get("volume"))) is not None else None,
+                    "avg_volume_10d": int(v)
+                    if (v := _safe_float(row.get("average_volume_10d_calc"))) is not None
+                    else None,
+                    "market_cap": _safe_float(row.get("market_cap_basic")),
+                    "rsi": _safe_float(row.get("RSI")),
+                    "atr": _safe_float(row.get("ATR")),
+                    "ema20": _safe_float(row.get("EMA20")),
+                    "ema50": _safe_float(row.get("EMA50")),
+                    "premarket_close": _safe_float(row.get("premarket_close")),
+                    "premarket_change_pct": _safe_float(row.get("premarket_change")),
+                    "premarket_gap_pct": _safe_float(row.get("premarket_gap")),
+                    "premarket_volume": _safe_float(row.get("premarket_volume")),
+                    "sector": (
+                        str(row.get("sector"))
+                        if row.get("sector") not in (None, "") and str(row.get("sector")) != "nan"
+                        else None
+                    ),
+                }
+            )
             r = results[-1]
             pm_vol, pm_px, adv = r["premarket_volume"], r["premarket_close"] or r["close"], r["avg_volume_10d"]
             r["premarket_dollar_volume"] = pm_vol * pm_px if pm_vol is not None and pm_px else None
             r["premarket_rvol"] = pm_vol / adv if pm_vol is not None and adv else None
 
         if min_premarket_dollar_volume > 0:
-            results = [
-                r for r in results
-                if (r.get("premarket_dollar_volume") or 0) >= min_premarket_dollar_volume
-            ]
+            results = [r for r in results if (r.get("premarket_dollar_volume") or 0) >= min_premarket_dollar_volume]
         if local_rank:
             results.sort(key=lambda r: r.get("premarket_rvol") or 0.0, reverse=True)
         results = results[:limit]
@@ -212,11 +243,14 @@ def _run_scan_sync(
 
     except Exception as exc:
         logger.debug("TradingView scan failed: %s", exc)
-        return with_errors({
-            "available": False,
-            "results": [],
-            "limitations": [f"TRADINGVIEW_SCREENER_ERROR: {type(exc).__name__}: {exc}"],
-        }, [error_from_exception("tradingview", exc, absence="gappers or movers")])
+        return with_errors(
+            {
+                "available": False,
+                "results": [],
+                "limitations": [f"TRADINGVIEW_SCREENER_ERROR: {type(exc).__name__}: {exc}"],
+            },
+            [error_from_exception("tradingview", exc, absence="gappers or movers")],
+        )
 
 
 def clean_scan_rows(
@@ -306,10 +340,18 @@ class TradingViewScreenerAdapter:
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
-            None, _run_scan_sync, min_gap_pct, min_rvol, min_price, min_volume, limit,
-            exchanges, phase, min_premarket_volume,
+            None,
+            _run_scan_sync,
+            min_gap_pct,
+            min_rvol,
+            min_price,
+            min_volume,
+            limit,
+            exchanges,
+            phase,
+            min_premarket_volume,
         )
-        result["source_type"] = "PUBLIC_OBSERVATION"
+        result["source_type"] = SourceType.PUBLIC_OBSERVATION.value
         result["retrieved_at"] = _now_utc_str()
         result["filters"] = {
             "min_gap_pct": min_gap_pct,

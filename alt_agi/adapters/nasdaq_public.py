@@ -17,6 +17,7 @@ No API key. Endpoints (checked 2026-12):
 
 Parsers are pure functions over the payload (tested on recorded fixtures).
 """
+
 from __future__ import annotations
 
 import logging
@@ -73,8 +74,7 @@ def parse_splits(data: Any) -> list[dict[str, Any]]:
         except ValueError:
             continue
         ratio = (r.get("ratio") or "").strip()
-        out.append({"symbol": sym, "ex_date": ex.isoformat(), "ratio": ratio,
-                    "reverse": _is_reverse_ratio(ratio)})
+        out.append({"symbol": sym, "ex_date": ex.isoformat(), "ratio": ratio, "reverse": _is_reverse_ratio(ratio)})
     return out
 
 
@@ -109,13 +109,15 @@ def parse_halts(xml_text: str) -> list[dict[str, Any]]:
             continue
         halted_at = _et(_tag(item, "HaltDate"), _tag(item, "HaltTime"))
         resumed_at = _et(_tag(item, "ResumptionDate"), _tag(item, "ResumptionTradeTime"))
-        out.append({
-            "symbol": sym,
-            "market": _tag(item, "Market") or None,
-            "reason_code": _tag(item, "ReasonCode") or None,
-            "halted_at": halted_at.isoformat() if halted_at else None,
-            "resumption_trade_at": resumed_at.isoformat() if resumed_at else None,
-        })
+        out.append(
+            {
+                "symbol": sym,
+                "market": _tag(item, "Market") or None,
+                "reason_code": _tag(item, "ReasonCode") or None,
+                "halted_at": halted_at.isoformat() if halted_at else None,
+                "resumption_trade_at": resumed_at.isoformat() if resumed_at else None,
+            }
+        )
     return out
 
 
@@ -137,27 +139,35 @@ def halt_status(halts: list[dict[str, Any]], symbol: str, now: datetime) -> dict
         status = "RESUMED_TODAY"
     else:
         status = "NOT_HALTED"
-    return {"status": status, "reason_code": latest.get("reason_code"),
-            "halted_at": latest["halted_at"], "resumption_trade_at": resume,
-            "halts_today": sum(1 for h in mine if _day(h["halted_at"]) == today)}
+    return {
+        "status": status,
+        "reason_code": latest.get("reason_code"),
+        "halted_at": latest["halted_at"],
+        "resumption_trade_at": resume,
+        "halts_today": sum(1 for h in mine if _day(h["halted_at"]) == today),
+    }
 
 
 # ── Fetchers ──────────────────────────────────────────────────────────────────
+
 
 def fetch_earnings(day: date | str) -> dict[str, Any]:
     d = day if isinstance(day, str) else day.isoformat()
 
     def _load() -> dict[str, Any]:
         res = fetch("nasdaq_earnings", EARNINGS_URL, params={"date": d}, headers=_JSON_HEADERS)
-        base = {"date": d, "retrieved_at": res.retrieved_at.isoformat(),
-                "source_url": f"{EARNINGS_URL}?date={d}"}
+        base = {"date": d, "retrieved_at": res.retrieved_at.isoformat(), "source_url": f"{EARNINGS_URL}?date={d}"}
         if not res.ok:
             return {**base, "available": False, "by_symbol": {}, "error": f"NASDAQ_EARNINGS_UNAVAILABLE: {res.error}"}
         try:
             return {**base, "available": True, "by_symbol": parse_earnings(res.json()), "error": None}
         except Exception as exc:
-            return {**base, "available": False, "by_symbol": {},
-                    "error": f"NASDAQ_EARNINGS_PARSE_ERROR: {type(exc).__name__}"}
+            return {
+                **base,
+                "available": False,
+                "by_symbol": {},
+                "error": f"NASDAQ_EARNINGS_PARSE_ERROR: {type(exc).__name__}",
+            }
 
     return _EARN_CACHE.get_or_load(d, _load)
 
@@ -171,8 +181,12 @@ def fetch_splits() -> dict[str, Any]:
         try:
             return {**base, "available": True, "splits": parse_splits(res.json()), "error": None}
         except Exception as exc:
-            return {**base, "available": False, "splits": [],
-                    "error": f"NASDAQ_SPLITS_PARSE_ERROR: {type(exc).__name__}"}
+            return {
+                **base,
+                "available": False,
+                "splits": [],
+                "error": f"NASDAQ_SPLITS_PARSE_ERROR: {type(exc).__name__}",
+            }
 
     return _SPLIT_CACHE.get_or_load("splits", _load)
 

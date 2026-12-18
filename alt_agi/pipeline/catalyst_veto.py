@@ -49,13 +49,15 @@ is documented inconsistently, so the time is read as US/Eastern wall-clock time.
 the later of the two readings, so a filing made during the session is never missed. The
 cost is that a filing from the previous afternoon can be counted.
 """
+
 from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date, datetime, time as dtime, timezone
+from datetime import date, datetime, time as dtime, UTC
 from typing import Any
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.market_calendar import ET, previous_trading_day, session_close_et
 
 METHOD_VERSION = "catalyst-veto-v1"
@@ -63,19 +65,27 @@ OFFERING_PRICED_FORMS = frozenset({"424B1", "424B4", "424B5"})
 OFFERING_REGISTERED_FORMS = frozenset({"S-1", "F-1"})
 LATE_FILING_FORMS = frozenset({"NT 10-K", "NT 10-Q", "NT 20-F"})
 DELISTING_FORMS = frozenset({"25", "25-NSE"})
-ITEM_REASONS = {"3.02": "UNREGISTERED_EQUITY_SALE", "3.01": "DELISTING",
-                "4.02": "NON_RELIANCE", "1.03": "BANKRUPTCY"}
-REASONS = ("OFFERING_PRICED", "OFFERING_REGISTERED", "UNREGISTERED_EQUITY_SALE", "DELISTING",
-           "DELISTING_FORM25", "NON_RELIANCE", "BANKRUPTCY", "LATE_FILING")
+ITEM_REASONS = {"3.02": "UNREGISTERED_EQUITY_SALE", "3.01": "DELISTING", "4.02": "NON_RELIANCE", "1.03": "BANKRUPTCY"}
+REASONS = (
+    "OFFERING_PRICED",
+    "OFFERING_REGISTERED",
+    "UNREGISTERED_EQUITY_SALE",
+    "DELISTING",
+    "DELISTING_FORM25",
+    "NON_RELIANCE",
+    "BANKRUPTCY",
+    "LATE_FILING",
+)
 # Reported but NOT vetoing: EDGAR submissions do not say whether a 424B5 takedown or a Form 25
 # concerns equity or a debt series (a maturing note's Form 25, a corporate bond takedown), so
 # these would sticky-block good large-cap entries. Observed until measured.
 # 8-K item 3.01 too: voluntary exchange transfers (NYSE↔Nasdaq) and debt-series delisting
 # notices file it, so it misfires on large caps the same way.
 # 8-K item 3.02 too: stock issued in acquisitions / note conversions files it, not only PIPEs.
-OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25", "DELISTING",
-                                          "UNREGISTERED_EQUITY_SALE"})
-CHECK_BUDGET_SECONDS = 12.0      # whole request: under the worker's 20 s timeout
+OBSERVE_ONLY: frozenset[str] = frozenset(
+    {"OFFERING_PRICED", "DELISTING_FORM25", "DELISTING", "UNREGISTERED_EQUITY_SALE"}
+)
+CHECK_BUDGET_SECONDS = 12.0  # whole request: under the worker's 20 s timeout
 PER_SYMBOL_TIMEOUT_SECONDS = 4.0
 FINANCIAL_SIC = range(6000, 6300)
 # Trust registrants (asset-backed, commodity, unit investment trusts): S-1/F-1 launches a
@@ -91,7 +101,7 @@ def window_start(session_date: date) -> datetime:
     close = session_close_et(prev)
     if close is None:  # defensive: previous_trading_day always returns a session
         close = datetime.combine(prev, dtime(16, 0), tzinfo=ET)
-    return close.astimezone(timezone.utc)
+    return close.astimezone(UTC)
 
 
 def accepted_utc(raw: Any) -> datetime | None:
@@ -103,7 +113,7 @@ def accepted_utc(raw: Any) -> datetime | None:
         naive = datetime.fromisoformat(s.split(".")[0])
     except ValueError:
         return None
-    return naive.replace(tzinfo=None).replace(tzinfo=ET).astimezone(timezone.utc)
+    return naive.replace(tzinfo=None).replace(tzinfo=ET).astimezone(UTC)
 
 
 def _sic(raw: Any) -> int | None:
@@ -113,8 +123,9 @@ def _sic(raw: Any) -> int | None:
         return None
 
 
-def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
-           until: datetime | None = None) -> dict[str, Any]:
+def assess(
+    filings: list[dict[str, Any]], *, sic: Any, since: datetime, until: datetime | None = None
+) -> dict[str, Any]:
     """Pure rule evaluation for one issuer. Returns {veto, reasons, matched}."""
     sic_code = _sic(sic)
     financial = (sic_code or 0) in FINANCIAL_SIC
@@ -137,16 +148,22 @@ def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
             hit.append("LATE_FILING")
         if form in DELISTING_FORMS:
             hit.append("DELISTING_FORM25")
-        if form == "8-K":   # the original only; an 8-K/A re-files an earlier event
+        if form == "8-K":  # the original only; an 8-K/A re-files an earlier event
             for item in f.get("items") or []:
                 r = ITEM_REASONS.get(str(item).strip())
                 if r:
                     hit.append(r)
         if hit:
             reasons.update(hit)
-            matched.append({"form": form, "items": list(f.get("items") or []),
-                            "accepted_at": f.get("accepted_at"),
-                            "accession_no": f.get("accession_no"), "reasons": sorted(set(hit))})
+            matched.append(
+                {
+                    "form": form,
+                    "items": list(f.get("items") or []),
+                    "accepted_at": f.get("accepted_at"),
+                    "accession_no": f.get("accession_no"),
+                    "reasons": sorted(set(hit)),
+                }
+            )
     vetoing = [r for r in REASONS if r in reasons and r not in OBSERVE_ONLY]
     observed = [r for r in REASONS if r in reasons and r in OBSERVE_ONLY]
     return {"veto": bool(vetoing), "reasons": vetoing, "observed": observed, "matched": matched}
@@ -169,40 +186,56 @@ def _err_text(err: Any) -> str | None:
     return type(err).__name__
 
 
-async def _check_one(adapter: Any, symbol: str, session_date: date, since: datetime,
-                     now: datetime) -> dict[str, Any]:
+async def _check_one(adapter: Any, symbol: str, session_date: date, since: datetime, now: datetime) -> dict[str, Any]:
     key = (session_date.isoformat(), symbol)
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
         return hit[1]
     cik, err = await adapter.lookup_cik(symbol)
     if cik is None:
-        out = {"status": "UNAVAILABLE" if err else "NOT_FOUND", "veto": False, "reasons": [],
-               "observed": [], "matched": [], "error": _err_text(err)}
+        out: dict[str, Any] = {
+            "status": "UNAVAILABLE" if err else "NOT_FOUND",
+            "veto": False,
+            "reasons": [],
+            "observed": [],
+            "matched": [],
+            "error": _err_text(err),
+        }
     else:
         filings, meta, ferr = await adapter.fetch_submissions(cik)
         if ferr:
-            out = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
-                   "matched": [], "error": _err_text(ferr)}
+            out = {
+                "status": "UNAVAILABLE",
+                "veto": False,
+                "reasons": [],
+                "observed": [],
+                "matched": [],
+                "error": _err_text(ferr),
+            }
         else:
-            out = {"status": "CHECKED", **assess(filings, sic=(meta or {}).get("sic"), since=since,
-                                                  until=now), "error": None}
+            out = {
+                "status": "CHECKED",
+                **assess(filings, sic=(meta or {}).get("sic"), since=since, until=now),
+                "error": None,
+            }
     out = {**out, "checked_at": now.isoformat()}
     _cache[key] = (time.monotonic(), out)
     return out
 
 
-async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any = None,
-                        now: datetime | None = None) -> dict[str, Any]:
+async def check_symbols(
+    session_date: date, symbols: list[str], *, adapter: Any = None, now: datetime | None = None
+) -> dict[str, Any]:
     """The ``CatalystVetoes`` payload for ``symbols`` (deduplicated, at most MAX_SYMBOLS)."""
     if adapter is None:
         from alt_agi.adapters.sec_edgar import SecEdgarAdapter  # noqa: PLC0415
+
         adapter = SecEdgarAdapter()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = window_start(session_date)
     # point-in-time: a past session is evaluated as of its close, never with later filings
     close = session_close_et(session_date)
-    until = min(now, close.astimezone(timezone.utc)) if close is not None else now
+    until = min(now, close.astimezone(UTC)) if close is not None else now
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))[:MAX_SYMBOLS]
     results: dict[str, dict[str, Any]] = {}
     loop = asyncio.get_running_loop()
@@ -210,17 +243,30 @@ async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any 
     for s in syms:  # sequential: the adapter enforces SEC's courtesy throttle
         left = deadline - loop.time()
         if left <= 0.2:
-            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
-                          "matched": [], "error": "time budget exhausted",
-                          "checked_at": now.isoformat()}
+            results[s] = {
+                "status": "UNAVAILABLE",
+                "veto": False,
+                "reasons": [],
+                "observed": [],
+                "matched": [],
+                "error": "time budget exhausted",
+                "checked_at": now.isoformat(),
+            }
             continue
         try:
             results[s] = await asyncio.wait_for(
-                _check_one(adapter, s, session_date, since, until),
-                min(PER_SYMBOL_TIMEOUT_SECONDS, left))
+                _check_one(adapter, s, session_date, since, until), min(PER_SYMBOL_TIMEOUT_SECONDS, left)
+            )
         except Exception as exc:  # noqa: BLE001 — one symbol never fails the batch
-            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
-                          "matched": [], "error": type(exc).__name__, "checked_at": now.isoformat()}
+            results[s] = {
+                "status": "UNAVAILABLE",
+                "veto": False,
+                "reasons": [],
+                "observed": [],
+                "matched": [],
+                "error": type(exc).__name__,
+                "checked_at": now.isoformat(),
+            }
     limitations = []
     n_unavail = sum(1 for r in results.values() if r["status"] == "UNAVAILABLE")
     if n_unavail:
@@ -235,6 +281,6 @@ async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any 
         "observe_only_reasons": sorted(OBSERVE_ONLY),
         "symbols": results,
         "limitations": limitations,
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
         "source": "SEC EDGAR submissions (data.sec.gov)",
     }
