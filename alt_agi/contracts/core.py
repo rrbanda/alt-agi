@@ -100,6 +100,11 @@ class SnapshotType(str, Enum):
     # ORB session universe (alt-backend intelligence-export /universe): the symbols the
     # worker watched for a session, with how each entered (scan / ADV fallback / ETF floor).
     UNIVERSE = "UNIVERSE"
+    # ORB breakout signals (alt-backend intelligence-export /signals): every confirmed
+    # breakout, accepted or refused, with the refusal reason (e.g. CATALYST_VETO:<codes>,
+    # ELIGIBILITY_EXCLUDED:<codes>, BELOW_MIN_QUANTITY_*) and, for sizing refusals, the
+    # levers that acted on it (lever_effects).
+    SIGNALS = "SIGNALS"
 
 
 # ── Candidate payload ─────────────────────────────────────────────────────────

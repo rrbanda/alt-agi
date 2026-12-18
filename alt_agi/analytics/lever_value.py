@@ -97,8 +97,8 @@ DEFINITIONS: dict[str, str] = {
 
 CAVEATS: list[str] = [
     "Identical-fill assumption: the other size is assumed to have filled and exited at the same prices.",
-    "Entries a lever pushed below the minimum quantity are rejected before any attribution is written; "
-    "they have no outcome and are not counted (the lever's effect on them is unknown).",
+    "Entries a lever pushed below the minimum quantity never trade: they are counted (n_blocked_entries, "
+    "from SIGNALS refusals with lever_effects) but have no outcome, so they are not in lever_effect.",
     "Lever steps are measured one at a time in the worker's fixed order; interactions between levers "
     "are attributed to whichever lever applied the cut.",
     "Gross P&L only — costs are not stored.",
@@ -170,10 +170,38 @@ def _verdict(effects: list[float], n_applied: int, cfg: LeverValueConfig) -> dic
             "significance": boot}
 
 
+SKIP_DECISION_PREFIX = {"CATALYST_VETO": "catalyst_veto", "ELIGIBILITY_EXCLUDED": "eligibility_exclusion"}
+
+
+def signal_counts(signal_snapshots: Iterable[dict[str, Any]]) -> tuple[dict[str, int], dict[str, int], int]:
+    """From SIGNALS snapshots (latest per session): entries each lever blocked outright
+    (a BELOW_MIN_QUANTITY_* refusal whose lever_effects end at that lever's applied step),
+    signals each skip lever vetoed, and the number of sessions with signals."""
+    blocked: dict[str, int] = {}
+    skipped: dict[str, int] = {}
+    latest = _latest_per_session(signal_snapshots)
+    for snap in latest.values():
+        for sig in snap["payload"].get("signals") or []:
+            if not isinstance(sig, dict):
+                continue
+            decision = str(sig.get("decision") or "")
+            for prefix, lid in SKIP_DECISION_PREFIX.items():
+                if decision.startswith(prefix):
+                    skipped[lid] = skipped.get(lid, 0) + 1
+            if decision.startswith("BELOW_MIN_QUANTITY"):
+                effects = parse_lever_effects(sig.get("lever_effects")) or []
+                applied = [e for e in effects if e["applied"]]
+                if applied:
+                    lid = applied[-1]["lever_id"]
+                    blocked[lid] = blocked.get(lid, 0) + 1
+    return blocked, skipped, len(latest)
+
+
 def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iterable[dict[str, Any]],
              cfg: LeverValueConfig | None = None, *, environment: str | None = "paper",
              strategy_id: str | None = None, start: str | None = None, end: str | None = None,
-             lever_id: str | None = None) -> dict[str, Any]:
+             lever_id: str | None = None,
+             signal_snapshots: Iterable[dict[str, Any]] = ()) -> dict[str, Any]:
     """The ``LeverRegistry`` report from stored rows. Pure."""
     cfg = cfg or LeverValueConfig()
 
@@ -187,6 +215,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
 
     trade_snapshots = _in_window(trade_snapshots)
     decision_snapshots = _in_window(decision_snapshots)
+    blocked, vetoed, signal_sessions = signal_counts(_in_window(signal_snapshots))
     trades, skipped = normalize_trades(trade_snapshots)
     decisions = _decisions_with_levers(decision_snapshots)
 
@@ -247,6 +276,8 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
             "n_trades": len(rows),
             "n_applied_trades": len(applied),
             "shares_removed": sum(r["qty_before"] - r["qty_after"] for r in applied),
+            "n_blocked_entries": blocked.get(lid, 0),
+            "n_skipped_signals": vetoed.get(lid, 0),
             "total_effect": _money(total) if rows else None,
             "value": (_verdict(sess_effects, n_applied_complete, cfg) if measurable else
                       {"verdict": "NOT_MEASURABLE",
@@ -279,7 +310,8 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
         "levers": levers_out,
         "trades": [{k: v for k, v in r.items() if not k.startswith("_")} for r in trade_rows
                    if lever_id is None or r["lever_id"] == lever_id],
-        "data_availability": {"trades_total": len(trades), "trades_with_lever_effects":
+        "data_availability": {"signal_sessions": signal_sessions,
+                              "trades_total": len(trades), "trades_with_lever_effects":
                               sum(1 for flags in session_trades.values() for f in flags if f),
                               "complete_sessions": len(complete), "sessions": len(session_trades),
                               "skipped_trade_rows": skipped},
@@ -294,8 +326,36 @@ async def lever_registry(db, *, environment: str | None = "paper", strategy_id: 
                          cfg: LeverValueConfig | None = None) -> dict[str, Any]:
     inputs: GateInputs = await load_inputs(db, environment=environment, strategy_id=strategy_id,
                                            start=start, end=end)
+    signals = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id,
+                                          start=start, end=end)
     return evaluate(inputs.trade_snapshots, inputs.decision_snapshots, cfg, environment=environment,
-                    strategy_id=strategy_id, start=start, end=end, lever_id=lever_id)
+                    strategy_id=strategy_id, start=start, end=end, lever_id=lever_id,
+                    signal_snapshots=signals)
+
+
+async def load_signal_snapshots(db, *, environment: str | None, strategy_id: str | None,
+                                start: str | None = None, end: str | None = None) -> list[dict[str, Any]]:
+    """SIGNALS snapshots under the caller's environment isolation (fail closed)."""
+    from alt_agi.storage.duckdb_repositories import isolation_clause  # noqa: PLC0415
+
+    iso_sql, iso_params = isolation_clause(environment, True)
+    col = "COALESCE(session_date, json_extract_string(payload, '$.session_date'))"
+    sql, params = "", []
+    if strategy_id:
+        sql, params = sql + " AND strategy_id=?", [*params, strategy_id]
+    if start:
+        sql, params = sql + f" AND {col} >= ?", [*params, start]
+    if end:
+        sql, params = sql + f" AND {col} <= ?", [*params, end]
+
+    def _do() -> list[dict[str, Any]]:
+        rows = db._db.execute(
+            f"""SELECT snapshot_id, environment, source_type, session_date, recorded_at, payload
+                FROM snapshots WHERE snapshot_type='SIGNALS' AND {iso_sql}{sql}
+                ORDER BY recorded_at, snapshot_id""", [*iso_params, *params]).fetchall()
+        return [{"snapshot_id": r[0], "environment": r[1], "source_type": r[2], "session_date": r[3],
+                 "recorded_at": str(r[4]), "payload": r[5]} for r in rows]
+    return await db.run_async(_do)
 
 
 __all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "lever_registry", "parse_lever_effects"]

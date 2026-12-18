@@ -44,6 +44,7 @@ Pick only what the question needs (each read becomes evidence you can cite):
 | A day: P&L, trades, entries, exits | `get_session_summary(session_date)`; `list_snapshots` / `get_snapshot` for `TRADE_OUTCOME` (closed trades) and `DECISION` (per-entry attribution) |
 | Why a trade happened / how it went | the day's `SESSION_DEBRIEF` (`list_intelligence(skill_name="session-debrief")` → `get_intelligence`): `trade_explanations` |
 | Why a symbol was sized down | the `DECISION` snapshot's `decisions[].lever_effects` (per lever `qty_before` → `qty_after`); `get_lever_registry(lever_id=...)` for what that lever is |
+| Why a symbol was skipped / refused | the `SIGNALS` snapshot's `signals[].decision` (see below) |
 | Whether an AI lever helps | `get_lever_registry` (bound, observed mode, verdict); the verdict stays COLLECTING until enough sessions exist. Say that, don't extrapolate |
 | Whether the intelligence gate helps | `get_intelligence_gate_value` |
 | Execution quality | `get_execution_analytics(snapshot_id)` of the day's EXECUTIONS snapshot |
@@ -51,10 +52,14 @@ Pick only what the question needs (each read becomes evidence you can cite):
 | An experiment / backtest | `list_experiments`, `get_experiment`, `get_experiment_proof` (cite the proof card; do not restate its verdict as your own) |
 | Market context that day | `list_intelligence` for the day's deterministic records (regime, ranking, eligibility) |
 
-Skipped symbols are refused by the worker with a reason (for example `ELIGIBILITY_EXCLUDED:<codes>`,
-`CATALYST_VETO:<codes>`, `MAX_OPEN_POSITIONS` or `SYMBOL_HALTED`). Answer with what alt-agi has
-recorded. If the record that would show the reason is not readable through your tools, the
-answer is `NO_DATA` for that part, not a guess.
+Why a symbol was skipped or refused: the day's `SIGNALS` snapshot (`list_snapshots` with
+snapshot_type `SIGNALS` → `get_snapshot`). It lists every confirmed breakout with its `decision`:
+`ENTRY_SUBMITTED`, or the refusal reason, for example `CATALYST_VETO:<codes>`,
+`ELIGIBILITY_EXCLUDED:<codes>`, `MAX_OPEN_POSITIONS`, `SYMBOL_HALTED` or
+`BELOW_MIN_QUANTITY_<step>:<qty>`. A `BELOW_MIN_QUANTITY_*` refusal carries `lever_effects`; the
+last applied lever is the one that took the size below the minimum. A symbol with no signal
+never broke out (or was not a candidate). Say that, rather than guessing. If no SIGNALS
+snapshot is stored for the day, that part is `NO_DATA`.
 
 ## Procedure
 

@@ -114,6 +114,8 @@ def test_role_allowlists():
     assert role_allows(promoter, "GET", "/v1/analytics/levers")
     assert not role_allows(promoter, "GET", "/v1/analytics/intelligence-gate")
     assert not role_allows(promoter, "POST", "/v1/analytics/levers")
+    assert role_allows(promoter, "POST", "/v1/ops/alerts/worker")
+    assert not role_allows(promoter, "POST", "/v1/ops/alerts/webhook")
     assert role_allows(filer, "GET", "/v1/agent/findings/escalations")
     assert role_allows(filer, "GET", "/v1/agent/findings")
     assert role_allows(filer, "GET", "/v1/agent/findings/f-1")

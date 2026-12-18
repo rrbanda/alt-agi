@@ -48,6 +48,8 @@ class Lever(_M):
     n_trades: int
     n_applied_trades: int
     shares_removed: int
+    n_blocked_entries: int = 0     # entries this lever took below the minimum size (SIGNALS)
+    n_skipped_signals: int = 0     # breakouts this skip lever vetoed (SIGNALS)
     total_effect: float | None
     value: LeverValue
 
@@ -68,6 +70,7 @@ class LeverTrade(_M):
 
 
 class LeverDataAvailability(_M):
+    signal_sessions: int = 0
     trades_total: int
     trades_with_lever_effects: int
     complete_sessions: int

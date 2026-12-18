@@ -36,6 +36,7 @@ _PATHS = {
     "executions": "/api/v1/intelligence-export/executions",
     "performance": "/api/v1/intelligence-export/performance",
     "decisions": "/api/v1/intelligence-export/decisions",
+    "signals": "/api/v1/intelligence-export/signals",
 }
 
 
@@ -147,6 +148,10 @@ class BackendAdapter:
     async def get_decisions(self, session_id: str) -> dict[str, Any]:
         """Retrieve DECISION snapshot from decision attribution for a session."""
         return await self._get(_PATHS["decisions"], {"session_id": session_id})
+
+    async def get_signals(self, session_id: str) -> dict[str, Any]:
+        """Retrieve the SIGNALS snapshot (every breakout signal, accepted and refused)."""
+        return await self._get(_PATHS["signals"], {"session_id": session_id})
 
     async def is_available(self) -> bool:
         try:

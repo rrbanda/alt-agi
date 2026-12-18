@@ -223,6 +223,67 @@ async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
         await import_decisions(st, adapter)
     except Exception as exc:
         logger.warning("agent_tier: DECISION import failed: %s: %s", type(exc).__name__, str(exc)[:300])
+    try:   # best effort, same rules: refusal reasons + blocked-entry lever effects
+        await import_signals(st, adapter)
+    except Exception as exc:
+        logger.warning("agent_tier: SIGNALS import failed: %s: %s", type(exc).__name__, str(exc)[:300])
+
+
+def signals_snapshot_id(session_id: str, signals: list[Any]) -> str:
+    """Deterministic SIGNALS snapshot id (same session + same signals → same id)."""
+    digest = hashlib.sha256(json.dumps(signals, sort_keys=True, default=str).encode()).hexdigest()
+    return f"signals-{session_id[:32]}-{digest[:16]}"
+
+
+async def import_signals(st: dict[str, Any], adapter) -> str:
+    """Best-effort SIGNALS import for ``st["session_id"]`` (the refusal reasons the
+    Operator Copilot and the lever registry read). Never raises; never changes the import
+    status. Bounded by DECISION_MAX_ATTEMPTS; retried with the DECISION retry."""
+    from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
+    from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+    s = st.setdefault("signals", {"status": "pending", "attempts": 0, "snapshot_id": None, "detail": None})
+    if s.get("status") in ("stored", "exists", "empty") or s.get("attempts", 0) >= DECISION_MAX_ATTEMPTS:
+        return s["status"]
+    session_id = str(st.get("session_id") or "")
+    s["attempts"] = s.get("attempts", 0) + 1
+    s["last_mono"] = time.monotonic()
+    outcome, detail = "error", None
+    try:
+        existing = await _existing("SIGNALS", session_id) if session_id else None
+        if not session_id:
+            outcome, detail = "error", "no backend session_id"
+        elif existing:
+            outcome, detail, s["snapshot_id"] = "exists", f"already stored: {existing}", existing
+        else:
+            snap = await adapter.get_signals(session_id)
+            payload = snap.get("payload") if isinstance(snap, dict) and isinstance(snap.get("payload"), dict) else {}
+            signals = payload.get("signals")
+            if not isinstance(snap, dict) or snap.get("snapshot_type") != "SIGNALS":
+                outcome, detail = "unavailable", "backend SIGNALS export unavailable"
+            elif not isinstance(signals, list) or not signals:
+                outcome, detail = "empty", "backend session has no breakout signals"
+            else:
+                snap_id = signals_snapshot_id(session_id, signals)
+                if await SnapshotRepo(get_duck()).get_by_id(snap_id):
+                    outcome, detail, s["snapshot_id"] = "exists", f"already stored: {snap_id}", snap_id
+                else:
+                    ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
+                    body = {**snap, "snapshot_id": snap_id, "content_digest": snap_id.rsplit("-", 1)[-1],
+                            "context": {**ctx, "session_id": ctx.get("session_id") or session_id}}
+                    result = await store_backend_snapshots([body])
+                    errors = [str(e) for r in result["rejected"] for e in r.get("errors", [])]
+                    if result["snapshot_ids"] or (errors and all("Conflicting content" in e for e in errors)):
+                        s["snapshot_id"] = snap_id
+                        outcome = "stored" if result.get("imported") else "exists"
+                        detail = f"{snap_id} ({len(signals)} signals)"
+                    else:
+                        outcome, detail = "error", f"rejected: {errors or result}"
+    except Exception as exc:
+        outcome, detail = "error", f"{type(exc).__name__}: {str(exc)[:300]}"
+    s["status"], s["detail"] = outcome, detail
+    log = logger.warning if outcome in ("error", "unavailable") else logger.info
+    log("agent_tier: SIGNALS import for session %s: %s (%s)", session_id, outcome, detail)
+    return outcome
 
 
 def decision_snapshot_id(session_id: str, decisions: list[Any]) -> str:
@@ -233,19 +294,26 @@ def decision_snapshot_id(session_id: str, decisions: list[Any]) -> str:
 
 
 async def _retry_decisions(st: dict[str, Any], adapter) -> None:
+    if not st.get("session_id"):
+        return
+
+    def _retryable(x: dict[str, Any]) -> bool:
+        return (x.get("status", "pending") in ("pending", "error", "unavailable")
+                and x.get("attempts", 0) < DECISION_MAX_ATTEMPTS)
     d = st.get("decision") or {}
-    if d.get("status") not in ("pending", "error", "unavailable") or not st.get("session_id"):
+    if not (_retryable(d) or _retryable(st.get("signals") or {})):
         return
-    if d.get("attempts", 0) >= DECISION_MAX_ATTEMPTS:
-        return
-    last = d.get("last_mono")
+    last = max(d.get("last_mono") or 0.0, (st.get("signals") or {}).get("last_mono") or 0.0) or None
     if last is not None and time.monotonic() - last < RETRY_SECONDS:
         return
     try:
         from alt_agi.adapters.backend import BackendAdapter  # noqa: PLC0415
-        await import_decisions(st, adapter or BackendAdapter())
+        adapter = adapter or BackendAdapter()
+        await import_decisions(st, adapter)
+        await import_signals(st, adapter)
     except Exception as exc:   # never let the best-effort import break the agent loop
-        logger.warning("agent_tier: DECISION import retry failed: %s: %s", type(exc).__name__, str(exc)[:300])
+        logger.warning("agent_tier: DECISION/SIGNALS import retry failed: %s: %s", type(exc).__name__,
+                       str(exc)[:300])
 
 
 async def import_decisions(st: dict[str, Any], adapter) -> str:
