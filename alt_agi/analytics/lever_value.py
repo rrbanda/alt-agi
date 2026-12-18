@@ -72,6 +72,12 @@ LEVER_CATALOG: tuple[dict[str, Any], ...] = (
      "description": "Removes symbols alt-agi marks ineligible before the candidate freeze. "
                     "Excluded symbols are never traded, so their outcome is not knowable from stored "
                     "data and no P&L effect is computed."},
+    {"lever_id": "catalyst_veto", "source": "alt-agi", "kind": "skip", "order": 7,
+     "bound": "skip-only; SEC filings since the previous close (offering, PIPE, delisting, "
+              "non-reliance, bankruptcy, late filing); recorded as CATALYST_VETO:<reasons>",
+     "description": "Vetoes a remaining candidate intraday when a negative SEC filing lands "
+                    "(GET /v1/market-data/catalyst-vetoes). Vetoed symbols are never traded, so no "
+                    "P&L effect is computed."},
 )
 CATALOG_BY_ID = {lv["lever_id"]: lv for lv in LEVER_CATALOG}
 

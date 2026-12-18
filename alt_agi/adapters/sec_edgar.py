@@ -71,15 +71,25 @@ class SecEdgarAdapter:
         ``(None, error)`` means the lookup itself failed — not a fact about the company."""
         if symbol in self._cik_cache:
             return self._cik_cache[symbol], None
+        if symbol.upper() in self._cik_cache:
+            return self._cik_cache[symbol.upper()], None
         try:
             data = await self._get("https://www.sec.gov/files/company_tickers.json")
             if not isinstance(data, dict):
                 raise ProviderInvalidData("company_tickers.json is not an object")
+            # Cache every ticker from the one download (the file is ~1 MB; looking up 20
+            # candidates must not fetch it 20 times).
+            found: str | None = None
             for entry in data.values():
-                if isinstance(entry, dict) and str(entry.get("ticker", "")).upper() == symbol.upper():
-                    cik = str(entry["cik_str"]).zfill(10)
-                    self._cik_cache[symbol] = cik
-                    return cik, None
+                if isinstance(entry, dict) and entry.get("ticker") and entry.get("cik_str") is not None:
+                    t = str(entry["ticker"]).upper()
+                    c = str(entry["cik_str"]).zfill(10)
+                    self._cik_cache.setdefault(t, c)
+                    if t == symbol.upper():
+                        found = c
+            if found:
+                self._cik_cache[symbol] = found
+                return found, None
         except Exception as exc:
             logger.debug("CIK lookup failed for %s: %s", symbol, exc)
             return None, error_from_exception("sec-edgar", exc, absence="filings", symbol=symbol)
@@ -106,6 +116,23 @@ class SecEdgarAdapter:
             logger.debug("EDGAR submissions fetch failed cik=%s: %s", cik, exc)
             return [], error_from_exception("sec-edgar", exc, absence="filings")
         return self._parse_recent(recent, cik, forms, max_results), None
+
+    async def fetch_submissions(
+        self, cik: str, *, max_results: int = 200
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any] | None]:
+        """(recent filings of every form, issuer meta {sic, name}, data_error) in one request."""
+        try:
+            data = await self._get(f"{_COMPANY_BASE}/submissions/CIK{cik.zfill(10)}.json")
+            if not isinstance(data, dict):
+                raise ProviderInvalidData("submissions response is not an object")
+            recent = (data.get("filings") or {}).get("recent", {})
+            if not isinstance(recent, dict) or not isinstance(recent.get("form", []), list):
+                raise ProviderInvalidData("submissions response has no filings.recent.form list")
+        except Exception as exc:
+            logger.debug("EDGAR submissions fetch failed cik=%s: %s", cik, exc)
+            return [], {}, error_from_exception("sec-edgar", exc, absence="filings")
+        meta = {"sic": data.get("sic"), "name": data.get("name")}
+        return self._parse_recent(recent, cik, None, max_results), meta, None
 
     async def recent_filings(
         self, cik: str, *, forms: list[str] | None = None, max_results: int = 10

@@ -1,0 +1,190 @@
+"""Intraday catalyst veto: SEC filings that make a long opening-range breakout a bad bet.
+
+Deterministic, no LLM, public data only (SEC EDGAR submissions). For each symbol the
+ORB worker still has as a candidate, look at the issuer's filings accepted since the
+previous session's close. Veto the symbol (skip-only) when any of them is a negative
+catalyst:
+
+==========================  ==========================================================
+reason                      rule
+==========================  ==========================================================
+OFFERING_PRICED             424B1 / 424B4 / 424B5 prospectus (priced offering or shelf
+                            takedown). Not 424B2 / 424B3: banks file 424B2 structured-note
+                            supplements daily and 424B3 is mostly resale/merger paperwork.
+                            Ignored for financial issuers (SIC 6000–6299: banks, credit,
+                            brokers), whose prospectuses are routine debt programmes.
+OFFERING_REGISTERED         S-1 / F-1 (new registration statement, not amendments; not
+                            S-3 / S-3ASR shelves, which are routine for large caps)
+UNREGISTERED_EQUITY_SALE    8-K item 3.02 (PIPE / private placement: dilution)
+DELISTING                   8-K item 3.01, or Form 25 / 25-NSE
+NON_RELIANCE                8-K item 4.02 (prior financial statements cannot be relied on)
+BANKRUPTCY                  8-K item 1.03
+LATE_FILING                 NT 10-K / NT 10-Q / NT 20-F
+==========================  ==========================================================
+
+Fail open: a symbol whose filings cannot be fetched is ``UNAVAILABLE`` and not vetoed
+(the veto only ever removes AI influence from the decision to skip; an outage must not
+block the strategy). A symbol with no EDGAR registrant (most ETFs) is ``NOT_FOUND``.
+
+Acceptance times: EDGAR's ``acceptanceDateTime`` carries a ``Z`` suffix, but its clock
+is documented inconsistently, so the time is read as US/Eastern wall-clock time. That is
+the later of the two readings, so a filing made during the session is never missed. The
+cost is that a filing from the previous afternoon can be counted.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import date, datetime, time as dtime, timezone
+from typing import Any
+
+from alt_agi.market_calendar import ET, previous_trading_day, session_close_et
+
+METHOD_VERSION = "catalyst-veto-v1"
+OFFERING_PRICED_FORMS = frozenset({"424B1", "424B4", "424B5"})
+OFFERING_REGISTERED_FORMS = frozenset({"S-1", "F-1"})
+LATE_FILING_FORMS = frozenset({"NT 10-K", "NT 10-Q", "NT 20-F"})
+DELISTING_FORMS = frozenset({"25", "25-NSE"})
+ITEM_REASONS = {"3.02": "UNREGISTERED_EQUITY_SALE", "3.01": "DELISTING",
+                "4.02": "NON_RELIANCE", "1.03": "BANKRUPTCY"}
+REASONS = ("OFFERING_PRICED", "OFFERING_REGISTERED", "UNREGISTERED_EQUITY_SALE", "DELISTING",
+           "NON_RELIANCE", "BANKRUPTCY", "LATE_FILING")
+FINANCIAL_SIC = range(6000, 6300)
+MAX_SYMBOLS = 30
+CACHE_TTL_SECONDS = 90.0
+
+
+def window_start(session_date: date) -> datetime:
+    """The previous trading day's close (ET, early closes honoured), as UTC."""
+    prev = previous_trading_day(session_date)
+    close = session_close_et(prev)
+    if close is None:  # defensive: previous_trading_day always returns a session
+        close = datetime.combine(prev, dtime(16, 0), tzinfo=ET)
+    return close.astimezone(timezone.utc)
+
+
+def accepted_utc(raw: Any) -> datetime | None:
+    """EDGAR acceptanceDateTime read as US/Eastern wall-clock time (see module doc)."""
+    if not raw:
+        return None
+    s = str(raw).strip().rstrip("Z")
+    try:
+        naive = datetime.fromisoformat(s.split(".")[0])
+    except ValueError:
+        return None
+    return naive.replace(tzinfo=None).replace(tzinfo=ET).astimezone(timezone.utc)
+
+
+def _sic(raw: Any) -> int | None:
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
+           until: datetime | None = None) -> dict[str, Any]:
+    """Pure rule evaluation for one issuer. Returns {veto, reasons, matched}."""
+    financial = (_sic(sic) or 0) in FINANCIAL_SIC
+    reasons: set[str] = set()
+    matched: list[dict[str, Any]] = []
+    for f in filings:
+        if not isinstance(f, dict):
+            continue
+        at = accepted_utc(f.get("accepted_at"))
+        if at is None or at < since or (until is not None and at > until):
+            continue
+        form = str(f.get("form") or "").strip().upper()
+        hit: list[str] = []
+        if form in OFFERING_PRICED_FORMS and not financial:
+            hit.append("OFFERING_PRICED")
+        if form in OFFERING_REGISTERED_FORMS:
+            hit.append("OFFERING_REGISTERED")
+        if form in LATE_FILING_FORMS:
+            hit.append("LATE_FILING")
+        if form in DELISTING_FORMS:
+            hit.append("DELISTING")
+        if form.startswith("8-K"):
+            for item in f.get("items") or []:
+                r = ITEM_REASONS.get(str(item).strip())
+                if r:
+                    hit.append(r)
+        if hit:
+            reasons.update(hit)
+            matched.append({"form": form, "items": list(f.get("items") or []),
+                            "accepted_at": f.get("accepted_at"),
+                            "accession_no": f.get("accession_no"), "reasons": sorted(set(hit))})
+    return {"veto": bool(reasons), "reasons": [r for r in REASONS if r in reasons], "matched": matched}
+
+
+# ── service (EDGAR, cached) ───────────────────────────────────────────────────
+
+_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _clear_cache() -> None:
+    _cache.clear()
+
+
+def _err_text(err: Any) -> str | None:
+    if not err:
+        return None
+    if isinstance(err, dict):
+        return f"{err.get('provider', 'sec-edgar')} {err.get('kind', 'error')}"
+    return type(err).__name__
+
+
+async def _check_one(adapter: Any, symbol: str, session_date: date, since: datetime,
+                     now: datetime) -> dict[str, Any]:
+    key = (session_date.isoformat(), symbol)
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
+        return hit[1]
+    cik, err = await adapter.lookup_cik(symbol)
+    if cik is None:
+        out = {"status": "UNAVAILABLE" if err else "NOT_FOUND", "veto": False, "reasons": [],
+               "matched": [], "error": _err_text(err)}
+    else:
+        filings, meta, ferr = await adapter.fetch_submissions(cik)
+        if ferr:
+            out = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "matched": [],
+                   "error": _err_text(ferr)}
+        else:
+            out = {"status": "CHECKED", **assess(filings, sic=(meta or {}).get("sic"), since=since,
+                                                  until=now), "error": None}
+    out = {**out, "checked_at": now.isoformat()}
+    _cache[key] = (time.monotonic(), out)
+    return out
+
+
+async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any = None,
+                        now: datetime | None = None) -> dict[str, Any]:
+    """The ``CatalystVetoes`` payload for ``symbols`` (deduplicated, at most MAX_SYMBOLS)."""
+    if adapter is None:
+        from alt_agi.adapters.sec_edgar import SecEdgarAdapter  # noqa: PLC0415
+        adapter = SecEdgarAdapter()
+    now = now or datetime.now(timezone.utc)
+    since = window_start(session_date)
+    syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))[:MAX_SYMBOLS]
+    results: dict[str, dict[str, Any]] = {}
+    for s in syms:  # sequential: the adapter enforces SEC's courtesy throttle
+        try:
+            results[s] = await asyncio.wait_for(_check_one(adapter, s, session_date, since, now), 15)
+        except Exception as exc:  # noqa: BLE001 — one symbol never fails the batch
+            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "matched": [],
+                          "error": type(exc).__name__, "checked_at": now.isoformat()}
+    limitations = []
+    n_unavail = sum(1 for r in results.values() if r["status"] == "UNAVAILABLE")
+    if n_unavail:
+        limitations.append(f"EDGAR_UNAVAILABLE: {n_unavail} symbol(s) not checked (not vetoed)")
+    return {
+        "method_version": METHOD_VERSION,
+        "session_date": session_date.isoformat(),
+        "window_start": since.isoformat(),
+        "as_of": now.isoformat(),
+        "vetoed": sorted(s for s, r in results.items() if r["veto"]),
+        "symbols": results,
+        "limitations": limitations,
+        "source_type": "PUBLIC_OBSERVATION",
+        "source": "SEC EDGAR submissions (data.sec.gov)",
+    }
