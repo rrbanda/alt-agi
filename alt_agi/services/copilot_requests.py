@@ -29,7 +29,7 @@ def redact_run(row: dict[str, Any], principal: Any) -> dict[str, Any]:
     if not isinstance(args, dict) or not isinstance(args.get(ARGS_KEY), dict):
         return row
     from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
-    from alt_agi.config import settings  # noqa: PLC0415
+    from alt_agi.config.roles import Role, role_registry  # noqa: PLC0415
 
     name = getattr(principal, "name", None)
     if not getattr(principal, "authenticated", False):
@@ -37,7 +37,7 @@ def redact_run(row: dict[str, Any], principal: Any) -> dict[str, Any]:
     else:
         allowed = not is_agent_principal(name) and (
             name == row.get("requested_by")
-            or name in settings.copilot_principals
+            or name in role_registry().names(Role.COPILOT)
             or (hasattr(principal, "has") and principal.has("admin"))
         )
     if allowed:

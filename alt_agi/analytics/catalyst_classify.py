@@ -1,5 +1,8 @@
 """Catalyst classification (pure): SEC filing recency / item rules, the keyword
-taxonomy and the optional Nemotron Decision classifier (falls back to keywords)."""
+taxonomy and the optional Nemotron Decision classifier (falls back to keywords).
+
+Used by the deterministic pipeline (pipeline/skills/catalyst.py) and by the extractor
+evaluation baseline (extractors/evaluation.py)."""
 
 from __future__ import annotations
 
@@ -8,7 +11,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from alt_agi.pipeline.skills.common import ET_TZ, SESSION_DATE_FMT, logger
+import logging
+from zoneinfo import ZoneInfo
+
+# Logged under the deterministic pipeline's logger (where this classifier runs).
+logger = logging.getLogger("alt_agi.pipeline.deterministic")
+
+SESSION_DATE_FMT = "%Y-%m-%d"
+ET_TZ = ZoneInfo("America/New_York")
 
 # Catalyst boost by type — higher boost for stronger catalysts.
 # Applied in run_opportunity_ranking() to influence contextual_rank.

@@ -1,0 +1,201 @@
+"""Agent run execution: one run through the gateway (submit, follow, verify, record),
+token accounting, run events, and stopping harness runs alt-agi no longer tracks (stray
+runs before a start, orphans after a restart)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from alt_agi import events as event_bus
+from alt_agi.adapters import agent_harness
+from alt_agi.agent_tier.catalog import load_skill_text
+from alt_agi.agent_tier.verification import _verify
+from alt_agi.config import settings
+from alt_agi.services.agent_runs import agent_tier_state as state
+from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
+from alt_agi.storage.duckdb_database import get_duck
+
+logger = logging.getLogger(__name__)
+
+_ET = ZoneInfo("America/New_York")
+
+
+def _repo() -> AgentRunRepo:
+    return AgentRunRepo(get_duck())
+
+
+async def gateway_stray_run() -> str | None:
+    """A harness run alt-agi started earlier (recent, not completed normally) that the
+    gateway still reports active, or None. Best-effort: a status call that fails does
+    not block (the gateway may be down; the run itself will then fail to submit).
+
+    Limitation: the Hermes API has no "list runs" endpoint, so runs started on the
+    gateway by anyone else are not visible here (see docs: the hermes token is for
+    alt-agi-started runs only)."""
+    st = state()
+    since = datetime.now(_ET) - timedelta(seconds=max(3600.0, 2 * settings.AGENT_RUN_TIMEOUT_SECONDS))
+    for row in await _repo().recent_unconfirmed(since):
+        hid = row["harness_run_id"]
+        if hid in st.confirmed_idle:
+            continue
+        try:
+            gw_run = await agent_harness.get_run_status(
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
+            )
+        except Exception:
+            continue
+        status = str(gw_run.get("status") or "")
+        if status in agent_harness.ACTIVE_GATEWAY_STATUSES:
+            await agent_harness.stop_run(
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
+            )
+            return (
+                f"gateway still reports harness run {hid} (agent run {row['run_id']}) as {status!r}; "
+                "stop requested — not starting another run until it ends"
+            )
+        st.confirmed_idle.add(hid)
+    return None
+
+
+async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: float | None = None) -> None:
+    st = state()
+    repo = _repo()
+
+    async def _submitted(harness_run_id: str) -> None:
+        # Persist the gateway's run id immediately: a crash from here on still leaves a
+        # stoppable id for the orphan sweep (H3).
+        await repo.update(run_id, harness_run_id=harness_run_id)
+
+    try:
+        await repo.update(run_id, status="running")
+        _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
+        result = await agent_harness.run_skill(
+            settings.AGENT_URL,
+            settings.AGENT_API_KEY.get_secret_value(),
+            skill,
+            {**args, "alt_agi_run_id": run_id},
+            session_ref=run_id,
+            model=settings.AGENT_MODEL or None,
+            total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS,
+            runs_path=settings.AGENT_RUNS_PATH,
+            skill_text=load_skill_text(skill),
+            on_submitted=_submitted,
+        )
+        fields = await _verify(run_id, result)
+    except asyncio.CancelledError:
+        # Graceful shutdown: the harness has already asked the gateway to stop the run.
+        # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
+        # retried after the restart instead of being lost for the day.
+        st.active = None
+        from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
+
+        try:
+            produced = await asyncio.shield(repo.produced_records(run_id))
+        except BaseException:
+            produced = []
+        try:
+            await asyncio.shield(
+                repo.finish(
+                    run_id,
+                    status="error",
+                    verified=False,
+                    produced_record_ids=produced,
+                    error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
+                )
+            )
+        except BaseException:
+            pass
+        raise
+    except Exception as exc:  # never let a run crash the loop
+        logger.error("agent_tier: run %s crashed: %s", run_id, exc, exc_info=True)
+        fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
+    finally:
+        st.active = None  # writes after this point are refused (run no longer active)
+    _account_tokens(run_id, skill, fields)
+    try:
+        await repo.finish(run_id, **fields)
+    except Exception:
+        logger.error("agent_tier: failed to record result for run %s", run_id, exc_info=True)
+    from alt_agi.observability import AGENT_RUNS, inc_metric  # noqa: PLC0415
+
+    inc_metric(AGENT_RUNS, status=str(fields.get("status") or "error"))
+    _publish(
+        "agent_run_finished",
+        {
+            "run_id": run_id,
+            "skill": skill,
+            "environment": args.get("environment"),
+            "status": fields.get("status"),
+            "verified": fields.get("verified"),
+            "outcome": fields.get("outcome"),
+        },
+    )
+    logger.info(
+        "agent_tier: run %s skill=%s status=%s verified=%s outcome=%s",
+        run_id,
+        skill,
+        fields.get("status"),
+        fields.get("verified"),
+        fields.get("outcome"),
+    )
+
+
+def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
+    """Record the run's token usage in runtime and flag runs over the per-run cap.
+
+    ``verified`` is not changed — a costly run can still be a correct one; the flag
+    (runtime.over_token_cap + altagi_agent_runs_over_token_cap_total) is for cost review.
+    """
+    from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS, inc_metric  # noqa: PLC0415
+
+    tokens = run_tokens(fields.get("usage"))
+    cap = settings.AGENT_MAX_TOKENS_PER_RUN
+    runtime = fields.get("runtime")
+    if not isinstance(runtime, dict):
+        runtime = fields["runtime"] = {}
+    runtime["tokens"] = tokens
+    runtime["token_cap"] = cap
+    runtime["over_token_cap"] = bool(cap and tokens > cap)
+    if tokens:
+        inc_metric(AGENT_TOKENS, tokens)
+    if runtime["over_token_cap"]:
+        inc_metric(AGENT_OVER_TOKEN_CAP)
+        logger.warning(
+            "agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d", run_id, skill, tokens, cap
+        )
+
+
+def _publish(event: str, payload: dict[str, Any]) -> None:
+    try:
+        event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_SCHEDULE_STRATEGY_ID)
+    except Exception:
+        pass
+
+
+async def stop_orphans() -> int:
+    """Startup: mark runs left active by a previous process ``error`` (orphaned) and ask
+    the gateway to stop their harness runs (best-effort, logged)."""
+    orphans = await _repo().mark_orphans()
+    if orphans:
+        logger.warning("agent_tier: marked %d orphaned run(s) as error", len(orphans))
+    for o in orphans:
+        hid = o.get("harness_run_id")
+        if not hid or not settings.AGENT_URL:
+            continue
+        try:
+            ok = await agent_harness.stop_run(
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
+            )
+            logger.warning(
+                "agent_tier: stop of orphaned harness run %s (agent run %s) %s",
+                hid,
+                o["run_id"],
+                "requested" if ok else "FAILED",
+            )
+        except Exception as exc:
+            logger.warning("agent_tier: stop of orphaned harness run %s failed: %s", hid, exc)
+    return len(orphans)

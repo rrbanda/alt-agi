@@ -12,7 +12,7 @@ from alt_agi.config import settings
 class IntelligenceClient:
     def __init__(self, base_url: str | None = None, api_token: str | None = None) -> None:
         self._base = (base_url or settings.API_URL).rstrip("/")
-        self._token = api_token or settings.API_TOKEN
+        self._token = api_token or settings.API_TOKEN.get_secret_value()
 
     def _headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json"}

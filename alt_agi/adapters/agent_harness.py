@@ -59,6 +59,8 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
+from alt_agi.contracts.agent_runs import GATEWAY_LOST_PREFIX, SUBMIT_FAILED_PREFIX, SUBMIT_HTTP_PREFIX
+
 logger = logging.getLogger(__name__)
 
 RUNS_PATH = "/v1/runs"
@@ -268,11 +270,11 @@ async def run_skill(
                 timeout=_SUBMIT_TIMEOUT,
             )
             if resp.status_code not in (200, 201, 202):
-                result.error = f"submit returned HTTP {resp.status_code}: {resp.text[:300]}"
+                result.error = f"{SUBMIT_HTTP_PREFIX} {resp.status_code}: {resp.text[:300]}"
                 return _finish(result, started)
             result.run_id = str(resp.json()["run_id"])
         except Exception as exc:
-            result.error = f"submit failed: {exc}"
+            result.error = f"{SUBMIT_FAILED_PREFIX}: {exc}"
             return _finish(result, started)
 
         run_url = f"{base}{runs_path}/{result.run_id}"
@@ -383,8 +385,6 @@ async def _poll_until_terminal(
             logger.info("agent_harness: status poll failed for %s: %s", run_url, exc)
             data = {}
         if not_found >= STATUS_POLL_MAX_404:
-            from alt_agi.storage.agent_runs import GATEWAY_LOST_PREFIX  # noqa: PLC0415
-
             result.status = "error"
             result.error = (
                 f"{GATEWAY_LOST_PREFIX} GET {run_url.rsplit('/', 1)[-1]} returned 404 "

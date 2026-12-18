@@ -46,7 +46,10 @@ alt_agi/
 ├── main.py            # FastAPI app + lifespan: startup config validation (production refusals), DuckDatabase,
 │                      # kill-switch restore, starts/stops the scheduler (app.state.runtime), MCP lifespan;
 │                      # CORS, X-Request-ID, body-limit and admin-audit middleware; /metrics
-├── config.py          # Settings (pydantic-settings, ALT_AGI_* prefix, .env) — every field in the table below
+├── config/            # Settings (pydantic-settings, ALT_AGI_* prefix, .env) — every field in the table below;
+│                      # one flat Settings composed of grouped, validated sections (server, auth, storage, ops,
+│                      # providers, extractors, pipeline, agent, experiments); secrets are SecretStr; roles.py is
+│                      # the single principal → role registry (role lists, confinement, startup conflicts)
 ├── cli.py             # `alt-agi` click CLI: serve, health, skills, fixture-import, db-restore, extractor-eval
 ├── client.py          # IntelligenceClient — Python HTTP client used by the CLI
 ├── runtime.py         # AppRuntime — per-process mutable state as typed slots (get_runtime().slot(Cls));
@@ -102,15 +105,20 @@ alt_agi/
 │   ├── deterministic.py  # DeterministicSkillRunner facade (same public methods): scope, clock (now/_now_utc),
 │   │                     # transport (_get/_post), circuit breaker; re-exports the skills' helpers
 │   ├── skills/           # one module per skill, fetch → compute (pure) → publish: regime, catalyst
-│   │                     # (+ catalyst_classify), ranking (+ ranking_features), premarket, event_calendar,
+│   │                     # (classifier: analytics/catalyst_classify), ranking (+ ranking_features), premarket, event_calendar,
 │   │                     # eligibility, halts (HaltLiftTracker); common = ids, supersession, publish helpers
 │   ├── transport.py      # ALT_AGI_PIPELINE_TRANSPORT: HttpTransport, ShadowTransport (both), api_get (runner reads)
 │   ├── inprocess.py      # InProcessTransport: the pipeline's REST calls served by the services as the pipeline
 │   │                     # principal (same auth/scope/rate-limit/validation/serialisation), thread → app loop bridge
 │   └── event_risk.py     # build_event_calendar(), build_eligibility() — injectable providers
 ├── agent_tier/
-│   ├── service.py        # start_run (one active run), harness submit, verification, AGENT_SCHEDULE scheduler,
-│   │                     # bounded retries, orphan/shutdown handling, budgets, AGENT_SKILLS allowlist
+│   ├── service.py        # start_run (one active run), AGENT_SCHEDULE scheduler (slots, bounded retries),
+│   │                     # scheduler jobs, shutdown; re-exports the modules below
+│   ├── catalog.py        # AGENT_SKILLS allowlist, inline SKILL.md text, run scope args, start errors
+│   ├── execution.py      # one run: harness submit → verify → record; token accounting; stray/orphan stops
+│   ├── verification.py   # _verify (what verified=true means) and the justified no-op outcome
+│   ├── schedule.py       # AGENT_SCHEDULE parsing, slot retry constants, scheduled run args
+│   ├── budget.py         # daily token budget / per-run cap state
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
 │   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
 │   ├── scope.py          # write scope stamped from the active run, data scope, read-only-run refusal
@@ -127,10 +135,11 @@ alt_agi/
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
-│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / write_tools.py
+│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
 │   ├── core.py           # FastMCP instance, in-process REST calls, refusal → tool error, ledger run
 │   ├── models.py         # typed tool inputs / outputs (schemas frozen by tests/golden)
 │   ├── read_tools.py     # read tools — thin wrappers delegating to agent_tier read_*
+│   ├── research_tools.py # read tools — value checks, calc, experiments, market data
 │   ├── write_tools.py    # write tools — build agent_tier.publishing request objects
 │   └── asgi.py           # /mcp: bearer auth + rate limit in front of the stateless streamable-HTTP transport
 ├── adapters/             # agent_harness (Hermes /v1/runs + SSE), backend (alt-backend export API), econ_calendar
@@ -144,6 +153,7 @@ alt_agi/
 │                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test),
 │                         # proof_card (experiment proof card: readiness, digest, PR-body markdown)
 │                         # intel_gate_value (does the intelligence gate help? verdict + seeded bootstrap)
+│                         # catalyst_classify (keyword / 8-K item catalyst classifier + optional Nemotron)
 ├── contracts/
 │   ├── core.py           # Pydantic v2 models (see "Models")
 │   ├── advisory.py       # AdvisoryAnalysis (advisory_only: true; checks/defects for PIPELINE_AUDIT)
@@ -166,6 +176,8 @@ alt_agi/
 │   ├── evidence_ledger.py    # agent_evidence (per-run evidence ledger)
 │   ├── agent_findings.py     # agent_findings + agent_finding_issues
 │   ├── experiment_loop.py    # experiment_catalogs + experiment_lifecycle
+│   ├── experiment_forward.py # v1.7 forward-window claims (ForwardClaims mixin of ExperimentLoopRepo)
+│   ├── experiment_loop_support.py # lifecycle JSON codecs + ExperimentRules (plan rules injected by services)
 │   ├── experiments_eval.py   # experiment_outcome_counts(db) — value-report hook
 │   ├── ops_alerts.py         # ops_alerts, ops_alert_events, ops_monitoring_heartbeat
 │   ├── backup.py             # EXPORT DATABASE backups, offline restore, daily schedule
@@ -213,7 +225,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_API_TOKEN` | `""` | deprecated single admin token, principal `legacy-api-token` (startup warning) |
 | `ALT_AGI_PIPELINE_API_TOKEN` | `""` | plaintext token the in-process pipeline uses (falls back to `API_TOKEN`) |
 | `ALT_AGI_DETERMINISTIC_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | |
-| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | CANDIDATES producers the pipeline ranks (+ pipeline principal + admins) |
+| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline` | CANDIDATES producers the pipeline ranks (+ pipeline principal + admins; + `anonymous-test` only when auth is off, + `legacy-api-token` only when `API_TOKEN` is set; never role/agent principals) |
 | `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker` | TRADE_OUTCOME / DECISION / SIGNALS producers (+ pipeline principal + admins; + `anonymous-test` only when auth is off, + `legacy-api-token` only when `API_TOKEN` is set; never role/agent principals) |
 | `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` / `_BUDGET_WINDOW_SECONDS` | `300` / `60` | per-principal symbols per window on `/v1/market-data/catalyst-vetoes` (429 beyond) |
 | `ALT_AGI_AGENT_PRINCIPALS` | `hermes` | |

@@ -1,0 +1,183 @@
+"""The single principal → role registry.
+
+Every role a principal can hold comes from one comma-list setting (auth group). The
+registry is rebuilt from the current settings on each call (it is a handful of string
+splits), so runtime overrides take effect immediately and nothing caches a stale view.
+
+    role                        setting                           kind
+    deterministic-producer      DETERMINISTIC_PRODUCERS           trust (operational records)
+    agent                       AGENT_PRINCIPALS                  restriction (advisory only)
+    copilot                     COPILOT_PRINCIPALS                endpoint permission
+    worker-alert                WORKER_ALERT_PRINCIPALS           endpoint permission
+    trade-snapshot-producer     TRADE_SNAPSHOT_PRODUCERS          evidence trust
+    candidate-snapshot-producer CANDIDATE_SNAPSHOT_PRODUCERS      evidence trust
+    experiment-runner           EXPERIMENT_RUNNER_PRINCIPALS      confined role
+    experiment-promoter         EXPERIMENT_PROMOTER_PRINCIPALS    confined role
+    issue-filer                 ISSUE_FILER_PRINCIPALS            confined role
+    monitoring                  MONITORING_PRINCIPALS             confined role
+
+Confined roles are dedicated identities limited to their own endpoints
+(``api.auth.ROLE_ALLOWLISTS``). :meth:`RoleRegistry.problems` holds every startup
+role-conflict rule.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Protocol
+
+from alt_agi.config import Settings, settings
+from alt_agi.config._types import csv_set
+
+ANONYMOUS_TEST_PRINCIPAL = "anonymous-test"
+LEGACY_TOKEN_PRINCIPAL = "legacy-api-token"
+
+
+class Role(StrEnum):
+    DETERMINISTIC_PRODUCER = "deterministic-producer"
+    AGENT = "agent"
+    COPILOT = "copilot"
+    WORKER_ALERT = "worker-alert"
+    TRADE_SNAPSHOT_PRODUCER = "trade-snapshot-producer"
+    CANDIDATE_SNAPSHOT_PRODUCER = "candidate-snapshot-producer"
+    EXPERIMENT_RUNNER = "experiment-runner"
+    EXPERIMENT_PROMOTER = "experiment-promoter"
+    ISSUE_FILER = "issue-filer"
+    MONITORING = "monitoring"
+
+
+ROLE_SETTINGS: Mapping[Role, str] = {
+    Role.DETERMINISTIC_PRODUCER: "DETERMINISTIC_PRODUCERS",
+    Role.AGENT: "AGENT_PRINCIPALS",
+    Role.COPILOT: "COPILOT_PRINCIPALS",
+    Role.WORKER_ALERT: "WORKER_ALERT_PRINCIPALS",
+    Role.TRADE_SNAPSHOT_PRODUCER: "TRADE_SNAPSHOT_PRODUCERS",
+    Role.CANDIDATE_SNAPSHOT_PRODUCER: "CANDIDATE_SNAPSHOT_PRODUCERS",
+    Role.EXPERIMENT_RUNNER: "EXPERIMENT_RUNNER_PRINCIPALS",
+    Role.EXPERIMENT_PROMOTER: "EXPERIMENT_PROMOTER_PRINCIPALS",
+    Role.ISSUE_FILER: "ISSUE_FILER_PRINCIPALS",
+    Role.MONITORING: "MONITORING_PRINCIPALS",
+}
+
+# Dedicated identities confined to their role's endpoints (api.auth.ROLE_ALLOWLISTS keys).
+CONFINED_ROLES: frozenset[Role] = frozenset(
+    {Role.EXPERIMENT_RUNNER, Role.EXPERIMENT_PROMOTER, Role.ISSUE_FILER, Role.MONITORING}
+)
+
+# Snapshot-producer roles whose list never grants the built-in test / legacy principals by
+# itself: anonymous-test counts only when auth is off and legacy-api-token only when
+# ALT_AGI_API_TOKEN is set, whatever the list says.
+GATED_PRODUCER_ROLES: frozenset[Role] = frozenset({Role.TRADE_SNAPSHOT_PRODUCER, Role.CANDIDATE_SNAPSHOT_PRODUCER})
+
+
+class TokenLike(Protocol):
+    name: str
+    scopes: Any
+
+
+@dataclass(frozen=True)
+class RoleRegistry:
+    members: Mapping[Role, frozenset[str]]
+    auth_required: bool
+    legacy_token_set: bool
+
+    def names(self, role: Role) -> frozenset[str]:
+        """Principals configured for ``role`` (gated producer roles: see ``GATED_PRODUCER_ROLES``)."""
+        names = self.members[role]
+        if role not in GATED_PRODUCER_ROLES:
+            return names
+        names = names - {ANONYMOUS_TEST_PRINCIPAL, LEGACY_TOKEN_PRINCIPAL}
+        if not self.auth_required:
+            names |= {ANONYMOUS_TEST_PRINCIPAL}
+        if self.legacy_token_set:
+            names |= {LEGACY_TOKEN_PRINCIPAL}
+        return names
+
+    def has(self, name: str | None, role: Role) -> bool:
+        return bool(name) and name in self.names(role)
+
+    def roles_of(self, name: str | None) -> frozenset[Role]:
+        if not name:
+            return frozenset()
+        return frozenset(role for role in Role if name in self.names(role))
+
+    def confined_roles_of(self, name: str | None) -> frozenset[str]:
+        """Confined roles held by ``name`` as allow-list keys (``"experiment-runner"``, …)."""
+        return frozenset(role.value for role in self.roles_of(name) if role in CONFINED_ROLES)
+
+    def confined_names(self) -> frozenset[str]:
+        return frozenset().union(*(self.members[role] for role in CONFINED_ROLES))
+
+    def problems(self, tokens: Iterable[TokenLike] = ()) -> list[str]:
+        """Every startup role conflict (messages name the ALT_AGI_* settings, never secrets)."""
+        m = self.members
+        agents, deterministic = m[Role.AGENT], m[Role.DETERMINISTIC_PRODUCER]
+        runner, promoter = m[Role.EXPERIMENT_RUNNER], m[Role.EXPERIMENT_PROMOTER]
+        confined = self.confined_names()
+        problems = [
+            *_overlap(
+                Role.EXPERIMENT_RUNNER, runner, agents | deterministic, "agent principals / deterministic producers"
+            ),
+            *_overlap(
+                Role.EXPERIMENT_PROMOTER, promoter, agents | deterministic, "agent principals / deterministic producers"
+            ),
+        ]
+        # Runner and promoter are separate duties: the runner produces the evidence a
+        # promotion is judged on, so one identity must not hold both roles.
+        clash = sorted(runner & promoter)
+        if clash:
+            problems.append(
+                f"ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS and ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS "
+                f"overlap: {clash} (runner and promoter must be distinct principals)"
+            )
+        # The issue filer records escalated agent findings as GitHub issues: never an agent
+        # principal (the agent must not confirm its own findings; the endpoint 403s it anyway).
+        problems += _overlap(Role.ISSUE_FILER, m[Role.ISSUE_FILER], agents, "agent principals")
+        # Monitoring (Alertmanager webhook + /metrics scrape): never an agent / deterministic producer.
+        problems += _overlap(
+            Role.MONITORING, m[Role.MONITORING], agents | deterministic, "agent principals / deterministic producers"
+        )
+        # Worker alert senders: not an agent (it must not forge worker alerts) nor a role
+        # principal (role confinement would 403 every post).
+        workers = m[Role.WORKER_ALERT]
+        problems += _overlap(Role.WORKER_ALERT, workers, agents, "agent principals")
+        clash = sorted(workers & confined)
+        if clash:
+            problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} are role principals (confined)")
+        # Strategy Copilot requesters: human / UI identities only — an agent would spawn its
+        # own runs, a role principal is confined away from the endpoint, a deterministic
+        # producer is the pipeline.
+        problems += _overlap(
+            Role.COPILOT,
+            m[Role.COPILOT],
+            agents | deterministic | confined,
+            "agent / role principals or deterministic producers",
+        )
+        clash = sorted(confined & m[Role.CANDIDATE_SNAPSHOT_PRODUCER])
+        if clash:
+            problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
+        # Role tokens live in host env files: exactly the write scope, never admin / read-only.
+        bad_scopes = sorted(t.name for t in tokens if t.name in confined and set(t.scopes) != {"write"})
+        if bad_scopes:
+            problems.append(
+                f"role principal(s) {bad_scopes} must hold exactly the write scope in "
+                "ALT_AGI_API_TOKENS (not read-only, not admin)"
+            )
+        return problems
+
+
+def _overlap(role: Role, names: frozenset[str], others: frozenset[str], what: str) -> list[str]:
+    clash = sorted(names & others)
+    return [f"ALT_AGI_{ROLE_SETTINGS[role]} {clash} overlap {what}"] if clash else []
+
+
+def role_registry(s: Settings | None = None) -> RoleRegistry:
+    """The registry for the current settings (``s`` defaults to the process settings)."""
+    s = s if s is not None else settings
+    return RoleRegistry(
+        members={role: csv_set(getattr(s, setting)) for role, setting in ROLE_SETTINGS.items()},
+        auth_required=s.require_auth,
+        legacy_token_set=bool(s.API_TOKEN.get_secret_value()),
+    )

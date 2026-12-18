@@ -23,7 +23,7 @@ arrived, so "no trades" and "inputs missing" are reported differently.
 
 ### What "verified" means — exactly
 
-A run is **verified** when all of these hold (`agent_tier/service.py::_verify`):
+A run is **verified** when all of these hold (`agent_tier/verification.py::_verify`):
 
 1. the gateway's event stream (or, after a dropped stream, the status poll) ended
    `completed` and `GET /v1/runs/{id}` confirms `completed`;

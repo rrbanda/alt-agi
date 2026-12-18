@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 from alt_agi.services.provenance import (
-    _ANONYMOUS_TEST_PRINCIPAL,
     _cites_agent_run,
-    _csv,
-    _LEGACY_TOKEN_PRINCIPAL,
     _run_is_active,
     ACCOUNT_SOURCE_TYPES,
     SKIP_REPLAY_SOURCE_TYPES,
@@ -45,10 +42,7 @@ __all__ = [
     "SKIP_REPLAY_SNAPSHOT_TYPE",
     "SKIP_REPLAY_SOURCE_TYPES",
     "TRADE_EVIDENCE_SNAPSHOT_TYPES",
-    "_ANONYMOUS_TEST_PRINCIPAL",
-    "_LEGACY_TOKEN_PRINCIPAL",
     "_cites_agent_run",
-    "_csv",
     "_run_is_active",
     "agent_principals",
     "body_model_id",

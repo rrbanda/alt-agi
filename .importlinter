@@ -52,8 +52,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.storage.experiment_loop -> alt_agi.analytics.experiment_eval
 
 [importlinter:contract:analytics-pure]
 name = analytics is pure math (no storage / api / pipeline / agent_tier / mcp_server / adapters)
@@ -92,8 +90,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.adapters.agent_harness -> alt_agi.storage.agent_runs
 
 [importlinter:contract:services-below-interfaces]
 name = services (use cases) do not import api / mcp_server / pipeline / agent_tier / main
@@ -156,8 +152,6 @@ forbidden_modules =
     alt_agi.pipeline
     alt_agi.agent_tier
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.extractors.evaluation -> alt_agi.pipeline.deterministic
 
 [importlinter:contract:api-mcp-siblings]
 name = api does not import mcp_server (MCP is a thin adapter over REST, not the reverse)
@@ -194,8 +188,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.mcp_server.core -> alt_agi.main
 
 [importlinter:contract:scheduler-above-jobs]
 name = scheduler (job table) sits above the modules whose jobs it runs; only main imports it

@@ -104,11 +104,11 @@ def point_in_time(case: EvalCase) -> tuple[list[dict], list[dict]]:
 
 def baseline_predict(case: EvalCase) -> str:
     """The deterministic keyword + 8-K item classifier, without Nemotron."""
-    from alt_agi.pipeline.deterministic import _classify_catalyst_type  # noqa: PLC0415
+    from alt_agi.analytics.catalyst_classify import classify_catalyst_type  # noqa: PLC0415
 
     filings, articles = point_in_time(case)
     session_dt = datetime.strptime(case.session_date, "%Y-%m-%d").replace(tzinfo=UTC)
-    label, _conf = _classify_catalyst_type(filings, articles, session_dt, symbol=case.symbol)
+    label, _conf = classify_catalyst_type(filings, articles, session_dt, symbol=case.symbol)
     return label
 
 

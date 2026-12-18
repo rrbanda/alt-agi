@@ -250,10 +250,9 @@ async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) 
     # POST /v1/analytics/* is read scope at the policy layer: restrict this one write to the
     # runner principal(s) so no read token can inject counterfactuals.
     from alt_agi.api.auth import require_named_principal  # noqa: PLC0415
-    from alt_agi.config import settings as _s  # noqa: PLC0415
+    from alt_agi.config.roles import Role, role_registry  # noqa: PLC0415
 
-    names = frozenset(n.strip() for n in (_s.EXPERIMENT_RUNNER_PRINCIPALS or "").split(",") if n.strip())
-    require_named_principal(_auth, names, "EXPERIMENT_RUNNER_PRINCIPALS")
+    require_named_principal(_auth, role_registry().names(Role.EXPERIMENT_RUNNER), "EXPERIMENT_RUNNER_PRINCIPALS")
     """Store the nightly counterfactual replay of breakouts an alt-agi skip lever vetoed
     (alt-backend drift monitor: the engine simulates every frozen candidate, vetoed or not).
     Stored as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, BAR_MODELED); the lever

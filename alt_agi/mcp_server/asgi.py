@@ -32,6 +32,35 @@ async def _reject(send, status: int, message: str, retry_after: int | None = Non
     await send({"type": "http.response.body", "body": body})
 
 
+_OK = (200, "")
+
+
+def _bearer(scope) -> str | None:
+    """The token of an ``Authorization: Bearer <token>`` header, or None."""
+    for header, value in scope.get("headers", []):
+        if header == b"authorization":
+            auth = value.decode("latin-1")
+            return auth[7:] if auth.startswith("Bearer ") and len(auth) > 7 else None
+    return None
+
+
+def _authorize(scope) -> tuple[str | None, tuple[int, str]]:
+    """(rate-limit key, _OK) when the caller may connect, else (None, (status, message))."""
+    if not settings.require_auth:
+        return (scope.get("client") or ("unknown",))[0], _OK
+    if not configured_tokens():
+        return None, (503, "API tokens not configured")
+    token = _bearer(scope)
+    principal = authenticate(token) if token else None
+    if principal is None:
+        return None, (401, "Unauthorized")
+    if not principal.has("read"):
+        return None, (403, "INSUFFICIENT_SCOPE")
+    if settings.ENVIRONMENT == "production" and not is_agent_principal(principal.name):
+        return None, (403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent principals")
+    return principal.name, _OK
+
+
 class McpEndpoint:
     """ASGI app mounted as a Starlette Route at /mcp (all methods)."""
 
@@ -41,27 +70,10 @@ class McpEndpoint:
         if not settings.mcp_enabled:
             await _reject(send, 404, "Not Found")
             return
-        limit_key = (scope.get("client") or ("unknown",))[0]
-        if settings.require_auth:
-            if not configured_tokens():
-                await _reject(send, 503, "API tokens not configured")
-                return
-            auth = ""
-            for header, value in scope.get("headers", []):
-                if header == b"authorization":
-                    auth = value.decode("latin-1")
-                    break
-            principal = authenticate(auth[7:]) if auth.startswith("Bearer ") and len(auth) > 7 else None
-            if principal is None:
-                await _reject(send, 401, "Unauthorized")
-                return
-            if not principal.has("read"):
-                await _reject(send, 403, "INSUFFICIENT_SCOPE")
-                return
-            if settings.ENVIRONMENT == "production" and not is_agent_principal(principal.name):
-                await _reject(send, 403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent principals")
-                return
-            limit_key = principal.name
+        limit_key, rejection = _authorize(scope)
+        if limit_key is None:
+            await _reject(send, *rejection)
+            return
         retry_after = ratelimit.hit("mcp", settings.RATE_LIMIT_MCP, limit_key)
         if retry_after is not None:
             await _reject(send, 429, "RATE_LIMITED: MCP request limit reached; retry later", retry_after=retry_after)

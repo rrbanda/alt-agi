@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from alt_agi.pipeline.skills.catalyst_classify import (
+from alt_agi.analytics.catalyst_classify import (
     FILING_WINDOW_SESSIONS,
     NEGATIVE_CATALYST_TYPES,
     SINGLE_LEG_NONE_CONFIDENCE,

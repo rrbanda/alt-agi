@@ -254,5 +254,9 @@ def test_every_event_the_agent_tier_publishes_is_registered():
     import re
     from pathlib import Path
     import alt_agi.agent_tier.service as service
-    published = set(re.findall(r'_publish\("([a-z_]+)"', Path(service.__file__).read_text()))
+    published = {
+        e
+        for path in Path(service.__file__).parent.glob("*.py")
+        for e in re.findall(r'_publish\("([a-z_]+)"', path.read_text())
+    }
     assert published and published <= events._EVENT_TYPES

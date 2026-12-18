@@ -14,6 +14,15 @@ from datetime import datetime, UTC
 from typing import Any
 
 from alt_agi.config import settings
+
+# Error prefixes live in contracts/agent_runs.py (the harness writes them); re-exported.
+from alt_agi.contracts.agent_runs import (
+    GATEWAY_LOST_PREFIX,
+    ORPHANED_PREFIX,
+    SHUTDOWN_PREFIX,
+    SUBMIT_FAILED_PREFIX,
+    SUBMIT_HTTP_PREFIX,
+)
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 
@@ -77,15 +86,6 @@ _COLS = (
     "outcome",
     "outcome_detail",  # migration 11: published | no_op (+ reason/evidence)
 )
-
-# Error prefixes of attempts that never reached the agent (retryable, M1).
-SUBMIT_FAILED_PREFIX = "submit failed"
-SUBMIT_HTTP_PREFIX = "submit returned HTTP"
-ORPHANED_PREFIX = "orphaned:"
-# alt-agi shut down gracefully while the run was active (the gateway run was stopped).
-SHUTDOWN_PREFIX = "shutdown:"
-# The gateway answered 404 for the run repeatedly while alt-agi polled its status.
-GATEWAY_LOST_PREFIX = "gateway lost run:"
 
 
 def is_retryable_attempt(row: dict[str, Any]) -> bool:

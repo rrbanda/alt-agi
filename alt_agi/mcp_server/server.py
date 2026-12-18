@@ -25,7 +25,7 @@ delegates the domain decisions (scope stamping, evidence recording and rendering
 data-scope, explanation coverage, payload trimming, read-only-run refusal) to the agent
 tier (agent_tier/scope.py, publishing.py, read_evidence.py, read_views.py,
 read_queries.py). Modules: ``core`` (FastMCP instance + plumbing), ``models`` (typed
-inputs / outputs), ``read_tools`` and ``write_tools`` (registered in that order). REST calls
+inputs / outputs), ``read_tools``, ``research_tools`` and ``write_tools`` (registered in that order). REST calls
 run in-process via ASGI with the caller's bearer token, so auth scopes, validation,
 isolation and provenance rules are exactly the REST ones.
 """
@@ -42,7 +42,7 @@ from alt_agi.agent_tier.read_views import (
     trim_daily_bars,
     trim_news,
 )
-from alt_agi.mcp_server import read_tools, write_tools
+from alt_agi.mcp_server import read_tools, research_tools, write_tools
 from alt_agi.mcp_server.core import INSTRUCTIONS, compact_json, mcp
 
 TOOL_NAMES = (
@@ -77,6 +77,7 @@ __all__ = [
     "mark_after_session",
     "mcp",
     "read_tools",
+    "research_tools",
     "summarize_experiment",
     "summarize_intelligence",
     "summarize_snapshot",

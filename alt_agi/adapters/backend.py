@@ -59,7 +59,7 @@ class BackendAdapter:
         timeout: float | None = None,
     ) -> None:
         self._base = (base_url or settings.BACKEND_BASE_URL).rstrip("/")
-        self._token = read_token or settings.BACKEND_READ_TOKEN
+        self._token = read_token or settings.BACKEND_READ_TOKEN.get_secret_value()
         self._timeout = timeout or settings.HTTP_TIMEOUT_SECONDS
 
     def _headers(self) -> dict[str, str]:

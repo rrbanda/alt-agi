@@ -9,14 +9,23 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from alt_agi.analytics.experiment_eval import (
+    baseline_changes,
+    restamp_variant,
+    split_window,
+    trading_days,
+    variant_digest,
+)
+from alt_agi.analytics.experiment_variants import changed_params
 from alt_agi.config import settings
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import Forbidden, ValidationFailed
 from alt_agi.services.principals import Principal
 from alt_agi.services.provenance import deterministic_producers, is_agent_principal
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ExperimentRepo
-from alt_agi.storage.experiment_loop import ExperimentLoopRepo
+from alt_agi.storage.experiment_loop import ExperimentLoopRepo, ExperimentRules
 
 # Fields only the server sets on an experiment (422 when a client sends them).
 SERVER_FIELDS = (
@@ -55,20 +64,27 @@ def repo() -> ExperimentRepo:
     return ExperimentRepo(get_duck())
 
 
+# The pure plan / variant rules the experiment-loop repo applies inside its transactions.
+EXPERIMENT_RULES = ExperimentRules(
+    changed_params=changed_params,
+    trading_days=trading_days,
+    split_window=split_window,
+    variant_digest=variant_digest,
+    restamp_variant=restamp_variant,
+    baseline_changes=baseline_changes,
+)
+
+
 def loop() -> ExperimentLoopRepo:
-    return ExperimentLoopRepo(get_duck())
-
-
-def _names(raw: str) -> set[str]:
-    return {p.strip() for p in raw.split(",") if p.strip()}
+    return ExperimentLoopRepo(get_duck(), rules=EXPERIMENT_RULES)
 
 
 def runner_principals() -> set[str]:
-    return _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
+    return set(role_registry().names(Role.EXPERIMENT_RUNNER))
 
 
 def promoter_principals() -> set[str]:
-    return _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
+    return set(role_registry().names(Role.EXPERIMENT_PROMOTER))
 
 
 def require_role(principal: Any, allowed: set[str], role: str) -> str:

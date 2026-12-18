@@ -26,7 +26,7 @@ skills/
     └── SKILL.md
 ```
 
-Add the name to `AGENT_SKILLS` in `alt_agi/agent_tier/service.py`, to `_SKILL_NAMES` in
+Add the name to `AGENT_SKILLS` in `alt_agi/agent_tier/catalog.py`, to `_SKILL_NAMES` in
 `alt_agi/api/skills.py`, to the `AgentSkill` literal in `alt_agi/mcp_server/server.py`
 and to `EXPECTED_SKILLS` in `tests/contract/test_skills.py`.
 

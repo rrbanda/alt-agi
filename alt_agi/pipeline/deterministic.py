@@ -34,7 +34,7 @@ from alt_agi.pipeline.skills import ranking as _ranking
 from alt_agi.pipeline.skills import regime as _regime
 from alt_agi.pipeline.skills.catalyst import _CATALYST_TYPE_TO_CATEGORY
 from alt_agi.pipeline.skills.catalyst import catalyst_item as _catalyst_item
-from alt_agi.pipeline.skills.catalyst_classify import (
+from alt_agi.analytics.catalyst_classify import (
     _CATALYST_TYPE_OPTIONS,
     CATALYST_BOOST_BY_TYPE,
     FILING_WINDOW_SESSIONS,
@@ -46,7 +46,7 @@ from alt_agi.pipeline.skills.catalyst_classify import (
     _is_fresh_for_session,
     _kw_match,
 )
-from alt_agi.pipeline.skills.catalyst_classify import classify_catalyst_type as _classify_catalyst_type
+from alt_agi.analytics.catalyst_classify import classify_catalyst_type as _classify_catalyst_type
 from alt_agi.pipeline.skills.common import ET_TZ as _ET_TZ
 from alt_agi.pipeline.skills.common import SESSION_DATE_FMT as _SESSION_DATE_FMT
 from alt_agi.pipeline.skills.common import PipelineDeadlineExceeded

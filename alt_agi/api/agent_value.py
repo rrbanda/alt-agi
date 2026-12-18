@@ -103,7 +103,7 @@ def _require_issue_filer(principal) -> None:
     """ISSUE_FILER_PRINCIPALS or admin; agent principals never (the agent must not
     escalate or grade its own findings)."""
     from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
-    from alt_agi.config import settings  # noqa: PLC0415
+    from alt_agi.config.roles import Role, role_registry  # noqa: PLC0415
 
     name = getattr(principal, "name", None)
     if is_agent_principal(name):
@@ -111,7 +111,7 @@ def _require_issue_filer(principal) -> None:
             detail={"code": "AGENT_WRITE_FORBIDDEN", "message": "agent principals cannot escalate findings"},
         )
     is_admin = bool(getattr(principal, "has", None)) and principal.has("admin")
-    if not is_admin and name not in settings.issue_filer_principals:
+    if not is_admin and name not in role_registry().names(Role.ISSUE_FILER):
         raise Forbidden(
             detail={
                 "code": "ISSUE_FILER_REQUIRED",
