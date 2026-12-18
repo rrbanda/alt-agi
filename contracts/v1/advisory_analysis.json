@@ -135,6 +135,7 @@
             "FIDELITY_BLOCKED",
             "DUPLICATE",
             "AMBIGUOUS",
+            "NO_DATA",
             "OTHER"
           ],
           "title": "Reason Code",

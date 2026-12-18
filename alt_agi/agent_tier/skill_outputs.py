@@ -90,6 +90,9 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # and exactly one COPILOT_ANSWER. Experiments alone do not verify the run — the user
     # needs the answer; no no-op (an answer that proposes nothing is still an answer).
     "strategy-copilot": SkillSpec(kinds=("COPILOT_ANSWER",)),
+    # On-demand Operator Copilot (mode "ask"): exactly one COPILOT_ANSWER, read-only — the run
+    # may not create experiments (per-run cap 0) and its answer may not list proposals.
+    "operator-copilot": SkillSpec(kinds=("COPILOT_ANSWER",)),
 }
 
 

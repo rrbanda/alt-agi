@@ -272,11 +272,15 @@ async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str
 
 def _max_per_run(producer_run_id: Any) -> int:
     """Runnable experiments one agent run may create: EXPERIMENT_MAX_PER_RUN, or
-    COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3)."""
-    from alt_agi.agent_tier.service import COPILOT_SKILL, current_run  # noqa: PLC0415
+    COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3), 0 for
+    an operator-copilot run (read-only)."""
+    from alt_agi.agent_tier.service import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, current_run  # noqa: PLC0415
     run = current_run()
-    if run is not None and run.skill == COPILOT_SKILL and run.run_id == (producer_run_id or "").strip():
-        return settings.COPILOT_MAX_PROPOSALS
+    if run is not None and run.run_id == (producer_run_id or "").strip():
+        if run.skill == COPILOT_SKILL:
+            return settings.COPILOT_MAX_PROPOSALS
+        if run.skill == OPERATOR_COPILOT_SKILL:
+            return 0  # read-only: an operator question never queues a backtest
     return settings.EXPERIMENT_MAX_PER_RUN
 
 
