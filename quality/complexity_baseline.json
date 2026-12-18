@@ -31,8 +31,6 @@
     "alt_agi/agent_tier/service.py::maybe_start_scheduled": 20,
     "alt_agi/agent_tier/service.py::no_op_problems": 17,
     "alt_agi/agent_tier/service.py::parse_schedule": 17,
-    "alt_agi/agent_tier/trade_explanations.py::explanation_errors": 41,
-    "alt_agi/agent_tier/trade_explanations.py::match_entered": 16,
     "alt_agi/analytics/execution.py::order_outcome_summary": 18,
     "alt_agi/analytics/execution.py::per_order_metrics": 17,
     "alt_agi/analytics/experiment_eval.py::_coerce": 20,

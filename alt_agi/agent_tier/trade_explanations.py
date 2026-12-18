@@ -31,6 +31,7 @@ An incomplete debrief is accepted but flagged (record + read API); it is not a h
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from alt_agi.contracts.core import SourceType
@@ -148,6 +149,28 @@ def _pnl_matches(pnl: Any, gross: Any) -> bool:
     return a is not None and b is not None and abs(a - b) <= PNL_TOLERANCE
 
 
+def _match_one(where: str, item: dict[str, Any], trades: list[dict[str, Any]], free: list[int]) -> int | str:
+    """Index of the free closed trade ``item`` matches exactly, else the mismatch error."""
+    exact = [
+        j
+        for j in free
+        if trades[j].get("close_reason") == item.get("exit_reason")
+        and _pnl_matches(item.get("pnl"), trades[j].get("gross_pnl"))
+    ]
+    if exact:
+        return exact[0]
+    t = trades[free[0]]
+    if not any(trades[j].get("close_reason") == item.get("exit_reason") for j in free):
+        return (
+            f"{where}: exit_reason {item.get('exit_reason')!r} does not match TRADE_OUTCOME "
+            f"close_reason {t.get('close_reason')!r} — copy close_reason verbatim"
+        )
+    return (
+        f"{where}: pnl {item.get('pnl')!r} does not match TRADE_OUTCOME gross_pnl "
+        f"{t.get('gross_pnl')!r} (to the cent) — copy gross_pnl from the cited read"
+    )
+
+
 def match_entered(
     items: list[dict[str, Any]], trades: list[dict[str, Any]], snapshot_id: str | None
 ) -> tuple[list[str], set[int]]:
@@ -173,26 +196,11 @@ def match_entered(
                 f"in TRADE_OUTCOME {snapshot_id!r}"
             )
             continue
-        exact = [
-            j
-            for j in free
-            if trades[j].get("close_reason") == item.get("exit_reason")
-            and _pnl_matches(item.get("pnl"), trades[j].get("gross_pnl"))
-        ]
-        if exact:
-            used.add(exact[0])
-            continue
-        t = trades[free[0]]
-        if not any(trades[j].get("close_reason") == item.get("exit_reason") for j in free):
-            errors.append(
-                f"{where}: exit_reason {item.get('exit_reason')!r} does not match TRADE_OUTCOME "
-                f"close_reason {t.get('close_reason')!r} — copy close_reason verbatim"
-            )
+        matched = _match_one(where, item, trades, free)
+        if isinstance(matched, int):
+            used.add(matched)
         else:
-            errors.append(
-                f"{where}: pnl {item.get('pnl')!r} does not match TRADE_OUTCOME gross_pnl "
-                f"{t.get('gross_pnl')!r} (to the cent) — copy gross_pnl from the cited read"
-            )
+            errors.append(matched)
     return errors, used
 
 
@@ -295,6 +303,131 @@ def _tier_recorded(value: Any, symbol: str, tier: str, depth: int = 0) -> bool:
 TEXT_FIELDS = ("entry_reason", "skip_reason", "explanation")
 
 
+@dataclass(frozen=True)
+class _Check:
+    """Everything one record's trade_explanations are checked against."""
+
+    entries: dict[str, dict[str, Any]]
+    session_date: str | None
+    environment: str | None
+    strategy_id: str | None
+    args_values: set[Decimal] | None
+    eid: str | None  # authoritative TRADE_OUTCOME read among the record's evidence
+    snap: dict[str, Any] | None
+
+
+def _public_record_errors(body: dict[str, Any]) -> list[str]:
+    ctx = _as_dict(body.get("context"))
+    if ctx.get("environment") == "public" or ctx.get("source_type") == SourceType.PUBLIC_OBSERVATION.value:
+        return ["trade_explanations are account data: they cannot be published on a public (PUBLIC_OBSERVATION) record"]
+    return []
+
+
+def _text_errors(where: str, item: dict[str, Any], grounded: list[str], chk: _Check) -> list[str]:
+    """The symbol and every id / ticker / number in the free text come from the cited reads."""
+    from alt_agi.agent_tier.evidence import _unsupported, text_tokens  # noqa: PLC0415
+
+    errors: list[str] = []
+    sym = str(item.get("symbol") or "")
+    tokens = _evidence_tokens(grounded, chk.entries)
+    lowered = {t.lower() for t in tokens}
+    if sym not in tokens:
+        errors.append(f"{where}: symbol {sym} does not appear in the evidence it cites {grounded}")
+    for field in TEXT_FIELDS:
+        text = str(item.get(field) or "")
+        unknown = sorted(t for t in text_tokens(text) if t.upper() not in _TEXT_STOP and t.lower() not in lowered)
+        if unknown:
+            errors.append(
+                f"{where}.{field}: names {unknown}, which do not appear in the evidence it "
+                "cites — every symbol / id named must come from a cited read"
+            )
+        errors += _unsupported(f"{where}.{field}", text, grounded, chk.entries, chk.args_values)
+    return errors
+
+
+def _tier_errors(where: str, item: dict[str, Any], grounded: list[str], chk: _Check) -> list[str]:
+    tier = item.get("tier")
+    sym = str(item.get("symbol") or "")
+    if tier and not any(_tier_recorded((chk.entries.get(g) or {}).get("payload"), sym, str(tier)) for g in grounded):
+        return [
+            f"{where}: tier {tier!r} for {sym} is not recorded in the evidence it cites — cite "
+            "the ranking / candidates read that records it, or leave tier empty (not recorded)"
+        ]
+    return []
+
+
+def _cited_scope_errors(where: str, grounded: list[str], chk: _Check) -> list[str]:
+    errors: list[str] = []
+    for g in grounded:
+        s = trade_outcome_snapshot(chk.entries.get(g))
+        reason = _snapshot_scope_error(s, chk.session_date, chk.environment, chk.strategy_id) if s else None
+        if reason:
+            errors.append(f"{where}: cited evidence {g} {reason}")
+    return errors
+
+
+def _entered_citation_error(where: str, grounded: list[str], chk: _Check) -> str | None:
+    """An entered trade must cite the authoritative TRADE_OUTCOME read (None when it does)."""
+    if chk.eid is None:
+        return (
+            f"{where}: an entered trade must cite the session's TRADE_OUTCOME read "
+            "(get_snapshot of the latest TRADE_OUTCOME snapshot for the session date)"
+        )
+    if chk.eid not in grounded:
+        return (
+            f"{where}: an entered trade must cite the authoritative (latest) TRADE_OUTCOME "
+            f"read {chk.eid} of snapshot {chk.snap.get('snapshot_id') if chk.snap else None!r}"
+        )
+    return None
+
+
+def _item_errors(i: int, item: dict[str, Any], chk: _Check) -> tuple[list[str], bool]:
+    """(errors, whether the item is an entered trade to match against TRADE_OUTCOME)."""
+    where = f"trade_explanations[{i}] ({item.get('symbol')})"
+    grounded = _ids(item.get("grounded_in"))
+    if not grounded:
+        return [], False  # reported by check_intelligence (empty grounded_in)
+    errors = _text_errors(where, item, grounded, chk)
+    errors += _tier_errors(where, item, grounded, chk)
+    errors += _cited_scope_errors(where, grounded, chk)
+    if item.get("action") != "entered":
+        return errors, False
+    citation = _entered_citation_error(where, grounded, chk)
+    if citation:
+        return [*errors, citation], False
+    return errors, True
+
+
+def _match_errors(items: list[Any], entered: list[int], chk: _Check) -> list[str]:
+    if chk.eid is None or not entered:
+        return []
+    # Match in original order so the error index refers to the item as published.
+    padded: list[dict[str, Any]] = [{} for _ in items]
+    for i in entered:
+        padded[i] = {**items[i], "_index": i}
+    snapshot_id = chk.snap.get("snapshot_id") if chk.snap else None
+    match_err, _ = match_entered(padded, closed_trades(chk.snap), snapshot_id)
+    return match_err
+
+
+def _coverage_errors(typed: dict[str, Any], cited: list[str], chk: _Check) -> list[str]:
+    expected = compute_coverage(
+        typed,
+        cited,
+        chk.entries,
+        session_date=chk.session_date,
+        environment=chk.environment,
+        strategy_id=chk.strategy_id,
+    )
+    if _norm_coverage(typed.get("explanation_coverage")) == expected:
+        return []
+    return [
+        f"explanation_coverage is computed by alt-agi from the cited TRADE_OUTCOME "
+        f"(publish via publish_session_debrief); expected {expected}, got "
+        f"{typed.get('explanation_coverage')!r}"
+    ]
+
+
 def explanation_errors(
     body: dict[str, Any],
     entries: dict[str, dict[str, Any]],
@@ -306,84 +439,26 @@ def explanation_errors(
 ) -> list[str]:
     """All hard-rule violations of a record's trade_explanations (``entries`` = this run's
     ledger entries, calc closure included)."""
-    from alt_agi.agent_tier.evidence import _unsupported, text_tokens  # noqa: PLC0415
-
     typed = _as_dict(body.get("typed_output"))
     items = typed.get("trade_explanations") or []
     if not items and typed.get("explanation_coverage") is None:
         return []
-    errors: list[str] = []
-    ctx = _as_dict(body.get("context"))
-    if ctx.get("environment") == "public" or ctx.get("source_type") == SourceType.PUBLIC_OBSERVATION.value:
-        errors.append(
-            "trade_explanations are account data: they cannot be published on a public (PUBLIC_OBSERVATION) record"
-        )
+    errors = _public_record_errors(body)
     cited: list[Any] = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
     cited = [c for c in cited if isinstance(c, str)]
     eid, snap = authoritative_outcome(
         cited, entries, session_date=session_date, environment=environment, strategy_id=strategy_id
     )
-    entered: list[dict[str, Any]] = []
+    chk = _Check(entries, session_date, environment, strategy_id, args_values, eid, snap)
+    entered: list[int] = []
     for i, item in enumerate(items):
         if not isinstance(item, dict):
             continue
-        where = f"trade_explanations[{i}] ({item.get('symbol')})"
-        grounded = _ids(item.get("grounded_in"))
-        if not grounded:
-            continue  # reported by check_intelligence (empty grounded_in)
-        sym = str(item.get("symbol") or "")
-        tokens = _evidence_tokens(grounded, entries)
-        lowered = {t.lower() for t in tokens}
-        if sym not in tokens:
-            errors.append(f"{where}: symbol {sym} does not appear in the evidence it cites {grounded}")
-        for field in TEXT_FIELDS:
-            text = str(item.get(field) or "")
-            unknown = sorted(t for t in text_tokens(text) if t.upper() not in _TEXT_STOP and t.lower() not in lowered)
-            if unknown:
-                errors.append(
-                    f"{where}.{field}: names {unknown}, which do not appear in the evidence it "
-                    "cites — every symbol / id named must come from a cited read"
-                )
-            errors += _unsupported(f"{where}.{field}", text, grounded, entries, args_values)
-        tier = item.get("tier")
-        if tier and not any(_tier_recorded((entries.get(g) or {}).get("payload"), sym, str(tier)) for g in grounded):
-            errors.append(
-                f"{where}: tier {tier!r} for {sym} is not recorded in the evidence it cites — cite "
-                "the ranking / candidates read that records it, or leave tier empty (not recorded)"
-            )
-        for g in grounded:
-            s = trade_outcome_snapshot(entries.get(g))
-            reason = _snapshot_scope_error(s, session_date, environment, strategy_id) if s else None
-            if reason:
-                errors.append(f"{where}: cited evidence {g} {reason}")
-        if item.get("action") == "entered":
-            if eid is None:
-                errors.append(
-                    f"{where}: an entered trade must cite the session's TRADE_OUTCOME read "
-                    "(get_snapshot of the latest TRADE_OUTCOME snapshot for the session date)"
-                )
-            elif eid not in grounded:
-                errors.append(
-                    f"{where}: an entered trade must cite the authoritative (latest) TRADE_OUTCOME "
-                    f"read {eid} of snapshot {snap.get('snapshot_id') if snap else None!r}"
-                )
-            else:
-                entered.append({**item, "_index": i})
-    if eid is not None and entered:
-        # Match in original order so the error index refers to the item as published.
-        padded: list[dict[str, Any]] = [{} for _ in items]
-        for it in entered:
-            padded[it["_index"]] = it
-        match_err, _ = match_entered(padded, closed_trades(snap), snap.get("snapshot_id") if snap else None)
-        errors += match_err
+        item_errors, is_entered = _item_errors(i, item, chk)
+        errors += item_errors
+        if is_entered:
+            entered.append(i)
+    errors += _match_errors(items, entered, chk)
     if not errors:
-        expected = compute_coverage(
-            typed, cited, entries, session_date=session_date, environment=environment, strategy_id=strategy_id
-        )
-        if _norm_coverage(typed.get("explanation_coverage")) != expected:
-            errors.append(
-                f"explanation_coverage is computed by alt-agi from the cited TRADE_OUTCOME "
-                f"(publish via publish_session_debrief); expected {expected}, got "
-                f"{typed.get('explanation_coverage')!r}"
-            )
+        errors += _coverage_errors(typed, cited, chk)
     return errors
