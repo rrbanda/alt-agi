@@ -109,8 +109,13 @@ alt_agi/
 │   │                     # principal (same auth/scope/rate-limit/validation/serialisation), thread → app loop bridge
 │   └── event_risk.py     # build_event_calendar(), build_eligibility() — injectable providers
 ├── agent_tier/
-│   ├── service.py        # start_run (one active run), harness submit, verification, AGENT_SCHEDULE scheduler,
-│   │                     # bounded retries, orphan/shutdown handling, budgets, AGENT_SKILLS allowlist
+│   ├── service.py        # start_run (one active run), AGENT_SCHEDULE scheduler (slots, bounded retries),
+│   │                     # scheduler jobs, shutdown; re-exports the modules below
+│   ├── catalog.py        # AGENT_SKILLS allowlist, inline SKILL.md text, run scope args, start errors
+│   ├── execution.py      # one run: harness submit → verify → record; token accounting; stray/orphan stops
+│   ├── verification.py   # _verify (what verified=true means) and the justified no-op outcome
+│   ├── schedule.py       # AGENT_SCHEDULE parsing, slot retry constants, scheduled run args
+│   ├── budget.py         # daily token budget / per-run cap state
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
 │   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
 │   ├── scope.py          # write scope stamped from the active run, data scope, read-only-run refusal
