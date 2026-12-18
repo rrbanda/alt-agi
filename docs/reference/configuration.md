@@ -41,6 +41,7 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_MAX_REQUEST_BODY_BYTES` | `int` | `2097152` | Request body cap (413 above) for every request, `/mcp` included. | Rarely. |
 | `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `int` | `33554432` | Cap for bulk endpoints: `POST /v1/snapshots`, `POST /v1/intelligence`, `PUT /v1/experiments/catalog`, `POST /v1/experiments/{id}/runner-result` and `/results`. | Raise only if runner results with many corners exceed 32 MB. |
 | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `str` | `pipeline` | Principals whose CANDIDATES snapshots the pipeline ranks (plus the pipeline principal and admin principals; `anonymous-test` only when auth is off and `legacy-api-token` only when `ALT_AGI_API_TOKEN` is set, whether listed or not; never role or agent principals). Others' snapshots are stored but never ranked. | Add the principal of any other trusted CANDIDATES producer. |
+| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `str` | `orb-worker` | Principals whose TRADE_OUTCOME / DECISION / SIGNALS snapshots are trusted account evidence (plus the pipeline principal and admins; `anonymous-test` / `legacy-api-token` gated as above; never role or agent principals); others get 403 `UNTRUSTED_SNAPSHOT_PRODUCER`. | The ORB worker principal. |
 
 ---
 
@@ -70,7 +71,9 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
 | `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
 | `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `str` | `300/minute` | `/v1/ops/alerts*` (webhook, worker, list), per principal. |
-| `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run — protects the token budget). |
+| `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run). |
+| `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` | `int` | `300` | `GET /v1/market-data/catalyst-vetoes`: symbols (not requests) per principal per window; 429 beyond. |
+| `ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS` | `int` | `60` | Window of the catalyst-veto symbol budget. |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 

@@ -197,7 +197,7 @@ uv run pytest tests/contract/ -v -k "drift"
 
 Before opening a pull request:
 
-- [ ] `uv run pytest tests/ -v` — all 233 tests pass
+- [ ] `uv run pytest tests/ -v` — all tests pass
 - [ ] `uv run python -m alt_agi.contracts.export_schemas` — no drift detected (or drift is intentional and index.json is committed)
 - [ ] Smoke test passes against a local in-memory server
 - [ ] New typed outputs have a corresponding contract test

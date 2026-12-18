@@ -138,8 +138,7 @@ running service's OpenAPI spec locally. The agent's `/mcp` endpoint is not in th
 **Tests** (in-memory DuckDB and a fake Hermes gateway, no external services):
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1628 passed
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
 ```
 
 **Deployment.** Production is deployed from alt-backend's Ansible playbook `ansible/deploy.yml`,

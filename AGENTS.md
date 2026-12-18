@@ -192,6 +192,8 @@ skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _share
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
 scripts/file_agent_issues.py  # HOST-side issue filer (gh CLI) for auto-escalated findings
 scripts/smoke_test.sh, scripts/clean-start.sh
+scripts/gen_docs.py           # regenerates the GENERATED sections of this file (CI: tests/contract/test_docs_generated.py)
+scripts/quality_gate.py       # ratchet gates + hard caps for new code (docs/engineering/quality.md)
 deploy/alerts/alt-agi.rules.yml  # Prometheus alert rules
 docs/                      # mkdocs site (concepts, guides, deployment, reference)
 postgres-init/             # PostgreSQL role init scripts for compose.dev.yaml fresh starts
@@ -206,121 +208,138 @@ tests/agent/               # needs a live Hermes gateway; not in the default run
 
 All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept `true/false`.
 
-| Variable | Default | Notes |
-|---|---|---|
-| **Core** | | |
-| `ALT_AGI_ENVIRONMENT` | `development` | `test`/`fixture` skip auth (anonymous admin); `production` enables the startup refusals below and JSON logs |
-| `ALT_AGI_HOST` / `ALT_AGI_PORT` | `0.0.0.0` / `8090` | |
-| `ALT_AGI_DB_PATH` | `/data/intelligence.duckdb` | `:memory:` for tests; relative paths made absolute |
-| `ALT_AGI_API_URL` | `http://localhost:8090` | base URL the in-process pipeline / MCP tools call |
-| `ALT_AGI_LOG_LEVEL` | `INFO` | |
-| `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `15.0` | |
-| `ALT_AGI_CORS_ORIGINS` | `""` | empty blocks CORS; comma list; `*` dev only (production refuses) |
-| `ALT_AGI_DOCS_ENABLED` | `true` | `/docs`, `/redoc`, `/openapi.json` |
-| `ALT_AGI_METRICS_PUBLIC` | `false` | `/metrics` needs read scope unless true |
-| `ALT_AGI_MAX_REQUEST_BODY_BYTES` | `2097152` | 413 above (every request, `/mcp` included) |
-| `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `33554432` | POST snapshots / intelligence, PUT experiment catalog, runner-result, results |
-| **Auth & principals** | | |
-| `ALT_AGI_API_TOKENS` | `""` | JSON list `[{"name", "token_sha256"\|"token", "scopes": [read\|write\|admin], "environments"?: [...]}]` |
-| `ALT_AGI_API_TOKEN` | `""` | deprecated single admin token, principal `legacy-api-token` (startup warning) |
-| `ALT_AGI_PIPELINE_API_TOKEN` | `""` | plaintext token the in-process pipeline uses (falls back to `API_TOKEN`) |
-| `ALT_AGI_DETERMINISTIC_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | |
-| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline` | CANDIDATES producers the pipeline ranks (+ pipeline principal + admins; + `anonymous-test` only when auth is off, + `legacy-api-token` only when `API_TOKEN` is set; never role/agent principals) |
-| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker` | TRADE_OUTCOME / DECISION / SIGNALS producers (+ pipeline principal + admins; + `anonymous-test` only when auth is off, + `legacy-api-token` only when `API_TOKEN` is set; never role/agent principals) |
-| `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` / `_BUDGET_WINDOW_SECONDS` | `300` / `60` | per-principal symbols per window on `/v1/market-data/catalyst-vetoes` (429 beyond) |
-| `ALT_AGI_AGENT_PRINCIPALS` | `hermes` | |
-| `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | |
-| `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `experiment-runner` | |
-| `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | |
-| `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | role principal for Alertmanager / Prometheus (webhook + `/metrics` only; exactly `["write"]`) |
-| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `orb-worker` | only principals that may `POST /v1/ops/alerts/worker` (read scope suffices; never agent or role principals) |
-| **Rate limits** (per principal, moving window) | | |
-| `ALT_AGI_RATE_LIMIT_ENABLED` | `true` | |
-| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | `300/minute` | `/v1/market-data/*` |
-| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | `POST /v1/analytics/performance` |
-| `ALT_AGI_RATE_LIMIT_MCP` | `300/minute` | `/mcp` |
-| `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `300/minute` | `/v1/ops/alerts*` |
-| `ALT_AGI_RATE_LIMIT_COPILOT` | `10/hour` | accepted `POST /v1/copilot/requests` (each starts an agent run) |
-| **Data providers** | | |
-| `ALT_AGI_BACKEND_BASE_URL` / `ALT_AGI_BACKEND_READ_TOKEN` | `""` / `""` | alt-backend export API; unset → import 503, no auto/post-close import |
-| `ALT_AGI_MARKETAUX_API_TOKEN` | `""` | unprefixed `MARKETAUX_API_TOKEN` also accepted |
-| `ALT_AGI_SEC_EDGAR_USER_AGENT` | `""` | unprefixed `SEC_EDGAR_USER_AGENT` also accepted; warning when unset |
-| `ALT_AGI_BLS_USER_AGENT` | `""` | BLS iCal contact UA; falls back to SEC UA; empty → BLS source skipped |
-| `ALT_AGI_POLYMARKET_MARKETS` | `""` | JSON list of fixed `{event_type, date, slug}` → log-only `EventCalendar.event_odds` |
-| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `10.0` | yfinance `history(timeout=)` |
-| **Storage lifecycle** | | |
-| `ALT_AGI_BACKUP_DIR` / `_RETENTION_COUNT` | `/data/backups` / `7` | |
-| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` / `_TIME_ET` | `true` / `16:30` | daily on NYSE trading days (not for `:memory:`) |
-| `ALT_AGI_PURGE_SCHEDULE_ENABLED` / `_TIME_ET` | `true` / `16:45` | daily `dry_run=false` purge, only after a backup completed today |
-| `ALT_AGI_INTEL_RETENTION_DAYS` | `90` | 0 disables the category |
-| `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `90` | |
-| `ALT_AGI_FIXTURE_RETENTION_DAYS` | `7` | SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE |
-| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `90` | finished agent_runs (+ evidence), extractor_runs |
-| `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | `100000` | |
-| `ALT_AGI_DB_VOLUME_SIZE_BYTES` | `0` | volume size for the >80% alert; 0 = filesystem total |
-| **Ops alerts** | | |
-| `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` / `_RESOLVED_RETENTION_DAYS` | `30` / `30` | purge of `ops_alert_events` / resolved `ops_alerts`; 0 = keep |
-| `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | `60` | worker alert auto-resolves unless repeated (repeats inside it deduplicated) |
-| `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | `600` | Watchdog heartbeat older than this → `monitoring.status=stale` |
-| `ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS` | `14400` | firing Alertmanager alert not re-notified within 3× → resolved `stale` |
-| **Deterministic pipeline** | | |
-| `ALT_AGI_PIPELINE_ENABLED` | `false` | explicit opt-in |
-| `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | `30` | |
-| `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | circuit breaker per CANDIDATES chain |
-| `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | |
-| `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | dedicated thread pool |
-| `ALT_AGI_PIPELINE_TRANSPORT` | `http` | how the pipeline calls alt-agi's own use cases: `http` (REST over `API_URL`), `inprocess` (services called directly as the pipeline principal, same rules), `both` (HTTP authoritative + in-process shadow comparison, `altagi_pipeline_transport_mismatches_total`) |
-| `ALT_AGI_PIPELINE_ENVIRONMENTS` | `paper` | comma list of paper\|live polled for CANDIDATES (must fit the pipeline token's environments) |
-| `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | optional Nemotron Decision classifier; keyword fallback |
-| `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | |
-| **LLM extractors** (shadow features only; `docs/concepts/extractors.md`) | | |
-| `ALT_AGI_EXTRACTOR_ENABLED` | `false` | |
-| `ALT_AGI_EXTRACTOR_PROVIDER` | `openai` | `openai` (any OpenAI-compatible endpoint) \| `nemotron` |
-| `ALT_AGI_EXTRACTOR_URL` / `_API_KEY` / `_MODEL` | `""` / `""` / `""` | key never logged/recorded; pin the model version |
-| `ALT_AGI_EXTRACTOR_TIMEOUT` | `8.0` | |
-| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | `json_schema` | `json_schema` \| `json_object` \| `none` |
-| `ALT_AGI_EXTRACTOR_SEED` | `7` | |
-| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | `600` | |
-| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | `20.0` | per catalyst-research run |
-| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | `4` | |
-| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | `catalyst_classification,dilution_detection` | |
-| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | `43200` | |
-| **Agent tier** | | |
-| `ALT_AGI_AGENT_REQUIRED` | unset | unset = true exactly when `ENVIRONMENT=production` |
-| `ALT_AGI_AGENT_URL` | `""` | gateway base URL (e.g. `http://hermes:8642`); enables runs + schedule |
-| `ALT_AGI_AGENT_API_KEY` | `""` | gateway bearer (= Hermes `API_SERVER_KEY`) |
-| `ALT_AGI_AGENT_MODEL` | `""` | empty = the profile's model; records get `model_id="agent:<model>"` |
-| `ALT_AGI_AGENT_RUNS_PATH` | `/v1/runs` | |
-| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | `900.0` | wall clock per run; on expiry the run is stopped |
-| `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` | ET; each time ≥ 16:00 and < 20:00; known skills with a SKILL.md; no duplicates |
-| `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | old `AGENT_DEBRIEF_*` names accepted |
-| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | agent loop (probe, metrics, schedule, import) |
-| `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` / `_TIMEOUT_SECONDS` | `60` / `5.0` | |
-| `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | kept payload per evidence entry |
-| `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | |
-| `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | `10000000` | total kept payload per run (10 MB) |
-| `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `blocker,high` | empty disables escalation |
-| `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `public` | add paper/live only for a private tracker |
-| `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `3` | 0 = none |
-| `ALT_AGI_AGENT_VALUE_START_DATE` | `""` | empty = first verified scheduled run (persisted in `metadata`) |
-| `ALT_AGI_AGENT_VALUE_MIN_DAYS` / `_MIN_CONFIRMED` | `28` / `3` | |
-| `ALT_AGI_MCP_ENABLED` | unset | unset → `/mcp` served iff `AGENT_URL` is set; off → 404 |
-| **Experiment loop** (`docs/concepts/experiment-loop.md`) | | |
-| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` / `_SPLIT_FRACTION` / `_MIN_REPLICATION_DAYS` | `3` / `0.7` / `250` | stamped into each plan at creation |
-| `ALT_AGI_EXPERIMENT_MIN_TRADES` / `_MIN_OOS_TRADES` | `1000` / `300` | |
-| `ALT_AGI_EXPERIMENT_MIN_DELTA_R` / `_MAX_P` | `0.02` / `0.05` | |
-| `ALT_AGI_EXPERIMENT_MAX_DD_WORSENING` / `_SHARPE_TOLERANCE` | `0.02` / `0.05` | |
-| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` / `_MAX_ATTEMPTS` | `24.0` / `3` | |
-| `ALT_AGI_EXPERIMENT_MAX_QUEUED` / `_MAX_PER_RUN` | `3` / `1` | agent caps (409 queue full / run limit) |
-| `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` / `_DUPLICATE_NO_OP_WINDOW_DAYS` | `2` / `7` | |
-| `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` / `_FORWARD_CONFIRMED_EVERY_DAYS` / `_FORWARD_MIN_DAYS` | `20` / `60` / `60` | |
-| `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` / `_FORWARD_MIN_OOS_TRADES` | `200` / `50` | |
-| **Strategy Copilot** (`docs/concepts/strategy-copilot.md`) | | |
-| `ALT_AGI_COPILOT_PRINCIPALS` | `alt-ui` | human / UI principals (write) that may submit requests; admin principals may too; never agent / role / deterministic |
-| `ALT_AGI_COPILOT_BLACKOUT_ET` | `16:00-17:30` | trading days: no new request (409 `COPILOT_SCHEDULE_WINDOW` + Retry-After); from the close on early-close days; ends ≥ last `AGENT_SCHEDULE` slot + 30 min; empty disables |
-| `ALT_AGI_COPILOT_MAX_TEXT_CHARS` | `2000` | 422 above (1–10000) |
-| `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | `600` | per copilot run, capped by `AGENT_RUN_TIMEOUT_SECONDS` |
-| `ALT_AGI_COPILOT_MAX_PROPOSALS` | `3` | runnable experiments per copilot run (1–3; replaces `EXPERIMENT_MAX_PER_RUN` for it) |
+<!-- BEGIN GENERATED: config -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+125 settings (`alt_agi/config/<section>.py`; each field's comment there is its description, `docs/reference/configuration.md` has the narrative). Retired, accepted and ignored (startup logs a note): `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET`, `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`.
+
+| Variable | Type | Default | Section |
+|---|---|---|---|
+| `ALT_AGI_ENVIRONMENT` | str | `development` | server |
+| `ALT_AGI_HOST` | str | `0.0.0.0` | server |
+| `ALT_AGI_PORT` | int | `8090` | server |
+| `ALT_AGI_API_URL` | str | `http://localhost:8090` | server |
+| `ALT_AGI_HTTP_TIMEOUT_SECONDS` | float | `15.0` | server |
+| `ALT_AGI_LOG_LEVEL` | str | `INFO` | server |
+| `ALT_AGI_METRICS_PUBLIC` | bool | `false` | server |
+| `ALT_AGI_DOCS_ENABLED` | bool | `true` | server |
+| `ALT_AGI_RATE_LIMIT_ENABLED` | bool | `true` | server |
+| `ALT_AGI_RATE_LIMIT_MARKET_DATA` | str | `300/minute` | server |
+| `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | str | `60/minute` | server |
+| `ALT_AGI_RATE_LIMIT_MCP` | str | `300/minute` | server |
+| `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | str | `300/minute` | server |
+| `ALT_AGI_RATE_LIMIT_COPILOT` | str | `10/hour` | server |
+| `ALT_AGI_MAX_REQUEST_BODY_BYTES` | int | `2097152` | server |
+| `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | int | `33554432` | server |
+| `ALT_AGI_CORS_ORIGINS` | str | `""` | server |
+| `ALT_AGI_API_TOKEN` | SecretStr | `""` (secret) | auth |
+| `ALT_AGI_API_TOKENS` | SecretStr | `""` (secret) | auth |
+| `ALT_AGI_PIPELINE_API_TOKEN` | SecretStr | `""` (secret) | auth |
+| `ALT_AGI_DETERMINISTIC_PRODUCERS` | str | `pipeline,legacy-api-token,anonymous-test` | auth |
+| `ALT_AGI_AGENT_PRINCIPALS` | str | `hermes` | auth |
+| `ALT_AGI_COPILOT_PRINCIPALS` | str | `alt-ui` | auth |
+| `ALT_AGI_ISSUE_FILER_PRINCIPALS` | str | `issue-filer` | auth |
+| `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | str | `experiment-runner` | auth |
+| `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | str | `experiment-promoter` | auth |
+| `ALT_AGI_MONITORING_PRINCIPALS` | str | `monitoring` | auth |
+| `ALT_AGI_WORKER_ALERT_PRINCIPALS` | str | `orb-worker` | auth |
+| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | str | `pipeline` | auth |
+| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | str | `orb-worker` | auth |
+| `ALT_AGI_DB_PATH` | str | `/data/intelligence.duckdb` | storage |
+| `ALT_AGI_BACKUP_DIR` | str | `/data/backups` | storage |
+| `ALT_AGI_BACKUP_RETENTION_COUNT` | int | `7` | storage |
+| `ALT_AGI_BACKUP_SCHEDULE_ENABLED` | bool | `true` | storage |
+| `ALT_AGI_BACKUP_SCHEDULE_TIME_ET` | str | `16:30` | storage |
+| `ALT_AGI_PURGE_SCHEDULE_ENABLED` | bool | `true` | storage |
+| `ALT_AGI_PURGE_SCHEDULE_TIME_ET` | str | `16:45` | storage |
+| `ALT_AGI_DB_VOLUME_SIZE_BYTES` | int | `0` | storage |
+| `ALT_AGI_INTEL_RETENTION_DAYS` | int | `90` | storage |
+| `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | int | `90` | storage |
+| `ALT_AGI_FIXTURE_RETENTION_DAYS` | int | `7` | storage |
+| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | int | `90` | storage |
+| `ALT_AGI_DB_ALERT_ROW_THRESHOLD` | int | `100000` | storage |
+| `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` | int | `30` | ops |
+| `ALT_AGI_ALERT_RESOLVED_RETENTION_DAYS` | int | `30` | ops |
+| `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | int | `60` | ops |
+| `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | int | `600` | ops |
+| `ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS` | int | `14400` | ops |
+| `ALT_AGI_BACKEND_BASE_URL` | str | `""` | providers |
+| `ALT_AGI_BACKEND_READ_TOKEN` | SecretStr | `""` (secret) | providers |
+| `ALT_AGI_MARKETAUX_API_TOKEN` / `MARKETAUX_API_TOKEN` | SecretStr | `""` (secret) | providers |
+| `ALT_AGI_SEC_EDGAR_USER_AGENT` / `SEC_EDGAR_USER_AGENT` | str | `""` | providers |
+| `ALT_AGI_BLS_USER_AGENT` | str | `""` | providers |
+| `ALT_AGI_POLYMARKET_MARKETS` | str | `""` | providers |
+| `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | float | `10.0` | providers |
+| `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` | int | `300` | providers |
+| `ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS` | int | `60` | providers |
+| `ALT_AGI_EXTRACTOR_ENABLED` | bool | `false` | extractors |
+| `ALT_AGI_EXTRACTOR_PROVIDER` | str | `openai` | extractors |
+| `ALT_AGI_EXTRACTOR_URL` | str | `""` | extractors |
+| `ALT_AGI_EXTRACTOR_API_KEY` | SecretStr | `""` (secret) | extractors |
+| `ALT_AGI_EXTRACTOR_MODEL` | str | `""` | extractors |
+| `ALT_AGI_EXTRACTOR_TIMEOUT` | float | `8.0` | extractors |
+| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | str | `json_schema` | extractors |
+| `ALT_AGI_EXTRACTOR_SEED` | Union | `7` | extractors |
+| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | int | `600` | extractors |
+| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | float | `20.0` | extractors |
+| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | int | `4` | extractors |
+| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | str | `catalyst_classification,dilution_detection` | extractors |
+| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | int | `43200` | extractors |
+| `ALT_AGI_PIPELINE_ENABLED` | bool | `false` | pipeline |
+| `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | int | `30` | pipeline |
+| `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | int | `90` | pipeline |
+| `ALT_AGI_PIPELINE_INSTALLATION_ID` | str | `pipeline-runner-01` | pipeline |
+| `ALT_AGI_PIPELINE_NEMOTRON_URL` | str | `""` | pipeline |
+| `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | float | `0.75` | pipeline |
+| `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | int | `4` | pipeline |
+| `ALT_AGI_PIPELINE_TRANSPORT` | typing.Literal['http', 'inprocess', 'both'] | `http` | pipeline |
+| `ALT_AGI_PIPELINE_ENVIRONMENTS` | str | `paper` | pipeline |
+| `ALT_AGI_AGENT_REQUIRED` | bool \| None | unset | agent |
+| `ALT_AGI_AGENT_URL` | str | `""` | agent |
+| `ALT_AGI_AGENT_API_KEY` | SecretStr | `""` (secret) | agent |
+| `ALT_AGI_AGENT_MODEL` | str | `""` | agent |
+| `ALT_AGI_AGENT_RUNS_PATH` | str | `/v1/runs` | agent |
+| `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS` | float | `900.0` | agent |
+| `ALT_AGI_AGENT_SCHEDULE` | str | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` | agent |
+| `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID` | str | `ALT-ORB-01` | agent |
+| `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` / `ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT` | str | `paper` | agent |
+| `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | int | `60` | agent |
+| `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | int | `60` | agent |
+| `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | float | `5.0` | agent |
+| `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | int | `262144` | agent |
+| `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | int | `2000` | agent |
+| `ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES` | int | `10000000` | agent |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | str | `blocker,high` | agent |
+| `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | str | `public` | agent |
+| `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | int | `3` | agent |
+| `ALT_AGI_AGENT_VALUE_START_DATE` | str | `""` | agent |
+| `ALT_AGI_AGENT_VALUE_MIN_DAYS` | int | `28` | agent |
+| `ALT_AGI_AGENT_VALUE_MIN_CONFIRMED` | int | `3` | agent |
+| `ALT_AGI_MCP_ENABLED` | bool \| None | unset | agent |
+| `ALT_AGI_COPILOT_MAX_TEXT_CHARS` | int | `2000` | agent |
+| `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | float | `600.0` | agent |
+| `ALT_AGI_COPILOT_MAX_PROPOSALS` | int | `3` | agent |
+| `ALT_AGI_COPILOT_BLACKOUT_ET` | str | `16:00-17:30` | agent |
+| `ALT_AGI_EXPERIMENT_WINDOW_YEARS` | int | `3` | experiments |
+| `ALT_AGI_EXPERIMENT_SPLIT_FRACTION` | float | `0.7` | experiments |
+| `ALT_AGI_EXPERIMENT_MIN_REPLICATION_DAYS` | int | `250` | experiments |
+| `ALT_AGI_EXPERIMENT_MIN_TRADES` | int | `1000` | experiments |
+| `ALT_AGI_EXPERIMENT_MIN_OOS_TRADES` | int | `300` | experiments |
+| `ALT_AGI_EXPERIMENT_MIN_DELTA_R` | float | `0.02` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_P` | float | `0.05` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_DD_WORSENING` | float | `0.02` | experiments |
+| `ALT_AGI_EXPERIMENT_SHARPE_TOLERANCE` | float | `0.05` | experiments |
+| `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` | float | `24.0` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_ATTEMPTS` | int | `3` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_QUEUED` | int | `3` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_PER_RUN` | int | `1` | experiments |
+| `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` | int | `2` | experiments |
+| `ALT_AGI_EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS` | int | `7` | experiments |
+| `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` | int | `20` | experiments |
+| `ALT_AGI_EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS` | int | `60` | experiments |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_DAYS` | int | `60` | experiments |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` | int | `200` | experiments |
+| `ALT_AGI_EXPERIMENT_FORWARD_MIN_OOS_TRADES` | int | `50` | experiments |
+<!-- END GENERATED: config -->
 
 **Startup refusals in `production`** (`main.py::_validate_startup_config`): no token; a known
 default/placeholder token (`KNOWN_DEFAULT_TOKENS`); CORS `*`; `PIPELINE_ENABLED=true` with a pipeline
@@ -407,6 +426,24 @@ constant time against every configured digest. `required_scope(method, path)`:
 - Runner and promoter principal sets must be disjoint (production refuses to start, dev warns).
 - COPILOT_ANSWER intelligence is readable via `/v1/intelligence*` only by the requester, copilot
   principals or admin (never agents) — the `GET /v1/copilot/requests/{id}` rule.
+
+**Role registry** (`config/roles.py`; one comma-list setting per role):
+
+<!-- BEGIN GENERATED: roles -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+| Role | Setting | Default | Notes |
+|---|---|---|---|
+| `deterministic-producer` | `ALT_AGI_DETERMINISTIC_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` |  |
+| `agent` | `ALT_AGI_AGENT_PRINCIPALS` | `hermes` |  |
+| `copilot` | `ALT_AGI_COPILOT_PRINCIPALS` | `alt-ui` |  |
+| `worker-alert` | `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `orb-worker` |  |
+| `trade-snapshot-producer` | `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker` | evidence trust (test / legacy principals only when auth is off / API_TOKEN is set) |
+| `candidate-snapshot-producer` | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline` | evidence trust (test / legacy principals only when auth is off / API_TOKEN is set) |
+| `experiment-runner` | `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `experiment-runner` | confined to: PUT `/v1/experiments/catalog`; POST `/v1/experiments/claim`; POST `/v1/experiments/[^/]+/runner-(result\|failure)`; GET `/v1/experiments(/.*)?`; POST `/v1/analytics/levers/skip-replays` |
+| `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
+| `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
+| `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
+<!-- END GENERATED: roles -->
 
 ### Environment access
 
@@ -524,30 +561,62 @@ provenance-verified (fail closed), only once the backend's current session is th
 session-debrief waits for it until that cutoff and receives `args.inputs.status` =
 `complete|incomplete|pending|not_configured`, so "no trades" is distinguishable from "inputs missing".
 
-**Agent skills** (`AGENT_SKILLS` = `SKILL_SPECS`):
+**Agent skills** (`AGENT_SKILLS`, expected outputs from `agent_tier/skill_outputs.py::SKILL_SPECS`):
 
-| Skill | Expected output | Scope | Trigger |
-|---|---|---|---|
-| `session-debrief` | AdvisoryAnalysis SESSION_DEBRIEF (+ `trade_explanations`, explain my day) | account | 16:15 |
-| `regime-review` | REGIME_REVIEW | public | 16:20 |
-| `catalyst-review` | CATALYST_REVIEW | public | 16:25 |
-| `pipeline-audit` | PIPELINE_AUDIT (`checks[]`, `defects[]` with severity blocker\|high\|medium\|low) | public | 16:30 |
-| `strategy-optimization` | STRATEGY_PROPOSAL or one runnable experiment; no-op only via queue full / no catalog / capped duplicate | account | 16:40 |
-| `performance-evaluation` | PERFORMANCE_ANALYSIS | account | on demand |
-| `execution-analysis` | EXECUTION_ANALYSIS or ExecutionAnalysis | account | on demand |
-| `portfolio-analysis` | PORTFOLIO_ANALYSIS | account | on demand |
-| `quantitative-research` | RESEARCH | account | on demand |
-| `strategy-copilot` | COPILOT_ANSWER (`copilot_answer`) + 0–3 catalog experiments | account | `POST /v1/copilot/requests` only (not schedulable, not via `POST /v1/agent/runs`) |
+<!-- BEGIN GENERATED: skills -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` (ET, NYSE trading days).
 
-**MCP tools** (`mcp_server/server.py::TOOL_NAMES`, 20): read — `get_session_summary`,
-`list_intelligence` (`known_at` passthrough), `get_intelligence`, `list_snapshots`, `get_snapshot`,
-`get_performance`, `get_execution_analytics`, `get_portfolio_analytics` (analytics take snapshot ids or
-evidence refs — numbers come from stored data), `list_experiments`, `get_experiment`,
-`get_experiment_catalog`, `get_experiment_proof` (the deterministic proof card), `get_market_data` (daily | regime-inputs | news | sec-filings), `calc`
-(AST-whitelisted arithmetic); write — `publish_advisory_analysis`, `publish_session_debrief`,
-`publish_execution_analysis` (numbers copied server-side from `analytics_evidence_id`),
-`create_experiment` (requires invalidation conditions + thesis challenge), `publish_experiment_result`,
-`report_no_op`; read — `get_intelligence_gate_value` (see "Intelligence-gate value check").
+| Skill | Trigger | Scope | Expected output | Description (SKILL.md) |
+|---|---|---|---|---|
+| `session-debrief` | 16:15 ET | account | SESSION_DEBRIEF | Post-close review of one ORB trading session: compare the deterministic decision records with executions and outcomes, explain each trade in plain English (explain my day), publish an advisory debrief and propose experiments |
+| `regime-review` | 16:20 ET | public | REGIME_REVIEW | Explain and review the deterministic market-regime record for a session against public market data; publish an advisory review (never a replacement regime) |
+| `catalyst-review` | 16:25 ET | public | CATALYST_REVIEW | Review the deterministic catalyst assessment for a session by reading the underlying filings and news; publish advisory notes on misclassifications (never a replacement assessment) |
+| `pipeline-audit` | 16:30 ET | public | PIPELINE_AUDIT | Nightly audit of the session's deterministic records (regime incl. the -open refresh, premarket scan, catalysts, ranking, event calendar, eligibility) for internal consistency and correctness against independently fetched public data; publish typed defects with severity (never a replacement record) |
+| `strategy-optimization` | 16:40 ET | account | STRATEGY_PROPOSAL | Scheduled research slot: read the backtest parameter catalog, past experiments with their verdicts, recent debriefs and audit findings, and propose at most one runnable strategy-parameter variant (or report a justified no-op) |
+| `execution-analysis` | on demand | account | EXECUTION_ANALYSIS / ExecutionAnalysis | Analyse execution quality for a session (fills, slippage, rejections) from the EXECUTIONS snapshot and publish an ExecutionAnalysis |
+| `operator-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Operator Copilot: answer one plain-English operator question about the ALT-ORB-01 paper strategy (a session, a trade, a skipped symbol, an AI lever, the intelligence gate, an experiment) strictly from recorded data, citing every record, read-only |
+| `performance-evaluation` | on demand | account | PERFORMANCE_ANALYSIS | Evaluate strategy performance over one or more sessions from PERFORMANCE snapshots (win rate, expectancy, drawdown, risk ratios) and publish an advisory performance analysis |
+| `portfolio-analysis` | on demand | account | PORTFOLIO_ANALYSIS | Analyse account exposure and concentration from a PORTFOLIO snapshot and publish an advisory portfolio analysis |
+| `quantitative-research` | on demand | account | RESEARCH | Turn an observed problem into a testable hypothesis and experiment proposal, or evaluate an existing experiment's results, using alt-agi records and analytics |
+| `strategy-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Strategy Copilot: turn one plain-English strategy question or idea from a human into at most three runnable experiments strictly from the backtest parameter catalog, and answer in plain language with what was proposed, what was not possible and why, and where each proof card is |
+<!-- END GENERATED: skills -->
+
+**MCP tools**:
+
+<!-- BEGIN GENERATED: mcp-tools -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+`mcp_server/server.py::TOOL_NAMES` (22):
+
+| Tool | Kind | Description |
+|---|---|---|
+| `get_session_summary` | read | Session overview for one date: which skills produced records, their status and summaries. |
+| `list_intelligence` | read | List intelligence records (deterministic decision records and advisory analyses). |
+| `get_intelligence` | read | Fetch one intelligence record by id. |
+| `list_snapshots` | read | List observation snapshots (CANDIDATES, EXECUTIONS, PERFORMANCE, PORTFOLIO, DECISION, ...). |
+| `get_snapshot` | read | Fetch one snapshot (with payload) by id. |
+| `get_performance` | read | Deterministic performance statistics (win rate, expectancy, drawdown, Modified Dietz; Sortino/VaR/Calmar/IR when a return series is given) computed from a PERFORMANCE snapshot. |
+| `get_execution_analytics` | read | Deterministic execution-quality metrics (fill ratio, slippage, rejections) from an EXECUTIONS snapshot. |
+| `get_portfolio_analytics` | read | Deterministic exposure / concentration metrics from a PORTFOLIO snapshot. |
+| `list_experiments` | read | List experiments, newest first (summaries: id, hypothesis, lifecycle status, overrides, verdict, replication_verdict, per-corner verdicts, provisional, forward_verdict) plus the queue state (queue.active / max_queued /… |
+| `get_experiment` | read | Fetch one experiment with its results. |
+| `get_experiment_catalog` | read | The backtest parameter catalog published by the experiment runner: every backtestable parameter (name, type float\|int\|bool\|enum\|time_range\|null, current value, min/max, choices, description), the base preset, the data w… |
+| `get_experiment_proof` | read | The experiment's proof card: a deterministic, server-computed evidence card (no LLM) — identity, the hypothesis (labelled UNVERIFIED agent text), the change (parameter: old catalog value → proposed), evidence quality (p… |
+| `get_market_data` | read | Public market data via alt-agi's cached proxies. |
+| `calc` | read | Safe arithmetic over recorded evidence: bind variables to evidence references ({"ref": "ev_...", "path": "payload.returns[-20:]"} resolved server-side from this run's evidence ledger; {"given": [...]} is accepted but re… |
+| `publish_advisory_analysis` | write | Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). |
+| `publish_session_debrief` | write | Publish the post-session debrief (AdvisoryAnalysis, kind SESSION_DEBRIEF) for the run's trading day. |
+| `publish_execution_analysis` | write | Publish an execution-quality analysis (typed_output_type=ExecutionAnalysis). |
+| `create_experiment` | write | Propose an experiment for a hypothesis. |
+| `publish_experiment_result` | write | Record the result of an experiment evaluation. |
+| `report_no_op` | write | End the run with a legitimate 'nothing to review' outcome instead of publishing. |
+| `get_intelligence_gate_value` | read | Read-only, deterministic intelligence-gate value check: does the AI gate (approved / doubtful / unranked tiers) improve realized results versus trading without it? |
+| `get_lever_registry` | read | Read-only, deterministic AI lever registry: every way alt-agi changes an ALT-ORB-01 entry (doubtful sizing, regime sizing, predicted-return scaling, model haircut, eligibility exclusion; plus the strategy's own rule lev… |
+<!-- END GENERATED: mcp-tools -->
+
+Analytics tools take snapshot ids or evidence refs (numbers come from stored data); `calc` is
+AST-whitelisted arithmetic; `publish_execution_analysis` copies numbers server-side from
+`analytics_evidence_id`; `create_experiment` requires invalidation conditions + a thesis challenge.
 `publish_advisory_analysis` also takes `copilot_answer` for `analysis_kind=COPILOT_ANSWER` (Strategy
 Copilot; no separate tool). Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
 strategy and environment from the run. No raw SQL, no generic HTTP, no operational typed outputs.
@@ -738,27 +807,32 @@ is the frozen v1 DDL; every change is an ordered, idempotent `MIGRATIONS` entry 
 transaction. The ops tables stay outside the chain (`ops_store.init_ops_schema`, CREATE IF NOT EXISTS on
 every connect). A file newer than the code
 refuses to start (rollback = restore a pre-upgrade backup with the old image; never hand-edit
-`schema_version`). Never edit `_SCHEMA` — add a migration. `LATEST_SCHEMA_VERSION = 18`:
+`schema_version`). Never edit `_SCHEMA` — add a migration.
+
+<!-- BEGIN GENERATED: migrations -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+`LATEST_SCHEMA_VERSION = 18` (`storage/migrations/mNNNN_<name>.py`):
 
 | # | Migration |
 |---|---|
-| 2 | content digest columns (idempotency / conflict detection) |
-| 3 | `intelligence.produced_by` |
-| 4 | market-wide public records re-stamped `__market__` + point-in-time indexes |
+| 2 | content digest columns for idempotency/conflict detection |
+| 3 | intelligence.produced_by — server-assigned record provenance |
+| 4 | market-wide public records strategy-neutral (__market__) + point-in-time indexes |
 | 5 | intentionally unused |
-| 6 | `extractor_runs` |
-| 7 | `agent_runs` |
-| 8 | EventCalendar / EligibilityAssessment public rows re-stamped `__market__` |
-| 9 | `agent_evidence` |
-| 10 | `agent_findings` |
-| 11 | `snapshots.session_date` from payload for TRADE_OUTCOME/EXECUTIONS/PERFORMANCE; `agent_runs.outcome`/`outcome_detail` |
-| 12 | `agent_findings` rebuilt: environment from the producing run + (kind, strategy_id, skill, statement_hash) key |
-| 13 | `agent_finding_issues` |
-| 14 | experiment loop: `experiment_catalogs` + `experiment_lifecycle` (legacy experiments NOT_RUNNABLE) |
-| 15 | per-ambiguity-mode verdicts (v1.5) |
-| 16 | corner sensitivity (v1.6) + forward confirmation / reversal columns (v1.7); PROMOTED → MONITORING |
-| 17 | `snapshots.produced_by` (+ cutoff recorded in `metadata`) |
-| 18 | ops alerts: `ops_alerts` (state per fingerprint), `ops_alert_events` (notification log), `ops_monitoring_heartbeat` (Watchdog) |
+| 6 | extractor_runs — LLM extractor provenance |
+| 7 | agent_runs — agent-tier run ledger (provenance, verification) |
+| 8 | EventCalendar / EligibilityAssessment market-wide (__market__) |
+| 9 | agent_evidence — per-run evidence ledger (server-minted evidence ids) |
+| 10 | agent_findings — reviewable agent findings (value measurement) |
+| 11 | snapshots.session_date from payload (TRADE_OUTCOME/EXECUTIONS/PERFORMANCE); agent_runs.outcome |
+| 12 | agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key |
+| 13 | agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state |
+| 14 | experiment loop — parameter catalogs + experiment lifecycle |
+| 15 | experiment_lifecycle per-ambiguity-mode verdicts (v1.5) |
+| 16 | experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7) |
+| 17 | snapshots.produced_by — server-assigned snapshot provenance |
+| 18 | ops alerts — Alertmanager/worker alert state, notification log, monitoring heartbeat |
+<!-- END GENERATED: migrations -->
 
 **Invariants** (`duckdb_repositories.py`): same id + same content → idempotent; same id + different
 content → 409. Content = server SHA-256 over every client field (timestamps normalised to UTC); a client
@@ -876,71 +950,115 @@ point-in-time. Purged rows are gone.
 
 ## API
 
-Interactive docs (when `DOCS_ENABLED`): `/docs`, `/redoc`, `/openapi.json`. Scope column = what
-`required_scope` returns; extra endpoint checks are noted.
+Interactive docs (when `DOCS_ENABLED`): `/docs`, `/redoc`, `/openapi.json`. `POST /mcp` is the MCP
+streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production agent principals only).
 
-```
-GET    /health                                   none  status, database, schema_version, contract_version, db_engine, agent_tier
-GET    /health/trading-ready                     read  deep readiness: DB, pipeline, today's CANDIDATES snapshot, ranking, premarket scan
-GET    /metrics                                  read  (none when METRICS_PUBLIC=true)
-GET    /v1/skills | /v1/skills/{name}            read  repository metadata only
-POST   /v1/snapshots                             write (not agents)
-GET    /v1/snapshots | /v1/snapshots/{id}        read  known_at, trusted_candidate_producers
-POST   /v1/intelligence                          write typed_output validated at write time
-GET    /v1/intelligence | /{id}                  read  known_at, as_of_before, session_date, typed_output_type, ...
-GET    /v1/intelligence/history | /export        read
-GET    /v1/intelligence/skill-coverage           read
-GET    /v1/intelligence/generating               read  in-progress generation entries (TTL 120 s)
-GET    /v1/premarket-scan                        read  flat PremktScanResult for a session
-POST   /v1/analytics/{market,ranking,portfolio,execution,performance}  read  pure math (performance rate limited)
-GET    /v1/analytics/timeseries                  read
-GET    /v1/analytics/intelligence-gate           read  ?environment=paper (default, enforced)&start=&end=; IntelligenceGateValue
-GET    /v1/market-data/{daily,intraday,regime-inputs,sec-filings,news,etf-flow,gap-scanner,sector-uptrend,
-                        earnings-calendar,economic-calendar}  read  cached public proxies; data_errors + data_status
-GET    /v1/market-data/{event-calendar,eligibility}  read  published record for session_date, or live=true
-GET    /v1/ops/freshness                         read
-POST   /v1/ops/alerts/webhook                    write monitoring role; Alertmanager webhook v4 (Watchdog → heartbeat)
-POST   /v1/ops/alerts/worker                     read  + WORKER_ALERT_PRINCIPALS; alt-backend app/alerting.py JSON
-GET    /v1/ops/alerts                            read  ?status=firing|resolved|all&severity=&since=&limit= + monitoring heartbeat
-GET    /v1/pipeline/status | /runs               read
-POST   /v1/pipeline/trigger                      admin
-GET    /v1/session/{today,stream,events/stats,history,dates}  read  dashboard (incl. `alerts` block) + SSE (environment-filtered; `ops_alert` events)
-GET    /v1/session/{date}/explanations           read  explain my day: latest verified debrief's trade_explanations + coverage (?strategy_id, environment=paper|live; token environments enforced)
-POST   /v1/experiments                           write
-GET    /v1/experiments | /{id}                   read  ?status=
-POST   /v1/experiments/{id}/results              write
-GET    /v1/experiments/catalog                   read
-PUT    /v1/experiments/catalog                   write runner principal
-POST   /v1/experiments/claim                     write runner; optional {"phases": [...]}; 204 when empty
-POST   /v1/experiments/{id}/runner-result | runner-failure  write runner
-GET    /v1/experiments/promotions | reversals    read
-GET    /v1/experiments/{id}/proof                read  ?format=json|markdown — deterministic proof card
-POST   /v1/experiments/{id}/promotion-pr | promotion-status | reversal-pr | reversal-status  write promoter
-POST   /v1/experiments/{id}/promotion            admin REJECTED override only (audited)
-POST   /v1/extractors/runs                       write (not agents)
-GET    /v1/extractors/runs | /runs/{id} | /tasks read
-GET    /v1/agent/runs | /{run_id}                read  (copilot request text redacted unless requester / COPILOT_PRINCIPALS / admin)
-POST   /v1/agent/runs                            admin {"skill","args"} → 202; 409 busy, 422 bad env / strategy-copilot
-POST   /v1/copilot/requests                      write + COPILOT_PRINCIPALS or admin; {"text"} → 202 {request_id, run_id, status}; 409 in flight / busy / schedule window, 422 length, 429 rate
-GET    /v1/copilot/requests/{id}                 read  requester, COPILOT_PRINCIPALS or admin: status + CopilotAnswer (verified runs) with proof-card links
-GET    /v1/agent/status                          read  ?refresh=true re-probes the gateway
-GET    /v1/agent/findings | /{id}                read
-GET    /v1/agent/findings/escalations            read  issue-filer or admin
-POST   /v1/agent/findings/{id}/issue-filed | issue-state  write issue-filer or admin (audited)
-POST   /v1/agent/findings/{id}/review            admin
-GET    /v1/agent/value                           read  ?window_days=30
-GET    /v1/risk/status                           read  non-200 must be treated as HALTED
-POST   /v1/risk/halt | /v1/risk/reinstate        admin
-GET    /v1/risk/halt-events | /position-size     read
-GET    /v1/db/stats                              read
-POST   /v1/db/purge | checkpoint | backup        admin
-GET    /v1/db/backups                            admin
-GET    /v1/audit/admin                           admin
-POST   /v1/import/backend                        admin
-POST   /v1/quarantine/snapshots/{id}             admin
-GET    /v1/quarantine/log                        read
-POST   /mcp                                      MCP streamable HTTP (not in OpenAPI); read to connect, production: agent principals only
-```
+<!-- BEGIN GENERATED: endpoints -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+99 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
+
+| Method | Path | Scope | Roles | Summary |
+|---|---|---|---|---|
+| GET | `/health` | none |  | Unauthenticated liveness check — cheap: a SELECT 1 bounded to 2 seconds. |
+| GET | `/health/trading-ready` | read |  | Deep trading-readiness check for autonomous paper execution. |
+| GET | `/metrics` | read | monitoring | Endpoint that serves Prometheus metrics. |
+| GET | `/v1/agent/findings` | read | issue-filer | Findings visible to the caller: a token with an ``environments`` list sees only findings from records in those environments or public ones. |
+| GET | `/v1/agent/findings/escalations` | read | issue-filer | Defects eligible for automatic escalation that have no issue yet, with the issue title / body / labels rendered from server-side evidence (agent_tier/escalatio… |
+| GET | `/v1/agent/findings/{finding_id}` | read | issue-filer |  |
+| POST | `/v1/agent/findings/{finding_id}/issue-filed` | write | issue-filer | Record the GitHub issue filed for a defect finding (idempotent: a second call returns the stored issue with ``created: false``; a different issue → 409). |
+| POST | `/v1/agent/findings/{finding_id}/issue-state` | write | issue-filer | Sync the issue's state. |
+| POST | `/v1/agent/findings/{finding_id}/review` | admin |  |  |
+| GET | `/v1/agent/runs` | read |  | Runs visible to the caller: a token with an ``environments`` list sees only runs whose account environment is in it (ENVIRONMENT_FORBIDDEN for other environmen… |
+| POST | `/v1/agent/runs` | admin |  |  |
+| GET | `/v1/agent/runs/{run_id}` | read |  |  |
+| GET | `/v1/agent/status` | read |  | Agent-tier liveness: configuration, gateway reachability (cached probe of GET {AGENT_URL}/v1/models), the active run. |
+| GET | `/v1/agent/value` | read |  | Value report over the runs / findings / experiments the caller may see (token ``environments`` list honoured, like every other read). |
+| POST | `/v1/analytics/execution` | read |  | Compute execution quality metrics and optional pre-trade market impact estimate. |
+| GET | `/v1/analytics/intelligence-gate` | read |  | Does the AI intelligence gate improve results versus trading without it? |
+| GET | `/v1/analytics/levers` | read | experiment-promoter | The AI lever registry: every way alt-agi changes an ALT-ORB-01 entry, its bound, its observed mode, and whether it helps — measured per lever from the worker's… |
+| POST | `/v1/analytics/levers/skip-replays` | read | experiment-runner |  |
+| POST | `/v1/analytics/market` | read |  | Compute market regime features from supplied observations. |
+| POST | `/v1/analytics/performance` | read |  | Compute performance statistics from closed trade records and optional return series. |
+| POST | `/v1/analytics/portfolio` | read |  | Compute portfolio exposure and concentration metrics. |
+| POST | `/v1/analytics/ranking` | read |  | Rank candidates deterministically. |
+| GET | `/v1/analytics/timeseries` | read |  | Session-level time-series of typed_output for dashboard charting. |
+| GET | `/v1/audit/admin` | admin |  | Append-only audit trail of admin actions (newest first). |
+| POST | `/v1/copilot/requests` | write |  |  |
+| GET | `/v1/copilot/requests/{request_id}` | read |  |  |
+| POST | `/v1/db/backup` | admin |  | Create a consistent backup now (CHECKPOINT + EXPORT DATABASE, Parquet). |
+| GET | `/v1/db/backups` | admin |  |  |
+| POST | `/v1/db/checkpoint` | admin |  | Force DuckDB checkpoint — flush and write a fully consistent checkpoint file. |
+| POST | `/v1/db/purge` | admin |  | Purge expired and fixture data beyond retention windows. |
+| GET | `/v1/db/stats` | read |  | Database health statistics — row counts, file size, alert status, retention config. |
+| GET | `/v1/experiments` | read | experiment-runner |  |
+| POST | `/v1/experiments` | write |  |  |
+| GET | `/v1/experiments/catalog` | read | experiment-promoter, experiment-runner | The current parameter catalog (``catalog: null`` when none is published yet — then no variant is runnable) and the agent queue state. |
+| PUT | `/v1/experiments/catalog` | write | experiment-runner |  |
+| POST | `/v1/experiments/claim` | write | experiment-runner | Optional body ``{"phases": [...]}``: the phases this runner can run. |
+| GET | `/v1/experiments/promotions` | read | experiment-promoter, experiment-runner | PROMOTABLE / PR_OPENED experiments with everything a promotion PR needs: the exact overrides, the catalog's current values, the plan, both results (per-arm met… |
+| GET | `/v1/experiments/reversals` | read | experiment-promoter, experiment-runner | REVERSAL_PROPOSED / REVERSAL_PR_OPENED experiments (v1.7) with everything a revert PR needs: the promoted values to revert, the old values to restore, the prom… |
+| GET | `/v1/experiments/{experiment_id}` | read | experiment-promoter, experiment-runner |  |
+| POST | `/v1/experiments/{experiment_id}/promotion` | admin |  | Admin override (admin scope, admin_audit_log): REJECTED only. |
+| POST | `/v1/experiments/{experiment_id}/promotion-pr` | write | experiment-promoter |  |
+| POST | `/v1/experiments/{experiment_id}/promotion-status` | write | experiment-promoter |  |
+| GET | `/v1/experiments/{experiment_id}/proof` | read | experiment-promoter, experiment-runner | The experiment's proof card — read-only and deterministic (no LLM): stored lifecycle, plan, runner results (same visibility rule as GET /v1/experiments/{id}),… |
+| POST | `/v1/experiments/{experiment_id}/results` | write |  |  |
+| POST | `/v1/experiments/{experiment_id}/reversal-pr` | write | experiment-promoter | Promoter only: REVERSAL_PROPOSED → REVERSAL_PR_OPENED (the revert PR it opened). |
+| POST | `/v1/experiments/{experiment_id}/reversal-status` | write | experiment-promoter | Promoter only: revert PR merged → REVERTED; closed unmerged → MONITORING resumes. |
+| POST | `/v1/experiments/{experiment_id}/runner-failure` | write | experiment-runner |  |
+| POST | `/v1/experiments/{experiment_id}/runner-result` | write | experiment-runner |  |
+| GET | `/v1/extractors/runs` | read |  |  |
+| POST | `/v1/extractors/runs` | write |  |  |
+| GET | `/v1/extractors/runs/{run_id}` | read |  |  |
+| GET | `/v1/extractors/tasks` | read |  | Registered extractor tasks. |
+| POST | `/v1/import/backend` | admin |  | Import snapshots from the configured backend intelligence export interface. |
+| GET | `/v1/intelligence` | read |  | Current intelligence for a scope (isolation, expiry and supersession applied). |
+| POST | `/v1/intelligence` | write |  |  |
+| GET | `/v1/intelligence/export` | read |  | Bulk export of intelligence records as JSONL or JSON for offline analysis. |
+| GET | `/v1/intelligence/generating` | read |  | Active intelligence generation entries — records currently being produced. |
+| GET | `/v1/intelligence/history` | read |  | Historical audit retrieval — ignores expiry and supersession; environment isolation applies. |
+| GET | `/v1/intelligence/skill-coverage` | read |  | DuckDB analytical: skill record counts and first/last run times for a strategy. |
+| GET | `/v1/intelligence/{intelligence_id}` | read |  |  |
+| GET | `/v1/market-data/catalyst-vetoes` | read |  | Intraday catalyst veto for the ORB worker's remaining candidates: SEC filings accepted since the previous session's close that make a long breakout a bad bet (… |
+| GET | `/v1/market-data/daily` | read |  | Daily OHLCV bars from Yahoo Finance for market regime inputs. |
+| GET | `/v1/market-data/earnings-calendar` | read |  | Earnings calendar for symbols via Yahoo Finance. |
+| GET | `/v1/market-data/economic-calendar` | read |  | Upcoming scheduled macro events from official public calendars. |
+| GET | `/v1/market-data/eligibility` | read |  | Per-symbol tradability: trade-halt status, splits/dividends near the session (split within ±2 sessions → ineligible: it distorts ATR/RVOL), liquidity tier from… |
+| GET | `/v1/market-data/etf-flow` | read |  | Institutional ETF flow from TickerTrace — daily holding changes across 71 active ETFs. |
+| GET | `/v1/market-data/event-calendar` | read |  | Macro events (FOMC, CPI, PPI, NFP, retail sales, GDP, PCE), OPEX / triple witching / index rebalances, NYSE early closes and scan-symbol earnings timing (BMO /… |
+| GET | `/v1/market-data/gap-scanner` | read |  | Gap scanner using TradingView screener — stocks gapping up with elevated relative volume. |
+| GET | `/v1/market-data/intraday` | read |  | Intraday OHLCV bars from Yahoo Finance. |
+| GET | `/v1/market-data/news` | read |  | Financial news for symbols via Marketaux. |
+| GET | `/v1/market-data/regime-inputs` | read |  | Pre-formatted SPY + QQQ + VIX inputs for POST /v1/analytics/market. |
+| GET | `/v1/market-data/sec-filings` | read |  | Recent SEC filings for a symbol via EDGAR. |
+| GET | `/v1/market-data/sector-uptrend` | read |  | Structural market breadth: % of 15 sector ETFs in confirmed uptrend (Price > SMA50 > SMA200). |
+| GET | `/v1/ops/alerts` | read |  | Stored ops alerts + monitoring heartbeat for the UI. |
+| POST | `/v1/ops/alerts/webhook` | write | monitoring | Alertmanager webhook receiver (``webhook_configs``, payload version "4"). |
+| POST | `/v1/ops/alerts/worker` | read |  | Worker alert (alt-backend ``app/alerting.py`` Slack-compatible JSON: ``text``, ``event``, ``severity``, ``environment`` + stringified extra fields such as ``sy… |
+| GET | `/v1/ops/freshness` | read |  | Which expected premarket records exist for the session and whether they met their deadlines. |
+| GET | `/v1/pipeline/runs` | read |  | Full run history (last 100 runs, in-memory — resets on restart). |
+| GET | `/v1/pipeline/status` | read |  | Current pipeline status and recent run history. |
+| POST | `/v1/pipeline/trigger` | admin |  | Manually trigger the pipeline for a session date. |
+| GET | `/v1/premarket-scan` | read |  | Return today's pre-market scan candidates as a flat list. |
+| GET | `/v1/quarantine/log` | read |  | List all quarantined records for audit. |
+| POST | `/v1/quarantine/snapshots/{snapshot_id}` | admin |  | Reclassify a snapshot as QUARANTINED_FIXTURE with an auditable reason. |
+| POST | `/v1/risk/halt` | admin |  | Set or clear the trading halt flag (admin scope; persisted; audited). |
+| GET | `/v1/risk/halt-events` | read |  | Append-only history of HALT / REINSTATE actions (newest first). |
+| GET | `/v1/risk/position-size` | read |  | ATR-based Kelly position sizing capped at max_fraction of equity. |
+| POST | `/v1/risk/reinstate` | admin |  | Clear the trading halt (admin scope; persisted; audited). |
+| GET | `/v1/risk/status` | read |  | Trading halt signal — poll this before entering any position. |
+| GET | `/v1/session/dates` | read |  | List session dates that have intelligence records — use to populate a date picker. |
+| GET | `/v1/session/events/stats` | read |  | SSE event bus statistics — active subscriber connections and ring buffer state. |
+| GET | `/v1/session/history` | read |  | Same shape as /today but for any past session date. |
+| GET | `/v1/session/stream` | read |  | Server-Sent Events stream for real-time session updates. |
+| GET | `/v1/session/today` | read |  | Single-call session dashboard for a UI. |
+| GET | `/v1/session/{session_date}/explanations` | read |  | "Explain my day": the latest VERIFIED session-debrief's per-trade explanations. |
+| GET | `/v1/skills` | read |  |  |
+| GET | `/v1/skills/{name}` | read |  |  |
+| GET | `/v1/snapshots` | read |  | List snapshots (newest recorded first) with environment isolation. |
+| POST | `/v1/snapshots` | write |  |  |
+| GET | `/v1/snapshots/{snapshot_id}` | read |  |  |
+<!-- END GENERATED: endpoints -->
 
 Every `/v1/market-data/*` response carries `data_errors [{provider, kind, retryable, message}]` and
 `data_status` (ok|partial|unavailable). A provider failure is a data gap, never "no news / no movers";
@@ -997,15 +1115,38 @@ runs, tokens, gateway up, tier required, findings
 (total, oldest open age), scheduled run missing/failed, value verdict, confirmed defects, escalations
 pending / oldest pending age; ops alerts firing by severity, monitoring heartbeat age.
 
-**Alerts** (`deploy/alerts/alt-agi.rules.yml`; `docs/deployment/monitoring.md`): pipeline —
-AltAgiPipelineErrorStreak, AltAgiPipelineJobFailing, AltAgiFreshnessMonitorStale; premarket freshness —
-AltAgiPremarketScanMissing, AltAgiLateRescanMissing, AltAgiPremarketRegimeMissing,
-AltAgiEventCalendarMissing, AltAgiRankingMissingAfterSnapshot, AltAgiSessionRankingMissing,
-AltAgiPremarketRecordDegraded; providers — AltAgiProviderDown; storage/risk — AltAgiDbRowThreshold,
-AltAgiDbVolumeNearlyFull, AltAgiPurgeFailing, AltAgiKillSwitchHalted, AltAgiBackupStale,
-AltAgiBackupNeverCompleted; agent tier — AltAgiAgentScheduledRunMissing, AltAgiAgentScheduledRunFailed,
-AltAgiAgentGatewayDown, AltAgiAgentBudgetExhausted, AltAgiAgentFindingsUnreviewed,
-AltAgiAgentEscalationsNotFiled, AltAgiAgentNoValueYet.
+**Alerts** (details: `docs/deployment/monitoring.md`):
+
+<!-- BEGIN GENERATED: alerts -->
+<!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
+`deploy/alerts/alt-agi.rules.yml` (23 alerts):
+
+| Group | Alert | Severity | Summary |
+|---|---|---|---|
+| alt-agi-pipeline | `AltAgiPipelineErrorStreak` | critical | alt-agi snapshot skill chain failed {{ $value }} times in a row |
+| alt-agi-pipeline | `AltAgiPipelineJobFailing` | warning | alt-agi pipeline job {{ $labels.task }} keeps failing |
+| alt-agi-pipeline | `AltAgiFreshnessMonitorStale` | warning | alt-agi freshness monitor has not run for 5 minutes |
+| alt-agi-premarket-freshness | `AltAgiPremarketScanMissing` | critical | No premarket scan by 09:28 ET |
+| alt-agi-premarket-freshness | `AltAgiLateRescanMissing` | warning | No late (09:15+) premarket re-scan by 09:28 ET |
+| alt-agi-premarket-freshness | `AltAgiPremarketRegimeMissing` | critical | No premarket market regime by 08:55 ET |
+| alt-agi-premarket-freshness | `AltAgiEventCalendarMissing` | warning | No EventCalendar by 09:00 ET |
+| alt-agi-premarket-freshness | `AltAgiRankingMissingAfterSnapshot` | critical | CandidateRanking missing >5 min after a CANDIDATES snapshot |
+| alt-agi-premarket-freshness | `AltAgiSessionRankingMissing` | critical | No CandidateRanking for the session by 09:45 ET |
+| alt-agi-premarket-freshness | `AltAgiPremarketRecordDegraded` | info | {{ $labels.type }} arrived late or only as INSUFFICIENT_DATA |
+| alt-agi-providers | `AltAgiProviderDown` | warning | Public data provider {{ $labels.provider }} failing for 1h |
+| alt-agi-storage-risk | `AltAgiDbRowThreshold` | warning | DuckDB table {{ $labels.table }} above ALT_AGI_DB_ALERT_ROW_THRESHOLD |
+| alt-agi-storage-risk | `AltAgiDbVolumeNearlyFull` | warning | alt-agi DuckDB volume nearly full (file > 80% of volume or < 10% free) |
+| alt-agi-storage-risk | `AltAgiPurgeFailing` | warning | alt-agi scheduled retention purge failed or was skipped (no backup today) |
+| alt-agi-storage-risk | `AltAgiKillSwitchHalted` | critical | alt-agi kill switch is HALTED — strategy engines must not enter positions |
+| alt-agi-storage-risk | `AltAgiBackupStale` | warning | alt-agi DuckDB backup older than 26h and the last scheduled backup did not complete |
+| alt-agi-storage-risk | `AltAgiBackupNeverCompleted` | warning | Scheduled backups are enabled but no completed backup exists |
+| alt-agi-agent-tier | `AltAgiAgentScheduledRunMissing` | warning | Scheduled agent run {{ $labels.skill }} has not started today |
+| alt-agi-agent-tier | `AltAgiAgentScheduledRunFailed` | warning | Today's scheduled agent run {{ $labels.skill }} did not finish verified |
+| alt-agi-agent-tier | `AltAgiAgentGatewayDown` | critical | Agent gateway unreachable for 15 minutes |
+| alt-agi-agent-tier | `AltAgiAgentFindingsUnreviewed` | warning | Agent findings unreviewed for more than 7 days |
+| alt-agi-agent-tier | `AltAgiAgentEscalationsNotFiled` | warning | Auto-escalated agent defects not filed as GitHub issues for more than 24h |
+| alt-agi-agent-tier | `AltAgiAgentNoValueYet` | info | Agent tier has shown no automatically confirmed value after the assessment window |
+<!-- END GENERATED: alerts -->
 
 **Kill switch:** `/v1/risk/status|halt|reinstate|halt-events`, persisted in DuckDB and restored at
 startup; consumers treat any non-200 as HALTED.
@@ -1030,8 +1171,7 @@ Local / compose: `podman compose -f compose.dev.yaml up -d` (fresh stack; `--pro
 ## Running tests
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1556 passed: 718 unit, 126 contract, 658 integration, 42 workflows, 12 eval
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 
