@@ -16,7 +16,8 @@ OFFERING_PRICED †           424B1 / 424B4 / 424B5 prospectus (priced offering 
 OFFERING_REGISTERED         S-1 / F-1 (new registration statement, not amendments; not
                             S-3 / S-3ASR shelves, which are routine for large caps)
 UNREGISTERED_EQUITY_SALE    8-K item 3.02 (PIPE / private placement: dilution)
-DELISTING                   8-K item 3.01 (notice of delisting / listing-rule failure)
+DELISTING †                 8-K item 3.01 (notice of delisting / listing-rule failure, but
+                            also voluntary exchange transfers and debt-series notices)
 DELISTING_FORM25 †          Form 25 / 25-NSE
 NON_RELIANCE                8-K item 4.02 (prior financial statements cannot be relied on)
 BANKRUPTCY                  8-K item 1.03
@@ -24,8 +25,9 @@ LATE_FILING                 NT 10-K / NT 10-Q / NT 20-F
 ==========================  ==========================================================
 
 † Observe-only (reported in ``observed``, never vetoes): EDGAR submissions do not say
-whether a 424B5 takedown or a Form 25 concerns equity or a debt series, so these reasons
-would block good large-cap entries on routine debt paperwork until measured.
+whether a 424B5 takedown, a Form 25 or an 8-K item 3.01 concerns the common stock, a debt
+series or a voluntary exchange transfer, so these reasons would block good large-cap
+entries on routine paperwork until measured.
 
 Budget: the whole request is bounded (CHECK_BUDGET_SECONDS, under the worker's timeout);
 symbols not checked in time are UNAVAILABLE (fail open). A past session is evaluated as of
@@ -61,7 +63,9 @@ REASONS = ("OFFERING_PRICED", "OFFERING_REGISTERED", "UNREGISTERED_EQUITY_SALE",
 # Reported but NOT vetoing: EDGAR submissions do not say whether a 424B5 takedown or a Form 25
 # concerns equity or a debt series (a maturing note's Form 25, a corporate bond takedown), so
 # these would sticky-block good large-cap entries. Observed until measured.
-OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25"})
+# 8-K item 3.01 too: voluntary exchange transfers (NYSE↔Nasdaq) and debt-series delisting
+# notices file it, so it misfires on large caps the same way.
+OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25", "DELISTING"})
 CHECK_BUDGET_SECONDS = 12.0      # whole request: under the worker's 20 s timeout
 PER_SYMBOL_TIMEOUT_SECONDS = 4.0
 FINANCIAL_SIC = range(6000, 6300)

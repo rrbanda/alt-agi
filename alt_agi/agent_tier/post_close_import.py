@@ -138,16 +138,38 @@ async def _existing(snapshot_type: str, session_id: str) -> str | None:
 
 
 async def _trade_outcome_for(session_date: str) -> str | None:
-    """The latest TRADE_OUTCOME snapshot for the session date (pushed by the worker)."""
+    """The latest operational TRADE_OUTCOME (pushed by the worker) for the session date —
+    account-sourced rows only (never a fixture / replay row)."""
     db = get_duck()
 
     def _do():
         return db._db.execute(
             "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "
+            "source_type IN ('PAPER_ACTUAL', 'LIVE_ACTUAL') AND "
             "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ? "
             "ORDER BY recorded_at DESC LIMIT 1", [session_date]).fetchone()
     row = await db.run_async(_do)
     return row[0] if row else None
+
+
+async def _executions_had_fills(snapshot_id: str | None) -> bool:
+    """True when the session's EXECUTIONS snapshot shows a filled order (or is unknown —
+    fail toward waiting for TRADE_OUTCOME)."""
+    if not snapshot_id:
+        return True
+    from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+    snap = await SnapshotRepo(get_duck()).get_by_id(snapshot_id)
+    payload = (snap or {}).get("payload")
+    orders = payload.get("orders") if isinstance(payload, dict) else None
+    if not isinstance(orders, list):
+        return True
+    for o in orders:
+        try:
+            if isinstance(o, dict) and float(o.get("filled_qty") or 0) > 0:
+                return True
+        except (TypeError, ValueError):
+            return True
+    return False
 
 
 async def maybe_import(now_et: datetime | None = None, *, adapter=None) -> dict[str, Any] | None:
@@ -228,8 +250,16 @@ async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
         else:
             problems.append(f"{snapshot_type}: {result['rejected'] or 'backend returned nothing'}")
     trade_outcome = await _trade_outcome_for(session_date)
+    no_trades = trade_outcome is None and not problems and not await _executions_had_fills(
+        st["snapshot_ids"].get("EXECUTIONS"))
     if problems:
         st["status"], st["detail"] = "pending", "; ".join(str(p)[:300] for p in problems)
+    elif no_trades:
+        # The worker publishes TRADE_OUTCOME only when positions closed; nothing filled today
+        # means nothing to wait for.
+        st["status"], st["detail"] = "complete", (
+            f"imported/found {sorted(st['snapshot_ids'])} for backend session {session_id} "
+            "(no fills — no TRADE_OUTCOME expected)")
     elif trade_outcome is None:
         # The worker pushes TRADE_OUTCOME itself (orb_eod, ~close+5 min), independently of
         # this import; the debrief's per-trade explanations need it. Wait for it (not a
