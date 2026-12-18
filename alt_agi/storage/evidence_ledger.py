@@ -26,7 +26,6 @@ import secrets
 from datetime import datetime, UTC
 from typing import Any, cast
 
-import duckdb
 
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase
@@ -50,30 +49,6 @@ _COLS = (
     "recorded_at",
 )
 _JSON_COLS = ("args", "payload", "derived_from", "inputs")
-
-
-def migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_evidence (
-            evidence_id      VARCHAR PRIMARY KEY,
-            run_id           VARCHAR NOT NULL,
-            seq              INTEGER NOT NULL,
-            tool             VARCHAR NOT NULL,
-            args             JSON,
-            payload          JSON,
-            payload_sha256   VARCHAR NOT NULL,
-            payload_bytes    INTEGER NOT NULL,
-            payload_kept     BOOLEAN NOT NULL,
-            source           VARCHAR NOT NULL,
-            source_reference VARCHAR NOT NULL,
-            as_of            TIMESTAMPTZ,
-            known_at         TIMESTAMPTZ NOT NULL,
-            derived_from     JSON,
-            inputs           JSON,
-            recorded_at      TIMESTAMPTZ NOT NULL
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_evidence_run ON agent_evidence (run_id, seq)")
 
 
 def canonical_json(value: Any) -> str:

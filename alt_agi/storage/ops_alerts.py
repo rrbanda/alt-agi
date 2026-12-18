@@ -1,4 +1,5 @@
-"""Ops alerts storage (migration 18): current alert state + notification log + heartbeat.
+"""Ops alerts storage: current alert state + notification log + heartbeat (tables created by
+storage/migrations/m0018_ops_alerts.py).
 
 - ``ops_alerts`` — one row per alert fingerprint (``alertmanager:<fp>`` or
   ``worker:<sha256>``): the current state (firing|resolved) plus first/last seen.
@@ -20,57 +21,10 @@ import uuid
 from datetime import datetime, timedelta, UTC
 from typing import Any, cast
 
-import duckdb
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 OPS_ALERT_TABLES = ("ops_alerts", "ops_alert_events", "ops_monitoring_heartbeat")
-
-
-def migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_alerts (
-            fingerprint        VARCHAR PRIMARY KEY,
-            source             VARCHAR NOT NULL,      -- alertmanager | worker
-            alertname          VARCHAR NOT NULL,
-            severity           VARCHAR NOT NULL,
-            status             VARCHAR NOT NULL,      -- firing | resolved
-            environment        VARCHAR,               -- NULL = environment-neutral
-            labels             JSON NOT NULL DEFAULT '{}',
-            annotations        JSON NOT NULL DEFAULT '{}',
-            summary            VARCHAR,
-            starts_at          TIMESTAMPTZ,
-            ends_at            TIMESTAMPTZ,           -- resolved: end; worker firing: auto-resolve time
-            first_seen         TIMESTAMPTZ NOT NULL,
-            last_seen          TIMESTAMPTZ NOT NULL,
-            last_notified      TIMESTAMPTZ,           -- last state change (SSE ops_alert published)
-            notification_count INTEGER NOT NULL DEFAULT 1,
-            resolved_reason    VARCHAR                -- notified | ttl | stale (NULL while firing)
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ops_alerts_status ON ops_alerts (status, last_seen)")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_alert_events (
-            event_id     VARCHAR PRIMARY KEY,
-            received_at  TIMESTAMPTZ NOT NULL,
-            source       VARCHAR NOT NULL,
-            fingerprint  VARCHAR NOT NULL,
-            alertname    VARCHAR NOT NULL,
-            severity     VARCHAR NOT NULL,
-            status       VARCHAR NOT NULL,
-            group_key    VARCHAR,
-            received_by  VARCHAR NOT NULL,
-            payload      JSON NOT NULL
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ops_alert_events_at ON ops_alert_events (received_at)")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_monitoring_heartbeat (
-            source        VARCHAR PRIMARY KEY,
-            heartbeat_at  TIMESTAMPTZ NOT NULL,
-            received_by   VARCHAR NOT NULL
-        )
-    """)
 
 
 def _iso(v: Any) -> Any:

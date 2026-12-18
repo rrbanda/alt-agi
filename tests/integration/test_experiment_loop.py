@@ -597,7 +597,8 @@ async def test_account_results_follow_environment_list(client):  # noqa: F811
 
 
 async def test_migration_backfills_legacy_experiments(db):  # noqa: F811
-    from alt_agi.storage.experiment_loop import LEGACY_REASON, migration_experiment_loop
+    from alt_agi.storage.experiment_loop import LEGACY_REASON
+    from alt_agi.storage.migrations.m0014_experiment_loop import apply as migration_experiment_loop
     await db.run_async(lambda: db._db.execute(
         "INSERT INTO experiments VALUES ('legacy-1', 'h', '{}', now(), now(), 'd')"))
     await db.run_async(lambda: migration_experiment_loop(db._db))
@@ -1616,7 +1617,7 @@ async def test_claim_phases_body_validated(client, body):  # noqa: F811
 async def test_migrated_promoted_row_forward_claim_carries_old_value(client, db, clock):  # noqa: F811
     """A row PROMOTED before v1.7 (status PROMOTED, no forward state) is migrated by migration
     16 with old/new values taken from its catalog version; its forward baseline is the old value."""
-    from alt_agi.storage.experiment_loop import migration_forward_confirmation
+    from alt_agi.storage.migrations.m0016_forward_confirmation import apply as migration_forward_confirmation
     await _publish_catalog(client)
     await client.post("/v1/experiments", json=_exp("e-mig", {"overrides": {"rvol_min": 1.5}}),
                       headers=H(RESEARCH_TOK))

@@ -1,6 +1,6 @@
 """extractor_runs — provenance store for every LLM/decision-model extraction.
 
-Schema migration 6 (registered in storage/duckdb_database.MIGRATIONS; formerly alt_agi/extractors/store.py). Rows are
+Table: storage/migrations/m0006_extractor_runs.py (formerly alt_agi/extractors/store.py). Rows are
 append-only: same run_id + same content is idempotent, same run_id + different
 content raises ConflictError (HTTP 409). ``created_at`` is server-assigned.
 """
@@ -15,33 +15,6 @@ from typing import Any, cast
 import duckdb
 
 from alt_agi.contracts.errors import Conflict
-
-EXTRACTOR_RUNS_DDL = [
-    """
-    CREATE TABLE IF NOT EXISTS extractor_runs (
-        run_id           VARCHAR PRIMARY KEY,
-        task             VARCHAR NOT NULL,
-        task_version     VARCHAR NOT NULL,
-        prompt_sha256    VARCHAR NOT NULL,
-        model            VARCHAR NOT NULL,
-        provider         VARCHAR NOT NULL,
-        params           JSON NOT NULL,
-        input_digest     VARCHAR NOT NULL,
-        input            JSON NOT NULL,
-        raw_response     VARCHAR,
-        parsed           JSON,
-        valid            BOOLEAN NOT NULL,
-        error            VARCHAR,
-        latency_ms       INTEGER,
-        created_at       TIMESTAMPTZ NOT NULL,
-        intelligence_id  VARCHAR,
-        content_digest   VARCHAR NOT NULL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_xruns_created ON extractor_runs (created_at)",
-    "CREATE INDEX IF NOT EXISTS idx_xruns_task_prompt ON extractor_runs (task, prompt_sha256)",
-    "CREATE INDEX IF NOT EXISTS idx_xruns_intel ON extractor_runs (intelligence_id)",
-]
 
 _JSON_COLS = ("params", "input", "parsed")
 _COLUMNS = (
@@ -67,11 +40,6 @@ _HEAVY = ("input", "raw_response", "params")
 
 class ExtractorRunConflict(Conflict):
     """Same run_id, different content: uncaught it becomes HTTP 409 (alt_agi.api.errors)."""
-
-
-def migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
-    for stmt in EXTRACTOR_RUNS_DDL:
-        conn.execute(stmt)
 
 
 def _digest(row: dict[str, Any]) -> str:

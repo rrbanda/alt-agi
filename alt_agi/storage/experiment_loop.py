@@ -1,6 +1,6 @@
 """Experiment loop storage — parameter catalogs and experiment lifecycle state.
 
-Tables (migration ``migration_experiment_loop``; registered in duckdb_database.MIGRATIONS):
+Tables (created by storage/migrations/m0014_experiment_loop.py; columns added by m0015/m0016):
 
 * ``experiment_catalogs`` — every distinct catalog body the runner published, keyed by
   its server content digest; ``catalog_version`` is the runner's params hash (same
@@ -25,7 +25,6 @@ import uuid
 from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
-import duckdb
 
 from alt_agi.analytics.experiment_eval import (
     baseline_changes,
@@ -54,75 +53,6 @@ FINAL_STATUSES = ("PROMOTED", "REJECTED")
 RETESTABLE_STATUSES = "('FAILED', 'NOT_RUNNABLE')"
 LEGACY_REASON = "created before the experiment loop (no variant)"
 
-_DDL = """
-CREATE TABLE IF NOT EXISTS experiment_catalogs (
-    catalog_digest     VARCHAR PRIMARY KEY,
-    catalog_version    VARCHAR NOT NULL,
-    params_digest      VARCHAR NOT NULL,
-    catalog            JSON NOT NULL,
-    published_by       VARCHAR,
-    recorded_at        TIMESTAMPTZ NOT NULL,
-    last_published_at  TIMESTAMPTZ NOT NULL
-);
-CREATE TABLE IF NOT EXISTS experiment_lifecycle (
-    experiment_id         VARCHAR PRIMARY KEY,
-    status                VARCHAR NOT NULL,
-    phase                 VARCHAR,
-    status_reasons        JSON,
-    variant               JSON,
-    variant_digest        VARCHAR,
-    catalog_version       VARCHAR,
-    evaluation_plan       JSON,
-    created_by            VARCHAR,
-    producer_run_id       VARCHAR,
-    claim_id              VARCHAR,
-    claimed_by            VARCHAR,
-    claimed_at            TIMESTAMPTZ,
-    claim_expires_at      TIMESTAMPTZ,
-    attempts              INTEGER NOT NULL DEFAULT 0,
-    last_error            VARCHAR,
-    verdict               VARCHAR,
-    primary_result_id     VARCHAR,
-    replication_verdict   VARCHAR,
-    replication_result_id VARCHAR,
-    provisional           BOOLEAN,
-    provisional_gaps      JSON,
-    pr_url                VARCHAR,
-    decided_by            VARCHAR,
-    decision_reference    VARCHAR,
-    decided_at            TIMESTAMPTZ,
-    created_at            TIMESTAMPTZ NOT NULL,
-    updated_at            TIMESTAMPTZ NOT NULL
-)
-"""
-
-
-def migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
-    """Create the catalog + lifecycle tables; experiments that predate the loop get a
-    NOT_RUNNABLE lifecycle row. Idempotent (IF NOT EXISTS / NOT IN)."""
-    for stmt in _DDL.strip().split(";\n"):
-        if stmt.strip():
-            conn.execute(stmt)
-    conn.execute(
-        "INSERT INTO experiment_lifecycle (experiment_id, status, status_reasons, attempts, "
-        "created_at, updated_at) "
-        "SELECT experiment_id, 'NOT_RUNNABLE', ?, 0, recorded_at, recorded_at FROM experiments "
-        "WHERE experiment_id NOT IN (SELECT experiment_id FROM experiment_lifecycle)",
-        [json.dumps([LEGACY_REASON])],
-    )
-    # Columns added after the first build of this migration (never deployed): keep files
-    # created by that build in step.
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS provisional BOOLEAN")
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS provisional_gaps JSON")
-
-
-def migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
-    """v1.5: per-ambiguity-mode verdicts ({"conservative", "optimistic"}) of the primary and
-    replication results. NULL = the runner posted no modes (provisional). Idempotent."""
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS mode_verdicts JSON")
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS replication_mode_verdicts JSON")
-
-
 _FORWARD_COLUMNS = (
     ("promoted_at", "TIMESTAMPTZ"),  # promotion PR synced merged (forward window starts next session)
     ("sensitivity", "VARCHAR"),  # primary corners disagreed: ambiguity- / fidelity-bracket-sensitive
@@ -135,30 +65,6 @@ _FORWARD_COLUMNS = (
     ("reversal_pr_url", "VARCHAR"),
     ("reverted_at", "TIMESTAMPTZ"),
 )
-
-
-def migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
-    """v1.6 corner sensitivity + v1.7 forward confirmation columns. Experiments already
-    PROMOTED (merged before v1.7) enter MONITORING with ``promoted_at`` = their decision
-    time. Idempotent (ADD COLUMN IF NOT EXISTS; the backfill only touches PROMOTED rows)."""
-    for col, typ in _FORWARD_COLUMNS:
-        conn.execute(f"ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS {col} {typ}")
-    rows = conn.execute(
-        "SELECT experiment_id, variant, catalog_version, forward_state FROM experiment_lifecycle "
-        "WHERE status='PROMOTED'"
-    ).fetchall()
-    for exp_id, variant, version, fstate in rows:
-        # The forward baseline = the catalog ``current`` values the experiment was evaluated
-        # against (exactly what set_pr_state captures at a v1.7 merge). Without them a forward
-        # run would compare the deployed value with itself (false FORWARD_CONFIRMED).
-        cat = ExperimentLoopRepo._catalog_by_version_sync(conn, version)
-        fs = initial_forward_state(changed_params(_j(variant)), cat)
-        fs.update({k: v for k, v in (_j(fstate) or {}).items() if k not in fs or v})
-        conn.execute(
-            "UPDATE experiment_lifecycle SET status='MONITORING', forward_state=?, "
-            "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE experiment_id=?",
-            [_dump(fs), exp_id],
-        )
 
 
 def initial_forward_state(overrides: dict[str, Any], catalog: dict[str, Any] | None) -> dict[str, Any]:
