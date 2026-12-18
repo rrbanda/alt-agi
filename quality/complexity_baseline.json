@@ -21,7 +21,6 @@
     "alt_agi/adapters/tradingview_screener.py::_run_scan_sync": 33,
     "alt_agi/adapters/yahoo_finance.py::YahooFinanceAdapter.daily_bars": 16,
     "alt_agi/adapters/yahoo_finance.py::_fetch_bars_sync": 33,
-    "alt_agi/agent_tier/copilot.py::copilot_answer_errors": 55,
     "alt_agi/agent_tier/escalation.py::render_issue": 47,
     "alt_agi/agent_tier/experiment_no_op.py::assess_experiment_no_op": 25,
     "alt_agi/agent_tier/post_close_import.py::_attempt": 22,
