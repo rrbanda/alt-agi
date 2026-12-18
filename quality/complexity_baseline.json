@@ -26,7 +26,6 @@
     "alt_agi/agent_tier/post_close_import.py::_fetch_and_store_decisions": 17,
     "alt_agi/agent_tier/post_close_import.py::import_signals": 24,
     "alt_agi/agent_tier/post_close_import.py::maybe_import": 18,
-    "alt_agi/agent_tier/safe_calc.py::evaluate": 26,
     "alt_agi/agent_tier/service.py::_verify": 22,
     "alt_agi/agent_tier/service.py::maybe_start_scheduled": 20,
     "alt_agi/agent_tier/service.py::no_op_problems": 17,
