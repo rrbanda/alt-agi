@@ -71,11 +71,15 @@ AGENT_SKILLS = frozenset({
     "catalyst-review",
     "pipeline-audit",
     "strategy-copilot",
+    "operator-copilot",
 })
 
 # Runs only through POST /v1/copilot/requests (trigger "copilot"): it needs a request id and
 # the user's text, so it is neither schedulable nor startable via POST /v1/agent/runs.
 COPILOT_SKILL = "strategy-copilot"
+# Operator Copilot (mode "ask"): read-only answers to operator questions over recorded data.
+OPERATOR_COPILOT_SKILL = "operator-copilot"
+COPILOT_SKILLS = frozenset({COPILOT_SKILL, OPERATOR_COPILOT_SKILL})
 COPILOT_TRIGGER = "copilot"
 
 
@@ -307,10 +311,11 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
     if skill not in AGENT_SKILLS:
         raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
-    if (skill == COPILOT_SKILL) != (trigger == COPILOT_TRIGGER):
-        raise InvalidRunArgs(f"skill {COPILOT_SKILL!r} runs only through POST /v1/copilot/requests"
-                             if skill == COPILOT_SKILL else
-                             f"trigger {COPILOT_TRIGGER!r} is reserved for the {COPILOT_SKILL!r} skill")
+    if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
+        raise InvalidRunArgs(f"skill {skill!r} runs only through POST /v1/copilot/requests"
+                             if skill in COPILOT_SKILLS else
+                             f"trigger {COPILOT_TRIGGER!r} is reserved for the copilot skills "
+                             f"{sorted(COPILOT_SKILLS)}")
     timeout = settings.AGENT_RUN_TIMEOUT_SECONDS
     if timeout_seconds is not None:
         timeout = min(timeout, max(1.0, float(timeout_seconds)))
@@ -657,7 +662,7 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
             raise ValueError(f"AGENT_SCHEDULE entry {part!r} is not skill@HH:MM")
         if skill not in AGENT_SKILLS:
             raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is not an agent skill {sorted(AGENT_SKILLS)}")
-        if skill == COPILOT_SKILL:
+        if skill in COPILOT_SKILLS:
             raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is on-demand only (POST /v1/copilot/requests)")
         if load_skill_text(skill) is None:
             raise ValueError(f"AGENT_SCHEDULE skill {skill!r} has no skills/{skill}/SKILL.md")

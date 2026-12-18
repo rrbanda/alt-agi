@@ -28,8 +28,8 @@ class AdvisoryKind(str, Enum):
     STRATEGY_PROPOSAL = "STRATEGY_PROPOSAL"
     # Nightly audit of the day's deterministic records (skills/pipeline-audit).
     PIPELINE_AUDIT = "PIPELINE_AUDIT"
-    # Strategy Copilot: the answer to one on-demand natural-language request
-    # (skills/strategy-copilot; carries ``copilot_answer``).
+    # Strategy / Operator Copilot: the answer to one on-demand natural-language request
+    # (skills/strategy-copilot, skills/operator-copilot; carries ``copilot_answer``).
     COPILOT_ANSWER = "COPILOT_ANSWER"
 
 
@@ -168,10 +168,11 @@ class ExplanationCoverage(BaseModel):
 # ── Strategy Copilot ─────────────────────────────────────────────────────────
 
 # Why part of a copilot request could not become an experiment (fixed enum).
+# NO_DATA (operator-copilot): the data that would answer this part is not recorded / readable.
 CopilotReasonCode = Literal["NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE", "FIDELITY_BLOCKED",
-                            "DUPLICATE", "AMBIGUOUS", "OTHER"]
+                            "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER"]
 COPILOT_REASON_CODES: tuple[str, ...] = ("NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
-                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "OTHER")
+                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER")
 COPILOT_MAX_PROPOSALS = 3
 COPILOT_REQUEST_ID_PATTERN = r"^cop_[0-9a-f]{32}$"
 CopilotParamValue = bool | int | float | str | list[str] | None

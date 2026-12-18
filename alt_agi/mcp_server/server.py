@@ -986,7 +986,8 @@ async def get_market_data(
 
 AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-analysis",
                      "portfolio-analysis", "quantitative-research", "strategy-optimization",
-                     "regime-review", "catalyst-review", "pipeline-audit", "strategy-copilot"]
+                     "regime-review", "catalyst-review", "pipeline-audit", "strategy-copilot",
+                     "operator-copilot"]
 
 
 class CopilotAnswerInput(BaseModel):
@@ -1003,9 +1004,10 @@ class CopilotAnswerInput(BaseModel):
         default_factory=list, max_length=10,
         description="Parts of the request that did not become an experiment: request_fragment (verbatim "
                     "quote of the request), reason_code (NOT_IN_CATALOG|OUT_OF_BOUNDS|NOT_BACKTESTABLE|"
-                    "FIDELITY_BLOCKED|DUPLICATE|AMBIGUOUS|OTHER), reason")
+                    "FIDELITY_BLOCKED|DUPLICATE|AMBIGUOUS|NO_DATA|OTHER), reason")
     grounded_in: EVIDENCE_IDS = Field(
-        min_length=1, description="Evidence ids of this run, including the get_experiment_catalog read")
+        min_length=1, description="Evidence ids of this run: strategy-copilot must include the "
+                                  "get_experiment_catalog read; operator-copilot cites the reads that answer")
     request_id: str | None = Field(default=None, max_length=64,
                                    description="omit (stamped from the run) or the run's request_id")
 
@@ -1018,7 +1020,8 @@ class CopilotAnswerInput(BaseModel):
     "statement must appear in the evidence it cites (use calc for derived values). checks / defects are "
     "for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected "
     "record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are "
-    "added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skill strategy-copilot): "
+    "added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skills strategy-copilot / "
+    "operator-copilot; operator-copilot answers list no proposals): "
     "the answer to the user's request, listing exactly the experiments this run created (parameters = "
     "their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in "
     "incl. the get_experiment_catalog read; request_id is stamped from the run."))
@@ -1067,7 +1070,7 @@ async def publish_advisory_analysis(
         copilot = {**copilot_answer.model_dump(exclude={"request_id"}), "request_id": request_id}
     elif copilot_answer is not None:
         raise ToolError("copilot_answer is only accepted for analysis_kind COPILOT_ANSWER "
-                        "(skill strategy-copilot)")
+                        "(skills strategy-copilot / operator-copilot)")
     reviewed = list(dict.fromkeys([*reviewed_record_ids,
                                    *(r for item in [*checks, *defects] for r in item.record_ids)]))
     typed = {

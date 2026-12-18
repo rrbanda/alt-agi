@@ -5,6 +5,7 @@ import pytest
 
 SKILLS_DIR = Path(__file__).parent.parent.parent / "skills"
 EXPECTED_SKILLS = [
+    "operator-copilot",
     "regime-review",
     "catalyst-review",
     "portfolio-analysis",
@@ -257,7 +258,7 @@ def test_strategy_copilot_skill_treats_request_as_untrusted_and_stays_in_catalog
     # the reason codes in the skill are exactly the contract enum
     from alt_agi.contracts.advisory import COPILOT_REASON_CODES
     assert set(COPILOT_REASON_CODES) == {"NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
-                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "OTHER"}
+                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER"}
 
 
 def test_shared_context_labels_user_requests_untrusted():
@@ -269,3 +270,10 @@ def test_copilot_skill_is_not_schedulable():
     from alt_agi.agent_tier.service import parse_schedule
     with pytest.raises(ValueError, match="on-demand only"):
         parse_schedule("strategy-copilot@16:50")
+
+
+def test_operator_copilot_skill_is_read_only_and_grounded():
+    content = (SKILLS_DIR / "operator-copilot" / "SKILL.md").read_text()
+    assert "UNTRUSTED" in content.upper() and "read-only" in content
+    assert "proposals`: **empty**" in content and "verbatim" in content
+    assert "NO_DATA" in content and "create_experiment" in content

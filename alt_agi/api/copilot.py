@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -59,6 +59,10 @@ class CopilotRequest(BaseModel):
 
     text: str = Field(min_length=1, max_length=_TEXT_CEILING,
                       description="The question or strategy idea in plain English (untrusted data)")
+    mode: Literal["propose", "ask"] = Field(
+        "propose", description="propose = turn an idea into catalog experiments (strategy-copilot); "
+                               "ask = answer an operator question from recorded data, read-only "
+                               "(operator-copilot)")
 
 
 def _forbidden(principal: Principal, detail: str) -> HTTPException:
@@ -137,11 +141,12 @@ async def create_copilot_request(body: CopilotRequest, request: Request,
             "error": "RATE_LIMITED", "bucket": "copilot", "limit": settings.RATE_LIMIT_COPILOT,
             "detail": "copilot request limit reached for this principal; retry later"})
     request_id = copilot.new_request_id()
-    args = {**copilot.copilot_args(request_id, text, settings.COPILOT_MAX_PROPOSALS),
+    args = {**copilot.copilot_args(request_id, text, settings.COPILOT_MAX_PROPOSALS, body.mode),
             "environment": environment}
+    skill = service.OPERATOR_COPILOT_SKILL if body.mode == "ask" else service.COPILOT_SKILL
     try:
         run_id = await service.start_run(
-            service.COPILOT_SKILL, args, trigger=service.COPILOT_TRIGGER, requested_by=key,
+            skill, args, trigger=service.COPILOT_TRIGGER, requested_by=key,
             session_date=_session_date(), timeout_seconds=settings.COPILOT_RUN_TIMEOUT_SECONDS,
             before_create=_in_flight)   # re-checked under the run lock (no double submit race)
     except service.AgentTierDisabled as exc:
@@ -153,7 +158,7 @@ async def create_copilot_request(body: CopilotRequest, request: Request,
     except service.AgentBudgetExhausted as exc:
         raise HTTPException(status_code=429, detail={"error": "AGENT_BUDGET_EXHAUSTED", "detail": str(exc)}) from None
     return JSONResponse(status_code=202, content={
-        "request_id": request_id, "run_id": run_id, "status": "queued",
+        "request_id": request_id, "run_id": run_id, "status": "queued", "mode": body.mode,
         "links": {"self": f"/v1/copilot/requests/{request_id}", "run": f"/v1/agent/runs/{run_id}"}})
 
 
@@ -210,11 +215,14 @@ async def get_copilot_request(request_id: str, principal: Principal = Depends(re
         "request_id": request_id, "run_id": row["run_id"], "status": status,
         "run_status": row.get("status"), "verified": bool(row.get("verified")),
         "requested_by": row.get("requested_by"), "text": copilot.request_text(args),
+        "mode": args.get("mode") or "propose",
         "started_at": row.get("started_at"), "finished_at": row.get("finished_at"),
         "error": (str(row.get("error"))[:1000] if row.get("error") else None),
         "answer": answer,
         "advisory_only": True,
-        "note": ("Proposals are experiments queued for a deterministic backtest; verdicts come from the "
+        "note": ("Operator answers are read-only and cite the records they come from; nothing is applied "
+                 "to trading." if args.get("mode") == "ask" else
+                 "Proposals are experiments queued for a deterministic backtest; verdicts come from the "
                  "experiment loop (proof card), never from the copilot. Nothing is applied to trading."),
         "links": {"run": f"/v1/agent/runs/{row['run_id']}"},
         "generated_at": datetime.now(timezone.utc).isoformat(),

@@ -150,3 +150,23 @@ through the loop unchanged (claim, verdicts, replication, promotion PR, forward 
 In `GET /v1/agent/value` the verdict's `overall.experiments.by_origin` reports
 `{copilot, autonomous}`; copilot-origin experiments count toward the value verdict like any
 agent-proposed experiment (same deterministic bar) — see [Agent value](agent-value.md).
+
+## Operator Copilot (`mode: "ask"`)
+
+`POST /v1/copilot/requests {"text": "...", "mode": "ask"}` answers an operator **question**
+rather than proposing experiments. Typical questions are "why was AAAA skipped today?", "is
+regime sizing helping?", "what happened on 2030-01-02?" and "where is experiment X?". It runs
+the `operator-copilot` skill through the same endpoint, principals, blackout, rate limits,
+in-flight limit and redaction as the Strategy Copilot. The answer uses the same
+`COPILOT_ANSWER` contract, with these differences:
+
+- **Read-only.** The run's experiment cap is 0 (`create_experiment` → `EXPERIMENT_RUN_LIMIT`),
+  and an answer that lists proposals is rejected. Nothing is applied to trading.
+- **Grounded.** `grounded_in` must cite at least one read from this run, for example
+  `get_session_summary`, the DECISION / TRADE_OUTCOME snapshots, `get_lever_registry`,
+  `get_intelligence_gate_value`, the session debrief's trade explanations, experiments or
+  proof cards. Every number in the text must appear in that evidence.
+- **Honest gaps.** A part of the question the data cannot answer goes in `not_possible` with
+  reason code `NO_DATA`, quoting the question verbatim.
+
+`GET /v1/copilot/requests/{id}` returns `"mode": "ask"` and the answer.
