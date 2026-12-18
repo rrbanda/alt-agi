@@ -40,6 +40,7 @@ from pydantic import ValidationError
 
 from alt_agi.analytics.experiment_eval import (
     build_evaluation_plan,
+    changed_params,
     daily_coverage_errors,
     daily_digest,
     evaluate_arms,
@@ -365,7 +366,8 @@ def _forward_claim_payload(exp: dict[str, Any]) -> dict[str, Any]:
         "required_corners": claim.get("required_corners"),
         "pinned": None,
         "variant": {"base_preset": base_preset, "catalog_version": claim.get("catalog_version"),
-                    "overrides": claim.get("variant_overrides") or {}},
+                    "overrides": claim.get("variant_overrides") or {},
+                    **({"playbook": claim["playbook"]} if claim.get("playbook") else {})},
         "baseline": {"base_preset": base_preset, "overrides": claim.get("baseline_overrides") or {}},
         "forward": {"promoted_at": exp.get("promoted_at"), "days": (window or {}).get("trading_days"),
                     "min_days": claim.get("min_days"),
@@ -575,7 +577,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
     # Engine fidelity stamped at claim time (missing → partial, fail closed); v1.6: only gaps
     # affecting "all" or an overridden parameter (fidelity_ok=false) make it provisional.
     fidelity = normalize_fidelity(plan.get("fidelity"))
-    overridden = (exp.get("variant") or {}).get("overrides") or {}
+    overridden = changed_params(exp.get("variant"))
     provisional_reasons = _common_provisional(posted, fidelity, plan.get("param_fidelity"), overridden,
                                               ev["corner_arms"] is not None)
     engine_digest_ok = is_valid_engine_digest(posted.engine_digest)
@@ -653,7 +655,9 @@ async def _forward_result(experiment_id: str, exp: dict[str, Any], posted: Runne
     evaluation = ev["evaluation"]
     fidelity = normalize_fidelity(claim.get("fidelity"))
     provisional_reasons = _common_provisional(posted, fidelity, claim.get("param_fidelity"),
-                                              claim.get("variant_overrides") or {}, ev["corner_arms"] is not None)
+                                              (claim.get("playbook") or {}).get("set")
+                                              or claim.get("variant_overrides") or {},
+                                              ev["corner_arms"] is not None)
     days = int(window["trading_days"])
     min_days = int(claim.get("min_days") or settings.EXPERIMENT_FORWARD_MIN_DAYS)
     transition, reason = forward_transition(evaluation, ev["corner_evals"], days=days, min_days=min_days,
@@ -707,7 +711,7 @@ async def list_promotions(_auth=Depends(require_token)) -> dict:
     items = []
     for exp in await loop.list(statuses=["PROMOTABLE", "PR_OPENED"], limit=200):
         variant = exp.get("variant") or {}
-        overrides = variant.get("overrides") or {}
+        overrides = changed_params(variant)
         catalog = await loop.catalog_by_version(exp.get("catalog_version") or "") or {}
         params = {p["name"]: p for p in catalog.get("params") or []}
         results = await loop.results([exp.get("primary_result_id"), exp.get("replication_result_id")])

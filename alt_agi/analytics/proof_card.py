@@ -192,7 +192,9 @@ def build_card(exp: dict[str, Any], results: dict[str, dict[str, Any]], catalog:
     spec = _d(exp.get("spec"))
     plan = _d(exp.get("evaluation_plan"))
     variant = _d(exp.get("variant"))
-    overrides = _d(variant.get("overrides"))
+    from alt_agi.analytics.experiment_eval import changed_params  # noqa: PLC0415
+    overrides = changed_params(variant)
+    regime_condition = (variant.get("playbook") or {}).get("when") if isinstance(variant.get("playbook"), dict) else None
     run_id = exp.get("producer_run_id") or spec.get("producer_run_id") or None
     agent = bool(run_id) and str(run_id).startswith(AGENT_RUN_PREFIX)
 
@@ -237,7 +239,8 @@ def build_card(exp: dict[str, Any], results: dict[str, dict[str, Any]], catalog:
                            "blocking_gaps": gaps})
     change = {"runnable": bool(exp.get("variant_digest")), "base_preset": variant.get("base_preset"),
               "catalog_version": exp.get("catalog_version"), "catalog_found": catalog is not None,
-              "variant_digest": exp.get("variant_digest"), "parameters": parameters}
+              "variant_digest": exp.get("variant_digest"), "parameters": parameters,
+              "regime_condition": regime_condition}
 
     evidence = {
         "provisional": exp.get("provisional"),
@@ -551,7 +554,11 @@ def render_markdown(card: dict[str, Any], *, show_hypothesis: bool, withheld_rea
     out += ["### The change", ""]
     if change["runnable"]:
         out += [f"Catalog `{cell(change['catalog_version'])}` · base preset `{cell(change['base_preset'])}` · "
-                f"variant digest `{cell(change['variant_digest'])}`", "",
+                f"variant digest `{cell(change['variant_digest'])}`", ""]
+        if change.get("regime_condition"):
+            out += [f"**Regime playbook:** these values apply only on `{cell(change['regime_condition'])}` "
+                    "sessions; both arms were measured on those sessions only.", ""]
+        out += [
                 "| Parameter | Old (catalog current) | Proposed | fidelity_ok |", "|---|---|---|---|"]
         for p in change["parameters"]:
             old = cell(p["old_value"]) if p["old_value_known"] else "unknown (catalog not stored)"

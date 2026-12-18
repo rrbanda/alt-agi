@@ -138,6 +138,78 @@
       "title": "CatalogParam",
       "type": "object"
     },
+    "CatalogPlaybook": {
+      "additionalProperties": false,
+      "description": "Regime playbooks the runner can evaluate: ``variant.playbook = {\"when\", \"set\"}`` changes\n1\u2013``max_set`` of ``params`` only on sessions where the condition holds. Both arms are\nmeasured on those sessions only (``measured_on``).",
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/CatalogPlaybookCondition"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Conditions",
+          "type": "array"
+        },
+        "max_set": {
+          "default": 3,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Set",
+          "type": "integer"
+        },
+        "measured_on": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Measured On",
+          "type": "string"
+        },
+        "overrides": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Overrides",
+          "type": "string"
+        },
+        "params": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Params",
+          "type": "array"
+        }
+      },
+      "required": [
+        "conditions",
+        "params"
+      ],
+      "title": "CatalogPlaybook",
+      "type": "object"
+    },
+    "CatalogPlaybookCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CatalogPlaybookCondition",
+      "type": "object"
+    },
     "DataWindow": {
       "additionalProperties": false,
       "properties": {
@@ -259,6 +331,17 @@
       "minItems": 1,
       "title": "Params",
       "type": "array"
+    },
+    "playbook": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CatalogPlaybook"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "required_corners": {
       "anyOf": [

@@ -465,3 +465,33 @@ an overlap):
 {"name": "experiment-runner", "token_sha256": "<sha256>", "scopes": ["write"]}
 {"name": "experiment-promoter", "token_sha256": "<sha256>", "scopes": ["write"]}
 ```
+
+
+## Regime playbooks
+
+A **playbook** is a regime-conditional variant:
+`{"overrides": {}, "playbook": {"when": "<condition>", "set": {param: value}}}`. The
+runner publishes what it supports in the catalog's `playbook` block:
+
+- `conditions`: today `spy_below_sma200` and `vix_stress`. These are the live worker's own
+  pre-session regime inputs, reproduced point-in-time from daily bars.
+- `params`: parameters the live worker can switch per session and that are `fidelity_ok`.
+  Today these are the entry cutoff, the EOD exit and breakeven.
+- `max_set`.
+
+alt-agi validates the playbook the same way it validates overrides: condition, names,
+types, bounds, and a value different from `current`. The variant digest includes the
+playbook, so the same values as a global override, or under another condition, are a
+different experiment.
+
+**Measurement.** The variant arm applies the `set` values only on sessions where the
+condition held. **Both arms' metric blocks** (`full`, `in_sample`, `out_of_sample` and the
+`daily` series) cover those sessions only. The pre-registered thresholds (minimum trades,
+minimum out-of-sample trades) therefore apply to in-regime trades. Forward confirmation
+compares production without the playbook against production with it. The proof card shows
+`change.regime_condition`.
+
+**Promotion.** A passing playbook becomes an alt-backend PR that adds the condition's entry
+to `RULE_MANIFEST["regime_playbooks"]`. The worker applies it at session start when its own
+regime check reports that condition, and resets it the next session. A revert removes that
+entry.

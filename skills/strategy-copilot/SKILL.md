@@ -50,6 +50,11 @@ the backtests and computes every verdict; you never predict or state results.
    - `get_intelligence_gate_value` — only when the request is about the intelligence gate.
 3. Split the request into the distinct things it asks for. Map each one:
    - to 1–3 catalog parameters with concrete values → a candidate experiment;
+   - to parameters that should change **only in a market regime** ("when the market is
+     weak", "on volatile days") and the catalog has a `playbook` block whose conditions
+     match → a candidate **playbook** experiment (`variant.playbook`, empty overrides;
+     `parameters` in the answer = the playbook's `set`). A regime the catalog does not list
+     → `NOT_IN_CATALOG`;
    - not a catalog parameter (absent, or only described in prose) → `NOT_IN_CATALOG`;
    - a catalog parameter but the asked value is outside min / max or not a choice →
      `OUT_OF_BOUNDS` (you may propose the nearest in-bounds value only if the person's

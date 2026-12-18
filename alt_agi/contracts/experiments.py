@@ -317,6 +317,26 @@ def fidelity_provisional_reasons(fidelity: Any, param_ok: dict[str, bool] | None
     return reasons
 
 
+class CatalogPlaybookCondition(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    description: str = Field(default="", max_length=1000)
+
+
+class CatalogPlaybook(BaseModel):
+    """Regime playbooks the runner can evaluate: ``variant.playbook = {"when", "set"}`` changes
+    1–``max_set`` of ``params`` only on sessions where the condition holds. Both arms are
+    measured on those sessions only (``measured_on``)."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conditions: list[CatalogPlaybookCondition] = Field(min_length=1, max_length=10)
+    params: list[str] = Field(min_length=1, max_length=20)
+    max_set: int = Field(default=3, ge=1, le=3)
+    measured_on: str = Field(default="", max_length=1000)
+    overrides: str = Field(default="", max_length=500)
+
+
 class ExperimentCatalog(BaseModel):
     """PUT /v1/experiments/catalog body. ``catalog_version`` is the runner's sha256 of
     the params; alt-agi rejects (409) the same version with different params."""
@@ -333,6 +353,8 @@ class ExperimentCatalog(BaseModel):
     # v1.6: the bracket corners every runner-result must post in ``modes`` (opaque names,
     # stamped into the plan / forward claim at claim time). Absent → any >= 2 corners.
     required_corners: list[str] | None = Field(default=None, min_length=2, max_length=16)
+    # regime playbooks (absent on runners / engines without per-session playbooks)
+    playbook: CatalogPlaybook | None = None
 
     @field_validator("required_corners")
     @classmethod
@@ -374,6 +396,8 @@ class ExperimentVariant(BaseModel):
     base_preset: str = Field(default="production", min_length=1, max_length=64)
     catalog_version: str | None = Field(default=None, max_length=128)
     overrides: dict[str, Any] = Field(default_factory=dict)
+    # regime playbook ({"when": <catalog condition>, "set": {param: value}}); overrides empty
+    playbook: dict[str, Any] | None = None
 
 
 class EvaluationWindow(BaseModel):
