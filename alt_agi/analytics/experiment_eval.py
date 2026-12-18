@@ -48,10 +48,17 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, TypeGuard
+from typing import Any
 
-from alt_agi.contracts.experiments import SEGMENTS, time_range_bounds_error, time_range_error
+from alt_agi.analytics.experiment_variants import (
+    _equal,
+    _num,
+    changed_params,
+    validate_variant,
+)
+from alt_agi.contracts.experiments import SEGMENTS
 from alt_agi.market_calendar import is_trading_day
 
 _EPS = 1e-12  # float tolerance on threshold comparisons (0.30 - 0.28 != 0.02)
@@ -187,7 +194,6 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     diffs = {seg: _daily_diffs(arms, seg) for seg in SEGMENTS}
     mean_daily = {seg: round(math.fsum(d) / len(d), 12) if d else 0.0 for seg, d in diffs.items()}
     paired = paired_t_test(diffs["full"])
-    p = paired["p_value"]
     welch = welch_test(
         b["full"]["expectancy_r"],
         b["full"]["std_r"],
@@ -198,61 +204,10 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
     )
     dd_worsening = round(b["full"]["max_drawdown"] - v["full"]["max_drawdown"], 12)  # > 0 = deeper
     sharpe_delta = round(v["full"]["sharpe"] - b["full"]["sharpe"], 12)
-    min_delta = float(th["min_delta_r"])
-    significant = p is not None and p < th["max_p"]
-    checks = {
-        "enough_trades": (b["full"]["n_trades"] >= th["min_trades"] and v["full"]["n_trades"] >= th["min_trades"]),
-        "enough_oos_trades": (
-            b["out_of_sample"]["n_trades"] >= th["min_oos_trades"]
-            and v["out_of_sample"]["n_trades"] >= th["min_oos_trades"]
-        ),
-        "delta_full_meets_min": delta["full"] >= min_delta - _EPS,
-        "daily_diff_full_positive": mean_daily["full"] > _EPS,
-        "daily_diff_in_sample_positive": mean_daily["in_sample"] > _EPS,
-        "daily_diff_oos_positive": mean_daily["out_of_sample"] > _EPS,
-        "significant": significant,
-        "drawdown_ok": dd_worsening <= th["max_dd_worsening"] + _EPS,
-        "sharpe_ok": sharpe_delta >= -th["sharpe_tolerance"] - _EPS,
-    }
-    reasons: list[str] = []
-    if all(checks.values()):
-        verdict = "IMPROVED"
-        reasons.append("all pre-registered IMPROVED conditions met")
-    elif (
-        delta["full"] <= -min_delta + _EPS
-        and significant
-        and mean_daily["full"] < -_EPS
-        and checks["enough_trades"]
-        and checks["enough_oos_trades"]
-    ):
-        verdict = "WORSE"
-        reasons.append(
-            f"Δexpectancy_r {delta['full']:+.4f}R <= -{min_delta}R, mean daily difference "
-            f"{mean_daily['full']:+.4f}R with paired p={p:.4g}"
-        )
-    elif abs(delta["full"]) < min_delta - _EPS and checks["enough_trades"] and checks["enough_oos_trades"]:
-        verdict = "NO_EFFECT"
-        reasons.append(f"|Δexpectancy_r| {abs(delta['full']):.4f}R < {min_delta}R with enough trades")
-    else:
-        verdict = "INCONCLUSIVE"
-        failed = [k for k, ok in checks.items() if not ok]
-        reasons.append("IMPROVED conditions not met: " + ", ".join(failed) if failed else "no verdict condition met")
-    if not checks["enough_trades"] or not checks["enough_oos_trades"]:
-        reasons.append(
-            f"trades baseline/variant: full {b['full']['n_trades']}/{v['full']['n_trades']} "
-            f"(min {th['min_trades']}), OOS {b['out_of_sample']['n_trades']}/"
-            f"{v['out_of_sample']['n_trades']} (min {th['min_oos_trades']})"
-        )
-    if (
-        verdict != "IMPROVED"
-        and checks["delta_full_meets_min"]
-        and not (checks["daily_diff_in_sample_positive"] and checks["daily_diff_oos_positive"])
-    ):
-        reasons.append("in-sample / out-of-sample sign disagreement (mean daily difference)")
-    if checks["delta_full_meets_min"] and not checks["daily_diff_full_positive"]:
-        reasons.append("per-trade expectancy up but per-day total R not (fewer / different trades)")
-    if p is None:
-        reasons.append("paired test undefined (fewer than 2 trading days)")
+    stats = _WindowStats(delta, mean_daily, paired["p_value"], dd_worsening, sharpe_delta)
+    checks = _checks(b, v, th, stats)
+    verdict, reasons = _verdict(checks, stats, float(th["min_delta_r"]))
+    reasons += _verdict_notes(verdict, checks, stats, _trade_counts(b, v, th))
     return {
         "verdict": verdict,
         "reasons": reasons,
@@ -264,6 +219,74 @@ def evaluate_arms(arms: dict[str, Any], thresholds: dict[str, Any]) -> dict[str,
         "checks": checks,
         "thresholds": dict(th),
     }
+
+
+@dataclass(frozen=True)
+class _WindowStats:
+    delta: dict[str, float]  # Δexpectancy_r per segment
+    mean_daily: dict[str, float]  # mean daily difference per segment
+    p: float | None  # paired-by-day p value (full window)
+    dd_worsening: float
+    sharpe_delta: float
+
+
+def _enough(b: dict[str, Any], v: dict[str, Any], segment: str, minimum: Any) -> bool:
+    return b[segment]["n_trades"] >= minimum and v[segment]["n_trades"] >= minimum
+
+
+def _checks(b: dict[str, Any], v: dict[str, Any], th: dict[str, Any], st: _WindowStats) -> dict[str, bool]:
+    min_delta = float(th["min_delta_r"])
+    return {
+        "enough_trades": _enough(b, v, "full", th["min_trades"]),
+        "enough_oos_trades": _enough(b, v, "out_of_sample", th["min_oos_trades"]),
+        "delta_full_meets_min": st.delta["full"] >= min_delta - _EPS,
+        "daily_diff_full_positive": st.mean_daily["full"] > _EPS,
+        "daily_diff_in_sample_positive": st.mean_daily["in_sample"] > _EPS,
+        "daily_diff_oos_positive": st.mean_daily["out_of_sample"] > _EPS,
+        "significant": st.p is not None and st.p < th["max_p"],
+        "drawdown_ok": st.dd_worsening <= th["max_dd_worsening"] + _EPS,
+        "sharpe_ok": st.sharpe_delta >= -th["sharpe_tolerance"] - _EPS,
+    }
+
+
+def _verdict(checks: dict[str, bool], st: _WindowStats, min_delta: float) -> tuple[str, list[str]]:
+    enough = checks["enough_trades"] and checks["enough_oos_trades"]
+    full = st.delta["full"]
+    if all(checks.values()):
+        return "IMPROVED", ["all pre-registered IMPROVED conditions met"]
+    if full <= -min_delta + _EPS and checks["significant"] and st.mean_daily["full"] < -_EPS and enough:
+        return "WORSE", [
+            f"Δexpectancy_r {full:+.4f}R <= -{min_delta}R, mean daily difference "
+            f"{st.mean_daily['full']:+.4f}R with paired p={st.p:.4g}"
+        ]
+    if abs(full) < min_delta - _EPS and enough:
+        return "NO_EFFECT", [f"|Δexpectancy_r| {abs(full):.4f}R < {min_delta}R with enough trades"]
+    failed = [k for k, ok in checks.items() if not ok]
+    return "INCONCLUSIVE", [
+        "IMPROVED conditions not met: " + ", ".join(failed) if failed else "no verdict condition met"
+    ]
+
+
+def _trade_counts(b: dict[str, Any], v: dict[str, Any], th: dict[str, Any]) -> str:
+    return (
+        f"trades baseline/variant: full {b['full']['n_trades']}/{v['full']['n_trades']} "
+        f"(min {th['min_trades']}), OOS {b['out_of_sample']['n_trades']}/"
+        f"{v['out_of_sample']['n_trades']} (min {th['min_oos_trades']})"
+    )
+
+
+def _verdict_notes(verdict: str, checks: dict[str, bool], st: _WindowStats, trade_counts: str) -> list[str]:
+    notes: list[str] = []
+    if not checks["enough_trades"] or not checks["enough_oos_trades"]:
+        notes.append(trade_counts)
+    split_disagrees = not (checks["daily_diff_in_sample_positive"] and checks["daily_diff_oos_positive"])
+    if verdict != "IMPROVED" and checks["delta_full_meets_min"] and split_disagrees:
+        notes.append("in-sample / out-of-sample sign disagreement (mean daily difference)")
+    if checks["delta_full_meets_min"] and not checks["daily_diff_full_positive"]:
+        notes.append("per-trade expectancy up but per-day total R not (fewer / different trades)")
+    if st.p is None:
+        notes.append("paired test undefined (fewer than 2 trading days)")
+    return notes
 
 
 # ── Evaluation plan ──────────────────────────────────────────────────────────
@@ -346,178 +369,6 @@ def build_evaluation_plan(
 
 
 # ── Variant validation / identity ────────────────────────────────────────────
-
-MIN_OVERRIDES, MAX_OVERRIDES = 1, 3
-
-
-def _num(value: Any) -> TypeGuard[float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _coerce(param: dict[str, Any], value: Any) -> tuple[Any, str | None]:
-    """(normalized value, error) for one override against its catalog entry."""
-    t, lo, hi = param["type"], param.get("min"), param.get("max")
-    if t in ("float", "int"):
-        if not _num(value):
-            return value, f"must be a finite number ({t})"
-        if t == "int":
-            if not float(value).is_integer():
-                return value, "must be an integer"
-            value = int(value)
-        else:
-            value = float(value)
-        if lo is not None and value < lo:
-            return value, f"below min {lo}"
-        if hi is not None and value > hi:
-            return value, f"above max {hi}"
-        return value, None
-    if t == "bool":
-        return value, None if isinstance(value, bool) else "must be a boolean"
-    if t == "enum":
-        return value, None if value in (param.get("choices") or []) else f"must be one of {param.get('choices')}"
-    err = time_range_error(value)  # time_range|null
-    if err:
-        return value, err
-    if value is not None:
-        value = [value[0], value[1]]
-        if lo is None or hi is None or param.get("max_minutes") is None:  # fail closed
-            return value, "the catalog publishes no min/max/max_minutes for this time range"
-        bad = time_range_bounds_error(value, lo, hi, param.get("max_minutes"))
-        if bad:
-            return value, bad
-    return value, None
-
-
-def _equal(param_type: str, a: Any, b: Any) -> bool:
-    if param_type in ("float", "int") and _num(a) and _num(b):
-        return math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=1e-12)
-    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        return list(a) == list(b)
-    return a == b
-
-
-def changed_params(variant: dict[str, Any] | None) -> dict[str, Any]:
-    """The parameters a variant changes: its overrides, or a regime playbook's ``set``."""
-    v = variant or {}
-    pb = v.get("playbook")
-    if isinstance(pb, dict) and isinstance(pb.get("set"), dict):
-        return dict(pb["set"])
-    return dict(v.get("overrides") or {})
-
-
-def _validate_playbook(
-    playbook: Any, catalog: dict[str, Any], params: dict[str, dict[str, Any]]
-) -> tuple[dict[str, Any] | None, list[str]]:
-    block = catalog.get("playbook")
-    if not isinstance(block, dict):
-        return None, ["playbook: this catalog has no regime playbooks (the runner's engine cannot evaluate them)"]
-    if not isinstance(playbook, dict) or set(playbook) != {"when", "set"}:
-        return None, ['playbook must be {"when": <condition>, "set": {parameter: value}}']
-    reasons: list[str] = []
-    conditions = [c.get("name") for c in block.get("conditions") or []]
-    when, values = playbook.get("when"), playbook.get("set")
-    if when not in conditions:
-        reasons.append(f"playbook.when {when!r} is not a catalog condition {conditions}")
-    max_set = int(block.get("max_set") or 3)
-    if not isinstance(values, dict) or not 1 <= len(values) <= max_set:
-        return None, reasons + [f"playbook.set changes 1–{max_set} parameters"]
-    allowed = set(block.get("params") or [])
-    not_bt = set(catalog.get("not_backtestable") or [])
-    from alt_agi.contracts.experiments import param_fidelity  # noqa: PLC0415
-
-    pf = param_fidelity(catalog)
-    out: dict[str, Any] = {}
-    for name in sorted(values):
-        param = params.get(name)
-        if name in not_bt:
-            reasons.append(f"playbook.set.{name}: listed as not backtestable")
-            continue
-        if name not in allowed or param is None:
-            reasons.append(f"playbook.set.{name}: not a playbook parameter {sorted(allowed)}")
-            continue
-        if pf.get(name) is False:
-            reasons.append(
-                f"playbook.set.{name}: fidelity_ok is false (an engine-vs-live gap affects it) — "
-                "a playbook could never become promotable"
-            )
-            continue
-        value, err = _coerce(param, values[name])
-        if err:
-            reasons.append(f"playbook.set.{name}: {err}")
-            continue
-        if _equal(param["type"], value, param.get("current")):
-            reasons.append(f"playbook.set.{name}: equals the current value (no change)")
-            continue
-        out[name] = value
-    return ({"when": when, "set": out} if not reasons else None), reasons
-
-
-def validate_variant(
-    variant: dict[str, Any] | None, catalog: dict[str, Any] | None
-) -> tuple[dict[str, Any] | None, list[str]]:
-    """(normalized variant with the current catalog_version, []) when runnable, else
-    (None, reasons). ``catalog`` is the stored ExperimentCatalog dump (or None)."""
-    if variant is None:
-        return None, [
-            "no variant: a free-text proposal is not backtestable — supply variant.overrides "
-            "(1–3 parameters from get_experiment_catalog)"
-        ]
-    if catalog is None:
-        return None, [
-            "no catalog published — the backtest runner has not published its parameter "
-            "catalog yet, so no variant is runnable"
-        ]
-    reasons: list[str] = []
-    if variant.get("base_preset") != catalog["base_preset"]:
-        reasons.append(f"base_preset {variant.get('base_preset')!r} is not the catalog's {catalog['base_preset']!r}")
-    given_version = variant.get("catalog_version")
-    if given_version not in (None, catalog["catalog_version"]):
-        reasons.append(
-            f"catalog_version {given_version!r} is not the current catalog "
-            f"{catalog['catalog_version']!r} — re-read get_experiment_catalog"
-        )
-    overrides = variant.get("overrides") or {}
-    params = {p["name"]: p for p in catalog["params"]}
-    if variant.get("playbook") is not None:
-        if overrides:
-            reasons.append("a playbook variant has empty overrides (the playbook's set is the change)")
-        pb, pb_reasons = _validate_playbook(variant.get("playbook"), catalog, params)
-        reasons += pb_reasons
-        if reasons:
-            return None, reasons
-        return {
-            "base_preset": catalog["base_preset"],
-            "catalog_version": catalog["catalog_version"],
-            "overrides": {},
-            "playbook": pb,
-        }, []
-    if not (MIN_OVERRIDES <= len(overrides) <= MAX_OVERRIDES):
-        reasons.append(f"{len(overrides)} overrides — a variant changes {MIN_OVERRIDES}–{MAX_OVERRIDES} parameters")
-    not_bt = set(catalog.get("not_backtestable") or [])
-    normalized: dict[str, Any] = {}
-    for name in sorted(overrides):
-        value = overrides[name]
-        param = params.get(name)
-        if param is None:
-            reasons.append(
-                f"{name}: listed as not backtestable" if name in not_bt else f"{name}: not a catalog parameter"
-            )
-            continue
-        value, err = _coerce(param, value)
-        if err:
-            reasons.append(f"{name}: {err}")
-            continue
-        if _equal(param["type"], value, param.get("current")):
-            reasons.append(f"{name}: equals the current value (no change)")
-            continue
-        normalized[name] = value
-    if reasons:
-        return None, reasons
-    return {
-        "base_preset": catalog["base_preset"],
-        "catalog_version": catalog["catalog_version"],
-        "overrides": normalized,
-    }, []
 
 
 def variant_digest(variant: dict[str, Any], catalog: dict[str, Any]) -> str:

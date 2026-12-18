@@ -88,58 +88,80 @@ async def _recent_duplicate_no_ops(window_days: int) -> int:
     return await AgentRecordQueries(get_duck()).count_duplicate_no_ops(since)
 
 
+def _entry_justification(e: dict[str, Any]) -> str | None:
+    """queue_full | no_catalog | duplicate shown by one cited ledger entry, else None."""
+    p = _payload(e)
+    if p is None:
+        return None
+    tool = e.get("tool")
+    if tool == "create_experiment" and p.get("outcome") == "queue_full":
+        return "queue_full"
+    if tool in ("get_experiment_catalog", "list_experiments") and _queue_full(p):
+        return "queue_full"
+    if tool == "get_experiment_catalog" and "catalog" in p and p["catalog"] is None:
+        return "no_catalog"
+    if tool == "create_experiment" and p.get("outcome") == "duplicate":
+        return "duplicate"
+    return None
+
+
+def _missing_duplicate_reads(run_rows: list[dict[str, Any]]) -> list[str]:
+    missing = []
+    if not _read_catalog(run_rows):
+        missing.append("get_experiment_catalog (with a published catalog)")
+    if not any(r.get("tool") == "list_experiments" for r in run_rows):
+        missing.append("list_experiments")
+    if not _read_review(run_rows):
+        missing.append(
+            f"a recent {' / '.join(sorted(REVIEW_SKILLS))} record (list_intelligence "
+            "skill_name=<that skill> with >= 1 item, or get_intelligence of one)"
+        )
+    return missing
+
+
+async def _duplicate_no_op(run_id: str, problems: list[str], ledger_repo: Any) -> tuple[list[str], str | None]:
+    """A duplicate-justified no-op: the run read the catalog, the experiments and a recent
+    review, and the duplicate no-op cap is not reached."""
+    from alt_agi.config import settings  # noqa: PLC0415
+
+    missing = _missing_duplicate_reads(await ledger_repo.list_for_run(run_id))
+    if missing:
+        return problems + [
+            "duplicate-justified no-op needs this run to have read: "
+            + ", ".join(missing)
+            + " — otherwise propose a runnable variant that is not a duplicate"
+        ], None
+    cap = settings.EXPERIMENT_MAX_DUPLICATE_NO_OPS
+    window = settings.EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS
+    used = await _recent_duplicate_no_ops(window)
+    if used >= cap:
+        return problems + [
+            f"duplicate-justified no-op cap reached ({used}/{cap} in the last {window} days) — propose "
+            "a runnable variant that is not a duplicate"
+        ], None
+    return problems, "duplicate"
+
+
 async def assess_experiment_no_op(run_id: str, evidence_ids: list[str]) -> tuple[list[str], str | None]:
     """(problems, justification). ``problems == []`` → accepted; ``justification`` is one of
     queue_full | no_catalog | duplicate."""
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
-    from alt_agi.config import settings  # noqa: PLC0415
 
+    repo = ledger()
     cited = list(dict.fromkeys(evidence_ids))
-    entries = await ledger().get_many(cited)
+    entries = await repo.get_many(cited)
     unknown = [i for i in cited if i not in entries or entries[i]["run_id"] != run_id]
     problems = [f"evidence ids {unknown} are not in this run's ledger"] if unknown else []
-    own_cited = [entries[i] for i in cited if i not in unknown]
     duplicate_cited = False
-    for e in own_cited:
-        p = _payload(e)
-        if p is None:
+    for i in cited:
+        if i in unknown:
             continue
-        tool = e.get("tool")
-        if tool == "create_experiment" and p.get("outcome") == "queue_full":
-            return problems, "queue_full"
-        if tool in ("get_experiment_catalog", "list_experiments") and _queue_full(p):
-            return problems, "queue_full"
-        if tool == "get_experiment_catalog" and "catalog" in p and p["catalog"] is None:
-            return problems, "no_catalog"
-        if tool == "create_experiment" and p.get("outcome") == "duplicate":
-            duplicate_cited = True
+        justification = _entry_justification(entries[i])
+        if justification in ("queue_full", "no_catalog"):
+            return problems, justification
+        duplicate_cited = duplicate_cited or justification == "duplicate"
     if duplicate_cited:
-        run_rows = await ledger().list_for_run(run_id)
-        missing = []
-        if not _read_catalog(run_rows):
-            missing.append("get_experiment_catalog (with a published catalog)")
-        if not any(r.get("tool") == "list_experiments" for r in run_rows):
-            missing.append("list_experiments")
-        if not _read_review(run_rows):
-            missing.append(
-                f"a recent {' / '.join(sorted(REVIEW_SKILLS))} record (list_intelligence "
-                "skill_name=<that skill> with >= 1 item, or get_intelligence of one)"
-            )
-        if missing:
-            return problems + [
-                "duplicate-justified no-op needs this run to have read: "
-                + ", ".join(missing)
-                + " — otherwise propose a runnable variant that is not a duplicate"
-            ], None
-        cap = settings.EXPERIMENT_MAX_DUPLICATE_NO_OPS
-        window = settings.EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS
-        used = await _recent_duplicate_no_ops(window)
-        if used >= cap:
-            return problems + [
-                f"duplicate-justified no-op cap reached ({used}/{cap} in the last {window} days) — propose "
-                "a runnable variant that is not a duplicate"
-            ], None
-        return problems, "duplicate"
+        return await _duplicate_no_op(run_id, problems, repo)
     return problems + [
         "no-op not justified: cite the evidence_id of a create_experiment refusal (queue full, or a "
         "duplicate variant after reading the catalog, list_experiments and a recent debrief/audit) or of "

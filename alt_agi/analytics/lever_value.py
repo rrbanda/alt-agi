@@ -30,15 +30,13 @@ from decimal import Decimal
 from typing import Any
 from collections.abc import Iterable
 
-from alt_agi.analytics.intel_gate_value import (
-    GateInputs,
+from alt_agi.analytics.value_common import (
     _int,
     _latest_per_session,
     _money,
-    _payload,
-    _session_date,
+    TradeRow,
     bootstrap_mean_ci,
-    load_inputs,
+    in_window,
     normalize_trades,
 )
 
@@ -197,37 +195,37 @@ def _decisions_with_levers(snapshots: Iterable[dict[str, Any]]) -> dict[tuple[st
     return out
 
 
-def _verdict(effects: list[float], n_applied: int, cfg: LeverValueConfig) -> dict[str, Any]:
-    boot = bootstrap_mean_ci(effects, resamples=cfg.bootstrap_resamples, confidence=cfg.confidence, seed=cfg.seed)
+def _verdict_reason(
+    effects: list[float], n_applied: int, boot: dict[str, Any], cfg: LeverValueConfig
+) -> tuple[str, str]:
     n = len(effects)
     pct = int(cfg.confidence * 100)
     n_nonzero = sum(1 for e in effects if e != 0)
     if n < cfg.min_sessions or n_applied < cfg.min_applied_trades or n_nonzero < cfg.min_nonzero_sessions:
-        v, why = (
-            "COLLECTING",
-            (
-                f"{n} evaluable session(s) (need {cfg.min_sessions}), {n_applied} applied "
-                f"trade(s) (need {cfg.min_applied_trades}) and {n_nonzero} session(s) where "
-                f"the lever changed P&L (need {cfg.min_nonzero_sessions})"
-            ),
+        return "COLLECTING", (
+            f"{n} evaluable session(s) (need {cfg.min_sessions}), {n_applied} applied "
+            f"trade(s) (need {cfg.min_applied_trades}) and {n_nonzero} session(s) where "
+            f"the lever changed P&L (need {cfg.min_nonzero_sessions})"
         )
-    elif all(e == 0 for e in effects):
-        v, why = "NO_DETECTABLE_EFFECT", "the lever never changed a traded size in the window"
-    elif boot["ci_low"] is None:
-        v, why = "NO_DETECTABLE_EFFECT", "fewer than 2 complete sessions — no confidence interval"
-    elif boot["ci_low"] > 0:
-        v, why = "HELPS", f"mean session effect {boot['mean']}, {pct}% CI [{boot['ci_low']}, {boot['ci_high']}] > 0"
-    elif boot["ci_high"] < 0:
-        v, why = "HURTS", f"mean session effect {boot['mean']}, {pct}% CI [{boot['ci_low']}, {boot['ci_high']}] < 0"
-    else:
-        v, why = (
-            "NO_DETECTABLE_EFFECT",
-            f"mean session effect {boot['mean']}, {pct}% CI [{boot['ci_low']}, {boot['ci_high']}] includes 0",
-        )
+    if all(e == 0 for e in effects):
+        return "NO_DETECTABLE_EFFECT", "the lever never changed a traded size in the window"
+    if boot["ci_low"] is None:
+        return "NO_DETECTABLE_EFFECT", "fewer than 2 complete sessions — no confidence interval"
+    ci = f"mean session effect {boot['mean']}, {pct}% CI [{boot['ci_low']}, {boot['ci_high']}]"
+    if boot["ci_low"] > 0:
+        return "HELPS", f"{ci} > 0"
+    if boot["ci_high"] < 0:
+        return "HURTS", f"{ci} < 0"
+    return "NO_DETECTABLE_EFFECT", f"{ci} includes 0"
+
+
+def _verdict(effects: list[float], n_applied: int, cfg: LeverValueConfig) -> dict[str, Any]:
+    boot = bootstrap_mean_ci(effects, resamples=cfg.bootstrap_resamples, confidence=cfg.confidence, seed=cfg.seed)
+    v, why = _verdict_reason(effects, n_applied, boot, cfg)
     return {
         "verdict": v,
         "reason": why,
-        "evaluable_sessions": n,
+        "evaluable_sessions": len(effects),
         "applied_trades": n_applied,
         "sessions_helped": sum(1 for e in effects if e > 0),
         "sessions_hurt": sum(1 for e in effects if e < 0),
@@ -293,6 +291,207 @@ def _dec_or_none(v: Any) -> Decimal | None:
     return d if d.is_finite() else None
 
 
+def _observed_modes(decisions: dict[tuple[str, str, str], dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Observed mode per lever: latest decision (session, then symbol order) that recorded it."""
+    observed: dict[str, dict[str, Any]] = {}
+    for (_env, sd, _sym), dec in sorted(decisions.items(), key=lambda kv: (kv[0][1], kv[1]["recorded_at"], kv[0])):
+        for e in dec["lever_effects"] or []:
+            observed[e["lever_id"]] = {"mode": e["mode"], "session_date": sd}
+    return observed
+
+
+def _lever_rows(t: TradeRow, effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per lever step of a trade: lever_effect = P&L with minus without that step."""
+    final_qty = effects[-1]["qty_after"]
+    per_share = t.gross_pnl / Decimal(t.quantity)
+    scale = Decimal(t.quantity) / Decimal(final_qty) if final_qty > 0 else Decimal("1")
+    rows = []
+    for e in effects:
+        delta = e["qty_after"] - e["qty_before"]
+        eff = per_share * Decimal(delta) * scale if e["applied"] else Decimal("0")
+        rows.append(
+            {
+                "environment": t.environment,
+                "session_date": t.session_date,
+                "symbol": t.symbol,
+                "lever_id": e["lever_id"],
+                "mode": e["mode"],
+                "applied": e["applied"],
+                "qty_before": e["qty_before"],
+                "qty_after": e["qty_after"],
+                "factor": e["factor"],
+                "traded_quantity": t.quantity,
+                "gross_pnl": _money(t.gross_pnl),
+                "lever_effect": _money(eff),
+                "_effect": eff,
+            }
+        )
+    return rows
+
+
+@dataclass
+class _TradeJoin:
+    rows: list[dict[str, Any]]
+    per_lever: dict[str, list[dict[str, Any]]]
+    # (environment, session_date) -> per trade: does it carry lever_effects?
+    session_trades: dict[tuple[str, str], list[bool]]
+
+    @property
+    def complete(self) -> set[tuple[str, str]]:
+        return {k for k, flags in self.session_trades.items() if flags and all(flags)}
+
+
+def _join_trades(trades: list[TradeRow], decisions: dict[tuple[str, str, str], dict[str, Any]]) -> _TradeJoin:
+    joined = _TradeJoin([], {}, {})
+    for t in trades:
+        trade_dec = decisions.get((t.environment, t.session_date, t.symbol))
+        effects = trade_dec["lever_effects"] if trade_dec else None
+        joined.session_trades.setdefault((t.environment, t.session_date), []).append(effects is not None)
+        if effects is None:
+            continue
+        for row in _lever_rows(t, effects):
+            joined.per_lever.setdefault(row["lever_id"], []).append(row)
+            joined.rows.append(row)
+    return joined
+
+
+def _catalog_entry(lid: str) -> dict[str, Any]:
+    return CATALOG_BY_ID.get(
+        lid,
+        {
+            "lever_id": lid,
+            "source": "unknown",
+            "kind": "size",
+            "order": 99,
+            "bound": "not in alt-agi's catalog",
+            "description": "",
+        },
+    )
+
+
+def _active_session_effects(rows: list[dict[str, Any]], complete: set[tuple[str, str]]) -> list[float]:
+    """Per complete session in which the lever was active: the summed lever effect."""
+    by_session: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        by_session.setdefault((r["environment"], r["session_date"]), []).append(r)
+    return [
+        float(sum((r["_effect"] for r in rs), Decimal("0")))
+        for k, rs in sorted(by_session.items())
+        if k in complete and any(r["mode"] == "active" for r in rs)
+    ]
+
+
+_NOT_MEASURABLE: dict[str, Any] = {
+    "verdict": "NOT_MEASURABLE",
+    "reason": "skip lever — no counterfactual replays of its vetoed breakouts yet "
+    "(alt-backend drift monitor posts them nightly)",
+    "evaluable_sessions": 0,
+    "applied_trades": 0,
+    "sessions_helped": 0,
+    "sessions_hurt": 0,
+    "significance": None,
+}
+
+
+def _lever_value(
+    rows: list[dict[str, Any]],
+    complete: set[tuple[str, str]],
+    rep: dict[str, Any] | None,
+    measurable: bool,
+    cfg: LeverValueConfig,
+) -> dict[str, Any]:
+    if measurable:
+        applied = [r for r in rows if r["applied"]]
+        n_applied_complete = sum(1 for r in applied if (r["environment"], r["session_date"]) in complete)
+        return _verdict(_active_session_effects(rows, complete), n_applied_complete, cfg)
+    if rep is not None:
+        return _verdict([float(e) for _, e in sorted(rep["sessions"].items())], rep["n"], cfg)
+    return dict(_NOT_MEASURABLE)
+
+
+def _total_effect(rows: list[dict[str, Any]], rep: dict[str, Any] | None) -> float | None:
+    if rep is not None:
+        return _money(rep["total"])
+    return _money(sum((r["_effect"] for r in rows), Decimal("0"))) if rows else None
+
+
+@dataclass(frozen=True)
+class _LeverContext:
+    joined: _TradeJoin
+    observed: dict[str, dict[str, Any]]
+    blocked: dict[str, int]
+    vetoed: dict[str, int]
+    replays: dict[str, dict[str, Any]]
+    cfg: LeverValueConfig
+
+
+def _lever_entry(lid: str, ctx: _LeverContext) -> dict[str, Any]:
+    cat = _catalog_entry(lid)
+    rows = ctx.joined.per_lever.get(lid, [])
+    applied = [r for r in rows if r["applied"]]
+    measurable = cat["kind"] == "size"
+    rep = ctx.replays.get(lid) if cat["kind"] == "skip" else None
+    obs = ctx.observed.get(lid)
+    return {
+        **{k: cat[k] for k in ("lever_id", "source", "kind", "order", "bound", "description")},
+        "observed_mode": obs["mode"] if obs else "never_seen",
+        "last_seen_session": obs["session_date"] if obs else None,
+        "n_trades": len(rows),
+        "n_applied_trades": len(applied),
+        "shares_removed": sum(r["qty_before"] - r["qty_after"] for r in applied),
+        "n_blocked_entries": ctx.blocked.get(lid, 0),
+        "n_skipped_signals": ctx.vetoed.get(lid, 0),
+        "total_effect": _total_effect(rows, rep),
+        "value_source": "replay" if rep is not None else ("realized" if measurable else "none"),
+        "value": _lever_value(rows, ctx.joined.complete, rep, measurable, ctx.cfg),
+    }
+
+
+def _levers(ctx: _LeverContext, lever_id: str | None) -> list[dict[str, Any]]:
+    known_ids = [lv["lever_id"] for lv in LEVER_CATALOG]
+    extra_ids = sorted(set(ctx.joined.per_lever) - set(known_ids))
+    levers_out = [_lever_entry(lid, ctx) for lid in known_ids + extra_ids]
+    if lever_id is not None:
+        levers_out = [lv for lv in levers_out if lv["lever_id"] == lever_id]
+    return levers_out
+
+
+def _missing_data(decisions: dict[tuple[str, str, str], dict[str, Any]], joined: _TradeJoin) -> list[str]:
+    missing: list[str] = []
+    if not any(d["lever_effects"] for d in decisions.values()):
+        missing.append(
+            "No DECISION record in the window carries lever_effects (alt-backend migration 0079+ "
+            "exports them; the post-close import stores them best-effort)."
+        )
+    n_no_levers = sum(1 for flags in joined.session_trades.values() for f in flags if not f)
+    if n_no_levers:
+        missing.append(
+            f"{n_no_levers} trade(s) have no lever_effects record; their sessions are excluded from the verdicts."
+        )
+    return missing
+
+
+def _window(start: str | None, end: str | None, joined: _TradeJoin) -> dict[str, Any]:
+    sessions = sorted({sd for (_, sd) in joined.session_trades})
+    return {
+        "start": start,
+        "end": end,
+        "first_session": sessions[0] if sessions else None,
+        "last_session": sessions[-1] if sessions else None,
+    }
+
+
+def _config_dict(cfg: LeverValueConfig) -> dict[str, Any]:
+    return {
+        "min_sessions": cfg.min_sessions,
+        "min_applied_trades": cfg.min_applied_trades,
+        "min_nonzero_sessions": cfg.min_nonzero_sessions,
+        "bootstrap_resamples": cfg.bootstrap_resamples,
+        "confidence": cfg.confidence,
+        "seed": cfg.seed,
+    }
+
+
 def evaluate(
     trade_snapshots: Iterable[dict[str, Any]],
     decision_snapshots: Iterable[dict[str, Any]],
@@ -308,241 +507,36 @@ def evaluate(
 ) -> dict[str, Any]:
     """The ``LeverRegistry`` report from stored rows. Pure."""
     cfg = cfg or LeverValueConfig()
-
-    def _in_window(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-        out = []
-        for r in rows:
-            sd = _session_date(r, _payload(r))
-            if sd and (start is None or sd >= start) and (end is None or sd <= end):
-                out.append(r)
-        return out
-
-    trade_snapshots = _in_window(trade_snapshots)
-    decision_snapshots = _in_window(decision_snapshots)
-    blocked, vetoed, signal_sessions = signal_counts(_in_window(signal_snapshots))
-    replays = skip_replay_effects(_in_window(replay_snapshots))
-    trades, skipped = normalize_trades(trade_snapshots)
-    decisions = _decisions_with_levers(decision_snapshots)
-
-    # Observed mode per lever: latest decision (session, then symbol order) that recorded it.
-    observed: dict[str, dict[str, Any]] = {}
-    for (env, sd, sym), dec in sorted(decisions.items(), key=lambda kv: (kv[0][1], kv[1]["recorded_at"], kv[0])):
-        for e in dec["lever_effects"] or []:
-            observed[e["lever_id"]] = {"mode": e["mode"], "session_date": sd}
-
-    # Per-trade lever rows.
-    trade_rows: list[dict[str, Any]] = []
-    per_lever_trades: dict[str, list[dict[str, Any]]] = {}
-    session_trades: dict[tuple[str, str], list[bool]] = {}
-    for t in trades:
-        trade_dec = decisions.get((t.environment, t.session_date, t.symbol))
-        effects = trade_dec["lever_effects"] if trade_dec else None
-        session_trades.setdefault((t.environment, t.session_date), []).append(effects is not None)
-        if effects is None:
-            continue
-        final_qty = effects[-1]["qty_after"]
-        per_share = t.gross_pnl / Decimal(t.quantity)
-        scale = Decimal(t.quantity) / Decimal(final_qty) if final_qty > 0 else Decimal("1")
-        for e in effects:
-            delta = e["qty_after"] - e["qty_before"]
-            eff = per_share * Decimal(delta) * scale if e["applied"] else Decimal("0")
-            row = {
-                "environment": t.environment,
-                "session_date": t.session_date,
-                "symbol": t.symbol,
-                "lever_id": e["lever_id"],
-                "mode": e["mode"],
-                "applied": e["applied"],
-                "qty_before": e["qty_before"],
-                "qty_after": e["qty_after"],
-                "factor": e["factor"],
-                "traded_quantity": t.quantity,
-                "gross_pnl": _money(t.gross_pnl),
-                "lever_effect": _money(eff),
-                "_effect": eff,
-            }
-            per_lever_trades.setdefault(e["lever_id"], []).append(row)
-            trade_rows.append(row)
-
-    complete = {k for k, flags in session_trades.items() if flags and all(flags)}
-
-    levers_out: list[dict[str, Any]] = []
-    known_ids = [lv["lever_id"] for lv in LEVER_CATALOG]
-    extra_ids = sorted(set(per_lever_trades) - set(known_ids))
-    for lid in known_ids + extra_ids:
-        cat = CATALOG_BY_ID.get(
-            lid,
-            {
-                "lever_id": lid,
-                "source": "unknown",
-                "kind": "size",
-                "order": 99,
-                "bound": "not in alt-agi's catalog",
-                "description": "",
-            },
-        )
-        rows = per_lever_trades.get(lid, [])
-        by_session: dict[tuple[str, str], list[dict[str, Any]]] = {}
-        for r in rows:
-            by_session.setdefault((r["environment"], r["session_date"]), []).append(r)
-        sess_effects = [
-            float(sum((r["_effect"] for r in rs), Decimal("0")))
-            for k, rs in sorted(by_session.items())
-            if k in complete and any(r["mode"] == "active" for r in rs)
-        ]
-        applied = [r for r in rows if r["applied"]]
-        n_applied_complete = sum(1 for r in applied if (r["environment"], r["session_date"]) in complete)
-        total = sum((r["_effect"] for r in rows), Decimal("0"))
-        measurable = cat["kind"] == "size"
-        rep = replays.get(lid) if cat["kind"] == "skip" else None
-        obs = observed.get(lid)
-        levers_out.append(
-            {
-                **{k: cat[k] for k in ("lever_id", "source", "kind", "order", "bound", "description")},
-                "observed_mode": obs["mode"] if obs else "never_seen",
-                "last_seen_session": obs["session_date"] if obs else None,
-                "n_trades": len(rows),
-                "n_applied_trades": len(applied),
-                "shares_removed": sum(r["qty_before"] - r["qty_after"] for r in applied),
-                "n_blocked_entries": blocked.get(lid, 0),
-                "n_skipped_signals": vetoed.get(lid, 0),
-                "total_effect": (_money(total) if rows else None) if rep is None else _money(rep["total"]),
-                "value_source": "replay" if rep is not None else ("realized" if measurable else "none"),
-                "value": (
-                    _verdict(sess_effects, n_applied_complete, cfg)
-                    if measurable
-                    else _verdict([float(e) for _, e in sorted(rep["sessions"].items())], rep["n"], cfg)
-                    if rep is not None
-                    else {
-                        "verdict": "NOT_MEASURABLE",
-                        "reason": "skip lever — no counterfactual replays of its vetoed breakouts yet "
-                        "(alt-backend drift monitor posts them nightly)",
-                        "evaluable_sessions": 0,
-                        "applied_trades": 0,
-                        "sessions_helped": 0,
-                        "sessions_hurt": 0,
-                        "significance": None,
-                    }
-                ),
-            }
-        )
-    if lever_id is not None:
-        levers_out = [lv for lv in levers_out if lv["lever_id"] == lever_id]
-
-    missing: list[str] = []
-    if not any(d["lever_effects"] for d in decisions.values()):
-        missing.append(
-            "No DECISION record in the window carries lever_effects (alt-backend migration 0079+ "
-            "exports them; the post-close import stores them best-effort)."
-        )
-    n_no_levers = sum(1 for flags in session_trades.values() for f in flags if not f)
-    if n_no_levers:
-        missing.append(
-            f"{n_no_levers} trade(s) have no lever_effects record; their sessions are excluded from the verdicts."
-        )
-    sessions = sorted({sd for (_, sd) in session_trades})
+    blocked, vetoed, signal_sessions = signal_counts(in_window(signal_snapshots, start, end))
+    replays = skip_replay_effects(in_window(replay_snapshots, start, end))
+    trades, skipped = normalize_trades(in_window(trade_snapshots, start, end))
+    decisions = _decisions_with_levers(in_window(decision_snapshots, start, end))
+    joined = _join_trades(trades, decisions)
+    ctx = _LeverContext(joined, _observed_modes(decisions), blocked, vetoed, replays, cfg)
     return {
         "method_version": METHOD_VERSION,
         "environment": environment,
         "strategy_id": strategy_id,
-        "window": {
-            "start": start,
-            "end": end,
-            "first_session": sessions[0] if sessions else None,
-            "last_session": sessions[-1] if sessions else None,
-        },
-        "config": {
-            "min_sessions": cfg.min_sessions,
-            "min_applied_trades": cfg.min_applied_trades,
-            "min_nonzero_sessions": cfg.min_nonzero_sessions,
-            "bootstrap_resamples": cfg.bootstrap_resamples,
-            "confidence": cfg.confidence,
-            "seed": cfg.seed,
-        },
-        "levers": levers_out,
+        "window": _window(start, end, joined),
+        "config": _config_dict(cfg),
+        "levers": _levers(ctx, lever_id),
         "trades": [
             {k: v for k, v in r.items() if not k.startswith("_")}
-            for r in trade_rows
+            for r in joined.rows
             if lever_id is None or r["lever_id"] == lever_id
         ],
         "data_availability": {
             "signal_sessions": signal_sessions,
             "trades_total": len(trades),
-            "trades_with_lever_effects": sum(1 for flags in session_trades.values() for f in flags if f),
-            "complete_sessions": len(complete),
-            "sessions": len(session_trades),
+            "trades_with_lever_effects": sum(1 for flags in joined.session_trades.values() for f in flags if f),
+            "complete_sessions": len(joined.complete),
+            "sessions": len(joined.session_trades),
             "skipped_trade_rows": skipped,
         },
-        "missing": missing,
+        "missing": _missing_data(decisions, joined),
         "definitions": dict(DEFINITIONS),
         "caveats": list(CAVEATS),
     }
 
 
-async def lever_registry(
-    db,
-    *,
-    environment: str | None = "paper",
-    strategy_id: str | None = "ALT-ORB-01",
-    start: str | None = None,
-    end: str | None = None,
-    lever_id: str | None = None,
-    cfg: LeverValueConfig | None = None,
-) -> dict[str, Any]:
-    inputs: GateInputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    signals = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    replays = await load_signal_snapshots(
-        db, environment=environment, strategy_id=strategy_id, start=start, end=end, snapshot_type="SKIP_REPLAY"
-    )
-    return evaluate(
-        inputs.trade_snapshots,
-        inputs.decision_snapshots,
-        cfg,
-        environment=environment,
-        strategy_id=strategy_id,
-        start=start,
-        end=end,
-        lever_id=lever_id,
-        signal_snapshots=signals,
-        replay_snapshots=replays,
-    )
-
-
-async def load_signal_snapshots(
-    db,
-    *,
-    environment: str | None,
-    strategy_id: str | None,
-    start: str | None = None,
-    end: str | None = None,
-    snapshot_type: str = "SIGNALS",
-) -> list[dict[str, Any]]:
-    """SIGNALS (or SKIP_REPLAY) snapshots under the caller's environment isolation (fail
-    closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
-    explicit account environment, scoped to it."""
-    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
-
-    # Through the storage facade (the known analytics -> storage edge, removed when these
-    # loaders move to the service layer — refactoring plan step 23).
-    from alt_agi.storage.duckdb_repositories import (  # noqa: PLC0415
-        AccountEvidenceQueries,
-        EvidenceWindow,
-        isolation_clause,
-    )
-
-    research = snapshot_type == "SKIP_REPLAY"
-    if research and environment not in ("paper", "live"):
-        return []
-    iso_sql, iso_params = isolation_clause(environment, not research)
-    # replays: only the drift monitor's SHADOW_SIMULATION rows (never fixtures)
-    # SIGNALS: account-sourced rows from trusted producers; SKIP_REPLAY: the runner's
-    # SHADOW_SIMULATION rows only (never fixtures / PUBLIC_OBSERVATION / other principals)
-    return await AccountEvidenceQueries(db).typed_snapshots(
-        snapshot_type,
-        isolation=(iso_sql, iso_params),
-        trusted=trusted_evidence_sql(snapshot_type),
-        window=EvidenceWindow(strategy_id, start, end),
-    )
-
-
-__all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "lever_registry", "parse_lever_effects"]
+__all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "parse_lever_effects"]

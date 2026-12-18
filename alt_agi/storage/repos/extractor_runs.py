@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import datetime, UTC
 from typing import Any, cast
 
@@ -94,54 +95,60 @@ def _row_to_dict(cols: list[str], values: tuple) -> dict[str, Any]:
     return out
 
 
+@dataclass(frozen=True)
+class ExtractorRunFilter:
+    """Filters of ``list_runs_sync`` (equality on the id-like columns, a created_at window)."""
+
+    task: str | None = None
+    task_version: str | None = None
+    prompt_sha256: str | None = None
+    model: str | None = None
+    provider: str | None = None
+    valid: bool | None = None
+    intelligence_id: str | None = None
+    input_digest: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
+    include_payload: bool = False
+    limit: int = 100
+    offset: int = 0
+
+    def where(self) -> tuple[str, list[Any]]:
+        where: list[str] = []
+        args: list[Any] = []
+        for col, val in (
+            ("task", self.task),
+            ("task_version", self.task_version),
+            ("prompt_sha256", self.prompt_sha256),
+            ("model", self.model),
+            ("provider", self.provider),
+            ("intelligence_id", self.intelligence_id),
+            ("input_digest", self.input_digest),
+            ("valid", self.valid),
+        ):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        for sql, bound in (("created_at >= ?", self.since), ("created_at < ?", self.until)):
+            if bound is not None:
+                where.append(sql)
+                args.append(bound)
+        return (" WHERE " + " AND ".join(where)) if where else "", args
+
+
 def list_runs_sync(
-    conn: duckdb.DuckDBPyConnection,
-    *,
-    task: str | None = None,
-    task_version: str | None = None,
-    prompt_sha256: str | None = None,
-    model: str | None = None,
-    provider: str | None = None,
-    valid: bool | None = None,
-    intelligence_id: str | None = None,
-    input_digest: str | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    include_payload: bool = False,
-    limit: int = 100,
-    offset: int = 0,
+    conn: duckdb.DuckDBPyConnection, query: ExtractorRunFilter | None = None, /, **filters: Any
 ) -> tuple[list[dict[str, Any]], int]:
-    where: list[str] = []
-    args: list[Any] = []
-    for col, val in (
-        ("task", task),
-        ("task_version", task_version),
-        ("prompt_sha256", prompt_sha256),
-        ("model", model),
-        ("provider", provider),
-        ("intelligence_id", intelligence_id),
-        ("input_digest", input_digest),
-    ):
-        if val is not None:
-            where.append(f"{col} = ?")
-            args.append(val)
-    if valid is not None:
-        where.append("valid = ?")
-        args.append(valid)
-    if since is not None:
-        where.append("created_at >= ?")
-        args.append(since)
-    if until is not None:
-        where.append("created_at < ?")
-        args.append(until)
-    clause = (" WHERE " + " AND ".join(where)) if where else ""
-    cols = [c for c in _COLUMNS if include_payload or c not in _HEAVY]
+    """(page of runs, total) for an ``ExtractorRunFilter`` (or its fields as keywords)."""
+    q = query if query is not None else ExtractorRunFilter(**filters)
+    clause, args = q.where()
+    cols = [c for c in _COLUMNS if q.include_payload or c not in _HEAVY]
     # S608: column names from internal constants; values bound.
     total = cast(tuple, conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone())[0]  # noqa: S608
     # S608: column names from internal constants; values bound.
     rows = conn.execute(
         f"SELECT {', '.join(cols)} FROM extractor_runs{clause} ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",  # noqa: S608
-        args + [limit, offset],
+        args + [q.limit, q.offset],
     ).fetchall()
     return [_row_to_dict(cols, r) for r in rows], total
 
@@ -162,8 +169,11 @@ class ExtractorRunRepo:
     async def insert(self, row: dict[str, Any]) -> str:
         return await self._db.run_async(lambda: insert_run_sync(self._db._db, row))
 
-    async def list(self, **filters: Any) -> tuple[list[dict[str, Any]], int]:
-        return await self._db.run_async(lambda: list_runs_sync(self._db._db, **filters))
+    async def list(
+        self, query: ExtractorRunFilter | None = None, /, **filters: Any
+    ) -> tuple[list[dict[str, Any]], int]:
+        q = query if query is not None else ExtractorRunFilter(**filters)
+        return await self._db.run_async(lambda: list_runs_sync(self._db._db, q))
 
     async def get(self, run_id: str) -> dict[str, Any] | None:
         return await self._db.run_async(lambda: get_run_sync(self._db._db, run_id))

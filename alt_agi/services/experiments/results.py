@@ -10,6 +10,7 @@ from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import EnvironmentForbidden, NotFound, ValidationFailed
 from alt_agi.services.experiments.common import metrics_errors, repo, result_visible
 from alt_agi.services.experiments.create import check_experiment_provenance
+from alt_agi.services.provenance import GroundingCheck
 
 # Runner results are stored as <experiment_id>-primary / -replication / -forward-<date>; a
 # client id with that suffix could squat another experiment's slot.
@@ -88,7 +89,9 @@ def _result_document(experiment_id: str, result_id: Any, source_type: str, body:
     return result
 
 
-async def add_experiment_result(experiment_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
+async def add_experiment_result(
+    experiment_id: str, body: dict[str, Any], principal: Any, grounding: GroundingCheck | None = None
+) -> dict[str, Any]:
     results_repo = repo()
     if await results_repo.get_spec(experiment_id) is None:
         raise NotFound(detail=f"Experiment {experiment_id!r} not found")
@@ -96,7 +99,7 @@ async def add_experiment_result(experiment_id: str, body: dict[str, Any], princi
     source_type = body.get("source_type") or ""
     errors = _source_type_errors(source_type, principal)
     errors += _field_errors(experiment_id, body)
-    errors += await check_experiment_provenance(getattr(principal, "name", None), body, "experiment_result")
+    errors += await check_experiment_provenance(getattr(principal, "name", None), body, "experiment_result", grounding)
     if errors:
         raise ValidationFailed(detail={"errors": errors})
     result = _result_document(experiment_id, result_id, source_type, body)

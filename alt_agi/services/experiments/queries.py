@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from typing import Any
@@ -11,6 +12,7 @@ from alt_agi.analytics.proof_card import build_card, forward_result_ids, render_
 from alt_agi.config import settings
 from alt_agi.contracts.errors import NotFound, ValidationFailed
 from alt_agi.contracts.experiments import ExperimentStatus
+from alt_agi.services.agent_runs import COPILOT_SKILLS, COPILOT_TRIGGER
 from alt_agi.services.experiments.common import BACKTEST_CAVEATS, loop, repo, result_visible
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
@@ -43,14 +45,18 @@ async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
     return await AgentRunRepo(get_duck()).get(run_id)
 
 
-async def hypothesis_disclosure(card: dict[str, Any], run: dict[str, Any] | None = None) -> tuple[bool, str]:
+ReadNonPublic = Callable[[str], Awaitable[bool]]
+
+
+async def hypothesis_disclosure(
+    card: dict[str, Any], run: dict[str, Any] | None = None, read_non_public: ReadNonPublic | None = None
+) -> tuple[bool, str]:
     """(show the hypothesis in markdown?, withheld line). The markdown goes into PUBLIC PR
     bodies: the proposer's free text is shown only when the proposing agent run read no
-    non-public evidence (``run_exposure``). Fail closed: no run id, an unknown run, a
-    copilot run (its untrusted_user_request text is an operator's private request), or a
-    run that read account data → withheld (the JSON card, authenticated, keeps it)."""
-    from alt_agi.agent_tier.evidence import run_exposure  # noqa: PLC0415
-    from alt_agi.agent_tier.service import COPILOT_SKILLS, COPILOT_TRIGGER  # noqa: PLC0415
+    non-public evidence (``read_non_public(run_id)`` — the agent tier's ledger exposure,
+    injected by the interface). Fail closed: no run id, an unknown run, a copilot run (its
+    untrusted_user_request text is an operator's private request), a run that read account
+    data, or no exposure check → withheld (the JSON card, authenticated, keeps it)."""
 
     exp_id = quote(str(card["identity"]["experiment_id"]), safe="")
     tail = f"; full text: GET /v1/experiments/{exp_id}/proof (authenticated)"
@@ -65,7 +71,7 @@ async def hypothesis_disclosure(card: dict[str, Any], run: dict[str, Any] | None
         or proposer.get("skill") in COPILOT_SKILLS
     ):
         return False, "Agent rationale withheld (proposed by a copilot run from a private request)" + tail
-    if (await run_exposure(proposer["producer_run_id"])).read_non_public:
+    if read_non_public is None or await read_non_public(proposer["producer_run_id"]):
         return False, "Agent rationale withheld (the proposing run read account data)" + tail
     return True, ""
 
@@ -79,7 +85,9 @@ class ProofCard:
     markdown: str | None = None
 
 
-async def proof_card(experiment_id: str, fmt: str, principal: Any) -> ProofCard:
+async def proof_card(
+    experiment_id: str, fmt: str, principal: Any, read_non_public: ReadNonPublic | None = None
+) -> ProofCard:
     if fmt not in PROOF_FORMATS:
         raise ValidationFailed(detail=f"format must be one of {list(PROOF_FORMATS)}")
     exp_loop = loop()
@@ -98,5 +106,5 @@ async def proof_card(experiment_id: str, fmt: str, principal: Any) -> ProofCard:
     digest = card["provenance"]["content_digest"]
     if fmt != "markdown":
         return ProofCard(card, digest)
-    show, withheld = await hypothesis_disclosure(card, run)
+    show, withheld = await hypothesis_disclosure(card, run, read_non_public)
     return ProofCard(card, digest, render_markdown(card, show_hypothesis=show, withheld_reason=withheld))

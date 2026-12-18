@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import math
 import statistics
+from collections.abc import Callable
 from typing import Any, cast
 
 MAX_EXPRESSION = 500
@@ -101,8 +102,98 @@ def _const_int(node: ast.AST | None) -> int | None:
     raise CalcError("subscripts must be constant integers or slices of them")
 
 
-def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[float]]:
-    """Return (result, numeric constants written in the expression)."""
+class _Evaluator:
+    """Walks a parsed expression; one method per allowed node type."""
+
+    def __init__(self, variables: dict[str, Any]) -> None:
+        self.variables = variables
+        self._dispatch: dict[type, Callable[[Any], Any]] = {
+            ast.Expression: lambda n: self.ev(n.body),
+            ast.Constant: self._constant,
+            ast.Name: self._name,
+            ast.UnaryOp: self._unary,
+            ast.BinOp: self._binop,
+            ast.Subscript: self._subscript,
+            ast.Call: self._call,
+        }
+
+    def ev(self, node: ast.AST) -> Any:
+        handler = self._dispatch.get(type(node))
+        if handler is None or (isinstance(node, ast.UnaryOp) and not isinstance(node.op, (ast.UAdd, ast.USub))):
+            raise CalcError(f"{type(node).__name__} is not allowed")
+        return handler(node)
+
+    @staticmethod
+    def _constant(node: ast.Constant) -> float:
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise CalcError("only numeric constants are allowed")
+        try:
+            return float(node.value)
+        except OverflowError:
+            raise CalcError("numeric constant too large") from None
+
+    def _name(self, node: ast.Name) -> Any:
+        if node.id not in self.variables:
+            raise CalcError(f"unknown name {node.id!r} — bind it in variables")
+        return self.variables[node.id]
+
+    def _unary(self, node: ast.UnaryOp) -> float:
+        v = _num(self.ev(node.operand))
+        return -v if isinstance(node.op, ast.USub) else v
+
+    def _binop(self, node: ast.BinOp) -> float:
+        a, b = _num(self.ev(node.left)), _num(self.ev(node.right))
+        if isinstance(node.op, ast.Pow):
+            return _power(a, b)
+        fn = _BINOPS.get(type(node.op))
+        if fn is None:
+            raise CalcError(f"operator {type(node.op).__name__} is not allowed")
+        try:
+            return fn(a, b)
+        except ZeroDivisionError:
+            raise CalcError("division by zero") from None
+        except (OverflowError, ValueError) as exc:
+            raise CalcError(f"arithmetic: {exc}") from None
+
+    def _subscript(self, node: ast.Subscript) -> Any:
+        target = self.ev(node.value)
+        if not isinstance(target, list):
+            raise CalcError("only list variables can be subscripted")
+        sl = node.slice
+        if isinstance(sl, ast.Slice):
+            if sl.step is not None:
+                raise CalcError("slice steps are not allowed")
+            return target[_const_int(sl.lower) : _const_int(sl.upper)]
+        idx = cast(int, _const_int(sl))  # sl is not None, so an int (or CalcError)
+        try:
+            return target[idx]
+        except IndexError:
+            raise CalcError(f"index {idx} out of range") from None
+
+    def _call(self, node: ast.Call) -> Any:
+        if not isinstance(node.func, ast.Name) or node.func.id not in FUNCTIONS:
+            raise CalcError(f"function not allowed; allowed: {sorted(FUNCTIONS)}")
+        if node.keywords:
+            raise CalcError("keyword arguments are not allowed")
+        args = [self.ev(a) for a in node.args]
+        try:
+            return FUNCTIONS[node.func.id](*args)
+        except CalcError:
+            raise
+        except (TypeError, ValueError, ArithmeticError, statistics.StatisticsError) as exc:
+            raise CalcError(f"{node.func.id}(): {exc}") from None
+
+
+def _power(a: float, b: float) -> float:
+    if abs(b) > MAX_EXPONENT:
+        raise CalcError(f"exponent larger than {MAX_EXPONENT}")
+    try:
+        return a**b
+    except (OverflowError, ZeroDivisionError, ValueError) as exc:
+        raise CalcError(f"power: {exc}") from None
+
+
+def _parse(expression: str, variables: dict[str, Any]) -> ast.Expression:
     if not isinstance(expression, str) or not expression.strip():
         raise CalcError("empty expression")
     if len(expression) > MAX_EXPRESSION:
@@ -116,71 +207,11 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
     for name, value in variables.items():
         if isinstance(value, list) and len(value) > MAX_LIST:
             raise CalcError(f"variable {name!r} has more than {MAX_LIST} values")
+    return tree
 
-    def ev(node: ast.AST) -> Any:
-        if isinstance(node, ast.Expression):
-            return ev(node.body)
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
-                raise CalcError("only numeric constants are allowed")
-            try:
-                return float(node.value)
-            except OverflowError:
-                raise CalcError("numeric constant too large") from None
-        if isinstance(node, ast.Name):
-            if node.id not in variables:
-                raise CalcError(f"unknown name {node.id!r} — bind it in variables")
-            return variables[node.id]
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-            v = _num(ev(node.operand))
-            return -v if isinstance(node.op, ast.USub) else v
-        if isinstance(node, ast.BinOp):
-            a, b = _num(ev(node.left)), _num(ev(node.right))
-            if isinstance(node.op, ast.Pow):
-                if abs(b) > MAX_EXPONENT:
-                    raise CalcError(f"exponent larger than {MAX_EXPONENT}")
-                try:
-                    return a**b
-                except (OverflowError, ZeroDivisionError, ValueError) as exc:
-                    raise CalcError(f"power: {exc}") from None
-            fn = _BINOPS.get(type(node.op))
-            if fn is None:
-                raise CalcError(f"operator {type(node.op).__name__} is not allowed")
-            try:
-                return fn(a, b)
-            except ZeroDivisionError:
-                raise CalcError("division by zero") from None
-            except (OverflowError, ValueError) as exc:
-                raise CalcError(f"arithmetic: {exc}") from None
-        if isinstance(node, ast.Subscript):
-            target = ev(node.value)
-            if not isinstance(target, list):
-                raise CalcError("only list variables can be subscripted")
-            sl = node.slice
-            if isinstance(sl, ast.Slice):
-                if sl.step is not None:
-                    raise CalcError("slice steps are not allowed")
-                return target[_const_int(sl.lower) : _const_int(sl.upper)]
-            idx = cast(int, _const_int(sl))  # sl is not None, so an int (or CalcError)
-            try:
-                return target[idx]
-            except IndexError:
-                raise CalcError(f"index {idx} out of range") from None
-        if isinstance(node, ast.Call):
-            if not isinstance(node.func, ast.Name) or node.func.id not in FUNCTIONS:
-                raise CalcError(f"function not allowed; allowed: {sorted(FUNCTIONS)}")
-            if node.keywords:
-                raise CalcError("keyword arguments are not allowed")
-            args = [ev(a) for a in node.args]
-            try:
-                return FUNCTIONS[node.func.id](*args)
-            except CalcError:
-                raise
-            except (TypeError, ValueError, ArithmeticError, statistics.StatisticsError) as exc:
-                raise CalcError(f"{node.func.id}(): {exc}") from None
-        raise CalcError(f"{type(node).__name__} is not allowed")
 
-    # Subscript indexes and round()'s digits are not data: not reported as constants.
+def _non_data_constants(tree: ast.AST) -> set[int]:
+    """Subscript indexes and round()'s digits are not data: not reported as constants."""
     index_consts = {
         id(n)
         for s in ast.walk(tree)
@@ -196,7 +227,14 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
         for n in ast.walk(a)
         if isinstance(n, ast.Constant)
     }
-    result = ev(tree)
+    return index_consts
+
+
+def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[float]]:
+    """Return (result, numeric constants written in the expression)."""
+    tree = _parse(expression, variables)
+    index_consts = _non_data_constants(tree)
+    result = _Evaluator(variables).ev(tree)
     if isinstance(result, list):
         raise CalcError("expression must produce a single number (wrap lists in a function)")
     result = _num(result)

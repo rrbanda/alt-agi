@@ -112,7 +112,12 @@ alt_agi/
 │   ├── service.py        # start_run (one active run), harness submit, verification, AGENT_SCHEDULE scheduler,
 │   │                     # bounded retries, orphan/shutdown handling, budgets, AGENT_SKILLS allowlist
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
-│   ├── evidence.py       # grounding: render_evidence(), check_write(), run scope, number checks, claim environments
+│   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
+│   ├── scope.py          # write scope stamped from the active run, data scope, read-only-run refusal
+│   ├── publishing.py     # advisory / execution / experiment request objects → REST bodies (evidence rendered)
+│   ├── read_evidence.py  # evidence-ledger recording of agent reads; reference resolution
+│   ├── read_queries.py   # typed read-tool requests → REST query params
+│   ├── read_views.py     # payload trimming policy (summaries, trimmed bars/news, after-session marks)
 │   ├── refs.py           # compute by reference ({ref, path} | {given}) against the evidence ledger
 │   ├── safe_calc.py      # AST-whitelist arithmetic for the `calc` tool (no eval/exec)
 │   ├── experiment_no_op.py # strategy-optimization no-op justification (queue full / no catalog / duplicate)
@@ -122,7 +127,11 @@ alt_agi/
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
-│   ├── server.py         # FastMCP (official `mcp` SDK) typed tools — thin wrappers over in-process REST
+│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / write_tools.py
+│   ├── core.py           # FastMCP instance, in-process REST calls, refusal → tool error, ledger run
+│   ├── models.py         # typed tool inputs / outputs (schemas frozen by tests/golden)
+│   ├── read_tools.py     # read tools — thin wrappers delegating to agent_tier read_*
+│   ├── write_tools.py    # write tools — build agent_tier.publishing request objects
 │   └── asgi.py           # /mcp: bearer auth + rate limit in front of the stateless streamable-HTTP transport
 ├── adapters/             # agent_harness (Hermes /v1/runs + SSE), backend (alt-backend export API), econ_calendar
 │                         # (Fed/BLS/BEA/Census), nasdaq_public (earnings, splits, halts RSS), yahoo_finance,
@@ -409,7 +418,7 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
 4. Operational typed outputs only from deterministic producers (403).
 5. Agent principals never write snapshots or extractor runs (403).
 6. Only agent principals may cite agent run ids.
-7. **Evidence grounding + run scope** (`agent_tier/evidence.py`): evidence is cited only by the
+7. **Evidence grounding + run scope** (`agent_tier/evidence/`): evidence is cited only by the
    server-minted ids of the run's own ledger; unknown / other-run ids, claims with empty
    `grounded_in`, `evidence[]` that differs from the server rendering, `reviewed_record_ids` that exist
    nowhere, experiments without supporting evidence / invalidation conditions / thesis challenge, and
@@ -417,7 +426,7 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
    `analysis_kind` / typed output (`SKILL_SPECS`), `session_date`, `strategy_id`, and environment = the
    run's account environment, or `public` only for public-scope skills whose cited evidence is all
    public. Every number in a summary / claim must appear in the evidence that item cites (rounded to the
-   written precision; formats and exclusions are listed in the `evidence.py` docstring; `calc` results
+   written precision; formats and exclusions are listed in the `agent_tier/evidence` package docstring; `calc` results
    with agent-`given` inputs credit nothing); ExecutionAnalysis numbers must equal a cited
    `get_execution_analytics` output.
 

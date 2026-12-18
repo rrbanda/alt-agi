@@ -14,6 +14,7 @@ from alt_agi.services.intelligence.validation import validate_record
 from alt_agi.services.principals import LEGACY_PRINCIPAL, enforce_record_access
 from alt_agi.services.provenance import (
     OPERATIONAL_TYPED_OUTPUTS,
+    GroundingCheck,
     deterministic_producers,
     grounding_errors,
     provenance_errors,
@@ -39,12 +40,14 @@ class PublishIntelligence:
 
     ``body`` is the client JSON (validated here, not by FastAPI, so the OpenAPI schema and
     the 422 bodies stay exactly as they were). ``on_advisory`` runs after an agent's
-    AdvisoryAnalysis is stored (agent findings extraction — injected by the interface so
-    services do not import the agent tier)."""
+    AdvisoryAnalysis is stored (agent findings extraction) and ``grounding`` is the
+    agent tier's evidence-ledger check — both injected by the interface so services do
+    not import the agent tier."""
 
     body: dict[str, Any]
     principal: Any
     on_advisory: AdvisoryHook | None = field(default=None, compare=False)
+    grounding: GroundingCheck | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -149,7 +152,9 @@ def check_deterministic_claim(producer: Producer, body: dict[str, Any]) -> str:
     return claimed_model
 
 
-async def check_provenance(producer: Producer, body: dict[str, Any], claimed_model: str) -> None:
+async def check_provenance(
+    producer: Producer, body: dict[str, Any], claimed_model: str, grounding: GroundingCheck | None = None
+) -> None:
     """Provenance rules then evidence grounding (422, api/provenance rules 1-3, 6-7)."""
     typed = typed_raw if isinstance(typed_raw := body.get("typed_output"), dict) else {}
     errors = await provenance_errors(
@@ -161,7 +166,11 @@ async def check_provenance(producer: Producer, body: dict[str, Any], claimed_mod
     )
     if not errors:
         errors = await grounding_errors(
-            producer=producer.name, producer_run_id=body.get("producer_run_id"), kind="intelligence", body=body
+            producer=producer.name,
+            producer_run_id=body.get("producer_run_id"),
+            kind="intelligence",
+            body=body,
+            check=grounding,
         )
     if errors:
         raise ValidationFailed(detail={"errors": errors})
@@ -332,7 +341,7 @@ async def _authorise(cmd: PublishIntelligence) -> tuple[dict[str, Any], bool, Pr
         await check_input_snapshots(snap_ids, ctx.get("strategy_id", ""), market_wide)
     producer = Producer.of(cmd.principal)
     claimed_model = check_deterministic_claim(producer, body)
-    await check_provenance(producer, body, claimed_model)
+    await check_provenance(producer, body, claimed_model, cmd.grounding)
     check_operational_writer(producer, body)
     return body, market_wide, producer
 

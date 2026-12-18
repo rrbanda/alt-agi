@@ -25,7 +25,7 @@ from alt_agi.api.auth import require_token
 from alt_agi.market_calendar import previous_trading_day, session_date_et
 from alt_agi.runtime import get_runtime
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import IntelligenceRepo
+from alt_agi.storage.duckdb_repositories import IntelligenceFilter, IntelligenceRepo
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
@@ -49,14 +49,16 @@ def _session(session_date: str | None) -> str:
 
 
 async def _latest(typed_output_type: str, session_date: str) -> dict | None:
-    rows = await IntelligenceRepo(get_duck()).list(
-        typed_output_type=typed_output_type,
-        session_date=session_date,
-        environment=None,
-        exclude_expired=False,
-        exclude_fixtures=True,
-        exclude_superseded=True,
-        limit=1,
+    rows = await IntelligenceRepo(get_duck()).query(
+        IntelligenceFilter(
+            typed_output_type=typed_output_type,
+            session_date=session_date,
+            environment=None,
+            exclude_expired=False,
+            exclude_fixtures=True,
+            exclude_superseded=True,
+            limit=1,
+        )
     )
     return rows[0] if rows else None
 

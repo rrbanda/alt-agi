@@ -73,11 +73,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.analytics.intel_gate_value -> alt_agi.storage.duckdb_repositories
-    alt_agi.analytics.intel_gate_value -> alt_agi.services.provenance
-    alt_agi.analytics.lever_value -> alt_agi.services.provenance
-    alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
 
 [importlinter:contract:adapters-outbound-only]
 name = adapters (outbound providers) do not import storage / api / pipeline / agent_tier / mcp_server / analytics
@@ -113,13 +108,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.services.copilot -> alt_agi.agent_tier.copilot
-    alt_agi.services.experiments.create -> alt_agi.agent_tier.service
-    alt_agi.services.experiments.queries -> alt_agi.agent_tier.evidence
-    alt_agi.services.experiments.queries -> alt_agi.agent_tier.service
-    alt_agi.services.provenance -> alt_agi.agent_tier.evidence
-    alt_agi.services.provenance -> alt_agi.agent_tier.service
 
 [importlinter:contract:pipeline-below-interfaces]
 name = pipeline does not import api / mcp_server / agent_tier / main
@@ -207,7 +195,7 @@ forbidden_modules =
     alt_agi.cli
 allow_indirect_imports = True
 ignored_imports =
-    alt_agi.mcp_server.server -> alt_agi.main
+    alt_agi.mcp_server.core -> alt_agi.main
 
 [importlinter:contract:scheduler-above-jobs]
 name = scheduler (job table) sits above the modules whose jobs it runs; only main imports it

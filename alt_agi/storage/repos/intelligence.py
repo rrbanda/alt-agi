@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import builtins
 import json
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -69,6 +70,27 @@ def intelligence_conflict(intel_id: str) -> ConflictError:
         "(intelligence records are immutable; publish a new intelligence_id "
         "with supersedes_id to revise it)",
     )
+
+
+@dataclass(frozen=True)
+class IntelligenceFilter:
+    """Filters of ``IntelligenceRepo.query`` (see its docstring for the semantics)."""
+
+    skill_name: str | None = None
+    strategy_id: str | None = None
+    environment: str | None = None
+    account_ref: str | None = None
+    session_date: str | None = None
+    source_type: str | None = None
+    typed_output_type: str | None = None
+    as_of_before: str | None = None
+    updated_since: str | None = None
+    exclude_expired: bool = True
+    exclude_fixtures: bool = True
+    exclude_superseded: bool = True
+    known_at: datetime | None = None
+    limit: int = 50
+    offset: int = 0
 
 
 class IntelligenceRepo:
@@ -207,25 +229,45 @@ class IntelligenceRepo:
             iso_params,
         )
 
-    async def list(
-        self,
-        *,
-        skill_name: str | None = None,
-        strategy_id: str | None = None,
-        environment: str | None = None,
-        account_ref: str | None = None,
-        session_date: str | None = None,
-        source_type: str | None = None,
-        typed_output_type: str | None = None,
-        as_of_before: str | None = None,
-        updated_since: str | None = None,
-        exclude_expired: bool = True,
-        exclude_fixtures: bool = True,
-        exclude_superseded: bool = True,
-        known_at: datetime | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> builtins.list[dict[str, Any]]:
+    async def list(self, query: IntelligenceFilter | None = None, /, **filters: Any) -> builtins.list[dict[str, Any]]:
+        """List intelligence records (``IntelligenceFilter``, or its fields as keywords)."""
+        return await self.query(query if query is not None else IntelligenceFilter(**filters))
+
+    def _where(self, q: IntelligenceFilter, rel: str) -> tuple[str, builtins.list[Any]]:
+        iso_sql, iso_params = isolation_clause(q.environment, q.exclude_fixtures)
+        clauses, params = [iso_sql], list(iso_params)
+
+        def add(sql: str, *values: Any) -> None:
+            clauses.append(sql)
+            params.extend(values)
+
+        if q.skill_name:
+            add("skill_name=?", q.skill_name)
+        if q.strategy_id:
+            st_sql, st_params = strategy_clause(q.strategy_id)
+            add(st_sql, *st_params)
+        for col, value in (
+            ("account_ref", q.account_ref),
+            ("session_date", q.session_date),
+            ("source_type", q.source_type),
+            ("typed_output_type", q.typed_output_type),
+        ):
+            if value:
+                add(f"{col}=?", value)
+        if q.as_of_before:
+            add("as_of <= ?", ts(q.as_of_before))
+        if q.updated_since:
+            add("recorded_at >= ?", ts(q.updated_since))
+        if q.exclude_expired and q.known_at is None:
+            add("valid_until > CURRENT_TIMESTAMP")
+        elif q.exclude_expired:
+            add("valid_until > ?", q.known_at)
+        if q.exclude_superseded:
+            sup_sql, sup_params = self._not_superseded_clause(q.environment, q.exclude_fixtures, rel)
+            add(sup_sql, *sup_params)
+        return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    async def query(self, q: IntelligenceFilter) -> builtins.list[dict[str, Any]]:
         """List intelligence records with environment isolation (see isolation_clause).
 
         strategy_id also matches market-wide public records (strategy_clause).
@@ -236,46 +278,9 @@ class IntelligenceRepo:
         quarantine applies only if logged at/before known_at. as_of_before is a
         different, producer-time filter (as_of <= value).
         """
-        cte, rel, pit_params = pit_relation("intelligence", known_at)
-        iso_sql, iso_params = isolation_clause(environment, exclude_fixtures)
-        clauses, params = [iso_sql], list(iso_params)
-        if skill_name:
-            clauses.append("skill_name=?")
-            params.append(skill_name)
-        if strategy_id:
-            st_sql, st_params = strategy_clause(strategy_id)
-            clauses.append(st_sql)
-            params.extend(st_params)
-        if account_ref:
-            clauses.append("account_ref=?")
-            params.append(account_ref)
-        if session_date:
-            clauses.append("session_date=?")
-            params.append(session_date)
-        if source_type:
-            clauses.append("source_type=?")
-            params.append(source_type)
-        if typed_output_type:
-            clauses.append("typed_output_type=?")
-            params.append(typed_output_type)
-        if as_of_before:
-            clauses.append("as_of <= ?")
-            params.append(ts(as_of_before))
-        if updated_since:
-            clauses.append("recorded_at >= ?")
-            params.append(ts(updated_since))
-        if exclude_expired:
-            if known_at is None:
-                clauses.append("valid_until > CURRENT_TIMESTAMP")
-            else:
-                clauses.append("valid_until > ?")
-                params.append(known_at)
-        if exclude_superseded:
-            sup_sql, sup_params = self._not_superseded_clause(environment, exclude_fixtures, rel)
-            clauses.append(sup_sql)
-            params.extend(sup_params)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params = pit_params + params + [limit, offset]
+        cte, rel, pit_params = pit_relation("intelligence", q.known_at)
+        where, params = self._where(q, rel)
+        params = pit_params + params + [q.limit, q.offset]
 
         def _do():
             # S608: column names from internal constants; values bound.

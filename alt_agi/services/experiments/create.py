@@ -24,7 +24,8 @@ from alt_agi.services.experiments.common import (
     thresholds,
     tz_aware_error,
 )
-from alt_agi.services.provenance import grounding_errors, is_agent_principal, provenance_errors
+from alt_agi.services.agent_runs import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, current_run
+from alt_agi.services.provenance import GroundingCheck, grounding_errors, is_agent_principal, provenance_errors
 from alt_agi.storage.experiment_loop import CatalogChanged, QueueFull, RunLimit
 
 
@@ -60,13 +61,16 @@ def check_proposal(body: dict[str, Any]) -> str:
     return experiment_id
 
 
-async def check_experiment_provenance(producer: str | None, body: dict[str, Any], kind: str) -> list[str]:
-    """Provenance rules, then (only when those pass) evidence grounding."""
+async def check_experiment_provenance(
+    producer: str | None, body: dict[str, Any], kind: str, grounding: GroundingCheck | None = None
+) -> list[str]:
+    """Provenance rules, then (only when those pass) evidence grounding (``grounding`` is
+    the agent tier's ledger check, injected by the interface)."""
     prov = await provenance_errors(
         producer=producer, model_id=body.get("model_id"), producer_run_id=body.get("producer_run_id")
     )
     return prov or await grounding_errors(
-        producer=producer, producer_run_id=body.get("producer_run_id"), kind=kind, body=body
+        producer=producer, producer_run_id=body.get("producer_run_id"), kind=kind, body=body, check=grounding
     )
 
 
@@ -122,8 +126,6 @@ def max_per_run(producer_run_id: Any) -> int:
     """Runnable experiments one agent run may create: EXPERIMENT_MAX_PER_RUN, or
     COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3), 0 for
     an operator-copilot run (read-only)."""
-    from alt_agi.agent_tier.service import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, current_run  # noqa: PLC0415
-
     run = current_run()
     if run is not None and run.run_id == (producer_run_id or "").strip():
         if run.skill == COPILOT_SKILL:
@@ -176,10 +178,12 @@ async def _duplicate_body(out: dict[str, Any], experiment_id: str) -> dict[str, 
     }
 
 
-async def create_experiment(body: dict[str, Any], principal: Any) -> CreateOutcome:
+async def create_experiment(
+    body: dict[str, Any], principal: Any, grounding: GroundingCheck | None = None
+) -> CreateOutcome:
     experiment_id = check_proposal(body)
     producer = getattr(principal, "name", None)
-    prov = await check_experiment_provenance(producer, body, "experiment")
+    prov = await check_experiment_provenance(producer, body, "experiment", grounding)
     if prov:
         raise ValidationFailed(detail={"errors": prov})
     lifecycle = await lifecycle_for(body, producer)

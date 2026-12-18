@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 
 from alt_agi.agent_tier.advisory_findings import record_agent_findings
+from alt_agi.agent_tier.evidence import check_write
 from alt_agi.api.auth import require_token
 from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.services import intelligence as intel_svc
@@ -107,7 +108,9 @@ async def create_intelligence(
     body: dict[str, Any],
     _auth=Depends(require_token),
 ) -> dict:
-    cmd = intel_svc.PublishIntelligence(body=body, principal=_auth, on_advisory=record_agent_findings)
+    cmd = intel_svc.PublishIntelligence(
+        body=body, principal=_auth, on_advisory=record_agent_findings, grounding=check_write
+    )
     return (await intel_svc.publish_intelligence(cmd)).as_response()
 
 

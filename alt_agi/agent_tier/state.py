@@ -13,27 +13,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
-
-@dataclass(frozen=True)
-class ActiveRun:
-    run_id: str
-    skill: str
-    model_id: str
-    session_date: str | None
-    strategy_id: str = "ALT-ORB-01"
-    environment: str = "paper"
-
-
-@dataclass
-class AgentTierState:
-    active: ActiveRun | None = None  # the run agent writes are attributed to (one at a time)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # serialises run admission
-    tasks: set[asyncio.Task] = field(default_factory=set)  # in-flight run executions
-    # (run_id, principal) — the agent principal whose reads are recorded in that run's ledger
-    ledger_owner: tuple[str, str] | None = None
-    confirmed_idle: set[str] = field(default_factory=set)  # harness run ids the gateway reported terminal
-    deferrals: dict[tuple[str, str], str] = field(default_factory=dict)  # (skill, date) -> why not started
-    schedule_error_logged: str | None = None  # last AGENT_SCHEDULE parse error logged (log once)
+from alt_agi.services.agent_runs import ActiveRun, AgentTierState  # re-exported
 
 
 @dataclass

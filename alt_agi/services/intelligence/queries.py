@@ -13,7 +13,7 @@ from alt_agi.services.copilot import copilot_answer_readable, filter_copilot_ans
 from alt_agi.services.intelligence.validation import parse_ts
 from alt_agi.services.principals import enforce_record_access
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import IntelligenceRepo, isolation_description
+from alt_agi.storage.duckdb_repositories import IntelligenceFilter, IntelligenceRepo, isolation_description
 
 _ET = ZoneInfo("America/New_York")
 
@@ -74,22 +74,24 @@ def _repo() -> IntelligenceRepo:
 
 async def list_intelligence(q: IntelligenceQuery, principal: Any) -> dict[str, Any]:
     known = parse_known_at(q.known_at)
-    rows = await _repo().list(
-        known_at=known,
-        skill_name=q.skill_name,
-        strategy_id=q.strategy_id,
-        environment=q.environment,
-        account_ref=q.account_ref,
-        session_date=q.session_date,
-        source_type=q.source_type,
-        typed_output_type=q.typed_output_type,
-        as_of_before=q.as_of_before,
-        updated_since=q.updated_since,
-        exclude_expired=q.exclude_expired,
-        exclude_fixtures=q.exclude_fixtures,
-        exclude_superseded=q.exclude_superseded,
-        limit=q.limit,
-        offset=q.offset,
+    rows = await _repo().query(
+        IntelligenceFilter(
+            known_at=known,
+            skill_name=q.skill_name,
+            strategy_id=q.strategy_id,
+            environment=q.environment,
+            account_ref=q.account_ref,
+            session_date=q.session_date,
+            source_type=q.source_type,
+            typed_output_type=q.typed_output_type,
+            as_of_before=q.as_of_before,
+            updated_since=q.updated_since,
+            exclude_expired=q.exclude_expired,
+            exclude_fixtures=q.exclude_fixtures,
+            exclude_superseded=q.exclude_superseded,
+            limit=q.limit,
+            offset=q.offset,
+        )
     )
     has_more = len(rows) == q.limit
     rows = await filter_copilot_answers(principal, rows)
@@ -190,16 +192,18 @@ async def premarket_scan(session_date: str | None, strategy_id: str | None, know
     today = session_date or (known or datetime.now(UTC)).astimezone(_ET).strftime("%Y-%m-%d")
     # PremktScanResult is PUBLIC_OBSERVATION, so the fail-closed default isolation
     # (no environment → PUBLIC_OBSERVATION only) is exactly the right scope.
-    rows = await _repo().list(
-        typed_output_type="PremktScanResult",
-        session_date=today,
-        strategy_id=strategy_id,
-        environment=None,
-        exclude_expired=True,
-        exclude_fixtures=True,
-        exclude_superseded=True,
-        known_at=known,
-        limit=1,
+    rows = await _repo().query(
+        IntelligenceFilter(
+            typed_output_type="PremktScanResult",
+            session_date=today,
+            strategy_id=strategy_id,
+            environment=None,
+            exclude_expired=True,
+            exclude_fixtures=True,
+            exclude_superseded=True,
+            known_at=known,
+            limit=1,
+        )
     )
     if not rows:
         return _no_scan(

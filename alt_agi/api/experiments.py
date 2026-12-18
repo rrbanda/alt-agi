@@ -34,6 +34,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Query
 from fastapi.responses import JSONResponse, Response
 
+from alt_agi.agent_tier.evidence import check_write, run_exposure
 from alt_agi.api.auth import require_token
 from alt_agi.services import experiments as exp_svc
 from alt_agi.services.experiments import (  # re-exported: back-compat for callers/tests
@@ -57,6 +58,12 @@ __all__ = [
     "runner_principals",
 ]
 
+
+async def _read_non_public(run_id: str) -> bool:
+    """Did agent run ``run_id`` read non-public evidence? (proof-card hypothesis disclosure)"""
+    return (await run_exposure(run_id)).read_non_public
+
+
 router = APIRouter(prefix="/v1/experiments", tags=["experiments"])
 
 
@@ -75,7 +82,7 @@ async def get_catalog(_auth=Depends(require_token)) -> dict:
 
 @router.post("", status_code=201)
 async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
-    outcome = await exp_svc.create_experiment(body, _auth)
+    outcome = await exp_svc.create_experiment(body, _auth, grounding=check_write)
     return JSONResponse(status_code=200, content=outcome.body) if outcome.duplicate else outcome.body
 
 
@@ -149,7 +156,7 @@ async def admin_promotion_override(experiment_id: str, body: dict[str, Any], pri
 
 @router.post("/{experiment_id}/results", status_code=201)
 async def add_experiment_result(experiment_id: str, body: dict[str, Any], _auth=Depends(require_token)) -> dict:
-    return await exp_svc.add_experiment_result(experiment_id, body, _auth)
+    return await exp_svc.add_experiment_result(experiment_id, body, _auth, grounding=check_write)
 
 
 @router.get("")
@@ -176,7 +183,7 @@ async def get_experiment_proof(
     and at most the latest 10 forward results. ``format=markdown`` renders the same card for
     a (public) PR body: server-computed fields only, proposer text only from a public-only
     run, the card digest included."""
-    proof = await exp_svc.proof_card(experiment_id, format, _auth)
+    proof = await exp_svc.proof_card(experiment_id, format, _auth, read_non_public=_read_non_public)
     headers = {"X-Proof-Card-Digest": proof.digest}
     if proof.markdown is not None:
         return Response(content=proof.markdown, media_type="text/markdown; charset=utf-8", headers=headers)
