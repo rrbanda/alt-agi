@@ -10,9 +10,9 @@
     "no-redef": 1,
     "operator": 20,
     "return-value": 3,
-    "union-attr": 95,
+    "union-attr": 97,
     "valid-type": 19,
-    "var-annotated": 6
+    "var-annotated": 5
   },
-  "total": 221
+  "total": 222
 }

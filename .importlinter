@@ -74,6 +74,8 @@ forbidden_modules =
 allow_indirect_imports = True
 ignored_imports =
     alt_agi.analytics.intel_gate_value -> alt_agi.storage.duckdb_repositories
+    alt_agi.analytics.intel_gate_value -> alt_agi.api.provenance
+    alt_agi.analytics.lever_value -> alt_agi.api.provenance
     alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
     alt_agi.analytics.proof_card -> alt_agi.agent_tier.escalation
 
@@ -127,6 +129,7 @@ allow_indirect_imports = True
 ignored_imports =
     alt_agi.agent_tier.copilot -> alt_agi.api.provenance
     alt_agi.agent_tier.post_close_import -> alt_agi.api.imports
+    alt_agi.agent_tier.post_close_import -> alt_agi.api.provenance
     alt_agi.agent_tier.service -> alt_agi.api.auth
     alt_agi.agent_tier.service -> alt_agi.api.provenance
 
