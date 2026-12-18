@@ -308,8 +308,8 @@ def _run_guard(fake_hhmm, last_value):
 
     h, m = fake_hhmm
     fake_now = datetime(2026, 12, 16, h, m, 0, tzinfo=ZoneInfo("America/New_York"))
-    original = runner_mod._last_premarket_scan_date
-    runner_mod._last_premarket_scan_date = last_value
+    original = runner_mod.state().last_premarket_scan_date
+    runner_mod.state().last_premarket_scan_date = last_value
 
     async def run():
         with patch("alt_agi.pipeline.runner.datetime") as mock_dt, \
@@ -318,12 +318,12 @@ def _run_guard(fake_hhmm, last_value):
             mock_dt.now.return_value = fake_now
             mock_cls.return_value.run_premarket_scan.return_value = {"intelligence_id": "x"}
             await runner_mod._run_premarket_scan_if_needed("2026-12-16", "http://base", "token")
-            return mock_cls, runner_mod._last_premarket_scan_date
+            return mock_cls, runner_mod.state().last_premarket_scan_date
 
     try:
         return asyncio.run(run())
     finally:
-        runner_mod._last_premarket_scan_date = original
+        runner_mod.state().last_premarket_scan_date = original
 
 
 def test_premarket_early_slot_runs_once():
@@ -351,8 +351,8 @@ def test_premarket_scan_runner_skips_outside_window():
     from datetime import time as _time
     import alt_agi.pipeline.runner as runner_mod
 
-    original = runner_mod._last_premarket_scan_date
-    runner_mod._last_premarket_scan_date = None
+    original = runner_mod.state().last_premarket_scan_date
+    runner_mod.state().last_premarket_scan_date = None
 
     async def run():
         # 11:00 ET is outside the window
@@ -365,7 +365,7 @@ def test_premarket_scan_runner_skips_outside_window():
                 mock_cls.assert_not_called()
 
     asyncio.run(run())
-    runner_mod._last_premarket_scan_date = original
+    runner_mod.state().last_premarket_scan_date = original
 
 
 def _scan_runner():
@@ -425,10 +425,10 @@ def test_premarket_regime_runs_once_in_window():
     import alt_agi.pipeline.runner as runner_mod
 
     fake_now = datetime(2026, 12, 16, 8, 30, tzinfo=ZoneInfo("America/New_York"))
-    original = runner_mod._last_premarket_regime_date
-    original_attempt = runner_mod._last_premarket_regime_attempt
-    runner_mod._last_premarket_regime_date = None
-    runner_mod._last_premarket_regime_attempt = None   # retry throttle leaks across tests
+    original = runner_mod.state().last_premarket_regime_date
+    original_attempt = runner_mod.state().last_premarket_regime_attempt
+    runner_mod.state().last_premarket_regime_date = None
+    runner_mod.state().last_premarket_regime_attempt = None   # retry throttle leaks across tests
 
     async def run():
         with patch("alt_agi.pipeline.runner.datetime") as mock_dt, \
@@ -445,5 +445,5 @@ def test_premarket_regime_runs_once_in_window():
         ctx = mock_cls.call_args.kwargs["strategy_context"]
         assert ctx["environment"] == "public" and ctx["source_type"] == "PUBLIC_OBSERVATION"
     finally:
-        runner_mod._last_premarket_regime_date = original
-        runner_mod._last_premarket_regime_attempt = original_attempt
+        runner_mod.state().last_premarket_regime_date = original
+        runner_mod.state().last_premarket_regime_attempt = original_attempt

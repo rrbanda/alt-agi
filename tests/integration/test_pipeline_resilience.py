@@ -155,36 +155,36 @@ async def test_runner_marks_regime_done_only_on_complete(monkeypatch):
         return results[len(calls) - 1]
 
     monkeypatch.setattr(DeterministicSkillRunner, "run_market_regime", fake_run)
-    monkeypatch.setattr(runner_mod, "_last_premarket_regime_date", None)
-    monkeypatch.setattr(runner_mod, "_last_premarket_regime_attempt", None)
+    monkeypatch.setattr(runner_mod.state(), "last_premarket_regime_date", None)
+    monkeypatch.setattr(runner_mod.state(), "last_premarket_regime_attempt", None)
     _FixedDT.fixed = datetime(2026, 12, 16, 8, 5, tzinfo=ET)
     monkeypatch.setattr(runner_mod, "datetime", _FixedDT)
     clock = [1000.0]
     monkeypatch.setattr(runner_mod.time, "monotonic", lambda: clock[0])
 
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
-    assert runner_mod._last_premarket_regime_date is None          # INSUFFICIENT → not done
+    assert runner_mod.state().last_premarket_regime_date is None          # INSUFFICIENT → not done
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
     assert len(calls) == 1                                          # throttled (< 120 s)
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
-    assert len(calls) == 2 and runner_mod._last_premarket_regime_date is None
+    assert len(calls) == 2 and runner_mod.state().last_premarket_regime_date is None
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
-    assert runner_mod._last_premarket_regime_date == ELIG_SESSION
+    assert runner_mod.state().last_premarket_regime_date == ELIG_SESSION
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
     assert len(calls) == 3                                          # done for the day
 
     # created=False without "existing" (idempotent replay read-back) carries the status
-    monkeypatch.setattr(runner_mod, "_last_premarket_regime_date", None)
+    monkeypatch.setattr(runner_mod.state(), "last_premarket_regime_date", None)
     results.append({"created": False, "status": "COMPLETE", "intelligence_id": "x"})
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
-    assert len(calls) == 4 and runner_mod._last_premarket_regime_date == ELIG_SESSION
+    assert len(calls) == 4 and runner_mod.state().last_premarket_regime_date == ELIG_SESSION
 
     # Retries are bounded by the 09:28 window
-    monkeypatch.setattr(runner_mod, "_last_premarket_regime_date", None)
+    monkeypatch.setattr(runner_mod.state(), "last_premarket_regime_date", None)
     _FixedDT.fixed = datetime(2026, 12, 16, 9, 29, tzinfo=ET)
     clock[0] += runner_mod.PREMARKET_REGIME_RETRY_SECONDS
     await runner_mod._run_premarket_regime_if_needed(ELIG_SESSION, "http://x", "t")
@@ -298,15 +298,15 @@ async def test_halt_refresh_slot_runs_every_5_minutes_in_session(monkeypatch):
     calls = []
     monkeypatch.setattr(DeterministicSkillRunner, "run_eligibility_halt_refresh",
                         lambda self: calls.append(1) or {"created": False, "unchanged": True})
-    monkeypatch.setattr(runner_mod, "_last_eligibility_halt_slot", None)
-    monkeypatch.setattr(runner_mod, "_halt_refresh_task", None)
+    monkeypatch.setattr(runner_mod.state(), "last_eligibility_halt_slot", None)
+    monkeypatch.setattr(runner_mod.state(), "halt_refresh_task", None)
     monkeypatch.setattr(runner_mod, "datetime", _FixedDT)
 
     async def at(day, hh, mm):
         _FixedDT.fixed = datetime(*day, hh, mm, tzinfo=ET)
         await runner_mod._run_eligibility_halt_refresh_if_needed("x", "http://x", "t")
-        if runner_mod._halt_refresh_task is not None:
-            await runner_mod._halt_refresh_task
+        if runner_mod.state().halt_refresh_task is not None:
+            await runner_mod.state().halt_refresh_task
 
     await at((2026, 12, 16), 9, 29)
     assert calls == []                                    # before the open
@@ -341,8 +341,8 @@ async def test_halt_refresh_never_delays_the_poll(monkeypatch):
         return {"created": False, "unchanged": True}
 
     monkeypatch.setattr(DeterministicSkillRunner, "run_eligibility_halt_refresh", slow_refresh)
-    monkeypatch.setattr(runner_mod, "_last_eligibility_halt_slot", None)
-    monkeypatch.setattr(runner_mod, "_halt_refresh_task", None)
+    monkeypatch.setattr(runner_mod.state(), "last_eligibility_halt_slot", None)
+    monkeypatch.setattr(runner_mod.state(), "halt_refresh_task", None)
     _FixedDT.fixed = datetime(2026, 12, 16, 9, 35, tzinfo=ET)
     monkeypatch.setattr(runner_mod, "datetime", _FixedDT)
     monkeypatch.setattr(runner_mod, "session_date_et", lambda: ELIG_SESSION)
@@ -362,16 +362,16 @@ async def test_halt_refresh_never_delays_the_poll(monkeypatch):
     try:
         await asyncio.wait_for(runner_mod._poll_and_run(), timeout=1.0)
         assert listed == [1]                                   # CANDIDATES polled while re-check hangs
-        task = runner_mod._halt_refresh_task
+        task = runner_mod.state().halt_refresh_task
         assert task is not None and not task.done()
         assert await asyncio.to_thread(started.wait, 2)
         # Next poll: still in flight → no second re-check, poll still not blocked
         await asyncio.wait_for(runner_mod._poll_and_run(), timeout=1.0)
-        assert runner_mod._halt_refresh_task is task and listed == [1, 1]
+        assert runner_mod.state().halt_refresh_task is task and listed == [1, 1]
     finally:
         release.set()
     await asyncio.wait_for(task, timeout=5)
-    assert runner_mod._last_eligibility_halt_slot == f"{ELIG_SESSION}:09:35"
+    assert runner_mod.state().last_eligibility_halt_slot == f"{ELIG_SESSION}:09:35"
 
 
 def test_halt_lift_is_debounced_new_halt_is_not(client):

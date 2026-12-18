@@ -26,11 +26,11 @@ def _at(hh, mm, day=(2026, 12, 16)):
 
 @pytest.fixture(autouse=True)
 def _reset():
-    R._last_event_calendar_key = None
-    R._last_premarket_scan_date = None
+    R.state().last_event_calendar_key = None
+    R.state().last_premarket_scan_date = None
     yield
-    R._last_event_calendar_key = None
-    R._last_premarket_scan_date = None
+    R.state().last_event_calendar_key = None
+    R.state().last_premarket_scan_date = None
 
 
 async def test_event_calendar_waits_for_scan_until_0845():
@@ -56,7 +56,7 @@ async def test_event_calendar_waits_for_scan_until_0845():
 
 async def test_event_calendar_runs_early_when_scan_ready_and_skips_weekends():
     calls = []
-    R._last_premarket_scan_date = "2026-12-16:early"
+    R.state().last_premarket_scan_date = "2026-12-16:early"
     with patch.object(R.DeterministicSkillRunner, "run_event_calendar",
                       lambda self, refresh=False: calls.append(refresh) or {"status": "COMPLETE"}):
         with _at(8, 5):
@@ -64,7 +64,7 @@ async def test_event_calendar_runs_early_when_scan_ready_and_skips_weekends():
         with _at(8, 5, day=(2026, 12, 19)):     # Saturday
             await R._run_event_calendar_if_needed("2026-12-19", "http://x", "t")
         with _at(9, 40):                          # after window
-            R._last_event_calendar_key = None
+            R.state().last_event_calendar_key = None
             await R._run_event_calendar_if_needed("2026-12-16", "http://x", "t")
     assert calls == [False]
 
@@ -75,7 +75,7 @@ async def test_event_calendar_failure_retries_and_counts():
     with patch.object(R.DeterministicSkillRunner, "run_event_calendar", boom), _at(8, 50):
         await R._run_event_calendar_if_needed("2026-12-16", "http://x", "t")
         await R._run_event_calendar_if_needed("2026-12-16", "http://x", "t")
-    assert R._last_event_calendar_key is None
+    assert R.state().last_event_calendar_key is None
     assert REGISTRY.get_sample_value("altagi_pipeline_job_consecutive_failures", {"task": "event_calendar"}) >= 2
 
 

@@ -49,25 +49,13 @@ def reset_module_runtime_state() -> None:
     from alt_agi.agent_tier import gateway, post_close_import, service
     from alt_agi.api import event_risk, ratelimit
     from alt_agi.services import risk
-    from alt_agi.pipeline import catalyst_veto, deterministic, runner
+    from alt_agi.pipeline import catalyst_veto, deterministic
 
-    # pipeline/runner.py
-    runner.shutdown_executor()          # _executor / _halt_executor
-    runner._last_auto_import_date = None
-    runner._last_premarket_scan_date = None
-    runner._last_premarket_regime_date = None
-    runner._last_premarket_regime_attempt = None
-    runner._last_event_calendar_key = None
-    runner._last_eligibility_halt_slot = None
-    runner._halt_refresh_task = None
-    runner._counters_session = None
-    runner._poll_failures.clear()
-    runner._run_log.clear()
-    runner._pipeline_status.clear()
-    runner._pipeline_status.update({
-        "enabled": False, "running": False, "last_check": None, "last_run_session": None,
-        "last_run_result": None, "last_error": None, "total_runs": 0, "total_errors": 0,
-    })
+    from alt_agi import runtime
+
+    # alt_agi.runtime.AppRuntime: every state object moved onto the container
+    # (pipeline runner state + executors, ...) is dropped with the old runtime.
+    runtime.reset_runtime()
     # pipeline/deterministic.py, pipeline/catalyst_veto.py
     deterministic._PENDING_HALT_LIFTS.clear()
     catalyst_veto._cache.clear()

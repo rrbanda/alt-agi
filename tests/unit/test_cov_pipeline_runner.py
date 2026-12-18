@@ -76,9 +76,9 @@ def auto_import(monkeypatch):
 
 
 async def test_auto_import_skips_when_already_done_or_not_trading_day(auto_import):
-    runner_mod._last_auto_import_date = SESSION
+    runner_mod.state().last_auto_import_date = SESSION
     await runner_mod._auto_import_if_needed(SESSION)
-    runner_mod._last_auto_import_date = None
+    runner_mod.state().last_auto_import_date = None
     await runner_mod._auto_import_if_needed("2026-12-19")      # Saturday
     assert "args" not in auto_import
 
@@ -121,7 +121,7 @@ async def test_auto_import_imports_and_marks_done(auto_import):
     assert first["strategy_id"] == "ALT-ORB-01" and first["session_id"] == "sid" and first["quality"] == "COMPLETE"
     assert rows[1]["quality"] == "PARTIAL" and rows[1]["snapshot_type"] == ""
     assert auto_import["checkpoints"] == 1
-    assert runner_mod._last_auto_import_date == SESSION
+    assert runner_mod.state().last_auto_import_date == SESSION
 
 
 async def test_auto_import_nothing_created_allows_retry(auto_import):
@@ -131,7 +131,7 @@ async def test_auto_import_nothing_created_allows_retry(auto_import):
         await runner_mod._auto_import_if_needed(SESSION)
     finally:
         p.stop()
-    assert auto_import["checkpoints"] == 0 and runner_mod._last_auto_import_date is None
+    assert auto_import["checkpoints"] == 0 and runner_mod.state().last_auto_import_date is None
 
 
 @pytest.mark.parametrize("snaps,exc", [([], None), (None, RuntimeError("backend down"))])
@@ -142,7 +142,7 @@ async def test_auto_import_empty_or_failing_backend(auto_import, snaps, exc):
         await runner_mod._auto_import_if_needed(SESSION)
     finally:
         p.stop()
-    assert runner_mod._last_auto_import_date is None
+    assert runner_mod.state().last_auto_import_date is None
 
 
 # ── _run_premarket_scan_if_needed: idempotency probe ────────────────────────
@@ -173,7 +173,7 @@ async def test_premarket_scan_existing_good_record_marks_slot_done(monkeypatch):
             await runner_mod._run_premarket_scan_if_needed(SESSION, "http://agi", "tok")
     finally:
         p.stop()
-    assert runner_mod._last_premarket_scan_date == f"{SESSION}:early"
+    assert runner_mod.state().last_premarket_scan_date == f"{SESSION}:early"
     cls.assert_not_called()
     params = dict(seen[0].url.params)
     assert params["typed_output_type"] == "PremktScanResult" and params["session_date"] == SESSION
@@ -192,7 +192,7 @@ async def test_premarket_scan_late_slot_reruns_over_early_record(monkeypatch):
     finally:
         p.stop()
     cls.return_value.run_premarket_scan.assert_called_once_with(refresh=True)
-    assert runner_mod._last_premarket_scan_date == f"{SESSION}:late"
+    assert runner_mod.state().last_premarket_scan_date == f"{SESSION}:late"
 
 
 async def test_premarket_scan_probe_error_and_runner_failure(monkeypatch):
@@ -207,7 +207,7 @@ async def test_premarket_scan_probe_error_and_runner_failure(monkeypatch):
             await runner_mod._run_premarket_scan_if_needed(SESSION, "http://agi", "tok")
     finally:
         p.stop()
-    assert runner_mod._last_premarket_scan_date is None
+    assert runner_mod.state().last_premarket_scan_date is None
 
 
 async def test_premarket_scan_skips_outside_window_and_non_trading_day():
@@ -272,7 +272,7 @@ async def test_halt_refresh_job_success_and_created():
     with patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as cls:
         cls.return_value.run_eligibility_halt_refresh.return_value = {"created": True, "halt_changes": ["X"]}
         await runner_mod._eligibility_halt_refresh_job(SESSION, "http://agi", "tok", f"{SESSION}:09:35")
-    assert runner_mod._last_eligibility_halt_slot == f"{SESSION}:09:35"
+    assert runner_mod.state().last_eligibility_halt_slot == f"{SESSION}:09:35"
 
 
 async def test_halt_refresh_job_timeout_abandons_executor(monkeypatch):
@@ -283,28 +283,28 @@ async def test_halt_refresh_job_timeout_abandons_executor(monkeypatch):
         cls.return_value.run_eligibility_halt_refresh.side_effect = lambda: release.wait(5)
         await runner_mod._eligibility_halt_refresh_job(SESSION, "http://agi", "tok", f"{SESSION}:09:35")
     release.set()
-    assert runner_mod._last_eligibility_halt_slot is None
-    assert runner_mod._halt_executor is None
+    assert runner_mod.state().last_eligibility_halt_slot is None
+    assert runner_mod.state().halt_executor is None
 
 
 async def test_halt_refresh_job_error_keeps_slot_open():
     with patch("alt_agi.pipeline.runner.DeterministicSkillRunner") as cls:
         cls.return_value.run_eligibility_halt_refresh.side_effect = RuntimeError("feed down")
         await runner_mod._eligibility_halt_refresh_job(SESSION, "http://agi", "tok", f"{SESSION}:09:35")
-    assert runner_mod._last_eligibility_halt_slot is None
+    assert runner_mod.state().last_eligibility_halt_slot is None
 
 
 async def test_halt_refresh_not_spawned_twice(monkeypatch):
     monkeypatch.setattr(runner_mod, "_halt_refresh_slot", lambda today: f"{today}:09:35")
     pending = asyncio.get_running_loop().create_future()
-    runner_mod._halt_refresh_task = pending
+    runner_mod.state().halt_refresh_task = pending
     spawned = MagicMock()
     monkeypatch.setattr(runner_mod.event_bus, "spawn", spawned)
     await runner_mod._run_eligibility_halt_refresh_if_needed(SESSION, "b", "t")
     spawned.assert_not_called()
     pending.cancel()
-    runner_mod._last_eligibility_halt_slot = f"{SESSION}:09:35"
-    runner_mod._halt_refresh_task = None
+    runner_mod.state().last_eligibility_halt_slot = f"{SESSION}:09:35"
+    runner_mod.state().halt_refresh_task = None
     await runner_mod._run_eligibility_halt_refresh_if_needed(SESSION, "b", "t")
     spawned.assert_not_called()
 

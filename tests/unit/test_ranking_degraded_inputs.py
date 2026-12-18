@@ -91,7 +91,7 @@ async def test_run_entry_reflects_upstream_failure(monkeypatch):
     runner_mod.shutdown_executor()
     assert seen["catalyst"] is None
     assert seen["errors"] == {"catalyst_research": "POST /v1/intelligence 422"}
-    entry = runner_mod._run_log[-1]
+    entry = runner_mod.state().run_log[-1]
     assert entry["status"] == "degraded"
     assert entry["steps"]["catalyst_research"]["status"] == "error"
     assert entry["steps"]["opportunity_ranking"]["status"] == "degraded"

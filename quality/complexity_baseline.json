@@ -9,7 +9,6 @@
     "alt_agi/analytics/proof_card.py": 1.94,
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/mcp_server/server.py": 0.0,
-    "alt_agi/pipeline/runner.py": 18.81,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {

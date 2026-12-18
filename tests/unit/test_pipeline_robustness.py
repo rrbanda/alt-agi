@@ -84,7 +84,7 @@ async def test_circuit_breaker_discards_late_results(monkeypatch):
     assert elapsed < 1.4                       # stopped waiting at the deadline
     post.assert_not_called()                   # late result was never published
     assert published == []
-    entry = runner_mod._run_log[-1]
+    entry = runner_mod.state().run_log[-1]
     assert entry["status"] == "timeout"
     assert all(n.startswith("pipeline") for n in thread_names)
     runner_mod.shutdown_executor()
@@ -146,7 +146,7 @@ async def test_snapshot_list_failures_are_logged_at_warning_throttled(monkeypatc
     monkeypatch.setattr(runner_mod, "_list_candidate_snapshots", _list)
     monkeypatch.setattr(runner_mod, "_chain_window_open", lambda d: True)
     monkeypatch.setattr(runner_mod, "POLL_FAILURE_WARN_EVERY", 3)
-    runner_mod._poll_failures.clear()
+    runner_mod.state().poll_failures.clear()
     with caplog.at_level(logging.DEBUG, logger="alt_agi.pipeline.runner"):
         for _ in range(4):
             await runner_mod._poll_and_run()
@@ -154,4 +154,4 @@ async def test_snapshot_list_failures_are_logged_at_warning_throttled(monkeypatc
     assert [w.getMessage().endswith(f"(consecutive failures: {n})") for w, n in zip(warnings, (1, 3))] == [True, True]
     assert len(warnings) == 2
     assert "HTTP 401" in warnings[0].getMessage()
-    assert "snapshot-list" not in runner_mod._poll_failures   # reset by the 4th (successful) poll
+    assert "snapshot-list" not in runner_mod.state().poll_failures   # reset by the 4th (successful) poll

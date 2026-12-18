@@ -331,7 +331,7 @@ class _StateCollector:
             from alt_agi.pipeline import runner  # noqa: PLC0415
 
             status = runner.get_status()
-            runs = list(runner._run_log)  # noqa: SLF001
+            runs = list(runner.state().run_log)
         except Exception:
             return
         enabled = GaugeMetricFamily("altagi_pipeline_enabled", "1 when the pipeline loop is running")
