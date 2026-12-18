@@ -33,6 +33,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
@@ -835,6 +836,23 @@ async def get_experiment_catalog(ctx: Context) -> dict[str, Any]:
                                   source_reference=str(data.get("catalog_version") or "no-catalog"))
 
 
+@mcp.tool(description=(
+    "The experiment's proof card: a deterministic, server-computed evidence card (no LLM) — identity, the "
+    "hypothesis (labelled UNVERIFIED agent text), the change (parameter: old catalog value → proposed), "
+    "evidence quality (provisional reasons, per-parameter fidelity and blocking gaps, engine / baseline "
+    "pins, required corners), the pre-registered thresholds, every phase's per-corner verdicts and metrics "
+    "(Δexpectancy R, trades, OOS trades, paired p, drawdown, Sharpe) and whether the corners agreed, the "
+    "promotion / reversal PRs, a readiness summary {promotable, blockers} and provenance.content_digest. "
+    "Cite it (evidence_id) instead of restating numbers; readiness.blockers lists everything that stops "
+    "a promotion."))
+@_compact_result
+async def get_experiment_proof(ctx: Context, experiment_id: str = Field(max_length=200)) -> dict[str, Any]:
+    data = await _call(ctx, "GET", f"/v1/experiments/{quote(experiment_id, safe='')}/proof")
+    return await _record_evidence(ctx, "get_experiment_proof", {"experiment_id": experiment_id}, data,
+                                  source="alt-agi:experiment-proof",
+                                  source_reference=f"{experiment_id}@{(data.get('provenance') or {}).get('content_digest')}")
+
+
 @mcp.tool(description="Fetch one experiment with its results.")
 @_compact_result
 async def get_experiment(ctx: Context, experiment_id: str = Field(max_length=200)) -> dict[str, Any]:
@@ -1231,6 +1249,6 @@ async def publish_experiment_result(
 TOOL_NAMES = (
     "get_session_summary", "list_intelligence", "get_intelligence", "list_snapshots", "get_snapshot",
     "get_performance", "get_execution_analytics", "get_portfolio_analytics", "list_experiments",
-    "get_experiment", "get_experiment_catalog", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
+    "get_experiment", "get_experiment_catalog", "get_experiment_proof", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
     "publish_execution_analysis", "create_experiment", "publish_experiment_result", "report_no_op",
 )

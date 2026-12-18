@@ -14,6 +14,10 @@ Experiment loop (docs/concepts/experiment-loop.md):
 * ``GET /v1/experiments/promotions`` (read), ``{id}/promotion-pr`` and
   ``{id}/promotion-status`` (promoter) — PROMOTABLE → PR_OPENED → MONITORING (merged;
   ``promoted_at``) | REJECTED. ``{id}/promotion`` (admin) — REJECTED override only.
+* ``GET /v1/experiments/{id}/proof`` (read; ``?format=markdown`` for PR bodies) — the
+  deterministic proof card (``alt_agi.analytics.proof_card``): identity, hypothesis (labelled
+  unverified), the change, evidence quality, thresholds, per-phase / per-corner results,
+  promotion, readiness and a pinnable content digest. Read-only, no LLM.
 * v1.7 forward confirmation: FORWARD claims every EXPERIMENT_FORWARD_EVERY_DAYS trading days
   → FORWARD_CONFIRMED | REVERSAL_PROPOSED; ``GET /v1/experiments/reversals`` (read),
   ``{id}/reversal-pr`` and ``{id}/reversal-status`` (promoter) — REVERSAL_PR_OPENED →
@@ -26,8 +30,9 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
@@ -42,6 +47,7 @@ from alt_agi.analytics.experiment_eval import (
     validate_variant,
     variant_digest,
 )
+from alt_agi.analytics.proof_card import build_card, forward_result_ids, render_markdown
 from alt_agi.analytics.research import assess_limitations, compare_experiments
 from alt_agi.api.auth import Principal, require_token
 from alt_agi.api.provenance import (
@@ -923,6 +929,67 @@ async def list_experiments(
     rows = await loop.list(statuses=statuses, limit=limit, offset=offset)
     return {"items": rows, "count": len(rows),
             "queue": await loop.queue_state(settings.EXPERIMENT_MAX_QUEUED)}
+
+
+PROOF_FORMATS = ("json", "markdown")
+
+
+async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
+    if not run_id:
+        return None
+    from alt_agi.storage.agent_runs import AgentRunRepo  # noqa: PLC0415
+    return await AgentRunRepo(get_duck()).get(run_id)
+
+
+async def _hypothesis_disclosure(card: dict[str, Any]) -> tuple[bool, str]:
+    """(show the hypothesis in markdown?, withheld line). The markdown goes into PUBLIC PR
+    bodies: the proposer's free text is shown only when the proposing agent run read no
+    non-public evidence (``run_exposure``). Fail closed: no run id, an unknown run, or a
+    run that read account data → withheld (the JSON card, authenticated, keeps it)."""
+    from alt_agi.agent_tier.evidence import run_exposure  # noqa: PLC0415
+    exp_id = quote(str(card["identity"]["experiment_id"]), safe="")
+    tail = f"; full text: GET /v1/experiments/{exp_id}/proof (authenticated)"
+    proposer = card["identity"]["proposer"]
+    if not proposer["producer_run_id"]:
+        return False, "Agent rationale withheld (no proposing agent run is recorded)" + tail
+    if not proposer["run_found"]:
+        return False, "Agent rationale withheld (the proposing run is unknown)" + tail
+    if (await run_exposure(proposer["producer_run_id"])).read_non_public:
+        return False, "Agent rationale withheld (the proposing run read account data)" + tail
+    return True, ""
+
+
+@router.get("/{experiment_id}/proof")
+async def get_experiment_proof(
+    experiment_id: str,
+    format: str = Query("json", description="json (ExperimentProofCard) | markdown (PR body)"),
+    _auth=Depends(require_token),
+):
+    """The experiment's proof card — read-only and deterministic (no LLM): stored lifecycle,
+    plan, runner results (same visibility rule as GET /v1/experiments/{id}), the catalog of
+    its version and the proposing run. Bounded: one experiment, its primary / replication
+    and at most the latest 10 forward results. ``format=markdown`` renders the same card for
+    a (public) PR body: server-computed fields only, proposer text only from a public-only
+    run, the card digest included."""
+    if format not in PROOF_FORMATS:
+        raise HTTPException(status_code=422, detail=f"format must be one of {list(PROOF_FORMATS)}")
+    loop = _loop()
+    exp = await loop.get(experiment_id)
+    if exp is None:
+        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+    ids = [exp.get("primary_result_id"), exp.get("replication_result_id"), *forward_result_ids(exp)]
+    results = {rid: r for rid, r in (await loop.results([i for i in ids if i])).items()
+               if _result_visible(_auth, r.get("source_type")) and r.get("experiment_id") == experiment_id}
+    catalog = await loop.catalog_by_version(exp["catalog_version"]) if exp.get("catalog_version") else None
+    run = await _proposing_run(exp.get("producer_run_id") or (exp.get("spec") or {}).get("producer_run_id"))
+    card = build_card(exp, results, catalog, run, caveats=BACKTEST_CAVEATS,
+                      generated_at=datetime.now(timezone.utc).isoformat())
+    digest = card["provenance"]["content_digest"]
+    if format == "markdown":
+        show, withheld = await _hypothesis_disclosure(card)
+        return Response(content=render_markdown(card, show_hypothesis=show, withheld_reason=withheld),
+                        media_type="text/markdown; charset=utf-8", headers={"X-Proof-Card-Digest": digest})
+    return JSONResponse(content=card, headers={"X-Proof-Card-Digest": digest})
 
 
 @router.get("/{experiment_id}")

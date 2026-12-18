@@ -66,7 +66,7 @@ alt_agi/
 │   ├── market_data.py    # GET /v1/market-data/{daily,intraday,regime-inputs,sec-filings,news,etf-flow,gap-scanner,
 │   │                     #   sector-uptrend,earnings-calendar,economic-calendar}
 │   ├── event_risk.py     # GET /v1/market-data/{event-calendar,eligibility}
-│   ├── experiments.py    # /v1/experiments + the experiment loop (catalog, claim, runner-*, promotions, reversals)
+│   ├── experiments.py    # /v1/experiments + the experiment loop (catalog, claim, runner-*, promotions, reversals, proof)
 │   ├── agent_runs.py     # GET /v1/agent/runs[/{id}], /v1/agent/status, POST /v1/agent/runs (admin)
 │   ├── agent_value.py    # /v1/agent/findings[...], escalations + issue callbacks, /v1/agent/value
 │   ├── extractors.py     # /v1/extractors/{runs,tasks} — LLM extractor provenance
@@ -108,11 +108,13 @@ alt_agi/
 ├── extractors/           # optional schema-constrained LLM classification of 8-K/headline text, recorded as SHADOW
 │                         # features on catalyst items (never changes status/boost); extractor_runs provenance
 ├── analytics/            # pure deterministic math: technical, market, performance, portfolio, execution, ranking,
-│                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test)
+│                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test),
+│                         # proof_card (experiment proof card: readiness, digest, PR-body markdown)
 ├── contracts/
 │   ├── core.py           # Pydantic v2 models (see "Models")
 │   ├── advisory.py       # AdvisoryAnalysis (advisory_only: true; checks/defects for PIPELINE_AUDIT)
 │   ├── experiments.py    # experiment-loop contracts (catalog, variant, plan, runner result, corners, fidelity)
+│   ├── proof_card.py     # ExperimentProofCard (GET /v1/experiments/{id}/proof)
 │   └── export_schemas.py # regenerates contracts/v1/*.json + index.json
 ├── storage/
 │   ├── duckdb_database.py    # DuckDatabase: single-writer executor, _SCHEMA (frozen v1) + MIGRATIONS
@@ -132,7 +134,7 @@ alt_agi/
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     └── purge.py          # retention purge (manual + daily scheduled)
 
-contracts/v1/              # 22 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
+contracts/v1/              # 23 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
 skills/                    # 9 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
 scripts/file_agent_issues.py  # HOST-side issue filer (gh CLI) for auto-escalated findings
@@ -320,7 +322,7 @@ constant time against every configured digest. `required_scope(method, path)`:
   else → 403 `ROLE_PRINCIPAL_FORBIDDEN`:
   - `experiment-runner`: `PUT /v1/experiments/catalog`, `POST /v1/experiments/claim`,
     `POST /v1/experiments/{id}/runner-result|runner-failure`, `GET /v1/experiments[/...]`
-  - `experiment-promoter`: `GET /v1/experiments/{promotions|reversals|<id>}`,
+  - `experiment-promoter`: `GET /v1/experiments/{promotions|reversals|<id>|<id>/proof}`,
     `POST /v1/experiments/{id}/{promotion-pr|promotion-status|reversal-pr|reversal-status}`
   - `issue-filer`: `GET /v1/agent/findings[/escalations|/<id>]`,
     `POST /v1/agent/findings/{id}/{issue-filed|issue-state}`
@@ -458,11 +460,11 @@ session-debrief waits for it until that cutoff and receives `args.inputs.status`
 | `portfolio-analysis` | PORTFOLIO_ANALYSIS | account | on demand |
 | `quantitative-research` | RESEARCH | account | on demand |
 
-**MCP tools** (`mcp_server/server.py::TOOL_NAMES`, 19): read — `get_session_summary`,
+**MCP tools** (`mcp_server/server.py::TOOL_NAMES`, 20): read — `get_session_summary`,
 `list_intelligence` (`known_at` passthrough), `get_intelligence`, `list_snapshots`, `get_snapshot`,
 `get_performance`, `get_execution_analytics`, `get_portfolio_analytics` (analytics take snapshot ids or
 evidence refs — numbers come from stored data), `list_experiments`, `get_experiment`,
-`get_experiment_catalog`, `get_market_data` (daily | regime-inputs | news | sec-filings), `calc`
+`get_experiment_catalog`, `get_experiment_proof` (the deterministic proof card), `get_market_data` (daily | regime-inputs | news | sec-filings), `calc`
 (AST-whitelisted arithmetic); write — `publish_advisory_analysis`, `publish_session_debrief`,
 `publish_execution_analysis` (numbers copied server-side from `analytics_evidence_id`),
 `create_experiment` (requires invalidation conditions + thesis challenge), `publish_experiment_result`,
@@ -548,6 +550,20 @@ Full spec: `docs/concepts/experiment-loop.md` (contract v1.7). Summary:
   if merged, MONITORING if closed); IMPROVED or NO_EFFECT with Δ ≥ 0 at every corner → FORWARD_CONFIRMED.
 - Runner claims: FIFO (due forward window first), 24 h expiry, 3 attempts → FAILED. Results are stored
   as `ExperimentResult` rows `<id>-primary|-replication|-forward-<window end>` (HISTORICAL_REPLAY).
+- **Proof card.** `GET /v1/experiments/{id}/proof` (read scope; MCP `get_experiment_proof`) returns an
+  `ExperimentProofCard` (`contracts/proof_card.py`, `contracts/v1/experiment_proof_card.json`) built only
+  from stored rows by `analytics/proof_card.py` — no LLM, no writes, bounded (one experiment, its
+  primary / replication and the latest 10 forward results): identity + proposer, hypothesis labelled
+  UNVERIFIED, parameter old (catalog current) → proposed, fidelity / provisional / engine pins, the
+  plan's thresholds, per-phase per-corner verdicts and metrics with `corners_agree`, PR / reversal
+  state, `readiness {promotable, state, blockers, warnings}` and `provenance.content_digest` (sha256 of
+  canonical JSON without `generated_at`). `promotable` = no blocker; blockers: NOT_RUNNABLE, FAILED,
+  REJECTED, PENDING/MISSING_PRIMARY, PRIMARY_NOT_IMPROVED, PROVISIONAL, FIDELITY_GAP, NO_CORNERS,
+  CORNER_DISAGREEMENT, INSUFFICIENT_TRADES, ENGINE_PROVENANCE, PENDING/MISSING_REPLICATION,
+  NOT_REPLICATED, REPLICATION_NOT_COMPARABLE, FORWARD_WORSE, REVERTED, STATUS_NOT_PROMOTABLE.
+  `?format=markdown` renders it for (public) PR bodies: server-computed fields only, the digest in a
+  marker comment, and the hypothesis only when the proposing run read no non-public evidence
+  (`run_exposure`; no run / unknown run / account reads → withheld), fenced and `neutralise()`d.
 
 ### Which tier runs when
 
@@ -747,6 +763,7 @@ PUT    /v1/experiments/catalog                   write runner principal
 POST   /v1/experiments/claim                     write runner; optional {"phases": [...]}; 204 when empty
 POST   /v1/experiments/{id}/runner-result | runner-failure  write runner
 GET    /v1/experiments/promotions | reversals    read
+GET    /v1/experiments/{id}/proof                read  ?format=json|markdown — deterministic proof card
 POST   /v1/experiments/{id}/promotion-pr | promotion-status | reversal-pr | reversal-status  write promoter
 POST   /v1/experiments/{id}/promotion            admin REJECTED override only (audited)
 POST   /v1/extractors/runs                       write (not agents)

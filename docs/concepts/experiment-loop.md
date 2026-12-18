@@ -339,6 +339,72 @@ alt-agi keeps checking that the change holds up on data the backtests never saw.
   forward-confirmed promoted change (the strongest value evidence) and subtracts one per
   reverted change.
 
+## Proof card
+
+`GET /v1/experiments/{id}/proof` (read scope; same visibility rules as
+`GET /v1/experiments/{id}`; also allowed for the `experiment-promoter` and `experiment-runner`
+role principals) returns the experiment's **proof card** — a typed, versioned
+`ExperimentProofCard` (`contracts/v1/experiment_proof_card.json`). It is read-only and
+deterministic: built by `alt_agi/analytics/proof_card.py` only from stored rows (lifecycle,
+evaluation plan, runner results, the catalog of the experiment's version, the proposing
+agent run), with no LLM and no writes. Queries are bounded: one experiment, its primary and
+replication results and the latest 10 forward results (`forward.history` lists every window).
+
+| Section | Content |
+|---|---|
+| `identity` | id, lifecycle status / phase, status reasons, proposer (`created_by`, `producer_run_id`, `agent_produced` = an `agr_…` run, the run's `skill`), created / decided / promoted / forward-confirmed / reverted timestamps |
+| `hypothesis` | the proposer's free text, `label: UNVERIFIED_AGENT_TEXT` (or `UNVERIFIED_PROPOSER_TEXT`), `verified: false` |
+| `change` | each overridden parameter: old value (catalog `current` at `catalog_version`) → proposed value, `fidelity_ok` and the gaps that block it |
+| `evidence_quality` | provisional flag + reasons, fidelity (`plan` = stamped at the latest claim, else derived from the `catalog`), `fidelity_blocking` (the v1.6 rule), engine_ref / engine_digest / baseline_digest pins, required corners |
+| `plan` | the pre-registered thresholds and the primary / replication windows |
+| `phases` | per result (primary, replication, forward…): combined verdict, `corners_agree`, corner sensitivity, provisional reasons, engine pins and per corner the verdict, checks and metrics (Δexpectancy R full / IS / OOS, paired t / p / days, trades and OOS trades per arm, expectancy, drawdown and Sharpe per arm and their deltas); forward results add the forward rule outcome and `live_trades` |
+| `promotion` | promotion PR URL and state, reversal proposal, revert PR(s), revert marker |
+| `readiness` | `{promotable, state, blockers, warnings}` (below) |
+| `provenance` | `generated_at`, `content_digest`, the digest algorithm, `llm_involved: false` |
+
+**Readiness** is computed from the card's stored fields only. `promotable` is true iff there is
+no blocker: the evidence meets every promotion rule and nothing after it withdrew it.
+
+| Blocker | When |
+|---|---|
+| `NOT_RUNNABLE` / `FAILED` / `REJECTED` | that lifecycle status |
+| `PENDING_PRIMARY` / `MISSING_PRIMARY` | no primary result (QUEUED / RUNNING, or otherwise) |
+| `PRIMARY_NOT_IMPROVED` | primary combined verdict is not IMPROVED |
+| `PROVISIONAL` | a primary / replication result, or the lifecycle, is provisional |
+| `FIDELITY_GAP` | a gap affects `"all"` or an overridden parameter has `fidelity_ok=false` |
+| `NO_CORNERS` | a result posted no corners |
+| `CORNER_DISAGREEMENT` | a result's corners disagree (combined INCONCLUSIVE) |
+| `INSUFFICIENT_TRADES` | any corner fails `enough_trades` / `enough_oos_trades` |
+| `ENGINE_PROVENANCE` | engine_ref not a clean 40-hex sha or engine_digest missing |
+| `PENDING_REPLICATION` / `MISSING_REPLICATION` | primary IMPROVED, no replication result (queued, no window, or never recorded) |
+| `NOT_REPLICATED` | replication verdict not IMPROVED (or status NOT_REPLICATED) |
+| `REPLICATION_NOT_COMPARABLE` | replication engine_digest / baseline_digest differ from the primary's pins |
+| `FORWARD_WORSE` / `REVERTED` | REVERSAL_PROPOSED / REVERSAL_PR_OPENED, or REVERTED |
+| `STATUS_NOT_PROMOTABLE` | no other blocker but the status is not PROMOTABLE / PR_OPENED / promoted (fail closed) |
+
+Warnings never block: `CATALOG_NOT_FOUND`, `REQUIRED_CORNERS_UNDECLARED`, `FORWARD_INFORMATIONAL`,
+`FORWARD_BASELINE_UNKNOWN`, `FORWARD_NOT_RUN`.
+
+**Digest.** `provenance.content_digest` = `sha256:` + sha256 of the canonical JSON (sorted keys,
+`(",", ":")` separators, UTF-8) of the card without `provenance.generated_at` and
+`provenance.content_digest`. The same stored data always gives the same digest (also sent as the
+`X-Proof-Card-Digest` header), so a card can be pinned in a PR and re-verified.
+
+**Markdown** (`?format=markdown`, `text/markdown`) renders the same card for PR bodies, which
+may be public. It contains only server-computed fields (verdicts, per-corner metrics,
+thresholds, windows, digests, fidelity gaps, readiness, PR / reversal state) plus a
+`<!-- alt-agi-proof-card: <id> sha256:… -->` marker; status reasons, runner notes / errors and
+non-runnable (unvalidated) variants are never rendered, and blockers whose detail could carry
+proposer strings render a fixed explanation. The hypothesis is shown only when the proposing
+agent run read no non-public evidence (`agent_tier/evidence.py::run_exposure`), fenced, labelled
+unverified and `neutralise()`d (`@` mentions, `<!--`). Fail closed: no run id, an unknown run,
+or a run that read account data → "Agent rationale withheld (…); full text:
+GET /v1/experiments/{id}/proof (authenticated)".
+
+MCP: `get_experiment_proof(experiment_id)` returns the JSON card (recorded in the run's
+evidence ledger as `get_experiment_proof`, source reference `<id>@<content_digest>`), so Hermes
+can cite a proof card instead of restating numbers.
+
 ## Honest caveats
 
 * **BAR_MODELED**: fills are modeled from bars, not replayed from the order book.
