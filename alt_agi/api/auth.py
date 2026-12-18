@@ -277,6 +277,8 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
     ),
     "experiment-promoter": (
         (frozenset({"GET"}), re.compile(rf"/v1/experiments/(promotions|reversals|{_SEG})")),
+        # the proof card (JSON / ?format=markdown) is the PR body's evidence section
+        (frozenset({"GET"}), re.compile(rf"/v1/experiments/{_SEG}/proof")),
         (frozenset({"POST"}), re.compile(
             rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)")),
     ),
