@@ -82,18 +82,10 @@ def _read_review(rows: list[dict[str, Any]]) -> bool:
 
 async def _recent_duplicate_no_ops(window_days: int) -> int:
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+    from alt_agi.storage.repos.agent_records import AgentRecordQueries  # noqa: PLC0415
 
-    db = get_duck()
     since = datetime.now(UTC) - timedelta(days=window_days)
-
-    def _do():
-        return db._db.execute(
-            "SELECT count(*) FROM agent_runs WHERE outcome='no_op' AND started_at >= ? "
-            "AND json_extract_string(outcome_detail, '$.justification') = 'duplicate'",
-            [since],
-        ).fetchone()[0]
-
-    return int(await db.run_async(_do) or 0)
+    return await AgentRecordQueries(get_duck()).count_duplicate_no_ops(since)
 
 
 async def assess_experiment_no_op(run_id: str, evidence_ids: list[str]) -> tuple[list[str], str | None]:

@@ -39,6 +39,7 @@ from typing import Any
 from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
 from alt_agi.storage.agent_runs import run_tokens
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_value import AgentValueQueries
 
 MIN_REVIEWED = 10
 VALUE_CONFIRMED_RATE = 0.30
@@ -52,10 +53,6 @@ SCHEDULE_GRACE_MINUTES = 30
 # metadata key holding the persisted value-window start (first verified scheduled run).
 VALUE_START_META_KEY = "agent_value_start_date"
 
-# An experiment's producing run: the lifecycle copy, else the spec's (legacy rows).
-_EXP_RUN_SQL = "COALESCE(l.producer_run_id, json_extract_string(e.spec, '$.producer_run_id'))"
-# The producing run's skill (strategy-copilot = a human asked; anything else = autonomous).
-_EXP_SKILL_SQL = f"(SELECT r.skill FROM agent_runs r WHERE r.run_id = {_EXP_RUN_SQL})"
 COPILOT_SKILL = "strategy-copilot"
 
 
@@ -76,27 +73,6 @@ def _json(val: Any) -> Any:
     return val or {}
 
 
-def run_environment_sql() -> tuple[str, list[Any]]:
-    """SQL expression for a run's account environment (args.environment, default)."""
-    from alt_agi.config import settings  # noqa: PLC0415
-
-    return ("COALESCE(json_extract_string(args, '$.environment'), ?)", [settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"])
-
-
-def _env_filter(
-    col_sql: str, col_params: list[Any], environments, environment: str | None, public_ok: bool
-) -> tuple[str, list[Any]]:
-    clauses, params = [], []
-    if environments is not None:
-        allowed = sorted(set(environments) | ({"public"} if public_ok else set()))
-        clauses.append(f"{col_sql} IN ({', '.join('?' for _ in allowed)})")
-        params += col_params + allowed
-    if environment:
-        clauses.append(f"{col_sql} = ?")
-        params += col_params + [environment]
-    return (" AND " + " AND ".join(clauses)) if clauses else "", params
-
-
 async def agent_value(
     window_days: int = 30,
     now: datetime | None = None,
@@ -108,45 +84,12 @@ async def agent_value(
     ``environment`` — restrict to one environment."""
     now = now or datetime.now(UTC)
     since = now - timedelta(days=window_days)
-    db = get_duck()
-    env_sql, env_params = run_environment_sql()
-    run_where, run_params = _env_filter(env_sql, env_params, environments, environment, public_ok=False)
-    f_where, f_params = _env_filter("f.environment", [], environments, environment, public_ok=True)
-
-    def _do():
-        c = db._db
-        runs = c.execute(
-            "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "
-            f"WHERE started_at >= ?{run_where}",
-            [since, *run_params],
-        ).fetchall()
-        findings = c.execute(
-            "SELECT f.kind, f.status, f.created_at, f.reviewed_at, f.occurrences, "
-            "COALESCE(r.verified, FALSE), f.grounded_in FROM agent_findings f "
-            "LEFT JOIN agent_runs r ON r.run_id = f.run_id "
-            f"WHERE f.created_at >= ?{f_where}",
-            [since, *f_params],
-        ).fetchall()
-        backlog = c.execute(
-            "SELECT COUNT(*) FROM agent_findings f LEFT JOIN agent_runs r ON r.run_id = f.run_id "
-            "WHERE f.status='open' AND f.created_at < ? AND COALESCE(r.verified, FALSE) "
-            f"AND f.kind <> 'open_question'{f_where}",
-            [now - timedelta(days=UNREVIEWED_STALE_DAYS), *f_params],
-        ).fetchone()[0]
-        exps = c.execute(
-            f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
-            f"{_EXP_RUN_SQL}, "
-            "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id), "
-            "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id "
-            "   AND json_extract_string(r.result, '$.acceptance_met') = 'true') "
-            "FROM experiments e LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
-            f"WHERE e.recorded_at >= ? AND {_EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\' "
-            "ORDER BY e.recorded_at DESC",
-            [since],
-        ).fetchall()
-        return runs, findings, backlog, exps
-
-    runs, findings, backlog, exps = await db.run_async(_do)
+    runs, findings, backlog, exps = await AgentValueQueries(get_duck()).window_rows(
+        since=since,
+        stale_before=now - timedelta(days=UNREVIEWED_STALE_DAYS),
+        environments=environments,
+        environment=environment,
+    )
     if environments is not None or environment:
         visible = {r[0] for r in runs}
         exps = [e for e in exps if e[2] in visible]
@@ -398,9 +341,7 @@ async def value_verdict(
     now = now or datetime.now(UTC)
     today = now.astimezone(_et()).date()
     db = get_duck()
-    env_sql, env_params = run_environment_sql()
-    run_where, run_params = _env_filter(env_sql, env_params, environments, environment, public_ok=False)
-    f_where, f_params = _env_filter("f.environment", [], environments, environment, public_ok=True)
+    queries = AgentValueQueries(db)
     configured = (settings.AGENT_VALUE_START_DATE or "").strip()
     min_days = max(1, int(settings.AGENT_VALUE_MIN_DAYS))
     min_confirmed = max(1, int(settings.AGENT_VALUE_MIN_CONFIRMED))
@@ -413,21 +354,6 @@ async def value_verdict(
         env_key = ":" + ",".join(sorted(environments or ())) + "|" + (environment or "")
     meta_key = VALUE_START_META_KEY + env_key
 
-    def _first():
-        c = db._db
-        row = c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()
-        if row and row[0]:
-            return row[0]
-        first = c.execute(
-            f"SELECT MIN(started_at) FROM agent_runs WHERE trigger='schedule' AND verified{run_where}", run_params
-        ).fetchone()[0]
-        if first is None:
-            return None
-        c.execute(
-            "INSERT OR IGNORE INTO metadata VALUES (?, ?)", [meta_key, first.astimezone(_et()).date().isoformat()]
-        )
-        return c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()[0]
-
     start: date | None
     source: str | None
     if configured:
@@ -437,7 +363,7 @@ async def value_verdict(
             raise ValueError(f"ALT_AGI_AGENT_VALUE_START_DATE {configured!r} is not YYYY-MM-DD") from None
         source = "ALT_AGI_AGENT_VALUE_START_DATE"
     else:
-        first = await db.run_async(_first)
+        first = await queries.value_start_date(meta_key, environments=environments, environment=environment, tz=_et())
         start = date.fromisoformat(first) if first else None
         source = "first verified scheduled run" if start is not None else None
     base = {
@@ -463,32 +389,9 @@ async def value_verdict(
     start_dt = datetime(start.year, start.month, start.day, tzinfo=_et())
     trading_days = _trading_days_between(start, today)
 
-    def _do():
-        c = db._db
-        runs = c.execute(
-            f"SELECT skill, status, verified, outcome, usage, run_id FROM agent_runs WHERE started_at >= ?{run_where}",
-            [start_dt, *run_params],
-        ).fetchall()
-        findings = c.execute(
-            "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "
-            "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in, "
-            "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at "
-            "FROM agent_findings f LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
-            "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
-            "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
-            f"WHERE f.created_at >= ?{f_where}",
-            [start_dt, *f_params],
-        ).fetchall()
-        exps = c.execute(
-            f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
-            f"{_EXP_RUN_SQL}, {_EXP_SKILL_SQL} FROM experiments e "
-            "LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
-            f"WHERE e.recorded_at >= ? AND {_EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\'",
-            [start_dt],
-        ).fetchall()
-        return runs, findings, exps
-
-    runs, findings, exps = await db.run_async(_do)
+    runs, findings, exps = await queries.verdict_rows(
+        start_dt=start_dt, environments=environments, environment=environment
+    )
     visible: set[str] | None = None
     if environments is not None or environment:
         visible = {r[5] for r in runs}

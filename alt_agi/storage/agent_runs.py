@@ -13,6 +13,7 @@ import json
 from datetime import datetime, UTC
 from typing import Any
 
+from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 
@@ -35,6 +36,11 @@ def run_tokens(usage: Any) -> int:
     if total:
         return total
     return (_n("input_tokens") or _n("prompt_tokens")) + (_n("output_tokens") or _n("completion_tokens"))
+
+
+def run_environment_sql() -> tuple[str, list[Any]]:
+    """SQL expression for a run's account environment (args.environment, default)."""
+    return ("COALESCE(json_extract_string(args, '$.environment'), ?)", [settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"])
 
 
 ACTIVE_STATUSES = ("queued", "running")
@@ -238,8 +244,6 @@ class AgentRunRepo:
     ) -> builtins.list[dict[str, Any]]:
         """``environments`` (a token's allowed list) / ``environment`` filter on the run's
         account environment (args.environment, default AGENT_SCHEDULE_ENVIRONMENT)."""
-        from alt_agi.agent_tier.value import run_environment_sql  # noqa: PLC0415
-
         where: list[str] = []
         params: list[Any] = []
         for col, val in (("skill", skill), ("status", status), ("session_date", session_date)):
