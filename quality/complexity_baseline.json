@@ -3,10 +3,9 @@
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/evidence.py": 0.0,
-    "alt_agi/agent_tier/service.py": 7.91,
-    "alt_agi/agent_tier/value.py": 18.6,
+    "alt_agi/agent_tier/service.py": 8.02,
     "alt_agi/analytics/experiment_eval.py": 15.17,
-    "alt_agi/analytics/intel_gate_value.py": 9.83,
+    "alt_agi/analytics/intel_gate_value.py": 11.19,
     "alt_agi/analytics/proof_card.py": 1.94,
     "alt_agi/api/experiments.py": 0.0,
     "alt_agi/api/intelligence.py": 19.43,
@@ -14,8 +13,7 @@
     "alt_agi/mcp_server/server.py": 0.0,
     "alt_agi/pipeline/deterministic.py": 0.0,
     "alt_agi/pipeline/runner.py": 16.97,
-    "alt_agi/storage/duckdb_repositories.py": 14.13,
-    "alt_agi/storage/experiment_loop.py": 11.19
+    "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {
     "alt_agi/adapters/agent_harness.py::_RunObserver.handle": 20,

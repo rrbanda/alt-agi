@@ -49,6 +49,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_records import AgentRecordQueries
 
 COPILOT_KIND = "COPILOT_ANSWER"
 ARGS_KEY = "untrusted_user_request"
@@ -189,28 +190,13 @@ def same_parameters(given: dict[str, Any], stored: dict[str, Any]) -> bool:
 
 
 async def _run_experiments(run_id: str) -> list[dict[str, Any]]:
-    db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT experiment_id FROM experiment_lifecycle WHERE producer_run_id=? "
-            "AND variant_digest IS NOT NULL ORDER BY experiment_id",
-            [run_id],
-        ).fetchall()
-
-    return [{"experiment_id": r[0]} for r in await db.run_async(_do)]
+    ids = await AgentRecordQueries(get_duck()).run_experiment_ids(run_id, runnable_only=True)
+    return [{"experiment_id": eid} for eid in ids]
 
 
 async def _all_run_experiments(run_id: str) -> list[str]:
     """Every experiment (runnable or not) this run created."""
-    db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT experiment_id FROM experiment_lifecycle WHERE producer_run_id=? ORDER BY experiment_id", [run_id]
-        ).fetchall()
-
-    return [r[0] for r in await db.run_async(_do)]
+    return await AgentRecordQueries(get_duck()).run_experiment_ids(run_id, runnable_only=False)
 
 
 def is_ask_run(scope: Any) -> bool:
@@ -221,16 +207,7 @@ def is_ask_run(scope: Any) -> bool:
 
 
 async def _answers_for_run(run_id: str, exclude_id: str | None) -> int:
-    db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT COUNT(*) FROM intelligence WHERE producer_run_id=? AND typed_output_type='AdvisoryAnalysis' "
-            "AND json_extract_string(typed_output, '$.analysis_kind')=? AND intelligence_id <> ?",
-            [run_id, COPILOT_KIND, exclude_id or ""],
-        ).fetchone()[0]
-
-    return int(await db.run_async(_do))
+    return await AgentRecordQueries(get_duck()).count_analyses(run_id, COPILOT_KIND, exclude_id)
 
 
 def _number_errors(field: str, text: str, values, extra: set[Decimal]) -> list[str]:

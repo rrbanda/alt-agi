@@ -71,107 +71,6 @@ _JSON_COLS = ("grounded_in", "details")
 _TS_COLS = ("created_at", "reviewed_at", "last_seen_at")
 
 
-def _create_table(conn: duckdb.DuckDBPyConnection, name: str) -> None:
-    conn.execute(f"""
-        CREATE TABLE IF NOT EXISTS {name} (
-            finding_id           VARCHAR PRIMARY KEY,
-            run_id               VARCHAR NOT NULL,
-            intelligence_id      VARCHAR NOT NULL,
-            kind                 VARCHAR NOT NULL,
-            statement            VARCHAR NOT NULL,
-            statement_hash       VARCHAR NOT NULL,
-            grounded_in          JSON,
-            status               VARCHAR NOT NULL DEFAULT 'open',
-            reviewer             VARCHAR,
-            review_note          VARCHAR,
-            actioned_ref         VARCHAR,
-            created_at           TIMESTAMPTZ NOT NULL,
-            reviewed_at          TIMESTAMPTZ,
-            occurrences          INTEGER NOT NULL DEFAULT 1,
-            last_seen_at         TIMESTAMPTZ NOT NULL,
-            last_run_id          VARCHAR,
-            last_intelligence_id VARCHAR,
-            skill                VARCHAR,
-            session_date         VARCHAR,
-            strategy_id          VARCHAR,
-            details              JSON,
-            environment          VARCHAR
-        )
-    """)
-
-
-def _create_indexes(conn: duckdb.DuckDBPyConnection) -> None:
-    conn.execute(_KEY_INDEX)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_findings_status ON agent_findings (status, created_at)")
-
-
-def migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
-    _create_table(conn, "agent_findings")
-    _create_indexes(conn)
-
-
-_KEY_INDEX = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_findings_key "
-    "ON agent_findings (kind, strategy_id, skill, statement_hash)"
-)
-
-
-def migration_12_rebuild_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
-    """Bring agent_findings from any earlier build of migration 10 to the current shape.
-
-    DuckDB refuses CREATE INDEX on a table with outstanding UPDATEs in the same
-    transaction ("Cannot create index with outstanding updates"), which broke the old
-    in-place approach on files whose findings had NULL strategy_id / skill. The table is
-    rebuilt instead: a new table with the current DDL is filled by INSERT … SELECT
-    (strategy_id / skill NULL → '' — the values the finding ids were minted with;
-    environment NULL → the producing run's args.environment, else 'paper'), the old
-    table (and its indexes, e.g. the legacy unique (kind, statement_hash)) is dropped,
-    the new one renamed, and the indexes created. Ids, hashes and review state are kept.
-    Idempotent: on a current-shape table it only backfills NULL environments.
-    """
-    old_cols = {r[0] for r in conn.execute("DESCRIBE agent_findings").fetchall()}
-
-    def col(name: str, fallback: str = "NULL") -> str:
-        return f"f.{name}" if name in old_cols else fallback
-
-    run_env = "NULLIF(json_extract_string(r.args, '$.environment'), '')"
-    exprs = {c: col(c) for c in _COLS}
-    exprs["skill"] = f"COALESCE({col('skill')}, '')"
-    exprs["strategy_id"] = f"COALESCE({col('strategy_id')}, '')"
-    exprs["environment"] = f"COALESCE({col('environment')}, {run_env}, 'paper')"
-    exprs["status"] = f"COALESCE({col('status')}, 'open')"
-    exprs["occurrences"] = f"COALESCE({col('occurrences')}, 1)"
-    conn.execute("DROP TABLE IF EXISTS agent_findings__rebuild")
-    _create_table(conn, "agent_findings__rebuild")
-    conn.execute(
-        f"INSERT INTO agent_findings__rebuild ({', '.join(_COLS)}) "
-        f"SELECT {', '.join(exprs[c] for c in _COLS)} FROM agent_findings f "
-        "LEFT JOIN agent_runs r ON r.run_id = f.run_id"
-    )
-    conn.execute("DROP TABLE agent_findings")
-    conn.execute("ALTER TABLE agent_findings__rebuild RENAME TO agent_findings")
-    _create_indexes(conn)
-
-
-def migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_finding_issues — the GitHub issue filed for an escalated finding (one per
-    finding) and its last synced state. A separate table, not new agent_findings
-    columns: DuckDB refuses ALTER TABLE ADD COLUMN on a table with indexes."""
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_finding_issues (
-            finding_id        VARCHAR PRIMARY KEY,
-            issue_url         VARCHAR NOT NULL,
-            issue_number      INTEGER NOT NULL,
-            filed_by          VARCHAR NOT NULL,
-            filed_at          TIMESTAMPTZ NOT NULL,
-            state             VARCHAR NOT NULL DEFAULT 'open',
-            state_reason      VARCHAR,
-            state_updated_at  TIMESTAMPTZ,
-            state_updated_by  VARCHAR
-        )
-    """)
-
-
 _ISSUE_COLS = (
     "finding_id",
     "issue_url",
@@ -375,8 +274,10 @@ class AgentFindingsRepo:
 
     async def get(self, finding_id: str) -> dict[str, Any] | None:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_findings WHERE finding_id=?", [finding_id]
+                f"SELECT {', '.join(_COLS)} FROM agent_findings WHERE finding_id=?",  # noqa: S608
+                [finding_id],
             ).fetchone()
 
         row = await self._db.run_async(_do)
@@ -416,8 +317,10 @@ class AgentFindingsRepo:
         params.append(limit)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_findings {clause} ORDER BY created_at DESC LIMIT ?", params
+                f"SELECT {', '.join(_COLS)} FROM agent_findings {clause} ORDER BY created_at DESC LIMIT ?",  # noqa: S608
+                params,
             ).fetchall()
 
         return [_row(r) for r in await self._db.run_async(_do)]
@@ -506,8 +409,9 @@ class AgentFindingsRepo:
         cols = ", ".join(f"f.{c}" for c in _COLS)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {cols} FROM agent_findings f "
+                f"SELECT {cols} FROM agent_findings f "  # noqa: S608
                 "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
                 "LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
                 "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
@@ -523,8 +427,9 @@ class AgentFindingsRepo:
         cols = ", ".join(f"f.{c}" for c in _COLS)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {cols} FROM agent_finding_issues i JOIN agent_findings f ON f.finding_id = i.finding_id "
+                f"SELECT {cols} FROM agent_finding_issues i JOIN agent_findings f ON f.finding_id = i.finding_id "  # noqa: S608
                 "WHERE i.filed_at >= ? AND i.filed_at < ? ORDER BY i.filed_at",
                 [start, end],
             ).fetchall()
@@ -533,8 +438,10 @@ class AgentFindingsRepo:
 
     async def get_issue(self, finding_id: str) -> dict[str, Any] | None:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_ISSUE_COLS)} FROM agent_finding_issues WHERE finding_id=?", [finding_id]
+                f"SELECT {', '.join(_ISSUE_COLS)} FROM agent_finding_issues WHERE finding_id=?",  # noqa: S608
+                [finding_id],
             ).fetchone()
 
         row = await self._db.run_async(_do)

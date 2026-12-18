@@ -47,6 +47,7 @@ from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, now_et, previous_trading_day
 from alt_agi.storage.agent_runs import ACTIVE_STATUSES, AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_records import AgentRecordQueries
 from alt_agi.storage.experiment_loop import ExperimentLoopRepo
 
 router = APIRouter(prefix="/v1/copilot", tags=["copilot"])
@@ -254,16 +255,7 @@ def _status(row: dict[str, Any]) -> str:
 
 async def _answer(run_id: str) -> dict[str, Any] | None:
     db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT intelligence_id, typed_output FROM intelligence WHERE producer_run_id=? "
-            "AND typed_output_type='AdvisoryAnalysis' AND json_extract_string(typed_output, '$.analysis_kind')=? "
-            "ORDER BY recorded_at DESC LIMIT 1",
-            [run_id, copilot.COPILOT_KIND],
-        ).fetchone()
-
-    row = await db.run_async(_do)
+    row = await AgentRecordQueries(db).latest_analysis(run_id, copilot.COPILOT_KIND)
     if row is None:
         return None
     typed = json.loads(row[1]) if isinstance(row[1], str) else row[1]

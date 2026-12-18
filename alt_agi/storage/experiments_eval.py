@@ -102,13 +102,15 @@ async def experiment_outcome_counts(
     filter, ``run_ids`` (the visible agent runs)."""
     exp_where, exp_params = _scope(since, agent_only, run_ids, run_col=_RUN_ID_SQL, time_col="e.recorded_at")
     run_where, run_params = _scope(since, agent_only, run_ids, run_col="run_id", time_col="started_at")
+    # S608: composed from fixed internal SQL fragments; every value is bound.
     scoped = (
-        f"(SELECT l.* FROM experiment_lifecycle l JOIN experiments e ON e.experiment_id = l.experiment_id{exp_where})"
+        f"(SELECT l.* FROM experiment_lifecycle l JOIN experiments e ON e.experiment_id = l.experiment_id{exp_where})"  # noqa: S608
     )
     filtered = bool(exp_where)
     proposed = (
+        # S608: composed from fixed internal SQL fragments; every value is bound.
         (
-            f"(SELECT count(*) FROM experiments e LEFT JOIN experiment_lifecycle l "
+            f"(SELECT count(*) FROM experiments e LEFT JOIN experiment_lifecycle l "  # noqa: S608
             f"ON l.experiment_id = e.experiment_id{exp_where})"
         )
         if filtered
@@ -116,6 +118,7 @@ async def experiment_outcome_counts(
     )
 
     def _do():
+        # S608: composed from fixed internal SQL fragments; every value is bound.
         return db._db.execute(
             f"""
             SELECT
@@ -146,19 +149,20 @@ async def experiment_outcome_counts(
               count(*) FILTER (WHERE status IN ('REVERSAL_PROPOSED', 'REVERSAL_PR_OPENED')),
               count(*) FILTER (WHERE status = 'REVERTED')
             FROM {scoped if filtered else "experiment_lifecycle"}
-        """,
+        """,  # noqa: S608
             (exp_params * 2) if filtered else [],
         ).fetchone()
 
     def _no_ops():
         extra = run_where.replace(" WHERE ", " AND ", 1)
+        # S608: composed from fixed internal SQL fragments; every value is bound.
         return db._db.execute(
             f"""
             SELECT count(*) FILTER (WHERE justification IS NOT NULL),
                    count(*) FILTER (WHERE justification = 'duplicate')
             FROM (SELECT json_extract_string(outcome_detail, '$.justification') AS justification
                   FROM agent_runs WHERE outcome = 'no_op'{extra})
-        """,
+        """,  # noqa: S608
             run_params,
         ).fetchone()
 

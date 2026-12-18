@@ -54,6 +54,7 @@ from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_records import AgentRecordQueries
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -505,17 +506,8 @@ def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
 
 
 async def _produced_intelligence(run_id: str) -> list[dict[str, Any]]:
-    db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT intelligence_id, skill_name, typed_output_type, typed_output FROM intelligence "
-            "WHERE producer_run_id=?",
-            [run_id],
-        ).fetchall()
-
     out = []
-    for iid, skill, tot, typed in await db.run_async(_do):
+    for iid, skill, tot, typed in await AgentRecordQueries(get_duck()).produced_intelligence(run_id):
         if isinstance(typed, str):
             try:
                 typed = json.loads(typed)
@@ -586,16 +578,8 @@ async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
     spec = spec_for(skill)
     if spec is None or not spec.experiments:
         return []
-    db = get_duck()
-
-    def _do():
-        return db._db.execute(
-            "SELECT experiment_id FROM experiment_lifecycle WHERE producer_run_id=? "
-            "AND variant_digest IS NOT NULL ORDER BY experiment_id",
-            [run_id],
-        ).fetchall()
-
-    return [f"experiment:{r[0]}" for r in await db.run_async(_do)]
+    ids = await AgentRecordQueries(get_duck()).run_experiment_ids(run_id, runnable_only=True)
+    return [f"experiment:{eid}" for eid in ids]
 
 
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:

@@ -1,0 +1,333 @@
+{
+ "admin_audit_log": [],
+ "agent_evidence": [],
+ "agent_finding_issues": [],
+ "agent_findings": [],
+ "agent_runs": [],
+ "experiment_catalogs": [],
+ "experiment_lifecycle": [
+  [
+   "exp-v1",
+   "NOT_RUNNABLE",
+   "None",
+   "[\"created before the experiment loop (no variant)\"]",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "0",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None",
+   "None"
+  ]
+ ],
+ "experiment_results": [
+  [
+   "res-v1",
+   "exp-v1",
+   "HISTORICAL_REPLAY",
+   "{\"pnl\": 1}",
+   "2026-12-15T14:00:00+00:00",
+   "45d6b2a51ce82805da41a0e96ff0c84daf551c62af085f84f2e1eae08e3a15f9"
+  ]
+ ],
+ "experiments": [
+  [
+   "exp-v1",
+   "h",
+   "{\"experiment_id\": \"exp-v1\", \"hypothesis\": \"h\", \"created_at\": \"2026-12-15T14:00:00+00:00\"}",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "d5f43b8877069cb1359ff5cdb0d1c5b95216445db44f8e247a7b299d626d2e86"
+  ]
+ ],
+ "extractor_runs": [],
+ "intelligence": [
+  [
+   "intel-v1",
+   "run-1",
+   "market-regime",
+   "1.0.0",
+   "deterministic",
+   "inst",
+   "paper",
+   "acct",
+   "ALT-ORB-01",
+   "1.0.0",
+   "cd",
+   "None",
+   "2026-12-15",
+   "iex",
+   "PAPER_ACTUAL",
+   "[\"snap-v1\"]",
+   "2026-12-15T14:00:00+00:00",
+   "2099-01-01T00:00:00+00:00",
+   "COMPLETE",
+   "[]",
+   "[{\"finding\": \"f\", \"evidence_ids\": []}]",
+   "{\"x\": 1.5}",
+   "{\"direction\": \"BULLISH\"}",
+   "MarketRegimeAssessment",
+   "s",
+   "[]",
+   "None",
+   "2026-12-15T14:00:00+00:00",
+   "095e6d0562abaad8650d0d5bb8b1d46b812961442ee0c748992cd98f71096ea9",
+   "None"
+  ],
+  [
+   "pub-cal",
+   "",
+   "market-regime",
+   "1",
+   "deterministic",
+   "inst",
+   "public",
+   "acct",
+   "__market__",
+   "1",
+   "cd",
+   "None",
+   "2026-12-15",
+   "iex",
+   "PUBLIC_OBSERVATION",
+   "[]",
+   "2026-12-15T14:00:00+00:00",
+   "2099-01-01T00:00:00+00:00",
+   "COMPLETE",
+   "[]",
+   "[]",
+   "{}",
+   "{\"k\": \"pub-cal\"}",
+   "EventCalendar",
+   "s",
+   "[]",
+   "None",
+   "2026-12-15T14:00:00+00:00",
+   "d243e286a07b17f92814c24d8a826499fe6339f7252ec13aab7c5a6ce80706e6",
+   "None"
+  ],
+  [
+   "pub-regime",
+   "",
+   "market-regime",
+   "1",
+   "deterministic",
+   "inst",
+   "public",
+   "acct",
+   "__market__",
+   "1",
+   "cd",
+   "None",
+   "2026-12-15",
+   "iex",
+   "PUBLIC_OBSERVATION",
+   "[]",
+   "2026-12-15T14:00:00+00:00",
+   "2099-01-01T00:00:00+00:00",
+   "COMPLETE",
+   "[]",
+   "[]",
+   "{}",
+   "{\"k\": \"pub-regime\"}",
+   "MarketRegimeAssessment",
+   "s",
+   "[]",
+   "None",
+   "2026-12-15T14:00:00+00:00",
+   "673e01329a0fefd9fbb8a7a42163b5ef551b8c96f72daa6cb6755e302d85b144",
+   "None"
+  ],
+  [
+   "quar",
+   "",
+   "market-regime",
+   "1",
+   "deterministic",
+   "inst",
+   "public",
+   "acct",
+   "ALT-ORB-01",
+   "1",
+   "cd",
+   "None",
+   "2026-12-15",
+   "iex",
+   "QUARANTINED_FIXTURE",
+   "[]",
+   "2026-12-15T14:00:00+00:00",
+   "2099-01-01T00:00:00+00:00",
+   "COMPLETE",
+   "[]",
+   "[]",
+   "{}",
+   "{\"k\": \"quar\"}",
+   "MarketRegimeAssessment",
+   "s",
+   "[]",
+   "None",
+   "2026-12-15T14:00:00+00:00",
+   "98098e1220bd3a606ee318258496e74839dc918f30dd4e778b91f77cda7dfcd6",
+   "None"
+  ]
+ ],
+ "metadata": [
+  [
+   "migration_10_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_11_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_12_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_13_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_14_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_15_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_16_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_17_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_18_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_2_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_3_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_4_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_6_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_7_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_8_applied_at",
+   "<ts>"
+  ],
+  [
+   "migration_9_applied_at",
+   "<ts>"
+  ],
+  [
+   "schema_version",
+   "18"
+  ],
+  [
+   "snapshots_produced_by_since",
+   "<ts>"
+  ]
+ ],
+ "ops_alert_events": [],
+ "ops_alerts": [],
+ "ops_monitoring_heartbeat": [],
+ "quarantine_log": [],
+ "risk_halt_events": [],
+ "risk_halt_state": [],
+ "snapshots": [
+  [
+   "snap-to",
+   "TRADE_OUTCOME",
+   "inst",
+   "paper",
+   "acct",
+   "ALT-ORB-01",
+   "1",
+   "cd",
+   "None",
+   "2026-12-14",
+   "iex",
+   "PAPER_ACTUAL",
+   "COMPLETE",
+   "d",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "{\"session_date\": \"2026-12-14\"}",
+   "[]",
+   "",
+   "525ecb45f91e9e9abdb77d5a110a9bb706b5787ef53a0073ed65bbde96be32cb",
+   "None"
+  ],
+  [
+   "snap-v1",
+   "CANDIDATES",
+   "inst",
+   "paper",
+   "acct",
+   "ALT-ORB-01",
+   "1.0.0",
+   "cd",
+   "None",
+   "2026-12-15",
+   "iex",
+   "PAPER_ACTUAL",
+   "COMPLETE",
+   "backend-digest",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "2026-12-15T14:00:00+00:00",
+   "{\"candidates\": [{\"symbol\": \"NVDA\"}]}",
+   "[]",
+   "backend",
+   "2a5dd2f7f818e20d201730e9d2ccced50863fffab45b49a6212682704f832068",
+   "None"
+  ]
+ ]
+}

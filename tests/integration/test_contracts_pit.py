@@ -84,7 +84,7 @@ async def client():
 @pytest_asyncio.fixture
 async def clock():
     c = Clock(T0)
-    with patch("alt_agi.storage.duckdb_repositories._now_utc", c), \
+    with patch("alt_agi.storage.repos.common.now_utc", c), \
          patch("alt_agi.api.quarantine._now_utc", c):
         yield c
 

@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.api.auth import require_scope
 from alt_agi.api.provenance import forbid_agent_principal
-from alt_agi.extractors.store import ExtractorRunRepo
+from alt_agi.storage.repos.extractor_runs import ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
 

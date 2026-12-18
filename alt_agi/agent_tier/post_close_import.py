@@ -56,6 +56,7 @@ from zoneinfo import ZoneInfo
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, session_close_et
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.account_evidence import AccountEvidenceQueries
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -154,18 +155,9 @@ async def _existing(snapshot_type: str, session_id: str) -> str | None:
     trusted producer only, so a row planted by another write token cannot block the import."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
 
-    db = get_duck()
-    t_sql, t_params = trusted_evidence_sql(snapshot_type)
-
-    def _do():
-        return db._db.execute(
-            f"SELECT snapshot_id FROM snapshots WHERE snapshot_type=? AND session_id=?{t_sql} "
-            "ORDER BY recorded_at DESC LIMIT 1",
-            [snapshot_type, session_id, *t_params],
-        ).fetchone()
-
-    row = await db.run_async(_do)
-    return row[0] if row else None
+    return await AccountEvidenceQueries(get_duck()).latest_session_snapshot_id(
+        snapshot_type, session_id, trusted_evidence_sql(snapshot_type)
+    )
 
 
 async def _trade_outcome_for(session_date: str) -> str | None:
@@ -173,19 +165,9 @@ async def _trade_outcome_for(session_date: str) -> str | None:
     account-sourced rows only (never a fixture / replay row)."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
 
-    db = get_duck()
-    t_sql, t_params = trusted_evidence_sql("TRADE_OUTCOME")
-
-    def _do():
-        return db._db.execute(
-            "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "
-            "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ?"
-            f"{t_sql} ORDER BY recorded_at DESC LIMIT 1",
-            [session_date, *t_params],
-        ).fetchone()
-
-    row = await db.run_async(_do)
-    return row[0] if row else None
+    return await AccountEvidenceQueries(get_duck()).latest_trade_outcome_id(
+        session_date, trusted_evidence_sql("TRADE_OUTCOME")
+    )
 
 
 async def _executions_had_fills(snapshot_id: str | None) -> bool:

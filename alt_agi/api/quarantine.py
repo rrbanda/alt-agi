@@ -21,6 +21,7 @@ from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import require_token
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.quarantine import QuarantineEntry, QuarantineRepo
 
 router = APIRouter(prefix="/v1/quarantine", tags=["quarantine"])
 
@@ -38,65 +39,8 @@ async def _quarantine_record(
     original_source_type: str,
     note: str = "",
 ) -> dict[str, Any]:
-    db = get_duck()
-
-    def _do():
-        db._db.execute("BEGIN")
-        try:
-            existing = db._db.execute("SELECT record_id FROM quarantine_log WHERE record_id=?", [record_id]).fetchone()
-            if existing:
-                db._db.execute("ROLLBACK")
-                return {"result": "already_quarantined", "cascaded_intelligence_ids": []}
-
-            now = _now_utc()
-            db._db.execute(
-                "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
-                [record_id, record_type, reason, now, original_source_type, note],
-            )
-            cascaded: list[str] = []
-            if record_type == "snapshot":
-                db._db.execute(
-                    "UPDATE snapshots SET source_type='QUARANTINED_FIXTURE' WHERE snapshot_id=?",
-                    [record_id],
-                )
-                dependents = db._db.execute(
-                    """SELECT intelligence_id, source_type FROM intelligence
-                       WHERE source_type <> 'QUARANTINED_FIXTURE'
-                         AND list_contains(from_json(input_snapshot_ids, '["VARCHAR"]'), ?)""",
-                    [record_id],
-                ).fetchall()
-                for intel_id, intel_source_type in dependents:
-                    db._db.execute(
-                        "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
-                        [intel_id],
-                    )
-                    db._db.execute(
-                        "INSERT INTO quarantine_log VALUES (?,?,?,?,?,?)",
-                        [
-                            intel_id,
-                            "intelligence",
-                            f"CITES_QUARANTINED_SNAPSHOT {record_id}: {reason}",
-                            now,
-                            intel_source_type,
-                            note,
-                        ],
-                    )
-                    cascaded.append(intel_id)
-            elif record_type == "intelligence":
-                db._db.execute(
-                    "UPDATE intelligence SET source_type='QUARANTINED_FIXTURE' WHERE intelligence_id=?",
-                    [record_id],
-                )
-            db._db.execute("COMMIT")
-            return {"result": "quarantined", "cascaded_intelligence_ids": cascaded}
-        except Exception:
-            try:
-                db._db.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
-
-    return await db.run_async(_do)
+    entry = QuarantineEntry(record_id, record_type, reason, original_source_type, note, _now_utc())
+    return await QuarantineRepo(get_duck()).quarantine(entry)
 
 
 @router.post("/snapshots/{snapshot_id}")
@@ -114,13 +58,7 @@ async def quarantine_snapshot(
     if not reason:
         raise HTTPException(status_code=422, detail="reason required")
 
-    db = get_duck()
-
-    def _get_source_type():
-        row = db._db.execute("SELECT source_type FROM snapshots WHERE snapshot_id=?", [snapshot_id]).fetchone()
-        return row[0] if row else None
-
-    orig = await db.run_async(_get_source_type)
+    orig = await QuarantineRepo(get_duck()).snapshot_source_type(snapshot_id)
     if orig is None:
         raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
 
@@ -139,21 +77,7 @@ async def list_quarantine_log(
     _auth=Depends(require_token),
 ) -> dict:
     """List all quarantined records for audit."""
-    db = get_duck()
-
-    def _do():
-        try:
-            rows = db._db.execute(
-                "SELECT record_id, record_type, quarantine_reason, quarantined_at, original_source_type, quarantine_note FROM quarantine_log ORDER BY quarantined_at DESC"
-            ).fetchall()
-            return rows
-        except Exception as exc:
-            import logging as _logging
-
-            _logging.getLogger(__name__).error("quarantine_log query failed: %s", exc)
-            return []
-
-    rows = await db.run_async(_do)
+    rows = await QuarantineRepo(get_duck()).list_log()
     return {
         "items": [
             {

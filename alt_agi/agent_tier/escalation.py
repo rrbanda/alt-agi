@@ -55,6 +55,7 @@ from alt_agi.market_calendar import ET
 from alt_agi.storage.agent_findings import normalize_statement
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_records import AgentRecordQueries
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -157,31 +158,17 @@ def title_for(finding: dict[str, Any]) -> str:
 
 
 async def _record_is_public(intelligence_id: str) -> bool:
-    db = get_duck()
-    row = await db.run_async(
-        lambda: db._db.execute(
-            "SELECT source_type FROM intelligence WHERE intelligence_id=?", [intelligence_id]
-        ).fetchone()
-    )
-    if not row:
+    source_type = await AgentRecordQueries(get_duck()).intelligence_source_type(intelligence_id)
+    if not source_type:
         return False
-    return row[0] == SourceType.PUBLIC_OBSERVATION.value
+    return source_type == SourceType.PUBLIC_OBSERVATION.value
 
 
 async def _record_category(record_ids: list[str]) -> str:
     """Server-side category of the affected (public) records: their skill names."""
     if not record_ids:
         return "deterministic records"
-    db = get_duck()
-    marks = ",".join("?" for _ in record_ids)
-    rows = await db.run_async(
-        lambda: db._db.execute(
-            f"SELECT DISTINCT skill_name FROM intelligence WHERE intelligence_id IN ({marks}) "
-            "AND source_type='PUBLIC_OBSERVATION' ORDER BY skill_name",
-            record_ids,
-        ).fetchall()
-    )
-    names = [r[0] for r in rows if r[0]]
+    names = [n for n in await AgentRecordQueries(get_duck()).public_skill_names(record_ids) if n]
     return ", ".join(names) if names else "deterministic records"
 
 

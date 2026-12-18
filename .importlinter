@@ -51,8 +51,6 @@ forbidden_modules =
     alt_agi.cli
 allow_indirect_imports = True
 ignored_imports =
-    alt_agi.storage.agent_runs -> alt_agi.agent_tier.value
-    alt_agi.storage.duckdb_database -> alt_agi.extractors.store
     alt_agi.storage.experiment_loop -> alt_agi.analytics.experiment_eval
 
 [importlinter:contract:analytics-pure]

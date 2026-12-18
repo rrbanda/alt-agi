@@ -1,4 +1,5 @@
-"""Ops alerts storage (migration 18): current alert state + notification log + heartbeat.
+"""Ops alerts storage: current alert state + notification log + heartbeat (tables created by
+storage/migrations/m0018_ops_alerts.py).
 
 - ``ops_alerts`` — one row per alert fingerprint (``alertmanager:<fp>`` or
   ``worker:<sha256>``): the current state (firing|resolved) plus first/last seen.
@@ -20,57 +21,10 @@ import uuid
 from datetime import datetime, timedelta, UTC
 from typing import Any, cast
 
-import duckdb
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 OPS_ALERT_TABLES = ("ops_alerts", "ops_alert_events", "ops_monitoring_heartbeat")
-
-
-def migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_alerts (
-            fingerprint        VARCHAR PRIMARY KEY,
-            source             VARCHAR NOT NULL,      -- alertmanager | worker
-            alertname          VARCHAR NOT NULL,
-            severity           VARCHAR NOT NULL,
-            status             VARCHAR NOT NULL,      -- firing | resolved
-            environment        VARCHAR,               -- NULL = environment-neutral
-            labels             JSON NOT NULL DEFAULT '{}',
-            annotations        JSON NOT NULL DEFAULT '{}',
-            summary            VARCHAR,
-            starts_at          TIMESTAMPTZ,
-            ends_at            TIMESTAMPTZ,           -- resolved: end; worker firing: auto-resolve time
-            first_seen         TIMESTAMPTZ NOT NULL,
-            last_seen          TIMESTAMPTZ NOT NULL,
-            last_notified      TIMESTAMPTZ,           -- last state change (SSE ops_alert published)
-            notification_count INTEGER NOT NULL DEFAULT 1,
-            resolved_reason    VARCHAR                -- notified | ttl | stale (NULL while firing)
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ops_alerts_status ON ops_alerts (status, last_seen)")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_alert_events (
-            event_id     VARCHAR PRIMARY KEY,
-            received_at  TIMESTAMPTZ NOT NULL,
-            source       VARCHAR NOT NULL,
-            fingerprint  VARCHAR NOT NULL,
-            alertname    VARCHAR NOT NULL,
-            severity     VARCHAR NOT NULL,
-            status       VARCHAR NOT NULL,
-            group_key    VARCHAR,
-            received_by  VARCHAR NOT NULL,
-            payload      JSON NOT NULL
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ops_alert_events_at ON ops_alert_events (received_at)")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ops_monitoring_heartbeat (
-            source        VARCHAR PRIMARY KEY,
-            heartbeat_at  TIMESTAMPTZ NOT NULL,
-            received_by   VARCHAR NOT NULL
-        )
-    """)
 
 
 def _iso(v: Any) -> Any:
@@ -186,8 +140,9 @@ class OpsAlertRepo:
                         )
                     if cur is None:
                         changed = True
+                        # S608: column names from internal constants; values bound.
                         conn.execute(
-                            f"INSERT INTO ops_alerts ({', '.join(_ALERT_COLS)}) "
+                            f"INSERT INTO ops_alerts ({', '.join(_ALERT_COLS)}) "  # noqa: S608
                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
                             [
                                 a["fingerprint"],
@@ -262,8 +217,10 @@ class OpsAlertRepo:
                                 a["fingerprint"],
                             ],
                         )
+                    # S608: column names from internal constants; values bound.
                     row = conn.execute(
-                        f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts WHERE fingerprint = ?", [a["fingerprint"]]
+                        f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts WHERE fingerprint = ?",  # noqa: S608
+                        [a["fingerprint"]],
                     ).fetchone()
                     out.append(
                         {
@@ -342,8 +299,9 @@ class OpsAlertRepo:
 
         def _do() -> list[dict[str, Any]]:
             conn = self._db._db
+            # S608: column names from internal constants; values bound.
             rows = conn.execute(
-                f"UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'ttl', last_notified = ? "
+                f"UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'ttl', last_notified = ? "  # noqa: S608
                 "WHERE source = 'worker' AND status = 'firing' AND ends_at IS NOT NULL AND ends_at <= ? "
                 f"RETURNING {', '.join(_ALERT_COLS)}",
                 [now, now],
@@ -358,8 +316,9 @@ class OpsAlertRepo:
         cutoff = now - stale_after
 
         def _do() -> list[dict[str, Any]]:
+            # S608: column names from internal constants; values bound.
             rows = self._db._db.execute(
-                "UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'stale', ends_at = ?, "
+                "UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'stale', ends_at = ?, "  # noqa: S608
                 "last_notified = ? WHERE source = 'alertmanager' AND status = 'firing' AND last_seen < ? "
                 f"RETURNING {', '.join(_ALERT_COLS)}",
                 [now, now, cutoff],
@@ -378,8 +337,9 @@ class OpsAlertRepo:
         environments: frozenset[str] | None = None,
     ) -> builtins.list[dict[str, Any]]:
         where, params = self._filters(status, severities, since, environments)
+        # S608: column names from internal constants; values bound.
         sql = (
-            f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts {where} "
+            f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts {where} "  # noqa: S608
             "ORDER BY (status = 'firing') DESC, last_seen DESC, fingerprint LIMIT ?"
         )
 
@@ -392,8 +352,10 @@ class OpsAlertRepo:
         where, params = self._filters("firing", None, None, environments)
 
         def _do() -> dict[str, int]:
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             rows = self._db._db.execute(
-                f"SELECT severity, count(*) FROM ops_alerts {where} GROUP BY severity ORDER BY severity", params
+                f"SELECT severity, count(*) FROM ops_alerts {where} GROUP BY severity ORDER BY severity",  # noqa: S608
+                params,
             ).fetchall()
             return {r[0]: int(r[1]) for r in rows}
 
@@ -454,8 +416,10 @@ class OpsAlertRepo:
                 int(
                     cast(
                         tuple,
+                        # S608: composed from fixed internal SQL fragments; every value is bound.
                         conn.execute(
-                            f"SELECT count(*) FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut]
+                            f"SELECT count(*) FROM ops_alerts WHERE {res_pred}",  # noqa: S608
+                            [res_cut, res_cut],
                         ).fetchone(),
                     )[0]
                 )
@@ -478,7 +442,8 @@ class OpsAlertRepo:
                 if ev_cut:
                     conn.execute("DELETE FROM ops_alert_events WHERE received_at < ?", [ev_cut])
                 if res_cut:
-                    conn.execute(f"DELETE FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut])
+                    # S608: composed from fixed internal SQL fragments; every value is bound.
+                    conn.execute(f"DELETE FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut])  # noqa: S608
                 conn.execute("COMMIT")
             except Exception:
                 try:

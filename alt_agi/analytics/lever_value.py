@@ -521,44 +521,28 @@ async def load_signal_snapshots(
     closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
     explicit account environment, scoped to it."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
-    from alt_agi.storage.duckdb_repositories import isolation_clause  # noqa: PLC0415
+
+    # Through the storage facade (the known analytics -> storage edge, removed when these
+    # loaders move to the service layer — refactoring plan step 23).
+    from alt_agi.storage.duckdb_repositories import (  # noqa: PLC0415
+        AccountEvidenceQueries,
+        EvidenceWindow,
+        isolation_clause,
+    )
 
     research = snapshot_type == "SKIP_REPLAY"
     if research and environment not in ("paper", "live"):
         return []
     iso_sql, iso_params = isolation_clause(environment, not research)
-    col = "COALESCE(session_date, json_extract_string(payload, '$.session_date'))"
     # replays: only the drift monitor's SHADOW_SIMULATION rows (never fixtures)
     # SIGNALS: account-sourced rows from trusted producers; SKIP_REPLAY: the runner's
     # SHADOW_SIMULATION rows only (never fixtures / PUBLIC_OBSERVATION / other principals)
-    sql, params = trusted_evidence_sql(snapshot_type)
-    if strategy_id:
-        sql, params = sql + " AND strategy_id=?", [*params, strategy_id]
-    if start:
-        sql, params = sql + f" AND {col} >= ?", [*params, start]
-    if end:
-        sql, params = sql + f" AND {col} <= ?", [*params, end]
-
-    def _do() -> list[dict[str, Any]]:
-        rows = db._db.execute(
-            f"""SELECT snapshot_id, environment, source_type, session_date, recorded_at, payload
-                FROM snapshots WHERE snapshot_type=? AND {iso_sql}{sql}
-                ORDER BY recorded_at, snapshot_id""",
-            [snapshot_type, *iso_params, *params],
-        ).fetchall()
-        return [
-            {
-                "snapshot_id": r[0],
-                "environment": r[1],
-                "source_type": r[2],
-                "session_date": r[3],
-                "recorded_at": str(r[4]),
-                "payload": r[5],
-            }
-            for r in rows
-        ]
-
-    return await db.run_async(_do)
+    return await AccountEvidenceQueries(db).typed_snapshots(
+        snapshot_type,
+        isolation=(iso_sql, iso_params),
+        trusted=trusted_evidence_sql(snapshot_type),
+        window=EvidenceWindow(strategy_id, start, end),
+    )
 
 
 __all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "lever_registry", "parse_lever_effects"]

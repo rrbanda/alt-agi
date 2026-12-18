@@ -480,7 +480,7 @@ def test_migration_18_upgrades_from_17(tmp_path):
     finally:
         db2.close()
     # Idempotent: re-running the migration on an upgraded file is a no-op.
-    from alt_agi.storage.ops_alerts import migration_18_ops_alerts
+    from alt_agi.storage.migrations.m0018_ops_alerts import apply as migration_18_ops_alerts
     db3 = DuckDatabase(path)
     db3.connect()
     try:

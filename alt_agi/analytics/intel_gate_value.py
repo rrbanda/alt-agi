@@ -657,71 +657,24 @@ async def load_inputs(
     """Read the three inputs under ``isolation_clause(environment)`` (fail closed: no
     environment → PUBLIC_OBSERVATION only, which carries no account-scoped trades)."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
-    from alt_agi.storage.duckdb_repositories import isolation_clause  # noqa: PLC0415
+
+    # Through the storage facade (the known analytics -> storage edge, removed when these
+    # loaders move to the service layer — refactoring plan step 23).
+    from alt_agi.storage.duckdb_repositories import (  # noqa: PLC0415
+        AccountEvidenceQueries,
+        EvidenceWindow,
+        isolation_clause,
+    )
 
     iso_sql, iso_params = isolation_clause(environment, True)
     # defense in depth: account-sourced rows from trusted producers only (a PUBLIC_OBSERVATION
     # or untrusted-producer TRADE_OUTCOME / DECISION must never move a verdict)
     trusted = {st: trusted_evidence_sql(st) for st in ("TRADE_OUTCOME", "DECISION")}
 
-    def _window(col: str) -> tuple[str, list[Any]]:
-        sql, params = "", []
-        if strategy_id:
-            sql += " AND strategy_id=?"
-            params.append(strategy_id)
-        if start:
-            sql += f" AND {col} >= ?"
-            params.append(start)
-        if end:
-            sql += f" AND {col} <= ?"
-            params.append(end)
-        return sql, params
-
-    def _do() -> GateInputs:
-        conn = db._db
-        w_sql, w_params = _window("COALESCE(session_date, json_extract_string(payload, '$.session_date'))")
-        r_sql, r_params = _window("session_date")
-        snaps: dict[str, list[dict[str, Any]]] = {"TRADE_OUTCOME": [], "DECISION": []}
-        for stype in snaps:
-            rows = conn.execute(
-                f"""SELECT snapshot_id, environment, source_type, session_date, recorded_at, payload
-                    FROM snapshots WHERE snapshot_type=? AND {iso_sql}{trusted[stype][0]}{w_sql}
-                    ORDER BY recorded_at, snapshot_id""",
-                [stype, *iso_params, *trusted[stype][1], *w_params],
-            ).fetchall()
-            snaps[stype] = [
-                {
-                    "snapshot_id": r[0],
-                    "environment": r[1],
-                    "source_type": r[2],
-                    "session_date": r[3],
-                    "recorded_at": str(r[4]),
-                    "payload": r[5],
-                }
-                for r in rows
-            ]
-        rows = conn.execute(
-            f"""SELECT intelligence_id, environment, source_type, session_date, recorded_at, typed_output
-                FROM intelligence
-                WHERE typed_output_type='CandidateRanking' AND model_id='deterministic'
-                  AND status='COMPLETE' AND {iso_sql}{r_sql}
-                ORDER BY recorded_at, intelligence_id""",
-            [*iso_params, *r_params],
-        ).fetchall()
-        ranks = [
-            {
-                "intelligence_id": r[0],
-                "environment": r[1],
-                "source_type": r[2],
-                "session_date": r[3],
-                "recorded_at": str(r[4]),
-                "typed_output": r[5],
-            }
-            for r in rows
-        ]
-        return GateInputs(snaps["TRADE_OUTCOME"], snaps["DECISION"], ranks)
-
-    return await db.run_async(_do)
+    trades, decisions, ranks = await AccountEvidenceQueries(db).gate_inputs(
+        isolation=(iso_sql, iso_params), trusted=trusted, window=EvidenceWindow(strategy_id, start, end)
+    )
+    return GateInputs(trades, decisions, ranks)
 
 
 async def intelligence_gate_value(

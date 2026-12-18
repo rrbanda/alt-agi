@@ -1,6 +1,6 @@
 """Experiment loop storage — parameter catalogs and experiment lifecycle state.
 
-Tables (migration ``migration_experiment_loop``; registered in duckdb_database.MIGRATIONS):
+Tables (created by storage/migrations/m0014_experiment_loop.py; columns added by m0015/m0016):
 
 * ``experiment_catalogs`` — every distinct catalog body the runner published, keyed by
   its server content digest; ``catalog_version`` is the runner's params hash (same
@@ -25,7 +25,6 @@ import uuid
 from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
-import duckdb
 
 from alt_agi.analytics.experiment_eval import (
     baseline_changes,
@@ -54,75 +53,6 @@ FINAL_STATUSES = ("PROMOTED", "REJECTED")
 RETESTABLE_STATUSES = "('FAILED', 'NOT_RUNNABLE')"
 LEGACY_REASON = "created before the experiment loop (no variant)"
 
-_DDL = """
-CREATE TABLE IF NOT EXISTS experiment_catalogs (
-    catalog_digest     VARCHAR PRIMARY KEY,
-    catalog_version    VARCHAR NOT NULL,
-    params_digest      VARCHAR NOT NULL,
-    catalog            JSON NOT NULL,
-    published_by       VARCHAR,
-    recorded_at        TIMESTAMPTZ NOT NULL,
-    last_published_at  TIMESTAMPTZ NOT NULL
-);
-CREATE TABLE IF NOT EXISTS experiment_lifecycle (
-    experiment_id         VARCHAR PRIMARY KEY,
-    status                VARCHAR NOT NULL,
-    phase                 VARCHAR,
-    status_reasons        JSON,
-    variant               JSON,
-    variant_digest        VARCHAR,
-    catalog_version       VARCHAR,
-    evaluation_plan       JSON,
-    created_by            VARCHAR,
-    producer_run_id       VARCHAR,
-    claim_id              VARCHAR,
-    claimed_by            VARCHAR,
-    claimed_at            TIMESTAMPTZ,
-    claim_expires_at      TIMESTAMPTZ,
-    attempts              INTEGER NOT NULL DEFAULT 0,
-    last_error            VARCHAR,
-    verdict               VARCHAR,
-    primary_result_id     VARCHAR,
-    replication_verdict   VARCHAR,
-    replication_result_id VARCHAR,
-    provisional           BOOLEAN,
-    provisional_gaps      JSON,
-    pr_url                VARCHAR,
-    decided_by            VARCHAR,
-    decision_reference    VARCHAR,
-    decided_at            TIMESTAMPTZ,
-    created_at            TIMESTAMPTZ NOT NULL,
-    updated_at            TIMESTAMPTZ NOT NULL
-)
-"""
-
-
-def migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
-    """Create the catalog + lifecycle tables; experiments that predate the loop get a
-    NOT_RUNNABLE lifecycle row. Idempotent (IF NOT EXISTS / NOT IN)."""
-    for stmt in _DDL.strip().split(";\n"):
-        if stmt.strip():
-            conn.execute(stmt)
-    conn.execute(
-        "INSERT INTO experiment_lifecycle (experiment_id, status, status_reasons, attempts, "
-        "created_at, updated_at) "
-        "SELECT experiment_id, 'NOT_RUNNABLE', ?, 0, recorded_at, recorded_at FROM experiments "
-        "WHERE experiment_id NOT IN (SELECT experiment_id FROM experiment_lifecycle)",
-        [json.dumps([LEGACY_REASON])],
-    )
-    # Columns added after the first build of this migration (never deployed): keep files
-    # created by that build in step.
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS provisional BOOLEAN")
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS provisional_gaps JSON")
-
-
-def migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
-    """v1.5: per-ambiguity-mode verdicts ({"conservative", "optimistic"}) of the primary and
-    replication results. NULL = the runner posted no modes (provisional). Idempotent."""
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS mode_verdicts JSON")
-    conn.execute("ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS replication_mode_verdicts JSON")
-
-
 _FORWARD_COLUMNS = (
     ("promoted_at", "TIMESTAMPTZ"),  # promotion PR synced merged (forward window starts next session)
     ("sensitivity", "VARCHAR"),  # primary corners disagreed: ambiguity- / fidelity-bracket-sensitive
@@ -135,30 +65,6 @@ _FORWARD_COLUMNS = (
     ("reversal_pr_url", "VARCHAR"),
     ("reverted_at", "TIMESTAMPTZ"),
 )
-
-
-def migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
-    """v1.6 corner sensitivity + v1.7 forward confirmation columns. Experiments already
-    PROMOTED (merged before v1.7) enter MONITORING with ``promoted_at`` = their decision
-    time. Idempotent (ADD COLUMN IF NOT EXISTS; the backfill only touches PROMOTED rows)."""
-    for col, typ in _FORWARD_COLUMNS:
-        conn.execute(f"ALTER TABLE experiment_lifecycle ADD COLUMN IF NOT EXISTS {col} {typ}")
-    rows = conn.execute(
-        "SELECT experiment_id, variant, catalog_version, forward_state FROM experiment_lifecycle "
-        "WHERE status='PROMOTED'"
-    ).fetchall()
-    for exp_id, variant, version, fstate in rows:
-        # The forward baseline = the catalog ``current`` values the experiment was evaluated
-        # against (exactly what set_pr_state captures at a v1.7 merge). Without them a forward
-        # run would compare the deployed value with itself (false FORWARD_CONFIRMED).
-        cat = ExperimentLoopRepo._catalog_by_version_sync(conn, version)
-        fs = initial_forward_state(changed_params(_j(variant)), cat)
-        fs.update({k: v for k, v in (_j(fstate) or {}).items() if k not in fs or v})
-        conn.execute(
-            "UPDATE experiment_lifecycle SET status='MONITORING', forward_state=?, "
-            "promoted_at=coalesce(promoted_at, decided_at, updated_at) WHERE experiment_id=?",
-            [_dump(fs), exp_id],
-        )
 
 
 def initial_forward_state(overrides: dict[str, Any], catalog: dict[str, Any] | None) -> dict[str, Any]:
@@ -289,8 +195,9 @@ _JSON_COLS = {
     "forward_state",
     "forward_mode_verdicts",
 }
+# S608: column names from internal constants; values bound.
 _SELECT = (
-    "SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "
+    "SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "  # noqa: S608
     + ", ".join(f"l.{c}" for c in _LC_COLS)
     + " FROM experiments e LEFT JOIN experiment_lifecycle l USING (experiment_id)"
 )
@@ -423,8 +330,9 @@ class ExperimentLoopRepo:
                     normalized, reasons = None, [f"baseline changed ({', '.join(changed)})"]
             digest = variant_digest(normalized, new_cat) if normalized else None
             if digest:
+                # S608: composed from fixed internal SQL fragments; every value is bound.
                 dup = db.execute(
-                    "SELECT experiment_id FROM experiment_lifecycle WHERE variant_digest=? "
+                    "SELECT experiment_id FROM experiment_lifecycle WHERE variant_digest=? "  # noqa: S608
                     f"AND experiment_id<>? AND status NOT IN {RETESTABLE_STATUSES} LIMIT 1",
                     [digest, exp_id],
                 ).fetchone()
@@ -501,8 +409,9 @@ class ExperimentLoopRepo:
                     return {"result": "exists", "experiment_id": exp_id, "status": st[0] if st else None}
                 vd = lifecycle.get("variant_digest")
                 if vd:
+                    # S608: composed from fixed internal SQL fragments; every value is bound.
                     dup = db.execute(
-                        "SELECT experiment_id, status FROM experiment_lifecycle WHERE variant_digest=? "
+                        "SELECT experiment_id, status FROM experiment_lifecycle WHERE variant_digest=? "  # noqa: S608
                         f"AND status NOT IN {RETESTABLE_STATUSES} ORDER BY created_at LIMIT 1",
                         [vd],
                     ).fetchone()
@@ -568,8 +477,10 @@ class ExperimentLoopRepo:
                     now,
                     now,
                 ]
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"INSERT INTO experiment_lifecycle ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals
+                    f"INSERT INTO experiment_lifecycle ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",  # noqa: S608
+                    vals,
                 )
                 db.execute("COMMIT")
                 return {"result": "created", "experiment_id": exp_id, "status": lifecycle["status"]}
@@ -633,8 +544,9 @@ class ExperimentLoopRepo:
                     claimed = self._claim_forward_sync(db, latest, principal, now, ttl, forward)
                 if latest is not None and claimed is None and queued_phases:
                     self._restamp_queued_sync(db, latest, now)
+                    # S608: only ? placeholders are interpolated.
                     r = db.execute(
-                        "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "
+                        "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "  # noqa: S608
                         "JOIN experiments e USING (experiment_id) WHERE l.status='QUEUED' "
                         "AND coalesce(l.phase, 'primary') IN (" + ",".join("?" * len(queued_phases)) + ") "
                         "ORDER BY e.recorded_at, l.experiment_id LIMIT 1",
@@ -895,8 +807,9 @@ class ExperimentLoopRepo:
                             ]
                         )
                     )
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"UPDATE experiment_lifecycle SET {sets}, claim_id=NULL, claimed_by=NULL, claimed_at=NULL, "
+                    f"UPDATE experiment_lifecycle SET {sets}, claim_id=NULL, claimed_by=NULL, claimed_at=NULL, "  # noqa: S608
                     "claim_expires_at=NULL, last_error=NULL, updated_at=? WHERE experiment_id=?",
                     vals + [now, experiment_id],
                 )
@@ -933,8 +846,9 @@ class ExperimentLoopRepo:
         attempts += 1
         status = "FAILED" if attempts >= max_attempts else "QUEUED"
         reasons = [f"attempts exhausted ({attempts}/{max_attempts}): {error[:500]}"] if status == "FAILED" else None
+        # S608: composed from fixed internal SQL fragments; every value is bound.
         db.execute(
-            "UPDATE experiment_lifecycle SET status=?, attempts=?, last_error=?, claim_id=NULL, "
+            "UPDATE experiment_lifecycle SET status=?, attempts=?, last_error=?, claim_id=NULL, "  # noqa: S608
             "claimed_by=NULL, claimed_at=NULL, claim_expires_at=NULL, updated_at=?"
             + (", status_reasons=?" if reasons else "")
             + " WHERE experiment_id=?",
@@ -1131,8 +1045,9 @@ class ExperimentLoopRepo:
                 if phase == "primary":
                     sets += ", sensitivity=?"
                     vals.append(sensitivity)
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",
+                    f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",  # noqa: S608
                     vals + [now, experiment_id],
                 )
                 db.execute("COMMIT")
@@ -1335,8 +1250,9 @@ class ExperimentLoopRepo:
             return {}
 
         def _do():
+            # S608: only ? placeholders are interpolated.
             return self._db._db.execute(
-                "SELECT result_id, result, recorded_at FROM experiment_results WHERE result_id IN ("
+                "SELECT result_id, result, recorded_at FROM experiment_results WHERE result_id IN ("  # noqa: S608
                 + ",".join("?" * len(ids))
                 + ")",
                 ids,

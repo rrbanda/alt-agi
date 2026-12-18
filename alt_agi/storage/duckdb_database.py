@@ -7,7 +7,8 @@ Design:
 - Explicit BEGIN/COMMIT/ROLLBACK for all multi-statement operations.
 - Reconnect on transient connection errors (one retry, then re-raise).
 - Schema version tracked in metadata.schema_version; ordered, idempotent
-  migrations (``MIGRATIONS``) upgrade an existing file in place at connect.
+  migrations (``MIGRATIONS``, one frozen module each in ``storage/migrations``) upgrade
+  an existing file in place at connect.
 """
 
 from __future__ import annotations
@@ -23,115 +24,16 @@ from collections.abc import Callable
 
 import duckdb
 
+from alt_agi.storage import migrations as _migrations
+from alt_agi.storage.migrations import BASE_SCHEMA
+
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
-# Version-1 base schema. Never edit: it is the starting point every database is
-# brought up from (fresh files run it, then all migrations). Schema changes go in
-# MIGRATIONS below so existing production files are upgraded in place.
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS metadata (
-    key    VARCHAR PRIMARY KEY,
-    value  VARCHAR NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS snapshots (
-    snapshot_id      VARCHAR PRIMARY KEY,
-    snapshot_type    VARCHAR NOT NULL,
-    installation_id  VARCHAR NOT NULL,
-    environment      VARCHAR NOT NULL,
-    account_ref      VARCHAR NOT NULL,
-    strategy_id      VARCHAR NOT NULL,
-    strategy_version VARCHAR NOT NULL,
-    config_digest    VARCHAR NOT NULL,
-    session_id       VARCHAR,
-    session_date     VARCHAR,
-    data_feed        VARCHAR NOT NULL,
-    source_type      VARCHAR NOT NULL,
-    quality          VARCHAR NOT NULL,
-    content_digest   VARCHAR NOT NULL,
-    observed_at      TIMESTAMPTZ NOT NULL,
-    available_at     TIMESTAMPTZ NOT NULL,
-    recorded_at      TIMESTAMPTZ NOT NULL,
-    payload          JSON NOT NULL,
-    limitations      JSON NOT NULL DEFAULT '[]',
-    source_ref       VARCHAR NOT NULL DEFAULT ''
-);
-
-CREATE INDEX IF NOT EXISTS idx_snap_context  ON snapshots (installation_id, environment, account_ref, strategy_id, strategy_version, config_digest, session_date, source_type);
-CREATE INDEX IF NOT EXISTS idx_snap_type     ON snapshots (snapshot_type);
-CREATE INDEX IF NOT EXISTS idx_snap_digest   ON snapshots (content_digest);
-CREATE INDEX IF NOT EXISTS idx_snap_recorded ON snapshots (recorded_at);
-CREATE INDEX IF NOT EXISTS idx_snap_session  ON snapshots (session_date, snapshot_type);
-
-CREATE TABLE IF NOT EXISTS intelligence (
-    intelligence_id    VARCHAR PRIMARY KEY,
-    producer_run_id    VARCHAR NOT NULL,
-    skill_name         VARCHAR NOT NULL,
-    skill_version      VARCHAR NOT NULL,
-    model_id           VARCHAR NOT NULL,
-    installation_id    VARCHAR NOT NULL,
-    environment        VARCHAR NOT NULL,
-    account_ref        VARCHAR NOT NULL,
-    strategy_id        VARCHAR NOT NULL,
-    strategy_version   VARCHAR NOT NULL,
-    config_digest      VARCHAR NOT NULL,
-    session_id         VARCHAR,
-    session_date       VARCHAR,
-    data_feed          VARCHAR NOT NULL,
-    source_type        VARCHAR NOT NULL,
-    input_snapshot_ids JSON NOT NULL DEFAULT '[]',
-    as_of              TIMESTAMPTZ NOT NULL,
-    valid_until        TIMESTAMPTZ NOT NULL,
-    status             VARCHAR NOT NULL,
-    evidence           JSON NOT NULL DEFAULT '[]',
-    findings           JSON NOT NULL DEFAULT '[]',
-    metrics            JSON NOT NULL DEFAULT '{}',
-    typed_output       JSON,
-    typed_output_type  VARCHAR NOT NULL DEFAULT '',
-    summary            VARCHAR NOT NULL DEFAULT '',
-    limitations        JSON NOT NULL DEFAULT '[]',
-    supersedes_id      VARCHAR,
-    recorded_at        TIMESTAMPTZ NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_intel_context  ON intelligence (installation_id, environment, account_ref, strategy_id, config_digest, session_date, source_type);
-CREATE INDEX IF NOT EXISTS idx_intel_skill    ON intelligence (skill_name, skill_version);
-CREATE INDEX IF NOT EXISTS idx_intel_as_of    ON intelligence (as_of);
-CREATE INDEX IF NOT EXISTS idx_intel_valid    ON intelligence (valid_until);
-CREATE INDEX IF NOT EXISTS idx_intel_recorded ON intelligence (recorded_at);
-CREATE INDEX IF NOT EXISTS idx_intel_status   ON intelligence (status);
-CREATE INDEX IF NOT EXISTS idx_intel_type     ON intelligence (typed_output_type);
-CREATE INDEX IF NOT EXISTS idx_intel_session  ON intelligence (session_date, skill_name);
-
-CREATE TABLE IF NOT EXISTS experiments (
-    experiment_id VARCHAR PRIMARY KEY,
-    hypothesis    VARCHAR NOT NULL,
-    spec          JSON NOT NULL,
-    created_at    TIMESTAMPTZ NOT NULL,
-    recorded_at   TIMESTAMPTZ NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS experiment_results (
-    result_id     VARCHAR PRIMARY KEY,
-    experiment_id VARCHAR NOT NULL REFERENCES experiments(experiment_id),
-    source_type   VARCHAR NOT NULL,
-    result        JSON NOT NULL,
-    recorded_at   TIMESTAMPTZ NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_expr_id ON experiment_results (experiment_id);
-
-CREATE TABLE IF NOT EXISTS quarantine_log (
-    record_id             VARCHAR NOT NULL,
-    record_type           VARCHAR NOT NULL,
-    quarantine_reason     VARCHAR NOT NULL,
-    quarantined_at        TIMESTAMPTZ NOT NULL,
-    original_source_type  VARCHAR,
-    quarantine_note       VARCHAR
-);
-CREATE INDEX IF NOT EXISTS idx_quarantine_id  ON quarantine_log (record_id);
-CREATE INDEX IF NOT EXISTS idx_quarantine_at  ON quarantine_log (quarantined_at);
-"""
+# Version-1 base schema (frozen in storage/migrations/m0001_base_schema.py). Never edit:
+# schema changes are new modules in storage/migrations so existing production files are
+# upgraded in place.
+_SCHEMA = BASE_SCHEMA
 
 
 def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
@@ -182,271 +84,36 @@ def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
         )
 
 
-def _migration_2_content_digests(conn: duckdb.DuckDBPyConnection) -> None:
-    """Add server-computed content digest columns and backfill existing rows."""
-    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
-    conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS canonical_digest VARCHAR")
-    conn.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
-    conn.execute("ALTER TABLE experiment_results ADD COLUMN IF NOT EXISTS content_digest VARCHAR")
-    backfill_digests(conn)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_supersedes ON intelligence (supersedes_id)")
-
-
-def _migration_3_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
-    """Server-assigned provenance: the authenticated principal that wrote each record."""
-    conn.execute("ALTER TABLE intelligence ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
-
-
-def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
-    """Strategy-neutral market-wide public records + point-in-time read indexes.
-
-    1. PUBLIC_OBSERVATION MarketRegimeAssessment / PremktScanResult rows written with a
-       concrete strategy_id (e.g. ALT-ORB-01) are re-stamped with the reserved
-       MARKET_WIDE_STRATEGY_ID, and their content_digest is recomputed, so the
-       deploy-day pipeline run (which now writes __market__) finds, supersedes and
-       idempotently replays them instead of 409-ing. Quarantined rows are left as-is
-       (audit-only). Idempotent: only rows not already stamped are touched.
-    2. Indexes for known_at reads: quarantine_log (record_type, record_id) for the
-       as-of-known_at source_type join, and intelligence (strategy_id,
-       typed_output_type, recorded_at) for strategy-scoped point-in-time listings.
-    """
-    _restamp_market_wide(conn, ("MarketRegimeAssessment", "PremktScanResult"))
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
-        "ON intelligence (strategy_id, typed_output_type, recorded_at)"
-    )
-
-
-def _restamp_market_wide(conn: duckdb.DuckDBPyConnection, typed_output_types) -> None:
-    """Re-stamp PUBLIC_OBSERVATION rows of ``typed_output_types`` with __market__ and
-    recompute their content_digest. Idempotent (only unstamped rows are touched)."""
-    from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID  # noqa: PLC0415
-    from alt_agi.storage.digests import intelligence_digest  # noqa: PLC0415
-
-    types = sorted(typed_output_types)
-    placeholders = ",".join("?" * len(types))
-    cur = conn.execute(
-        f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "
-        f"AND typed_output_type IN ({placeholders}) AND strategy_id <> ?",
-        [*types, MARKET_WIDE_STRATEGY_ID],
-    )
-    cols = [d[0] for d in cur.description]
-    for r in cur.fetchall():
-        row = dict(zip(cols, r))
-        row["strategy_id"] = MARKET_WIDE_STRATEGY_ID
-        conn.execute(
-            "UPDATE intelligence SET strategy_id=?, content_digest=? WHERE intelligence_id=?",
-            [MARKET_WIDE_STRATEGY_ID, intelligence_digest(row), row["intelligence_id"]],
-        )
-
-
-def _migration_8_market_wide_event_risk(conn: duckdb.DuckDBPyConnection) -> None:
-    """EventCalendar / EligibilityAssessment became market-wide typed outputs: re-stamp
-    any PUBLIC_OBSERVATION row written with a concrete strategy_id as __market__ (the
-    pipeline already wrote them as __market__, so this normally touches nothing)."""
-    _restamp_market_wide(conn, ("EventCalendar", "EligibilityAssessment"))
-
-
-def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
-    """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
-    from alt_agi.extractors.store import migration_6_extractor_runs  # noqa: PLC0415
-
-    migration_6_extractor_runs(conn)
-
-
-def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_runs — one row per agent-tier run (post-close debrief / on-demand skill).
-
-    ``run_id`` is minted by alt-agi before the run is submitted and is the
-    producer_run_id stamped on every record the run writes; ``harness_run_id`` is the
-    gateway's own id (Hermes ``run_…``) used for status/stop calls.
-    """
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_runs (
-            run_id              VARCHAR PRIMARY KEY,
-            harness_run_id      VARCHAR,
-            skill               VARCHAR NOT NULL,
-            trigger             VARCHAR NOT NULL,
-            args                JSON,
-            session_date        VARCHAR,
-            status              VARCHAR NOT NULL,
-            started_at          TIMESTAMPTZ NOT NULL,
-            finished_at         TIMESTAMPTZ,
-            usage               JSON,
-            runtime             JSON,
-            tools_called        JSON,
-            skill_loaded        BOOLEAN NOT NULL DEFAULT FALSE,
-            verified            BOOLEAN NOT NULL DEFAULT FALSE,
-            error               VARCHAR,
-            produced_record_ids JSON,
-            requested_by        VARCHAR
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_skill ON agent_runs (skill, session_date)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_runs_started ON agent_runs (started_at)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_intel_producer_run ON intelligence (producer_run_id)")
-
-
-def _migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_evidence — per-run evidence ledger (DDL owned by storage/evidence_ledger.py)."""
-    from alt_agi.storage.evidence_ledger import migration_9_agent_evidence  # noqa: PLC0415
-
-    migration_9_agent_evidence(conn)
-
-
-def _migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_findings — reviewable agent findings (DDL owned by storage/agent_findings.py)."""
-    from alt_agi.storage.agent_findings import migration_10_agent_findings  # noqa: PLC0415
-
-    migration_10_agent_findings(conn)
-
-
 # Post-session snapshot types whose payload ``session_date`` names the session they
 # describe. Only these get an inferred session_date (POST /v1/snapshots, backend import,
 # migration 11); every other type (CANDIDATES, MARKET, UNIVERSE, …) keeps exactly the
 # context the producer sent.
 SESSION_DATE_INFERRED_TYPES = frozenset({"TRADE_OUTCOME", "EXECUTIONS", "PERFORMANCE"})
 
-
-def _migration_11_snapshot_session_date(conn: duckdb.DuckDBPyConnection) -> None:
-    """Backfill snapshots.session_date from the payload's ISO session_date where NULL.
-
-    alt-backend's orb_eod published TRADE_OUTCOME without context.session_date, so the
-    debrief's session-scoped reads never found them. POST /v1/snapshots now infers the
-    date from ``payload.session_date`` for the post-session types only
-    (``SESSION_DATE_INFERRED_TYPES``: TRADE_OUTCOME, EXECUTIONS, PERFORMANCE); this
-    applies the same rule to stored rows. The canonical digest is NOT recomputed: an
-    inferred date is excluded from the digest at insert time too, so replays stay
-    idempotent. Idempotent (NULLs only).
-    """
-    types = sorted(SESSION_DATE_INFERRED_TYPES)
-    conn.execute(
-        r"""
-        UPDATE snapshots
-           SET session_date = json_extract_string(payload, '$.session_date')
-         WHERE session_date IS NULL
-           AND snapshot_type IN ("""
-        + ", ".join("?" for _ in types)
-        + r""")
-           AND regexp_full_match(coalesce(json_extract_string(payload, '$.session_date'), ''),
-                                 '\d{4}-\d{2}-\d{2}')
-           AND try_cast(json_extract_string(payload, '$.session_date') AS DATE) IS NOT NULL
-    """,
-        types,
-    )
-    # Agent-run outcome (published | no_op) — a run may legitimately end with "nothing to
-    # review" when the relevant reads returned zero rows (agent_tier/service.py).
-    conn.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS outcome VARCHAR")
-    conn.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS outcome_detail JSON")
-
-
-def _migration_12_agent_findings_rebuild(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_findings: environment column + (kind, strategy_id, skill, statement_hash)
-    key for files created by an earlier build of migration 10 (never deployed to
-    production; production is schema 8). Rebuilt, not altered in place — see
-    storage/agent_findings.migration_12_rebuild_agent_findings."""
-    from alt_agi.storage.agent_findings import migration_12_rebuild_agent_findings  # noqa: PLC0415
-
-    migration_12_rebuild_agent_findings(conn)
-
-
-def _migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
-    """agent_finding_issues — GitHub issue per escalated finding (DDL in storage/agent_findings.py)."""
-    from alt_agi.storage.agent_findings import migration_13_agent_finding_issues  # noqa: PLC0415
-
-    migration_13_agent_finding_issues(conn)
-
-
-def _migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
-    """experiment_catalogs + experiment_lifecycle (DDL owned by storage/experiment_loop.py).
-    Self-contained and idempotent: renumbering it on a rebase only changes its MIGRATIONS entry."""
-    from alt_agi.storage.experiment_loop import migration_experiment_loop  # noqa: PLC0415
-
-    migration_experiment_loop(conn)
-
-
-def _migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
-    """experiment_lifecycle.mode_verdicts / replication_mode_verdicts (v1.5 ambiguity robustness)."""
-    from alt_agi.storage.experiment_loop import migration_ambiguity_mode_verdicts  # noqa: PLC0415
-
-    migration_ambiguity_mode_verdicts(conn)
-
-
-def _migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
-    """experiment_lifecycle corner sensitivity (v1.6) + forward confirmation columns (v1.7);
-    PROMOTED → MONITORING (DDL owned by storage/experiment_loop.py)."""
-    from alt_agi.storage.experiment_loop import migration_forward_confirmation  # noqa: PLC0415
-
-    migration_forward_confirmation(conn)
-
-
+# metadata key: the instant snapshots.produced_by appeared (migration 17).
 SNAPSHOT_PRODUCED_BY_SINCE_KEY = "snapshots_produced_by_since"
 
+# Ordered (version, description, fn) — one frozen module per migration in
+# storage/migrations (apply_schema reads this module attribute).
+MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = list(_migrations.MIGRATIONS)
 
-def _migration_17_snapshot_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
-    """snapshots.produced_by — the authenticated principal (or in-process importer) that
-    wrote each snapshot. Existing rows stay NULL (legacy); the instant the column appeared
-    is kept in metadata so a NULL row recorded later is never treated as legacy."""
-    conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
-    conn.execute(
-        "INSERT OR IGNORE INTO metadata VALUES (?, ?)",
-        [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(UTC).isoformat()],
-    )
-
-
-def _migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
-    """ops_alerts / ops_alert_events / ops_monitoring_heartbeat (DDL in storage/ops_alerts.py)."""
-    from alt_agi.storage.ops_alerts import migration_18_ops_alerts  # noqa: PLC0415
-
-    migration_18_ops_alerts(conn)
-
-
-# Ordered (version, description, fn). Each fn must be idempotent (IF NOT EXISTS,
-# backfill only NULLs) so a crash between DDL and the version bump is safe.
-MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
-    (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
-    (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
-    (
-        4,
-        "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
-        _migration_4_market_wide_and_pit,
-    ),
-    # 5 intentionally unused (the eligibility/alerting work needed no schema change).
-    (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
-    (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
-    (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
-    (9, "agent_evidence — per-run evidence ledger (server-minted evidence ids)", _migration_9_agent_evidence),
-    (10, "agent_findings — reviewable agent findings (value measurement)", _migration_10_agent_findings),
-    (
-        11,
-        "snapshots.session_date from payload (TRADE_OUTCOME/EXECUTIONS/PERFORMANCE); agent_runs.outcome",
-        _migration_11_snapshot_session_date,
-    ),
-    (
-        12,
-        "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
-        _migration_12_agent_findings_rebuild,
-    ),
-    (
-        13,
-        "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
-        _migration_13_agent_finding_issues,
-    ),
-    (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
-    (15, "experiment_lifecycle per-ambiguity-mode verdicts (v1.5)", _migration_ambiguity_mode_verdicts),
-    (
-        16,
-        "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
-        _migration_forward_confirmation,
-    ),
-    (17, "snapshots.produced_by — server-assigned snapshot provenance", _migration_17_snapshot_produced_by),
-    (
-        18,
-        "ops alerts — Alertmanager/worker alert state, notification log, monitoring heartbeat",
-        _migration_18_ops_alerts,
-    ),
-]
+# Former in-module names of the migration functions (kept importable).
+_migration_2_content_digests = _migrations.m0002_content_digests.apply
+_migration_3_produced_by = _migrations.m0003_produced_by.apply
+_migration_4_market_wide_and_pit = _migrations.m0004_market_wide_and_pit.apply
+_migration_6_extractor_runs = _migrations.m0006_extractor_runs.apply
+_migration_7_agent_runs = _migrations.m0007_agent_runs.apply
+_migration_8_market_wide_event_risk = _migrations.m0008_market_wide_event_risk.apply
+_migration_9_agent_evidence = _migrations.m0009_agent_evidence.apply
+_migration_10_agent_findings = _migrations.m0010_agent_findings.apply
+_migration_11_snapshot_session_date = _migrations.m0011_snapshot_session_date.apply
+_migration_12_agent_findings_rebuild = _migrations.m0012_agent_findings_rebuild.apply
+_migration_13_agent_finding_issues = _migrations.m0013_agent_finding_issues.apply
+_migration_experiment_loop = _migrations.m0014_experiment_loop.apply
+_migration_ambiguity_mode_verdicts = _migrations.m0015_ambiguity_mode_verdicts.apply
+_migration_forward_confirmation = _migrations.m0016_forward_confirmation.apply
+_migration_17_snapshot_produced_by = _migrations.m0017_snapshot_produced_by.apply
+_migration_18_ops_alerts = _migrations.m0018_ops_alerts.apply
 
 BASE_SCHEMA_VERSION = 1
 LATEST_SCHEMA_VERSION = max([BASE_SCHEMA_VERSION] + [m[0] for m in MIGRATIONS])
@@ -624,7 +291,8 @@ class DuckDatabase:
             counts: dict[str, int] = {}
             for t in tables:
                 try:
-                    row = self._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()
+                    # S608: table name from an internal constant list.
+                    row = self._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()  # noqa: S608
                     counts[t] = row[0] if row else 0
                 except Exception:
                     counts[t] = -1

@@ -56,6 +56,7 @@ from typing import Any
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.agent_records import AgentRecordQueries
 from alt_agi.storage.evidence_ledger import EvidenceLedgerRepo
 
 
@@ -1092,32 +1093,12 @@ async def check_write(kind: str, body: dict[str, Any], run_id: str) -> list[str]
 
 async def run_grounding_problems(run_id: str) -> list[str]:
     """Re-check every record a run produced against its ledger (run verification)."""
-    db = get_duck()
-
-    def _load():
-        conn = db._db
-        intel = conn.execute(
-            "SELECT intelligence_id, evidence, typed_output, typed_output_type, skill_name, summary, "
-            "session_date, strategy_id, environment FROM intelligence "
-            "WHERE producer_run_id=?",
-            [run_id],
-        ).fetchall()
-        exps = conn.execute(
-            "SELECT experiment_id, spec FROM experiments WHERE json_extract_string(spec, '$.producer_run_id')=?",
-            [run_id],
-        ).fetchall()
-        results = conn.execute(
-            "SELECT result_id, result FROM experiment_results WHERE json_extract_string(result, '$.producer_run_id')=?",
-            [run_id],
-        ).fetchall()
-        return intel, exps, results
-
     import json  # noqa: PLC0415
 
     def _j(v):
         return json.loads(v) if isinstance(v, str) else v
 
-    intel, exps, results = await db.run_async(_load)
+    intel, exps, results = await AgentRecordQueries(get_duck()).grounding_records(run_id)
     problems: list[str] = []
     for iid, evidence, typed, tot, skill, summary, session_date, strategy_id, environment in intel:
         body = {

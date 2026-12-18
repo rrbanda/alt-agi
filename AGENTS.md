@@ -121,8 +121,15 @@ alt_agi/
 │   ├── proof_card.py     # ExperimentProofCard (GET /v1/experiments/{id}/proof)
 │   └── export_schemas.py # regenerates contracts/v1/*.json + index.json
 ├── storage/
-│   ├── duckdb_database.py    # DuckDatabase: single-writer executor, _SCHEMA (frozen v1) + MIGRATIONS
-│   ├── duckdb_repositories.py # Snapshot/Intelligence/Experiment/Purge repos, isolation_clause(), pit_relation()
+│   ├── duckdb_database.py    # DuckDatabase: single-writer executor, apply_schema(), MIGRATIONS (from migrations/)
+│   ├── migrations/           # one frozen, self-contained module per schema version (m0001 base DDL … m0018);
+│   │                         # imports only stdlib/duckdb/migrations._* (tests/unit/test_migrations_frozen.py)
+│   ├── repos/                # ALL SQL lives under storage/ (guard: tests/unit/test_storage_boundary.py):
+│   │                         # isolation.py (isolation_clause, strategy_clause, pit_relation), common.py
+│   │                         # (ConflictError, now_utc, insert_once, in_transaction), snapshots / intelligence /
+│   │                         # experiments / purge / quarantine repos, extractor_runs, freshness, agent_value,
+│   │                         # agent_records, account_evidence (query objects for agent_tier / analytics / ops)
+│   ├── duckdb_repositories.py # re-export facade over repos/ (existing imports keep working)
 │   ├── digests.py            # canonical SHA-256 content digests (idempotency / conflict detection)
 │   ├── ops_store.py          # kill-switch state + append-only risk_halt_events / admin_audit_log
 │   ├── agent_runs.py         # agent_runs ledger
@@ -681,8 +688,11 @@ one uvicorn worker.**
 (kill switch, restored at startup — a halted system stays halted), `risk_halt_events` and
 `admin_audit_log` (append-only, never updated/deleted/purged).
 
-**Schema versioning:** `metadata.schema_version` (int). `_SCHEMA` is the frozen v1 DDL; every change is an
-ordered, idempotent `MIGRATIONS` entry applied at connect in a transaction. A file newer than the code
+**Schema versioning:** `metadata.schema_version` (int). `_SCHEMA` (= `storage/migrations/m0001_base_schema.py`)
+is the frozen v1 DDL; every change is an ordered, idempotent `MIGRATIONS` entry — one frozen module
+`storage/migrations/mNNNN_<name>.py` (`VERSION`, `DESCRIPTION`, `apply(conn)`) — applied at connect in a
+transaction. The ops tables stay outside the chain (`ops_store.init_ops_schema`, CREATE IF NOT EXISTS on
+every connect). A file newer than the code
 refuses to start (rollback = restore a pre-upgrade backup with the old image; never hand-edit
 `schema_version`). Never edit `_SCHEMA` — add a migration. `LATEST_SCHEMA_VERSION = 18`:
 

@@ -74,7 +74,7 @@ class DuckConnRecorder:
         self._lock = threading.Lock()
 
     def record(self, row: dict[str, Any]) -> bool:
-        from alt_agi.extractors.store import insert_run_sync  # noqa: PLC0415
+        from alt_agi.storage.repos.extractor_runs import insert_run_sync  # noqa: PLC0415
 
         with self._lock:
             insert_run_sync(self._conn, row)
