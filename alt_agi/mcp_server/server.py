@@ -761,6 +761,32 @@ async def get_portfolio_analytics(ctx: Context, portfolio_snapshot_id: str = Fie
 
 
 @mcp.tool(description=(
+    "Read-only, deterministic intelligence-gate value check: does the AI gate (approved / doubtful / "
+    "unranked tiers) improve realized results versus trading without it? Joins TRADE_OUTCOME trades to "
+    "the recorded tier and counterfactual size; returns per-tier P&L / win rate, the gate effect "
+    "(pnl_with_gate - pnl_without_gate, assuming identical fills), and a verdict COLLECTING | HELPS | "
+    "HURTS | NO_DETECTABLE_EFFECT with a seeded bootstrap, plus what data is missing. include_trades=true "
+    "adds the per-trade rows."))
+@_compact_result
+async def get_intelligence_gate_value(
+    ctx: Context,
+    environment: Literal["paper", "live"] = "paper",
+    strategy_id: STRATEGY = "ALT-ORB-01",
+    start: DATE | None = None,
+    end: DATE | None = None,
+    include_trades: bool = False,
+) -> dict[str, Any]:
+    params = {"environment": environment, "strategy_id": strategy_id, "start": start, "end": end}
+    data = await _call(ctx, "GET", "/v1/analytics/intelligence-gate",
+                       params={k: v for k, v in params.items() if v is not None})
+    if not include_trades and isinstance(data, dict):
+        data = {**data, "trades": [], "trades_omitted": len(data.get("trades") or [])}
+    return await _record_evidence(ctx, "get_intelligence_gate_value", {**params, "include_trades": include_trades},
+                                  data, source="alt-agi:analytics/intelligence-gate",
+                                  source_reference=_query_ref("analytics/intelligence-gate", params))
+
+
+@mcp.tool(description=(
     "Safe arithmetic over recorded evidence: bind variables to evidence references (" + REF_HELP +
     ") and evaluate an expression with + - * / // % ** (exponent <= 16), [i] / [a:b] on lists and "
     "abs, sqrt, round, len, sum, min, max, mean, median, stdev. No other syntax. The result is "
@@ -1251,4 +1277,5 @@ TOOL_NAMES = (
     "get_performance", "get_execution_analytics", "get_portfolio_analytics", "list_experiments",
     "get_experiment", "get_experiment_catalog", "get_experiment_proof", "get_market_data", "calc", "publish_advisory_analysis", "publish_session_debrief",
     "publish_execution_analysis", "create_experiment", "publish_experiment_result", "report_no_op",
+    "get_intelligence_gate_value",
 )

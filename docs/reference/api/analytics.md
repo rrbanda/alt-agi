@@ -212,6 +212,64 @@ curl "http://localhost:8090/v1/analytics/timeseries?strategy_id=ALT-ORB-01&skill
 
 ---
 
+## `GET /v1/analytics/intelligence-gate`
+
+**Does the AI intelligence gate improve results versus trading without it?** Deterministic (no LLM),
+read scope. Also exposed as the read-only MCP tool `get_intelligence_gate_value`.
+
+**Query parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `environment` | `paper` | `paper` / `live` / `public`. Enforced against the token's `environments` (the default too); `public` sees no account-scoped trades. |
+| `strategy_id` | `ALT-ORB-01` | |
+| `start`, `end` | all sessions | Inclusive session dates. |
+| `min_sessions`, `min_gated_trades` | `20`, `30` | COLLECTING thresholds. |
+| `allow_rule_derived` | `false` | Use the published ×0.5 rule for doubtful trades with no recorded counterfactual (flagged `rule_derived`). |
+| `doubtful_sizing_applied` | `false` | The worker's `ALT_AGI_DOUBTFUL_SIZING_ENABLED` for decisions that do not say (false = observe-only: traded size is the no-gate size). |
+
+**Inputs** (stored in alt-agi): TRADE_OUTCOME snapshots (realized trades), DECISION snapshots (the worker's
+decision attribution: tier, `baseline_quantity`, `shadow_quantity` = `doubtful_counterfactual_qty`,
+`actual_quantity`; imported best-effort by the post-close import) and alt-agi's deterministic
+CandidateRanking (tier only, when no DECISION record — a fallback that can disagree with what the worker
+recorded).
+
+**Definitions.** The gate only changes the size of `doubtful` symbols. For a doubtful trade,
+`g = shadow_quantity / baseline_quantity`; observe-only: `qty_without_gate` = traded qty,
+`qty_with_gate = floor(qty × g)`; applied: `qty_with_gate` = traded qty, `qty_without_gate = floor(qty / g)`.
+`pnl_* = (gross_pnl / qty) × qty_*`; `gate_effect = pnl_with_gate − pnl_without_gate` (positive = the gate
+helped). A session is *complete* when every trade is evaluable; only complete sessions enter the verdict.
+
+**Verdict:** `COLLECTING` (fewer complete sessions or gated trades than the thresholds), `HELPS` / `HURTS`
+(the 95% percentile-bootstrap CI of the mean session effect — 5000 resamples, fixed seed — is entirely
+above / below 0), otherwise `NO_DETECTABLE_EFFECT`.
+
+**Caveats** (also in the response): the counterfactual assumes identical fills; gate-rejected symbols
+have no outcome and are not counted; regime multipliers and the deterministic-model haircut are not
+attributed (not stored per decision); gross P&L only.
+
+**Response** (`contracts/v1/intelligence_gate_value.json`, abridged):
+
+```json
+{
+  "method_version": "intel-gate-value-v1",
+  "environment": "paper",
+  "verdict": {"verdict": "COLLECTING", "reason": "...", "evaluable_sessions": 0, "gated_trades": 0,
+              "significance": {"n": 0, "resamples": 5000, "seed": 1729, "mean": null,
+                               "ci_low": null, "ci_high": null}},
+  "per_tier": {"approved": {"n_trades": 1, "total_pnl": 30.0, "mean_pnl": 30.0, "wins": 1, "win_rate": 1.0}},
+  "gate_effect": {"n_evaluable_trades": 1, "total_gate_effect": 0.0, "counterfactual_sources": {"missing": 3}},
+  "by_environment": {"paper": {"per_tier": {}, "gate_effect": {}, "n_sessions": 1}},
+  "sessions": [{"session_date": "2030-01-02", "complete": false, "gate_effect": 0.0}],
+  "trades": [{"symbol": "DDDD", "tier": "doubtful", "tier_source": "ranking", "counterfactual_source": "missing"}],
+  "data_availability": {"decision_sessions": 0, "trades_tier_from_ranking": 4},
+  "missing": ["No DECISION (decision-attribution) snapshots are stored ..."],
+  "definitions": {}, "caveats": []
+}
+```
+
+---
+
 ## Next steps
 
 - [Dashboard Integration Guide](../../guides/dashboard-integration.md) — using timeseries for live charts

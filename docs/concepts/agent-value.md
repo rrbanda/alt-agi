@@ -258,6 +258,14 @@ is not running), `AltAgiAgentNoValueYet` (info, verdict NO_VALUE_YET for a day).
 The older `assessment` sentence (below) is still reported; it depends on human reviews and
 is informational in an autonomous deployment.
 
+### Not part of this verdict: the intelligence-gate value check
+
+Whether the deterministic intelligence gate improves P&L is measured separately by
+`GET /v1/analytics/intelligence-gate` (see [Analytics](../reference/api/analytics.md)). It is an
+automatic, deterministic signal, but it grades the deterministic CandidateRanking the worker gates on,
+not the agent tier, so it is deliberately not counted in `value_verdict`. Surfacing it next to the agent
+verdict is a follow-up.
+
 ## Cost controls
 
 - `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` and `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` (default 0 =
