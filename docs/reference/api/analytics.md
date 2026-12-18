@@ -230,7 +230,7 @@ read scope. Also exposed as the read-only MCP tool `get_intelligence_gate_value`
 
 **Inputs** (stored in alt-agi): TRADE_OUTCOME snapshots (realized trades), DECISION snapshots (the worker's
 decision attribution: tier, `baseline_quantity`, `shadow_quantity` = `doubtful_counterfactual_qty`,
-`actual_quantity`) and alt-agi's deterministic
+`actual_quantity`; imported best-effort by the post-close import) and alt-agi's deterministic
 CandidateRanking (tier only, when no DECISION record — a fallback that can disagree with what the worker
 recorded).
 

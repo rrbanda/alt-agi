@@ -579,7 +579,13 @@ bootstrap CI of the mean session effect excludes 0, else `NO_DETECTABLE_EFFECT`.
 recorded counterfactual are not evaluable (their session is excluded) unless `allow_rule_derived=true`
 (flagged `rule_derived`). Gate-rejected symbols and regime multipliers are not stored → not counted
 (`missing[]`). Paper is the default environment and is enforced against the token's `environments`.
-DECISION snapshots are not part of the post-close import yet (follow-up).
+DECISION snapshots come from the post-close import, **best effort** (`post_close_import.import_decisions`):
+after EXECUTIONS / PERFORMANCE it fetches alt-backend `/decisions?session_id=` and stores it with a
+deterministic id `decision-<session>-<digest of decisions>`; errors are a WARNING plus
+`altagi_backend_decision_imports{outcome=stored|exists|empty|unavailable|error}`, never change the import
+status or the debrief's `args.inputs`, and are retried (≤ 3) until the cutoff. Ranking-derived tiers are a
+fallback only: when the ranking lands after the worker's freeze, the worker records `unranked` for symbols the
+ranking tiers.
 
 ### Which tier runs when
 

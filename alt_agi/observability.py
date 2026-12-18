@@ -117,6 +117,11 @@ AGENT_RUNS = _get_or_create(
     "Agent runs that reached a terminal status, by status (skipped = never submitted)", ("status",),
 )
 AGENT_TOKENS = _get_or_create(Counter, "altagi_agent_tokens", "LLM tokens used by finished agent runs")
+BACKEND_DECISION_IMPORTS = _get_or_create(
+    Counter, "altagi_backend_decision_imports",
+    "Best-effort post-close DECISION (decision attribution) imports by outcome "
+    "(stored, exists, empty, unavailable, error)", ("outcome",),
+)
 AGENT_OVER_TOKEN_CAP = _get_or_create(
     Counter, "altagi_agent_runs_over_token_cap", "Agent runs whose usage exceeded AGENT_MAX_TOKENS_PER_RUN",
 )

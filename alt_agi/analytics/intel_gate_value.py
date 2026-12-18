@@ -12,8 +12,8 @@ Inputs (all read from alt-agi's own store, under the caller's environment isolat
   ``orb_decision_attribution`` per accepted entry) — tier (``intelligence_tier`` /
   ``reason_code`` / ``consumption_result``), ``baseline_quantity``, ``shadow_quantity``
   (the worker's ``doubtful_counterfactual_qty``) and ``actual_quantity``. The *recorded*
-  counterfactual. Only stored when someone imports them (the post-close import fetches
-  EXECUTIONS / PERFORMANCE only).
+  counterfactual. Imported best-effort by the post-close import
+  (agent_tier/post_close_import.import_decisions).
 * Deterministic ``CandidateRanking`` intelligence (alt-agi's own decision record, the one
   the worker gates on) — ``rankings[].tier`` per symbol. Used for the tier only when no
   DECISION record exists for the symbol; a ranked session's symbol that is absent from
@@ -467,8 +467,8 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
     if not decisions:
         missing.append("No DECISION (decision-attribution) snapshots are stored for the window: the "
                        "recorded counterfactual (shadow_quantity = the worker's doubtful_counterfactual_qty) "
-                       "and baseline_quantity are unavailable. The post-close import fetches EXECUTIONS / "
-                       "PERFORMANCE only; alt-backend serves DECISION at /intelligence-export/decisions.")
+                       "and baseline_quantity are unavailable. The post-close import fetches them best-effort "
+                       "from alt-backend /intelligence-export/decisions (altagi_backend_decision_imports).")
     if totals["counterfactual_sources"].get("missing"):
         missing.append(f"{totals['counterfactual_sources']['missing']} trade(s) have no knowable "
                        "counterfactual size (see trades[].note) and are excluded from the gate effect.")
