@@ -69,7 +69,7 @@ CONFINED_ROLES: frozenset[Role] = frozenset(
 # Snapshot-producer roles whose list never grants the built-in test / legacy principals by
 # itself: anonymous-test counts only when auth is off and legacy-api-token only when
 # ALT_AGI_API_TOKEN is set, whatever the list says.
-GATED_PRODUCER_ROLES: frozenset[Role] = frozenset({Role.TRADE_SNAPSHOT_PRODUCER})
+GATED_PRODUCER_ROLES: frozenset[Role] = frozenset({Role.TRADE_SNAPSHOT_PRODUCER, Role.CANDIDATE_SNAPSHOT_PRODUCER})
 
 
 class TokenLike(Protocol):

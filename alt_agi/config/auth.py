@@ -49,8 +49,11 @@ class AuthSettings(BaseModel):
     # stamped with the pipeline principal's name) or the admin POST /v1/import/backend; the
     # pipeline principal and admin principals are always accepted. Snapshots from anyone
     # else (e.g. a leaked write token) are never ranked. Rows written before the
-    # produced_by column existed (NULL) are accepted as legacy.
-    CANDIDATE_SNAPSHOT_PRODUCERS: CsvNames = "pipeline,legacy-api-token,anonymous-test"
+    # produced_by column existed (NULL) are accepted as legacy. As for
+    # TRADE_SNAPSHOT_PRODUCERS, anonymous-test counts only when auth is off (test/fixture)
+    # and legacy-api-token only when API_TOKEN is set, whether listed or not
+    # (alt_agi.config.roles.GATED_PRODUCER_ROLES).
+    CANDIDATE_SNAPSHOT_PRODUCERS: CsvNames = "pipeline"
     # Principals that may write the account evidence the lever / intelligence-gate value
     # checks and the debrief import count: TRADE_OUTCOME, DECISION, SIGNALS (and the
     # post-close EXECUTIONS / PERFORMANCE dedupe). alt-backend's orb_eod publishes

@@ -211,7 +211,10 @@ def pipeline_principal_name() -> str:
 
 def candidate_snapshot_producers() -> set[str]:
     """Principals whose CANDIDATES snapshots the pipeline may rank: CANDIDATE_SNAPSHOT_PRODUCERS
-    + the pipeline principal + configured admin principals — never a role or agent principal."""
+    + the pipeline principal + configured admin principals — never a role or agent principal.
+
+    Like trade_snapshot_producers, the auth-skipped test principal counts only when auth is
+    off, and the legacy single-token principal only when ALT_AGI_API_TOKEN is set."""
     from alt_agi.services.principals import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
 
     names = set(role_registry().names(Role.CANDIDATE_SNAPSHOT_PRODUCER)) | {pipeline_principal_name()}

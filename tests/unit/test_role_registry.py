@@ -90,3 +90,42 @@ def test_registry_follows_runtime_overrides(monkeypatch):
     monkeypatch.setattr(settings, "MONITORING_PRINCIPALS", "prom")
     assert principal_roles("prom") == {"monitoring"}
     assert principal_roles("monitoring") == frozenset()
+
+
+def test_candidate_snapshot_producers_mirror_trade_gating():
+    """Default is "pipeline"; anonymous-test only with auth off, legacy-api-token only with API_TOKEN."""
+    assert Settings(_env_file=None).CANDIDATE_SNAPSHOT_PRODUCERS == "pipeline"
+    listed = "pipeline,anonymous-test,legacy-api-token"
+    prod = _reg(ENVIRONMENT="production", CANDIDATE_SNAPSHOT_PRODUCERS=listed)
+    assert prod.names(Role.CANDIDATE_SNAPSHOT_PRODUCER) == {"pipeline"}
+    legacy = _reg(ENVIRONMENT="production", API_TOKEN="legacy-0123456789abcdef")
+    assert legacy.names(Role.CANDIDATE_SNAPSHOT_PRODUCER) == {"pipeline", "legacy-api-token"}
+    assert _reg(ENVIRONMENT="test").names(Role.CANDIDATE_SNAPSHOT_PRODUCER) == {"pipeline", "anonymous-test"}
+
+
+def test_production_pipeline_still_ranks_its_imported_candidates(monkeypatch):
+    """Production principals (kube-secrets.yml.j2): the pipeline's own import and the admin
+    operator stay trusted; the legacy / test principals no longer are."""
+    import hashlib
+    import json
+
+    from alt_agi.config import settings
+    from alt_agi.services.provenance import candidate_snapshot_producers
+
+    def entry(name, scopes, tok):
+        return {"name": name, "token_sha256": hashlib.sha256(tok.encode()).hexdigest(), "scopes": scopes}
+
+    tokens = [
+        entry("pipeline", ["write"], "pipeline-token-0123456789abcdef"),
+        entry("orb-worker", ["write"], "orb-worker-token-0123456789abcd"),
+        entry("hermes", ["write"], "hermes-token-0123456789abcdef00"),
+        entry("operator", ["admin"], "operator-token-0123456789abcdef"),
+        entry("experiment-runner", ["write"], "runner-token-0123456789abcdef0"),
+    ]
+    for k, v in PROD.items():
+        monkeypatch.setattr(settings, k, v)
+    monkeypatch.setattr(settings, "API_TOKENS", json.dumps(tokens))
+    monkeypatch.setattr(settings, "API_TOKEN", "")
+    monkeypatch.setattr(settings, "PIPELINE_API_TOKEN", "pipeline-token-0123456789abcdef")
+    monkeypatch.setattr(settings, "CANDIDATE_SNAPSHOT_PRODUCERS", "pipeline")
+    assert candidate_snapshot_producers() == {"pipeline", "operator"}

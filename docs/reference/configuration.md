@@ -40,7 +40,7 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 
 | `ALT_AGI_MAX_REQUEST_BODY_BYTES` | `int` | `2097152` | Request body cap (413 above) for every request, `/mcp` included. | Rarely. |
 | `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `int` | `33554432` | Cap for bulk endpoints: `POST /v1/snapshots`, `POST /v1/intelligence`, `PUT /v1/experiments/catalog`, `POST /v1/experiments/{id}/runner-result` and `/results`. | Raise only if runner results with many corners exceed 32 MB. |
-| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `str` | `pipeline,legacy-api-token,anonymous-test` | Principals whose CANDIDATES snapshots the pipeline ranks (plus the pipeline principal and admin principals; never role or agent principals). Others' snapshots are stored but never ranked. | Add the principal of any other trusted CANDIDATES producer. |
+| `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `str` | `pipeline` | Principals whose CANDIDATES snapshots the pipeline ranks (plus the pipeline principal and admin principals; `anonymous-test` only when auth is off and `legacy-api-token` only when `ALT_AGI_API_TOKEN` is set, whether listed or not; never role or agent principals). Others' snapshots are stored but never ranked. | Add the principal of any other trusted CANDIDATES producer. |
 
 ---
 

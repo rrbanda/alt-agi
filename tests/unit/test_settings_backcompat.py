@@ -7,6 +7,10 @@ aliases (unprefixed MARKETAUX_API_TOKEN / SEC_EDGAR_USER_AGENT, ALT_AGI_AGENT_DE
 and the defaults. ``tests/fixtures/settings_backcompat_expected.json`` was produced by
 the pre-refactor flat ``Settings`` (one 465-line config.py) for the same environments:
 every field and derived property must match it value for value.
+
+One intended difference (refactoring plan step 24): the CANDIDATE_SNAPSHOT_PRODUCERS
+default is ``pipeline`` (was ``pipeline,legacy-api-token,anonymous-test``); the test and
+legacy principals are now gated exactly as for TRADE_SNAPSHOT_PRODUCERS.
 """
 
 from __future__ import annotations
