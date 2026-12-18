@@ -422,7 +422,7 @@ app = FastAPI(
 
 # Prometheus metrics — GET /metrics. Requires a read-scope token unless
 # ALT_AGI_METRICS_PUBLIC=true (scraper on a trusted network).
-from prometheus_fastapi_instrumentator import Instrumentator  # noqa: PLC0415, E402
+from prometheus_fastapi_instrumentator import Instrumentator  # noqa: E402
 
 Instrumentator().instrument(app).expose(
     app,

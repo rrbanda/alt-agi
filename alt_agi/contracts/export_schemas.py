@@ -82,7 +82,7 @@ def export_schemas() -> dict[str, str]:
         print(f"  Exported {name}.json  hash={hashes[name]}")
     index = {"schema_version": "v1", "schemas": hashes}
     (CONTRACTS_DIR / "index.json").write_text(json.dumps(index, indent=2, sort_keys=True))
-    print(f"  Exported index.json")
+    print("  Exported index.json")
     return hashes
 
 

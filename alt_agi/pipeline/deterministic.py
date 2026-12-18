@@ -19,7 +19,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,7 +34,7 @@ _SESSION_DATE_FMT = "%Y-%m-%d"
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # Catalyst boost by type — higher boost for stronger catalysts.
@@ -285,7 +285,7 @@ def _filing_age_days(filing: dict[str, Any], session_dt: datetime) -> int | None
     """Calendar days from filing date to session date (0 = filed on session day).
     Negative = filed after the session date (not knowable at decision time)."""
     try:
-        filed = datetime.strptime(filing["filed_at"], _SESSION_DATE_FMT).replace(tzinfo=timezone.utc)
+        filed = datetime.strptime(filing["filed_at"], _SESSION_DATE_FMT).replace(tzinfo=UTC)
     except (KeyError, TypeError, ValueError):
         return None
     return (session_dt - filed).days
@@ -354,7 +354,7 @@ def _is_fresh_for_session(filing: dict[str, Any], session_date: str) -> bool:
         try:
             ts = datetime.fromisoformat(str(accepted).replace("Z", "+00:00"))
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
+                ts = ts.replace(tzinfo=UTC)
             return start <= ts.astimezone(_ET_TZ) <= end
         except ValueError:
             pass
@@ -381,7 +381,7 @@ def _classify_catalyst_type(
     articles: list[dict],
     session_dt: datetime,
     symbol: str = "",
-    nemotron: "Any | None" = None,
+    nemotron: Any | None = None,
     confidence_threshold: float = 0.75,
 ) -> tuple[str, float]:
     """Classify the catalyst type from SEC filings and news articles.
@@ -436,7 +436,7 @@ def _classify_catalyst_type(
             {
                 "catalyst_type": {
                     "instructions": "What type of catalyst is this?",
-                    "criteria": {opt: None for opt in _CATALYST_TYPE_OPTIONS},
+                    "criteria": dict.fromkeys(_CATALYST_TYPE_OPTIONS),
                 },
             },
         )
@@ -602,10 +602,10 @@ class DeterministicSkillRunner:
         strategy_context: dict[str, Any],
         session_date: str,
         timeout: float = 30.0,
-        nemotron: "Any | None" = None,
+        nemotron: Any | None = None,
         nemotron_confidence_threshold: float = 0.75,
         deadline: float | None = None,
-        extractor: "Any | None" = _EXTRACTOR_FROM_SETTINGS,
+        extractor: Any | None = _EXTRACTOR_FROM_SETTINGS,
     ) -> None:
         self._base = base_url.rstrip("/")
         # time.monotonic() instant after which nothing may be published (circuit breaker).
@@ -1061,7 +1061,7 @@ class DeterministicSkillRunner:
                         "data_errors": [error_from_exception("sec-edgar", exc, absence="filings", symbol=sym)],
                     }
 
-        session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT).replace(tzinfo=timezone.utc)
+        session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT).replace(tzinfo=UTC)
         evidence: list[dict] = []
         catalysts: list[dict] = []
         limitations: list[str] = []
@@ -1793,7 +1793,7 @@ class DeterministicSkillRunner:
 
             _et_tz = ZoneInfo("America/New_York")
             session_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
-            session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz).astimezone(timezone.utc)
+            session_eod = session_dt.replace(hour=16, minute=30, tzinfo=_et_tz).astimezone(UTC)
             # Fallback when pipeline runs after market close (e.g. manual trigger, backfill)
             valid_until = _isoformat(session_eod if session_eod > now else now + timedelta(hours=8))
         except Exception:
@@ -1889,7 +1889,7 @@ class DeterministicSkillRunner:
                 f"Regime: {regime_direction} {regime_structure} {regime_volatility}. "
                 f"Catalyst boosts: {boosted_syms}. Conflicts: {conflicting_syms}. "
                 + (f"DEGRADED inputs: {', '.join(degraded_inputs)}. " if degraded_inputs else "")
-                + f"Agent tier may supersede with enriched analysis and refined projections."
+                + "Agent tier may supersede with enriched analysis and refined projections."
             ),
             "limitations": degraded_limitations
             + [
@@ -2071,7 +2071,7 @@ class DeterministicSkillRunner:
 
             _et = _ZoneInfo("America/New_York")
             _sess_dt = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
-            _session_eod = _sess_dt.replace(hour=16, minute=30, tzinfo=_et).astimezone(timezone.utc)
+            _session_eod = _sess_dt.replace(hour=16, minute=30, tzinfo=_et).astimezone(UTC)
             valid_until = _isoformat(_session_eod if _session_eod > now else now + timedelta(hours=10))
         except Exception:
             valid_until = _isoformat(now + timedelta(hours=10))  # safe fallback
@@ -2172,7 +2172,7 @@ class DeterministicSkillRunner:
 
     def _session_valid_until(self, now: datetime) -> str:
         sess = datetime.strptime(self._session_date, _SESSION_DATE_FMT)
-        eod = sess.replace(hour=16, minute=30, tzinfo=_ET_TZ).astimezone(timezone.utc)
+        eod = sess.replace(hour=16, minute=30, tzinfo=_ET_TZ).astimezone(UTC)
         return _isoformat(eod if eod > now else now + timedelta(hours=10))
 
     def _source_evidence(self, skill: str, sources: list[dict[str, Any]], as_of: datetime) -> list[dict[str, Any]]:

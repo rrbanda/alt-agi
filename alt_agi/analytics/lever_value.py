@@ -27,7 +27,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from alt_agi.analytics.intel_gate_value import (
     GateInputs,

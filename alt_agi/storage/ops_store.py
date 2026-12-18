@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
@@ -76,11 +76,11 @@ def init_ops_schema(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(v: Any) -> Any:
-    return v.astimezone(timezone.utc).isoformat() if isinstance(v, datetime) else v
+    return v.astimezone(UTC).isoformat() if isinstance(v, datetime) else v
 
 
 class OpsRepo:

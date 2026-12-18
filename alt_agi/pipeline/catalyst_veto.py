@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date, datetime, time as dtime, timezone
+from datetime import date, datetime, time as dtime, UTC
 from typing import Any
 
 from alt_agi.market_calendar import ET, previous_trading_day, session_close_et
@@ -100,7 +100,7 @@ def window_start(session_date: date) -> datetime:
     close = session_close_et(prev)
     if close is None:  # defensive: previous_trading_day always returns a session
         close = datetime.combine(prev, dtime(16, 0), tzinfo=ET)
-    return close.astimezone(timezone.utc)
+    return close.astimezone(UTC)
 
 
 def accepted_utc(raw: Any) -> datetime | None:
@@ -112,7 +112,7 @@ def accepted_utc(raw: Any) -> datetime | None:
         naive = datetime.fromisoformat(s.split(".")[0])
     except ValueError:
         return None
-    return naive.replace(tzinfo=None).replace(tzinfo=ET).astimezone(timezone.utc)
+    return naive.replace(tzinfo=None).replace(tzinfo=ET).astimezone(UTC)
 
 
 def _sic(raw: Any) -> int | None:
@@ -230,11 +230,11 @@ async def check_symbols(
         from alt_agi.adapters.sec_edgar import SecEdgarAdapter  # noqa: PLC0415
 
         adapter = SecEdgarAdapter()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = window_start(session_date)
     # point-in-time: a past session is evaluated as of its close, never with later filings
     close = session_close_et(session_date)
-    until = min(now, close.astimezone(timezone.utc)) if close is not None else now
+    until = min(now, close.astimezone(UTC)) if close is not None else now
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))[:MAX_SYMBOLS]
     results: dict[str, dict[str, Any]] = {}
     loop = asyncio.get_running_loop()

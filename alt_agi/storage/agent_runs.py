@@ -8,7 +8,7 @@ existing, active run, and updated once with the captured result.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
@@ -99,7 +99,7 @@ def is_retryable_attempt(row: dict[str, Any]) -> bool:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _row_to_dict(row: tuple) -> dict[str, Any]:
@@ -113,7 +113,7 @@ def _row_to_dict(row: tuple) -> dict[str, Any]:
                 pass
     for col in ("started_at", "finished_at"):
         if isinstance(out.get(col), datetime):
-            out[col] = out[col].astimezone(timezone.utc).isoformat()
+            out[col] = out[col].astimezone(UTC).isoformat()
     return out
 
 

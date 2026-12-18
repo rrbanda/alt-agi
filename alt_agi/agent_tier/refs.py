@@ -46,7 +46,7 @@ class InputRef(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _one_of(self) -> "InputRef":
+    def _one_of(self) -> InputRef:
         if (self.ref is None) == (self.given is None):
             raise ValueError("an input is either {'ref': 'ev_…', 'path': …} or {'given': …}, not both/neither")
         if self.given is not None and self.path:

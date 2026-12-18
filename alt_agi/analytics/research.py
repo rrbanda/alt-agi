@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 
 def validate_evaluation_period(start: date, end: date, min_sessions: int = 20) -> list[str]:

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from decimal import Decimal, localcontext
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 
 def _d(x: float | int | str | Decimal) -> Decimal:
@@ -177,8 +178,7 @@ def follow_through_day(
                 in_correction, ftd = True, None
                 low_idx, low_price, rally_day = i, lo[i], 0
                 continue
-            if c[i] > peak:
-                peak = c[i]
+            peak = max(peak, c[i])
             if peak > 0 and (peak - c[i]) / peak >= correction_pct:
                 in_correction, ftd = True, None
                 low_idx, low_price, rally_day = i, lo[i], 0

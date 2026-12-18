@@ -12,7 +12,7 @@ entry (original source_type preserved, reason references the snapshot).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,7 +26,7 @@ _KNOWN_PRODUCTION_INSTALLATIONS = set()  # populated from config
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _quarantine_record(

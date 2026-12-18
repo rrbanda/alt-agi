@@ -14,7 +14,7 @@ import asyncio
 import logging
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -51,7 +51,7 @@ _CACHE_TTL = 300.0
 
 
 def _now_utc_str() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 _ET = ZoneInfo("America/New_York")
@@ -68,7 +68,7 @@ def current_session_phase(now: datetime | None = None) -> SessionPhase:
     premarket_* columns describe today. Callers use this to pick which columns
     represent "today's gap".
     """
-    now_et = (now or datetime.now(timezone.utc)).astimezone(_ET)
+    now_et = (now or datetime.now(UTC)).astimezone(_ET)
     open_et = now_et.replace(hour=9, minute=30, second=0, microsecond=0)
     return "premarket" if now_et < open_et else "regular"
 

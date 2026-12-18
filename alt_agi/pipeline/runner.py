@@ -24,7 +24,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -693,13 +693,13 @@ def _chain_window_open(today: str, now: datetime | None = None) -> bool:
     close = session_close_et(today)
     if close is None:
         return False
-    current = now if now is not None else datetime.now(timezone.utc)
+    current = now if now is not None else datetime.now(UTC)
     return current < close
 
 
 async def _poll_and_run(*, manual: bool = False) -> None:
     """Check for unprocessed CANDIDATES snapshots and trigger the skill chain."""
-    _pipeline_status["last_check"] = datetime.now(timezone.utc).isoformat()
+    _pipeline_status["last_check"] = datetime.now(UTC).isoformat()
 
     # Session dates are US/Eastern trading days, never UTC dates.
     today = session_date_et()
@@ -819,7 +819,7 @@ async def _run_pipeline_for_snapshot(
         "session_date": session_date,
         "snapshot_id": snap_id,
         "strategy_id": strategy_id,
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
         "status": "running",
         "steps": {},
     }
@@ -962,7 +962,7 @@ async def _run_pipeline_for_snapshot(
                 asyncio.gather(regime_fut, catalyst_fut, return_exceptions=True),
                 timeout=max(deadline - time.monotonic(), 0.1),
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             runner.cancel()
             raise TimeoutError(
                 f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker "
@@ -1054,7 +1054,7 @@ async def _run_pipeline_for_snapshot(
                 ),
                 timeout=ranking_timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             runner_paper.cancel()
             raise TimeoutError(
                 f"Pipeline exceeded {settings.PIPELINE_MAX_RUNTIME_SECONDS}s circuit breaker during opportunity-ranking"
@@ -1082,7 +1082,7 @@ async def _run_pipeline_for_snapshot(
         elapsed = time.monotonic() - start
         run_entry["status"] = "degraded" if degraded else "complete"
         run_entry["elapsed_seconds"] = round(elapsed, 1)
-        run_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
+        run_entry["completed_at"] = datetime.now(UTC).isoformat()
         _pipeline_status["last_run_session"] = session_date
         _pipeline_status["last_run_result"] = run_entry["status"]
         if upstream_errors:

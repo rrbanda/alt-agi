@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
@@ -122,7 +122,7 @@ def _row(row: tuple) -> dict[str, Any]:
                 pass
     for col in ("as_of", "known_at", "recorded_at"):
         if isinstance(out.get(col), datetime):
-            out[col] = out[col].astimezone(timezone.utc)
+            out[col] = out[col].astimezone(UTC)
     out["drop_reason"] = drop_reason(out)
     return out
 
@@ -148,7 +148,7 @@ class EvidenceLedgerRepo:
         text = canonical_json(payload)
         digest = hashlib.sha256(text.encode()).hexdigest()
         size = len(text.encode())
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         max_entry = settings.EVIDENCE_MAX_PAYLOAD_BYTES
         max_entries = settings.EVIDENCE_MAX_ENTRIES_PER_RUN
         max_run_bytes = settings.EVIDENCE_MAX_RUN_PAYLOAD_BYTES

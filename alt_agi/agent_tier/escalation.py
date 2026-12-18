@@ -40,7 +40,7 @@ neutralised — and their numbers were checked against the cited evidence by the
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, UTC
 from typing import Any
 
 from alt_agi.agent_tier.evidence import (
@@ -67,11 +67,11 @@ def marker(finding_id: str) -> str:
 
 def et_day_bounds(now: datetime | None = None) -> tuple[date, datetime, datetime]:
     """Today's ET calendar date and its [start, end) instants in UTC."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     day = now.astimezone(ET).date()
     start = datetime.combine(day, time.min, tzinfo=ET)
     end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=ET)
-    return day, start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    return day, start.astimezone(UTC), end.astimezone(UTC)
 
 
 def record_check_keys(finding: dict[str, Any]) -> set[tuple[str, str]]:

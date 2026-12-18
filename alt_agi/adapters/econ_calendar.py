@@ -30,7 +30,7 @@ from __future__ import annotations
 import html as _html
 import logging
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, UTC
 from typing import Any
 
 from alt_agi.adapters.data_errors import data_error
@@ -86,7 +86,7 @@ def _event(
         "title": title,
         "date": local.date().isoformat(),
         "time_et": local.strftime("%H:%M"),
-        "scheduled_at": local.astimezone(timezone.utc).isoformat(),
+        "scheduled_at": local.astimezone(UTC).isoformat(),
         "importance": importance,
         "source": source,
         "source_url": source_url,
@@ -230,7 +230,7 @@ def _ics_datetime(value: str, params: dict[str, str]) -> datetime | None:
             d = datetime.strptime(value[:8], "%Y%m%d")
             return d.replace(hour=8, minute=30, tzinfo=ET)  # date-only: assume 8:30 ET release
         if value.endswith("Z"):
-            return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+            return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         # TZID=US-Eastern / America/New_York or floating time: treat as ET (all sources are US/ET)
         return datetime.strptime(value[:15], "%Y%m%dT%H%M%S").replace(tzinfo=ET)
     except ValueError:

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import httpx
@@ -58,7 +58,7 @@ async def probe(*, force: bool = False, transport: httpx.AsyncBaseTransport | No
             "status_code": None,
             "latency_ms": None,
             "error": None,
-            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "checked_at": datetime.now(UTC).isoformat(),
         }
         if not settings.AGENT_URL:
             result["error"] = "ALT_AGI_AGENT_URL is not set"

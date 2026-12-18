@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from fastapi import APIRouter, Depends, Query
 
@@ -24,13 +24,13 @@ async def health() -> dict:
     db = get_duck()
     try:
         db_ok = await asyncio.wait_for(db.ready(), timeout=2.0)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         db_ok = False
     schema_version = None
     if db_ok:
         try:
             schema_version = await asyncio.wait_for(db.current_schema_version(), timeout=2.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             db_ok = False
     # Agent tier: cached gateway probe only — /health never calls the gateway, and the
     # tier's state never changes alt-agi's own status.
@@ -75,7 +75,7 @@ async def trading_ready(
     """
     enforce_environment(_auth, environment)
     db = get_duck()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     today = session_date_et(now)
     blockers: list[str] = []
     notes: list[str] = []

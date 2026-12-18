@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from datetime import datetime, timedelta, UTC
+from typing import Any
+from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
@@ -158,7 +159,7 @@ class ExtractorTask:
     def render_user(self, inp: ExtractionInput) -> str:
         return self.user_template.format(
             symbol=inp.symbol,
-            as_of=inp.as_of.astimezone(timezone.utc).isoformat(),
+            as_of=inp.as_of.astimezone(UTC).isoformat(),
             items_json=render_items_json(inp.items),
         )
 
@@ -198,7 +199,7 @@ def render_items_json(items: list[InputItem]) -> str:
             "kind": it.kind,
             "source": it.source,
             "credibility": it.credibility.value,
-            "published_at": it.published_at.astimezone(timezone.utc).isoformat() if it.published_at else None,
+            "published_at": it.published_at.astimezone(UTC).isoformat() if it.published_at else None,
         }
         if it.kind == "sec_filing":
             row["form"] = it.form
@@ -261,7 +262,7 @@ def _parse_ts(value: Any) -> datetime | None:
     except ValueError:
         return None
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
+        ts = ts.replace(tzinfo=UTC)
     return ts
 
 

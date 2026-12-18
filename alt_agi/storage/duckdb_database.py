@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
+from collections.abc import Callable
 
 import duckdb
 
@@ -390,7 +391,7 @@ def _migration_17_snapshot_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
     conn.execute(
         "INSERT OR IGNORE INTO metadata VALUES (?, ?)",
-        [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(timezone.utc).isoformat()],
+        [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(UTC).isoformat()],
     )
 
 
@@ -491,7 +492,7 @@ def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
             conn.execute("UPDATE metadata SET value=? WHERE key='schema_version'", [str(version)])
             conn.execute(
                 "INSERT OR REPLACE INTO metadata VALUES (?, ?)",
-                [f"migration_{version}_applied_at", datetime.now(timezone.utc).isoformat()],
+                [f"migration_{version}_applied_at", datetime.now(UTC).isoformat()],
             )
             conn.execute("COMMIT")
         except Exception:
@@ -705,7 +706,7 @@ def register_generation(
         "typed_output_type": typed_output_type,
         "producer": producer,
         "snapshot_id": snapshot_id,
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
         "started_monotonic": _time.monotonic(),
     }
 

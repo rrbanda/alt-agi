@@ -8,7 +8,8 @@ Undefined ratios remain None with a documented reason.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 
 def _d(x) -> Decimal:
@@ -104,12 +105,10 @@ def maximum_drawdown(equity_curve: Sequence[Decimal]) -> Decimal:
     mdd = Decimal(0)
     for eq in equity_curve[1:]:
         eq = _d(eq)
-        if eq > peak:
-            peak = eq
+        peak = max(peak, eq)
         if peak > 0:
             dd = (peak - eq) / peak
-            if dd > mdd:
-                mdd = dd
+            mdd = max(mdd, dd)
     return mdd
 
 

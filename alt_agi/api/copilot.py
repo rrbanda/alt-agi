@@ -30,7 +30,7 @@ COPILOT_PRINCIPALS and admins (``copilot.redact_run``).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -319,5 +319,5 @@ async def get_copilot_request(request_id: str, principal: Principal = Depends(re
             "experiment loop (proof card), never from the copilot. Nothing is applied to trading."
         ),
         "links": {"run": f"/v1/agent/runs/{row['run_id']}"},
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
     }

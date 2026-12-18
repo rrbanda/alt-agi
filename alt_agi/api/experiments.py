@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, UTC
 from typing import Any
 from urllib.parse import quote
 
@@ -1250,9 +1250,7 @@ async def get_experiment_proof(
     }
     catalog = await loop.catalog_by_version(exp["catalog_version"]) if exp.get("catalog_version") else None
     run = await _proposing_run(exp.get("producer_run_id") or (exp.get("spec") or {}).get("producer_run_id"))
-    card = build_card(
-        exp, results, catalog, run, caveats=BACKTEST_CAVEATS, generated_at=datetime.now(timezone.utc).isoformat()
-    )
+    card = build_card(exp, results, catalog, run, caveats=BACKTEST_CAVEATS, generated_at=datetime.now(UTC).isoformat())
     digest = card["provenance"]["content_digest"]
     if format == "markdown":
         show, withheld = await _hypothesis_disclosure(card, run)

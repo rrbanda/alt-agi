@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -12,11 +12,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from alt_agi.api.auth import enforce_record_access, require_token
-from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
-    MARKET_WIDE_STRATEGY_ID,
     MARKET_WIDE_TYPED_OUTPUT_TYPES,
     ConflictError,
     IntelligenceRepo,
@@ -25,14 +24,14 @@ from alt_agi.storage.duckdb_repositories import (
     isolation_description,
 )
 
-from alt_agi.api.auth import LEGACY_PRINCIPAL  # noqa: E402
-from alt_agi.api.provenance import (  # noqa: E402
+from alt_agi.api.auth import LEGACY_PRINCIPAL
+from alt_agi.api.provenance import (
     OPERATIONAL_TYPED_OUTPUTS,
     deterministic_producers as _deterministic_producers,
     grounding_errors,
     provenance_errors,
 )
-from alt_agi.storage.digests import intelligence_digest  # noqa: E402
+from alt_agi.storage.digests import intelligence_digest
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
@@ -81,7 +80,7 @@ def parse_known_at(v: str | None) -> datetime | None:
         raise HTTPException(status_code=422, detail="known_at must be an ISO-8601 timestamp")
     if dt.tzinfo is None:
         raise HTTPException(status_code=422, detail="known_at must be timezone-aware")
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 def _intel_repo() -> IntelligenceRepo:
@@ -827,7 +826,7 @@ async def export_intelligence(
         raise HTTPException(status_code=422, detail="format must be 'jsonl' or 'json'")
 
     known = parse_known_at(known_at)
-    anchor = known or _dt.datetime.now(_dt.timezone.utc)
+    anchor = known or _dt.datetime.now(_dt.UTC)
     cutoff = (anchor - _dt.timedelta(days=days)).isoformat()
     repo = _intel_repo()
     rows = await repo.historical_query(
@@ -916,9 +915,7 @@ async def get_premarket_scan(
 
     known = parse_known_at(known_at)
     # Session dates are US/Eastern trading days, not UTC calendar days.
-    today = session_date or (known or datetime.now(timezone.utc)).astimezone(ZoneInfo("America/New_York")).strftime(
-        "%Y-%m-%d"
-    )
+    today = session_date or (known or datetime.now(UTC)).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     repo = _intel_repo()
     # PremktScanResult is PUBLIC_OBSERVATION, so the fail-closed default isolation
     # (no environment → PUBLIC_OBSERVATION only) is exactly the right scope.

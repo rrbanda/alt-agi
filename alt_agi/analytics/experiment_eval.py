@@ -668,8 +668,10 @@ def baseline_changes(
     new = {p["name"]: p for p in new_catalog.get("params") or []}
     changed = []
     for name in sorted((set(old) | set(new)) - overridden):
-        if name not in old or name not in new:
-            changed.append(name)
-        elif not _equal(new[name].get("type", ""), old[name].get("current"), new[name].get("current")):
+        if (
+            name not in old
+            or name not in new
+            or not _equal(new[name].get("type", ""), old[name].get("current"), new[name].get("current"))
+        ):
             changed.append(name)
     return changed

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from decimal import Decimal
 from typing import Any
 
@@ -49,7 +49,7 @@ def norm_ts(v: Any) -> Any:
     if isinstance(v, datetime):
         if v.tzinfo is None:
             return v.isoformat()
-        return v.astimezone(timezone.utc).isoformat()
+        return v.astimezone(UTC).isoformat()
     if isinstance(v, str):
         try:
             dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
@@ -57,7 +57,7 @@ def norm_ts(v: Any) -> Any:
             return v
         if dt.tzinfo is None:
             return v
-        return dt.astimezone(timezone.utc).isoformat()
+        return dt.astimezone(UTC).isoformat()
     return v
 
 

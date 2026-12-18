@@ -27,7 +27,7 @@ from becoming the default outcome, they do not stop an agent from using it lazil
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 # Skills whose published records count as "recent debrief / audit" evidence. pipeline-audit
@@ -78,7 +78,7 @@ async def _recent_duplicate_no_ops(window_days: int) -> int:
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
 
     db = get_duck()
-    since = datetime.now(timezone.utc) - timedelta(days=window_days)
+    since = datetime.now(UTC) - timedelta(days=window_days)
 
     def _do():
         return db._db.execute(

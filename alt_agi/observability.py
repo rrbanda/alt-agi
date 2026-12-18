@@ -28,8 +28,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, time as dtime, timedelta, timezone
-from typing import Any, Iterable
+from datetime import datetime, time as dtime, timedelta, UTC
+from typing import Any
+from collections.abc import Iterable
 
 from prometheus_client import REGISTRY, Counter, Gauge
 from prometheus_client.core import GaugeMetricFamily
@@ -395,7 +396,7 @@ class _StateCollector:
         enabled = GaugeMetricFamily("altagi_backup_configured", "1 when scheduled backups are enabled")
         enabled.add_metric([], 1.0)
         yield enabled
-        slot = last_scheduled_backup(datetime.now(timezone.utc), settings.BACKUP_SCHEDULE_TIME_ET)
+        slot = last_scheduled_backup(datetime.now(UTC), settings.BACKUP_SCHEDULE_TIME_ET)
         if slot is not None:
             sg = GaugeMetricFamily(
                 "altagi_backup_last_scheduled_timestamp_seconds",

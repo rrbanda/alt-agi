@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
@@ -105,7 +105,7 @@ def insert_run_sync(conn: duckdb.DuckDBPyConnection, row: dict[str, Any]) -> str
             bool(row["valid"]),
             row.get("error"),
             row.get("latency_ms"),
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
             row.get("intelligence_id"),
             digest,
         ],
@@ -119,7 +119,7 @@ def _row_to_dict(cols: list[str], values: tuple) -> dict[str, Any]:
         if c in _JSON_COLS and isinstance(v, str):
             v = json.loads(v)
         elif isinstance(v, datetime):
-            v = v.astimezone(timezone.utc).isoformat()
+            v = v.astimezone(UTC).isoformat()
         out[c] = v
     return out
 

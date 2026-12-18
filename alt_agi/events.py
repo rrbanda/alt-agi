@@ -18,7 +18,7 @@ import asyncio
 import itertools
 import logging
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ _EVENT_TYPES = frozenset(
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _make_event(

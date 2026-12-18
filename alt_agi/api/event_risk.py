@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -100,7 +100,7 @@ async def event_calendar(
     from alt_agi.pipeline.event_risk import build_event_calendar  # noqa: PLC0415
 
     typed, limitations, macro_ok = await asyncio.get_running_loop().run_in_executor(
-        _provider_executor(), build_event_calendar, sd, syms, datetime.now(timezone.utc)
+        _provider_executor(), build_event_calendar, sd, syms, datetime.now(UTC)
     )
     return {
         "available": macro_ok,
@@ -150,7 +150,7 @@ async def eligibility(
     typed, limitations, halts_ok = await asyncio.get_running_loop().run_in_executor(
         _provider_executor(),
         lambda: build_eligibility(
-            sd, rows, datetime.now(timezone.utc), scan_intelligence_id=(scan or {}).get("intelligence_id")
+            sd, rows, datetime.now(UTC), scan_intelligence_id=(scan or {}).get("intelligence_id")
         ),
     )
     return {

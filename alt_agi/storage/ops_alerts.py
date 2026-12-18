@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import duckdb
@@ -72,7 +72,7 @@ def migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 def _iso(v: Any) -> Any:
-    return v.astimezone(timezone.utc).isoformat() if isinstance(v, datetime) else v
+    return v.astimezone(UTC).isoformat() if isinstance(v, datetime) else v
 
 
 def _loads(v: Any) -> Any:
@@ -429,7 +429,7 @@ class OpsAlertRepo:
     ) -> dict[str, Any]:
         """Delete notification-log rows and resolved alerts older than their windows
         (None disables a category). Firing alerts and the heartbeat are never purged."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         ev_cut = now - timedelta(days=event_retention_days) if event_retention_days else None
         res_cut = now - timedelta(days=resolved_retention_days) if resolved_retention_days else None
         res_pred = "status = 'resolved' AND COALESCE(ends_at, last_seen) < ? AND last_seen < ?"

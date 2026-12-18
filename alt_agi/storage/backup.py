@@ -21,7 +21,7 @@ import logging
 import os
 import re
 import shutil
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import datetime, time as dtime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +103,7 @@ def create_backup_sync(
     retention: int = 7,
 ) -> dict[str, Any]:
     """Export the open connection's database. Must run on the DuckDB writer thread."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     root = Path(backup_dir)
     root.mkdir(parents=True, exist_ok=True)
     name = f"{BACKUP_PREFIX}{now.strftime('%Y%m%dT%H%M%S%fZ')}"
@@ -183,14 +183,14 @@ def next_backup_at(now: datetime, at_et: str) -> datetime:
         while not is_trading_day(d):
             d += timedelta(days=1)
         candidate = datetime.combine(d, dtime(hh, mm), tzinfo=ET)
-    return candidate.astimezone(timezone.utc)
+    return candidate.astimezone(UTC)
 
 
 async def run_backup_schedule(get_db, backup_dir: str, retention: int, at_et: str) -> None:
     """Background loop: back up after the close on each trading day."""
     while True:
-        target = next_backup_at(datetime.now(timezone.utc), at_et)
-        delay = (target - datetime.now(timezone.utc)).total_seconds()
+        target = next_backup_at(datetime.now(UTC), at_et)
+        delay = (target - datetime.now(UTC)).total_seconds()
         logger.info("backup: next scheduled backup at %s", target.isoformat())
         await asyncio.sleep(max(delay, 1.0))
         try:

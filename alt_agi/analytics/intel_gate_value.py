@@ -37,7 +37,8 @@ import random
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 TIERS = ("approved", "doubtful", "unranked", "unknown")
 GATED_TIERS = frozenset({"approved", "doubtful"})

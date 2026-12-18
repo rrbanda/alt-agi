@@ -15,7 +15,7 @@ POST /v1/agent/findings/{id}/issue-state    — sync open/closed + state_reason 
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Literal
 
 import logging
@@ -66,7 +66,7 @@ async def list_findings(
         raise HTTPException(status_code=422, detail=f"status must be one of {list(STATUSES)}")
     if kind and kind not in KINDS:
         raise HTTPException(status_code=422, detail=f"kind must be one of {list(KINDS)}")
-    since = datetime.now(timezone.utc) - timedelta(days=window_days) if window_days else None
+    since = datetime.now(UTC) - timedelta(days=window_days) if window_days else None
     items = await AgentFindingsRepo(get_duck()).list(
         status=status,
         kind=kind,

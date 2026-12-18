@@ -25,7 +25,8 @@ import logging
 import math
 import re
 from datetime import date
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from alt_agi.adapters.data_errors import data_error
 from alt_agi.adapters.public_http import FetchResult, fetch

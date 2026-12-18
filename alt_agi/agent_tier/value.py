@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 import statistics
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
 from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
@@ -105,7 +105,7 @@ async def agent_value(
 ) -> dict[str, Any]:
     """``environments`` — the caller token's allowed list (None = unrestricted);
     ``environment`` — restrict to one environment."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = now - timedelta(days=window_days)
     db = get_duck()
     env_sql, env_params = run_environment_sql()
@@ -172,7 +172,7 @@ async def agent_value(
 
     # ── findings (headline: grounded findings of verified runs) ──
     by_kind = {k: 0 for k in KINDS if k != "open_question"}
-    f_status = {st: 0 for st in STATUSES}
+    f_status = dict.fromkeys(STATUSES, 0)
     review_hours: list[float] = []
     repeats = 0
     unverified = open_questions = 0
@@ -391,7 +391,7 @@ async def value_verdict(
 ) -> dict[str, Any]:
     from alt_agi.config import settings  # noqa: PLC0415
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     today = now.astimezone(_et()).date()
     db = get_duck()
     env_sql, env_params = run_environment_sql()
@@ -505,12 +505,12 @@ async def value_verdict(
     def _fblank() -> dict[str, Any]:
         return {
             "by_kind": {},
-            "defects_by_severity": {s: 0 for s in SEVERITIES},
+            "defects_by_severity": dict.fromkeys(SEVERITIES, 0),
             "defects": {"open": 0, "escalated": 0, "confirmed": 0, "rejected": 0},
             "informational": 0,
             "from_unverified_runs": 0,
             # human review verdicts: reported for information, never counted as value
-            "admin_reviewed": {v: 0 for v in ("confirmed", "actioned", "rejected", "duplicate")},
+            "admin_reviewed": dict.fromkeys(("confirmed", "actioned", "rejected", "duplicate"), 0),
         }
 
     f_overall = _fblank()
@@ -640,9 +640,7 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     for status, n in (await repo.status_counts()).items():
         obs.AGENT_FINDINGS.labels(status=status).set(n)
     oldest = await repo.oldest_open_created_at()
-    obs.AGENT_FINDINGS_OLDEST_OPEN_AGE.set(
-        (datetime.now(timezone.utc) - oldest).total_seconds() if oldest is not None else 0
-    )
+    obs.AGENT_FINDINGS_OLDEST_OPEN_AGE.set((datetime.now(UTC) - oldest).total_seconds() if oldest is not None else 0)
 
     try:
         verdict = await value_verdict()
@@ -659,7 +657,7 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     obs.AGENT_ESCALATIONS_PENDING.set(len(pending))
     oldest_pending = min((p["created_at"] for p in pending), default=None)
     obs.AGENT_ESCALATIONS_OLDEST_PENDING_AGE.set(
-        (datetime.now(timezone.utc) - datetime.fromisoformat(oldest_pending)).total_seconds() if oldest_pending else 0
+        (datetime.now(UTC) - datetime.fromisoformat(oldest_pending)).total_seconds() if oldest_pending else 0
     )
 
     budget = await service.budget_state(now_et)

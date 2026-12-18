@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, Literal
 
 import httpx
@@ -31,7 +31,7 @@ Period = Literal["daily", "weekly", "monthly"]
 
 
 def _now_utc_str() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 async def _get(path: str, params: dict | None = None) -> dict[str, Any]:

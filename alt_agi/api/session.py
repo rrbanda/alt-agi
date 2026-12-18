@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -91,7 +91,7 @@ async def session_today(
     enforce_environment(_auth, environment)
     db = get_duck()
     today = _today_utc()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
 
     intel_repo = IntelligenceRepo(db)
     snap_repo = SnapshotRepo(db)
@@ -249,7 +249,7 @@ async def session_history(
     """
     enforce_environment(_auth, environment)
     db = get_duck()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
 
     intel_repo = IntelligenceRepo(db)
     snap_repo = SnapshotRepo(db)
@@ -495,11 +495,11 @@ async def session_stream(
                     if not _visible(event):
                         continue
                     yield (f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n")
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # Heartbeat keeps proxies and load balancers from closing the connection
                     hb = {
                         "type": "heartbeat",
-                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "ts": datetime.now(UTC).isoformat(),
                         "subscribers": event_bus.subscriber_count(),
                     }
                     yield f"event: heartbeat\ndata: {json.dumps(hb)}\n\n"

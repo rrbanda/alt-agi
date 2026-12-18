@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -47,7 +47,7 @@ _MAX_STR = 4096
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _clip(v: str | None, n: int = _MAX_STR) -> str | None:
@@ -102,7 +102,7 @@ class AlertmanagerAlert(BaseModel):
             return None
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return None if v.year < _ZERO_TIME_YEAR else v.astimezone(timezone.utc)
+        return None if v.year < _ZERO_TIME_YEAR else v.astimezone(UTC)
 
 
 class AlertmanagerWebhook(BaseModel):
@@ -309,7 +309,7 @@ def monitoring_status(heartbeat: datetime | None, now: datetime | None = None) -
     age = max((now - heartbeat).total_seconds(), 0.0)
     healthy = age <= stale_after
     return {
-        "heartbeat_at": heartbeat.astimezone(timezone.utc).isoformat(),
+        "heartbeat_at": heartbeat.astimezone(UTC).isoformat(),
         "age_seconds": round(age, 1),
         "healthy": healthy,
         "status": "ok" if healthy else "stale",

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal
@@ -59,7 +59,7 @@ class StrategyContext(BaseModel):
     session_id: str | None = None
     session_date: str | None = None  # YYYY-MM-DD ET
     data_feed: str
-    source_type: "SourceType"
+    source_type: SourceType
 
 
 class SourceType(str, Enum):
@@ -144,7 +144,7 @@ class CandidateEntry(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("freeze_timestamp must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class CandidatesPayload(BaseModel):
@@ -161,7 +161,7 @@ class CandidatesPayload(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("freeze_timestamp must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 # ── Universe payload ──────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ class UniverseSymbol(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("added_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class UniversePayload(BaseModel):
@@ -258,7 +258,7 @@ class OrderRecord(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class ExecutionsPayload(BaseModel):
@@ -290,7 +290,7 @@ class ClosedTrade(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class PerformancePayload(BaseModel):
@@ -334,10 +334,10 @@ class SourceSnapshot(BaseModel):
             return v
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
     @model_validator(mode="after")
-    def available_not_before_observed(self) -> "SourceSnapshot":
+    def available_not_before_observed(self) -> SourceSnapshot:
         if self.available_at < self.observed_at:
             raise ValueError("available_at cannot be before observed_at")
         return self
@@ -367,7 +367,7 @@ class EvidenceEntry(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class IntelligenceRecord(BaseModel):
@@ -397,10 +397,10 @@ class IntelligenceRecord(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
     @model_validator(mode="after")
-    def validate_expiry(self) -> "IntelligenceRecord":
+    def validate_expiry(self) -> IntelligenceRecord:
         if self.valid_until <= self.as_of:
             raise ValueError("valid_until must be after as_of")
         for m_key, m_val in self.metrics.items():
@@ -627,7 +627,7 @@ class ExperimentSpecification(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("created_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class ExperimentResult(BaseModel):
@@ -681,7 +681,7 @@ class ExperimentResult(BaseModel):
     def tz_aware(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("recorded_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 # ── Pre-market scan result ────────────────────────────────────────────────────
@@ -812,7 +812,7 @@ class ExecutionAnalysis(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def counts_consistent(self) -> "ExecutionAnalysis":
+    def counts_consistent(self) -> ExecutionAnalysis:
         if self.total_orders < 0:
             raise ValueError("total_orders must be >= 0")
         classified = self.filled + self.partially_filled + self.rejected + self.cancelled
@@ -864,7 +864,7 @@ class TradeSignal(BaseModel):
             v = datetime.fromisoformat(v.replace("Z", "+00:00"))
         if v.tzinfo is None:
             raise ValueError("signal_expires_at must be timezone-aware")
-        return v.astimezone(timezone.utc)
+        return v.astimezone(UTC)
 
 
 class PositionSizeRecommendation(BaseModel):
@@ -896,7 +896,7 @@ def _aware_utc(v: datetime | None) -> datetime | None:
         return v
     if v.tzinfo is None:
         raise ValueError("timestamps must be timezone-aware")
-    return v.astimezone(timezone.utc)
+    return v.astimezone(UTC)
 
 
 class EventImportance(str, Enum):

@@ -34,8 +34,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, time as dtime, timezone
-from typing import Any, Callable
+from datetime import date, datetime, time as dtime, UTC
+from typing import Any
+from collections.abc import Callable
 
 from alt_agi import observability
 from alt_agi.market_calendar import ET, is_trading_day, session_date_et
@@ -68,7 +69,7 @@ EXPECTATIONS: tuple[Expectation, ...] = (
 
 
 def _iso(ts: float | None) -> str | None:
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts is not None else None
+    return datetime.fromtimestamp(ts, UTC).isoformat() if ts is not None else None
 
 
 async def _load_rows(db, session_date: str) -> tuple[list[dict], list[dict]]:
@@ -160,7 +161,7 @@ def evaluate(session_date: str, now: datetime, intel_rows: list[dict], snap_rows
                 "check": exp.check,
                 "typed_output_type": exp.typed_output_type,
                 "deadline_et": f"{exp.deadline_et[0]:02d}:{exp.deadline_et[1]:02d}",
-                "deadline_utc": deadline.astimezone(timezone.utc).isoformat(),
+                "deadline_utc": deadline.astimezone(UTC).isoformat(),
                 "status": status,
                 "record_count": len(recs),
                 "first_complete_recorded_at": _iso(first["recorded_ts"]) if first else None,
@@ -222,7 +223,7 @@ def evaluate(session_date: str, now: datetime, intel_rows: list[dict], snap_rows
     return {
         "session_date": session_date,
         "is_trading_day": trading,
-        "evaluated_at": now.astimezone(timezone.utc).isoformat(),
+        "evaluated_at": now.astimezone(UTC).isoformat(),
         "overall": overall,
         "checks": checks,
         "rankings": per_snapshot,
@@ -230,7 +231,7 @@ def evaluate(session_date: str, now: datetime, intel_rows: list[dict], snap_rows
 
 
 async def compute_freshness(db, session_date: str | None = None, now: datetime | None = None) -> dict[str, Any]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     sd = session_date or session_date_et(now)
     intel_rows, snap_rows = await _load_rows(db, sd)
     result = evaluate(sd, now, intel_rows, snap_rows)
@@ -241,7 +242,7 @@ async def compute_freshness(db, session_date: str | None = None, now: datetime |
 
 def update_gauges(result: dict[str, Any]) -> None:
     observability.TRADING_SESSION_TODAY.set(1 if result["is_trading_day"] else 0)
-    observability.FRESHNESS_LAST_EVAL.set(datetime.now(timezone.utc).timestamp())
+    observability.FRESHNESS_LAST_EVAL.set(datetime.now(UTC).timestamp())
     for c in result["checks"]:
         observability.RECORD_AGE.labels(type=c["check"]).set(c["age_seconds"] if c["age_seconds"] is not None else -1)
         observability.RECORD_MISSING.labels(type=c["check"]).set(1 if c["status"] == "MISSING" else 0)

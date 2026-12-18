@@ -23,7 +23,8 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from alt_agi.market_calendar import (
     ET,

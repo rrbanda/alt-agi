@@ -21,8 +21,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable
+from datetime import datetime, UTC
+from typing import Any
+from collections.abc import Callable
 
 from alt_agi import observability
 from alt_agi.config import settings
@@ -104,11 +105,11 @@ def backup_completed_today(now: datetime | None = None) -> bool:
     from alt_agi.market_calendar import ET  # noqa: PLC0415
     from alt_agi.observability import newest_backup_timestamp  # noqa: PLC0415
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     newest = newest_backup_timestamp(settings.BACKUP_DIR)
     if newest is None:
         return False
-    return datetime.fromtimestamp(newest, timezone.utc).astimezone(ET).date() == now.astimezone(ET).date()
+    return datetime.fromtimestamp(newest, UTC).astimezone(ET).date() == now.astimezone(ET).date()
 
 
 async def scheduled_purge(db) -> dict[str, Any]:
@@ -143,9 +144,9 @@ async def scheduled_purge(db) -> dict[str, Any]:
 async def run_purge_schedule(get_db: Callable[[], Any], at_et: str) -> None:
     """Background loop: purge after the close (and the backup) on each NYSE trading day."""
     while True:
-        target = next_backup_at(datetime.now(timezone.utc), at_et)
+        target = next_backup_at(datetime.now(UTC), at_et)
         logger.info("purge: next scheduled purge at %s", target.isoformat())
-        await asyncio.sleep(max((target - datetime.now(timezone.utc)).total_seconds(), 1.0))
+        await asyncio.sleep(max((target - datetime.now(UTC)).total_seconds(), 1.0))
         for attempt in range(MAX_RETRIES + 1):
             try:
                 result = await scheduled_purge(get_db())

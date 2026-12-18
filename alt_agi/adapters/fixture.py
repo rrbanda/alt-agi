@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, UTC
 
 from alt_agi.contracts.core import (
     DataQuality,
@@ -34,7 +34,7 @@ FIXTURE_CONTEXT = StrategyContext(
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _freeze(dt: datetime) -> str:

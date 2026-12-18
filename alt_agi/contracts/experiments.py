@@ -133,7 +133,7 @@ class CatalogParam(BaseModel):
     fidelity_ok: bool | None = None
 
     @model_validator(mode="after")
-    def _current_is_valid(self) -> "CatalogParam":
+    def _current_is_valid(self) -> CatalogParam:
         t, cur = self.type, self.current
         if t in ("float", "int"):
             for bound in (self.min, self.max):
@@ -184,7 +184,7 @@ class DataWindow(BaseModel):
     end: date
 
     @model_validator(mode="after")
-    def _ordered(self) -> "DataWindow":
+    def _ordered(self) -> DataWindow:
         if self.start >= self.end:
             raise ValueError("data_window.start must be before data_window.end")
         return self
@@ -242,7 +242,7 @@ class CatalogFidelity(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _gaps_explain_partial(self) -> "CatalogFidelity":
+    def _gaps_explain_partial(self) -> CatalogFidelity:
         if self.status == "partial" and not self.gaps:
             raise ValueError("fidelity.status=partial needs at least one gap")
         if self.status == "matched" and any(g.affects == "all" for g in self.gaps):
@@ -315,7 +315,7 @@ def fidelity_provisional_reasons(fidelity: Any, param_ok: dict[str, bool] | None
         ok = (param_ok or {}).get(name)
         if ok is None:
             ok = not _all and name not in names
-        if ok or reasons and _all:
+        if ok or (reasons and _all):
             continue
         hits = [g["description"] for g in fid["gaps"] if isinstance(g.get("affects"), list) and name in g["affects"]]
         reasons.append(f"{name}: fidelity_ok=false" + (f" ({'; '.join(hits)})" if hits else ""))
@@ -380,7 +380,7 @@ class ExperimentCatalog(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _fidelity_consistent(self) -> "ExperimentCatalog":
+    def _fidelity_consistent(self) -> ExperimentCatalog:
         """fidelity_ok=true must mean "no gap affects it" (v1.6)."""
         if self.fidelity is None:
             return self
@@ -481,7 +481,7 @@ class DailyR(BaseModel):
     n: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _empty_day_is_zero(self) -> "DailyR":
+    def _empty_day_is_zero(self) -> DailyR:
         if self.n == 0 and abs(self.sum_r) > 1e-12:
             raise ValueError(f"{self.date}: n=0 but sum_r={self.sum_r}")
         return self
@@ -517,7 +517,7 @@ class ArmPeriodMetrics(ArmPeriodSummary):
     daily: list[DailyR] = Field(min_length=1, max_length=MAX_DAILY_ROWS)
 
     @model_validator(mode="after")
-    def _daily_consistent(self) -> "ArmPeriodMetrics":
+    def _daily_consistent(self) -> ArmPeriodMetrics:
         dates = [d.date for d in self.daily]
         if any(a >= b for a, b in zip(dates, dates[1:])):
             raise ValueError("daily dates must be unique and in ascending order")
@@ -538,7 +538,7 @@ class ArmMetrics(BaseModel):
     out_of_sample: ArmPeriodMetrics
 
     @model_validator(mode="after")
-    def _partition(self) -> "ArmMetrics":
+    def _partition(self) -> ArmMetrics:
         if self.in_sample.n_trades + self.out_of_sample.n_trades != self.full.n_trades:
             raise ValueError(
                 "full.n_trades must equal in_sample.n_trades + out_of_sample.n_trades "
@@ -576,7 +576,7 @@ class BacktestArms(BaseModel):
     variant: ArmMetrics
 
     @model_validator(mode="after")
-    def _same_days(self) -> "BacktestArms":
+    def _same_days(self) -> BacktestArms:
         for seg in SEGMENTS:
             b = [d.date for d in getattr(self.baseline, seg).daily]
             v = [d.date for d in getattr(self.variant, seg).daily]
@@ -708,7 +708,7 @@ class RunnerResult(BaseModel):
     live_trades: LiveTrades | None = None
 
     @model_validator(mode="after")
-    def _corners(self) -> "RunnerResult":
+    def _corners(self) -> RunnerResult:
         if self.modes is None:
             return self
         if not (MIN_CORNERS <= len(self.modes) <= MAX_CORNERS):

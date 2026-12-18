@@ -277,7 +277,7 @@ class RecordedBackend:
         self._cursor: dict[tuple[str, str], int] = {}
 
     @classmethod
-    def from_file(cls, path: str) -> "RecordedBackend":
+    def from_file(cls, path: str) -> RecordedBackend:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         return cls(data["responses"], model=data.get("meta", {}).get("model", "recorded"))

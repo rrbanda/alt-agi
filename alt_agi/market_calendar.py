@@ -26,7 +26,7 @@ day, which previously caused the pipeline and dashboards to look up the wrong da
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, UTC
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -145,12 +145,12 @@ def previous_trading_day(d: date | datetime | str) -> date:
 
 
 def now_et() -> datetime:
-    return datetime.now(timezone.utc).astimezone(ET)
+    return datetime.now(UTC).astimezone(ET)
 
 
 def session_date_et(now: datetime | None = None) -> str:
     """US/Eastern calendar date (YYYY-MM-DD) — the canonical alt-agi session date."""
-    current = now if now is not None else datetime.now(timezone.utc)
+    current = now if now is not None else datetime.now(UTC)
     if current.tzinfo is None:
         raise ValueError("session_date_et requires a timezone-aware datetime")
     return current.astimezone(ET).strftime(SESSION_DATE_FMT)

@@ -16,7 +16,7 @@ Units and rounding rules are documented per function.
 from __future__ import annotations
 
 from decimal import Decimal, localcontext
-from typing import Sequence
+from collections.abc import Sequence
 
 
 def _d(x: float | int | str | Decimal) -> Decimal:

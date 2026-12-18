@@ -11,12 +11,12 @@ Key behaviors:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
 
-from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, MARKET_WIDE_TYPED_OUTPUT_TYPES
+from alt_agi.contracts.core import MARKET_WIDE_TYPED_OUTPUT_TYPES
 from alt_agi.storage.digests import (
     experiment_digest,
     experiment_result_digest,
@@ -167,16 +167,16 @@ def isolation_description(environment: str | None, exclude_fixtures: bool = True
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _ts(dt_or_str: Any) -> datetime:
     """Parse timestamp to UTC datetime. Accepts datetime or ISO string."""
     if isinstance(dt_or_str, datetime):
-        return dt_or_str.astimezone(timezone.utc)
+        return dt_or_str.astimezone(UTC)
     if isinstance(dt_or_str, str):
         s = dt_or_str.replace("Z", "+00:00")
-        return datetime.fromisoformat(s).astimezone(timezone.utc)
+        return datetime.fromisoformat(s).astimezone(UTC)
     raise ValueError(f"Cannot parse timestamp: {dt_or_str!r}")
 
 
@@ -838,7 +838,7 @@ class IntelligenceRepo:
         """
         import datetime as _dt  # noqa: PLC0415
 
-        cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)
+        cutoff = _dt.datetime.now(_dt.UTC) - _dt.timedelta(days=days)
         iso_sql, iso_params = isolation_clause(environment, True)
         sup_sql, sup_params = self._not_superseded_clause(environment, True)
         st_sql, st_params = strategy_clause(strategy_id)

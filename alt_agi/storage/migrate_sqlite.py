@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import duckdb
@@ -76,7 +76,7 @@ SQLITE_INTEL_COLS = [
 
 def _parse_ts(s: str) -> datetime:
     s = s.replace("Z", "+00:00")
-    return datetime.fromisoformat(s).astimezone(timezone.utc)
+    return datetime.fromisoformat(s).astimezone(UTC)
 
 
 def migrate(sqlite_path: str, duckdb_path: str, dry_run: bool = False) -> dict:

@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import duckdb
@@ -277,7 +277,7 @@ def _atomic(db: duckdb.DuckDBPyConnection, fn):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _row(row: tuple) -> dict[str, Any]:
@@ -290,7 +290,7 @@ def _row(row: tuple) -> dict[str, Any]:
                 pass
     for col in _TS_COLS:
         if isinstance(out.get(col), datetime):
-            out[col] = out[col].astimezone(timezone.utc).isoformat()
+            out[col] = out[col].astimezone(UTC).isoformat()
     return out
 
 
@@ -444,7 +444,7 @@ class AgentFindingsRepo:
         def _do():
             return self._db._db.execute("SELECT status, COUNT(*) FROM agent_findings GROUP BY status").fetchall()
 
-        counts = {s: 0 for s in STATUSES}
+        counts = dict.fromkeys(STATUSES, 0)
         counts.update({s: int(n) for s, n in await self._db.run_async(_do)})
         return counts
 
@@ -540,7 +540,7 @@ class AgentFindingsRepo:
         out = dict(zip(_ISSUE_COLS, row))
         for col in ("filed_at", "state_updated_at"):
             if isinstance(out.get(col), datetime):
-                out[col] = out[col].astimezone(timezone.utc).isoformat()
+                out[col] = out[col].astimezone(UTC).isoformat()
         return out
 
     async def record_issue(

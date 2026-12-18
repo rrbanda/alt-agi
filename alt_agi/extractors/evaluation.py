@@ -21,7 +21,7 @@ import statistics
 import threading
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -107,7 +107,7 @@ def baseline_predict(case: EvalCase) -> str:
     from alt_agi.pipeline.deterministic import _classify_catalyst_type  # noqa: PLC0415
 
     filings, articles = point_in_time(case)
-    session_dt = datetime.strptime(case.session_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    session_dt = datetime.strptime(case.session_date, "%Y-%m-%d").replace(tzinfo=UTC)
     label, _conf = _classify_catalyst_type(filings, articles, session_dt, symbol=case.symbol)
     return label
 
@@ -322,7 +322,7 @@ def build_report(per_case: list[dict[str, Any]], extractor: Extractor, split: st
 
     return {
         "key": f"{model}|{CATALYST_CLASSIFICATION.name}@{cat_sha[:12]}|{DILUTION_DETECTION.name}@{dil_sha[:12]}",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "model": model,
         "provider": extractor.backend.provider,
         "backend_params": extractor.backend.params(),
