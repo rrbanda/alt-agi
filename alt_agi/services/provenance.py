@@ -34,12 +34,14 @@ alt_agi/services/intelligence.py.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
 from alt_agi.contracts.errors import AgentWriteForbidden, Forbidden
 from alt_agi.contracts import registry as _registry
+from alt_agi.services.agent_runs import OPERATOR_COPILOT_SKILL, current_run
 
 # Both sets are derived from the typed-output registry (alt_agi/contracts/registry.py):
 # ADVISORY_TYPED_OUTPUTS — the only typed outputs an agent principal may publish;
@@ -88,8 +90,6 @@ def read_only_run_error(
     """A read-only agent run (operator-copilot) may write exactly one thing: its
     AdvisoryAnalysis COPILOT_ANSWER. Any other write citing it is refused server-side
     (not left to the prompt or to verification after the record exists)."""
-    from alt_agi.agent_tier.service import OPERATOR_COPILOT_SKILL, current_run  # noqa: PLC0415
-
     run = current_run()
     ref = (run_ref or "").strip()
     if run is None or not ref or run.run_id != ref or run.skill != OPERATOR_COPILOT_SKILL:
@@ -142,16 +142,29 @@ async def _agent_write_errors(producer: str | None, run_ref: str, typed_output_t
     return errors
 
 
+GroundingCheck = Callable[[str, dict[str, Any], str], Awaitable[list[str]]]
+GROUNDING_UNAVAILABLE = "evidence grounding is not available on this write path; agent writes are refused"
+
+
 async def grounding_errors(
-    *, producer: str | None, producer_run_id: str | None, kind: str, body: dict[str, Any]
+    *,
+    producer: str | None,
+    producer_run_id: str | None,
+    kind: str,
+    body: dict[str, Any],
+    check: GroundingCheck | None = None,
 ) -> list[str]:
-    """Rule 7 — only for agent principals with a run reference (rule 2 covers the rest)."""
+    """Rule 7 — only for agent principals with a run reference (rule 2 covers the rest).
+
+    ``check`` is the agent tier's ledger check (``agent_tier.evidence.check_write``),
+    injected by the interface layer so this service does not import the agent tier. A
+    write path without it refuses agent writes (fail closed)."""
     run_ref = (producer_run_id or "").strip()
     if not is_agent_principal(producer) or not run_ref:
         return []
-    from alt_agi.agent_tier.evidence import check_write  # noqa: PLC0415
-
-    return await check_write(kind, body, run_ref)
+    if check is None:
+        return [GROUNDING_UNAVAILABLE]
+    return await check(kind, body, run_ref)
 
 
 def _cites_agent_run(run_ref: str) -> bool:
@@ -159,8 +172,6 @@ def _cites_agent_run(run_ref: str) -> bool:
     if run_ref.startswith(AGENT_RUN_ID_PREFIX):
         return True
     try:
-        from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
-
         active = current_run()
     except Exception:
         return False

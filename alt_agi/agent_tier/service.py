@@ -51,12 +51,13 @@ from zoneinfo import ZoneInfo
 from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
 from alt_agi.agent_tier.state import ActiveRun, AgentTierState
+from alt_agi.services import agent_runs as _agent_runs
+from alt_agi.services.agent_runs import COPILOT_SKILLS, COPILOT_TRIGGER, agent_tier_state
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.agent_records import AgentRecordQueries
-from alt_agi.runtime import get_runtime
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -86,13 +87,10 @@ AGENT_SKILLS = frozenset(
     }
 )
 
-# Runs only through POST /v1/copilot/requests (trigger "copilot"): it needs a request id and
-# the user's text, so it is neither schedulable nor startable via POST /v1/agent/runs.
-COPILOT_SKILL = "strategy-copilot"
-# Operator Copilot (mode "ask"): read-only answers to operator questions over recorded data.
-OPERATOR_COPILOT_SKILL = "operator-copilot"
-COPILOT_SKILLS = frozenset({COPILOT_SKILL, OPERATOR_COPILOT_SKILL})
-COPILOT_TRIGGER = "copilot"
+# The copilot skill names and the active-run state live in services/agent_runs.py so
+# services can read them without importing the agent tier; re-exported here.
+COPILOT_SKILL = _agent_runs.COPILOT_SKILL
+OPERATOR_COPILOT_SKILL = _agent_runs.OPERATOR_COPILOT_SKILL
 
 
 class AgentTierDisabled(RuntimeError):
@@ -126,7 +124,7 @@ class NoOpRefused(ValueError):
 
 def state() -> AgentTierState:
     """This process's agent-tier runtime state (active run, lock, tasks, deferrals)."""
-    return get_runtime().slot(AgentTierState)
+    return agent_tier_state()
 
 
 def ledger_run_for(principal: str | None) -> ActiveRun | None:
@@ -149,12 +147,8 @@ def ledger_run_for(principal: str | None) -> ActiveRun | None:
 
 
 def current_run() -> ActiveRun | None:
-    """The run that agent writes are attributed to (None → agent writes are refused).
-
-    The active run is process-global, so api/provenance.py also refuses a write by any
-    non-agent principal that cites it (or any ``agr_`` run id) as producer_run_id.
-    """
-    return state().active
+    """The run that agent writes are attributed to (services.agent_runs.current_run)."""
+    return _agent_runs.current_run()
 
 
 def _repo() -> AgentRunRepo:
