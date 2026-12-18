@@ -3,7 +3,6 @@
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/service.py": 9.27,
-    "alt_agi/analytics/experiment_eval.py": 15.17,
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
@@ -29,10 +28,6 @@
     "alt_agi/agent_tier/service.py::parse_schedule": 17,
     "alt_agi/analytics/execution.py::order_outcome_summary": 18,
     "alt_agi/analytics/execution.py::per_order_metrics": 17,
-    "alt_agi/analytics/experiment_eval.py::_coerce": 20,
-    "alt_agi/analytics/experiment_eval.py::_validate_playbook": 20,
-    "alt_agi/analytics/experiment_eval.py::evaluate_arms": 29,
-    "alt_agi/analytics/experiment_eval.py::validate_variant": 18,
     "alt_agi/analytics/market.py::distribution_day_count": 20,
     "alt_agi/analytics/market.py::follow_through_day": 25,
     "alt_agi/analytics/ranking.py::rank_candidates": 24,
