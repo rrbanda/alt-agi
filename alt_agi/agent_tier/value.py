@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import statistics
 from datetime import date, datetime, timedelta, UTC
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, KINDS, SEVERITIES, STATUSES
@@ -197,7 +198,7 @@ async def agent_value(
 
     # ── experiments ──
     exp_status: dict[str, int] = {}
-    items = []
+    items: list[dict[str, Any]] = []
     with_results = accepted = 0
     for exp_id, status, run_id, n_results, n_accepted in exps:
         status = status or "UNKNOWN"
@@ -347,8 +348,11 @@ async def experiment_outcomes(
     degrades to null instead of failing if the module is unavailable. Verdicts are never
     inferred from a proposal status, an agent-reported ``acceptance_met`` or a spec field.
     """
+    experiment_outcome_counts: Callable[..., Awaitable[dict[str, int]]] | None
     try:
-        from alt_agi.storage.experiments_eval import experiment_outcome_counts  # noqa: PLC0415
+        from alt_agi.storage.experiments_eval import experiment_outcome_counts as _counts  # noqa: PLC0415
+
+        experiment_outcome_counts = _counts
     except ImportError:
         experiment_outcome_counts = None
     if experiment_outcome_counts is None or db is None:
@@ -424,6 +428,8 @@ async def value_verdict(
         )
         return c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()[0]
 
+    start: date | None
+    source: str | None
     if configured:
         try:
             start = datetime.fromisoformat(configured).date()

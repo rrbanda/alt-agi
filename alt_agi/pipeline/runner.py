@@ -25,7 +25,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, UTC
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -1010,9 +1010,10 @@ async def _run_pipeline_for_snapshot(
             logger.warning("pipeline: market-regime failed: %s", regime_result)
             run_entry["steps"]["market_regime"] = {"status": "error", "error": str(regime_result)}
         else:
-            created = regime_result.get("created")
+            regime_ok = cast("dict[str, Any]", regime_result)  # gather result: not an Exception
+            created = regime_ok.get("created")
             run_entry["steps"]["market_regime"] = {"status": "ok", "created": created}
-            regime_record = regime_result.get("existing") if created is False else regime_result
+            regime_record = regime_ok.get("existing") if created is False else regime_ok
 
         # Unpack catalyst
         catalyst_record: dict[str, Any] | None = None
@@ -1020,9 +1021,10 @@ async def _run_pipeline_for_snapshot(
             logger.warning("pipeline: catalyst-research failed: %s", catalyst_result)
             run_entry["steps"]["catalyst_research"] = {"status": "error", "error": str(catalyst_result)}
         else:
-            created = catalyst_result.get("created")
+            catalyst_ok = cast("dict[str, Any]", catalyst_result)  # gather result: not an Exception
+            created = catalyst_ok.get("created")
             run_entry["steps"]["catalyst_research"] = {"status": "ok", "created": created}
-            catalyst_record = catalyst_result.get("existing") if created is False else catalyst_result
+            catalyst_record = catalyst_ok.get("existing") if created is False else catalyst_ok
 
         upstream_errors = {
             key: run_entry["steps"][key]["error"]

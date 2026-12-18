@@ -28,7 +28,7 @@ def _qty(p: dict) -> Decimal:
 
 def gross_exposure(positions: Sequence[dict]) -> Decimal:
     """Sum of |notional| for all positions. notional = price * qty."""
-    return sum(abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions)
+    return sum((abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions), Decimal(0))
 
 
 def net_exposure(positions: Sequence[dict]) -> Decimal:

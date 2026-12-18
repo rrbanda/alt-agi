@@ -57,6 +57,12 @@ from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, session_close_et
 from alt_agi.storage.duckdb_database import get_duck
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
@@ -124,6 +130,7 @@ def inputs_status(session_date: str, now_et: datetime | None = None) -> dict[str
         elif _past_cutoff(session_date, now_et):
             status = "incomplete"
             cutoff = give_up_at(session_date)
+            assert cutoff is not None  # _past_cutoff is only true when there is a cutoff
             detail = f"gave up at the {cutoff.strftime('%H:%M')} ET cutoff — last: {detail}"
     return {
         "status": status,
@@ -361,7 +368,7 @@ async def import_signals(st: dict[str, Any], adapter) -> str:
             outcome, detail, s["snapshot_id"] = "exists", f"already stored: {existing}", existing
         else:
             snap = await adapter.get_signals(session_id)
-            payload = snap.get("payload") if isinstance(snap, dict) and isinstance(snap.get("payload"), dict) else {}
+            payload = _as_dict(snap.get("payload")) if isinstance(snap, dict) else {}
             signals = payload.get("signals")
             if not isinstance(snap, dict) or snap.get("snapshot_type") != "SIGNALS":
                 outcome, detail = "unavailable", "backend SIGNALS export unavailable"
@@ -372,7 +379,7 @@ async def import_signals(st: dict[str, Any], adapter) -> str:
                 if await SnapshotRepo(get_duck()).get_by_id(snap_id):
                     outcome, detail, s["snapshot_id"] = "exists", f"already stored: {snap_id}", snap_id
                 else:
-                    ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
+                    ctx = _as_dict(snap.get("context"))
                     body = {
                         **snap,
                         "snapshot_id": snap_id,
@@ -476,7 +483,7 @@ async def _fetch_and_store_decisions(session_id: str, adapter, d: dict[str, Any]
     if not isinstance(snap, dict) or snap.get("snapshot_type") != "DECISION" or not snap.get("snapshot_id"):
         quality = snap.get("quality") if isinstance(snap, dict) else None
         return "unavailable", f"backend DECISION export unavailable (quality={quality!r})"
-    payload = snap.get("payload") if isinstance(snap.get("payload"), dict) else {}
+    payload = _as_dict(snap.get("payload"))
     decisions = payload.get("decisions")
     if not isinstance(decisions, list) or not decisions:
         # Nothing attributed (no accepted entries): store nothing, so a later run can still import.
@@ -485,7 +492,7 @@ async def _fetch_and_store_decisions(session_id: str, adapter, d: dict[str, Any]
     if await SnapshotRepo(get_duck()).get_by_id(snap_id):
         d["snapshot_id"] = snap_id
         return "exists", f"already stored: {snap_id}"
-    ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
+    ctx = _as_dict(snap.get("context"))
     body = {
         **snap,
         "snapshot_id": snap_id,

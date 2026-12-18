@@ -17,7 +17,7 @@ from __future__ import annotations
 import ast
 import math
 import statistics
-from typing import Any
+from typing import Any, cast
 
 MAX_EXPRESSION = 500
 MAX_NODES = 200
@@ -161,7 +161,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
                 if sl.step is not None:
                     raise CalcError("slice steps are not allowed")
                 return target[_const_int(sl.lower) : _const_int(sl.upper)]
-            idx = _const_int(sl)
+            idx = cast(int, _const_int(sl))  # sl is not None, so an int (or CalcError)
             try:
                 return target[idx]
             except IndexError:
@@ -202,5 +202,7 @@ def evaluate(expression: str, variables: dict[str, Any]) -> tuple[float, list[fl
     result = _num(result)
     if not math.isfinite(result):
         raise CalcError("result is not finite")
-    data_consts = [float(n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in index_consts]
+    data_consts = [
+        float(cast(float, n.value)) for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in index_consts
+    ]
     return result, data_consts

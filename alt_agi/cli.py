@@ -153,7 +153,7 @@ def extractor_eval(
     """
     from pathlib import Path
 
-    from alt_agi.extractors.backends import RecordedBackend
+    from alt_agi.extractors.backends import ExtractorBackend, RecordedBackend
     from alt_agi.extractors.evaluation import (
         CapturingBackend,
         load_dataset,
@@ -165,6 +165,7 @@ def extractor_eval(
     from alt_agi.extractors.recorder import MemoryRecorder
 
     cases = load_dataset(dataset)
+    backend: ExtractorBackend
     if recorded:
         backend = RecordedBackend.from_file(recorded)
     else:
@@ -184,7 +185,7 @@ def extractor_eval(
     with open(runs_path, "w", encoding="utf-8") as fh:
         for row in recorder.rows:
             fh.write(json.dumps(row, default=str) + "\n")
-    if capturing is not None:
+    if capturing is not None and save_recording:
         Path(save_recording).write_text(json.dumps(capturing.recording(), indent=1, sort_keys=True))
 
     cc = report["catalyst_classification"]

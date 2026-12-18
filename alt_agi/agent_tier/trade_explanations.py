@@ -34,6 +34,12 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 PNL_TOLERANCE = Decimal("0.005")
 _RAW_TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.:/-]*[A-Za-z0-9])?")
 # Upper-case words a plain-English trade explanation may use that name no instrument.
@@ -96,8 +102,8 @@ def trade_outcome_snapshot(entry: dict[str, Any] | None) -> dict[str, Any] | Non
 def _snapshot_scope_error(
     snap: dict[str, Any], session_date: str | None, environment: str | None, strategy_id: str | None
 ) -> str | None:
-    ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
-    payload = snap.get("payload") if isinstance(snap.get("payload"), dict) else {}
+    ctx = _as_dict(snap.get("context"))
+    payload = _as_dict(snap.get("payload"))
     sd = ctx.get("session_date") or payload.get("session_date")
     if session_date and sd != session_date:
         return f"is the TRADE_OUTCOME of session {sd!r}, not the run's session {session_date!r}"
@@ -129,7 +135,7 @@ def authoritative_outcome(
 
 
 def closed_trades(snap: dict[str, Any] | None) -> list[dict[str, Any]]:
-    payload = snap.get("payload") if isinstance(snap, dict) and isinstance(snap.get("payload"), dict) else {}
+    payload = _as_dict(snap.get("payload")) if isinstance(snap, dict) else {}
     return [t for t in payload.get("closed_trades") or [] if isinstance(t, dict) and t.get("symbol")]
 
 
@@ -301,17 +307,17 @@ def explanation_errors(
     ledger entries, calc closure included)."""
     from alt_agi.agent_tier.evidence import _unsupported, text_tokens  # noqa: PLC0415
 
-    typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
+    typed = _as_dict(body.get("typed_output"))
     items = typed.get("trade_explanations") or []
     if not items and typed.get("explanation_coverage") is None:
         return []
     errors: list[str] = []
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx = _as_dict(body.get("context"))
     if ctx.get("environment") == "public" or ctx.get("source_type") == "PUBLIC_OBSERVATION":
         errors.append(
             "trade_explanations are account data: they cannot be published on a public (PUBLIC_OBSERVATION) record"
         )
-    cited = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
+    cited: list[Any] = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
     cited = [c for c in cited if isinstance(c, str)]
     eid, snap = authoritative_outcome(
         cited, entries, session_date=session_date, environment=environment, strategy_id=strategy_id

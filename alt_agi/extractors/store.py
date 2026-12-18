@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, UTC
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -166,7 +166,7 @@ def list_runs_sync(
         args.append(until)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     cols = [c for c in _COLUMNS if include_payload or c not in _HEAVY]
-    total = conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone()[0]
+    total = cast(tuple, conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone())[0]
     rows = conn.execute(
         f"SELECT {', '.join(cols)} FROM extractor_runs{clause} ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",
         args + [limit, offset],

@@ -9,6 +9,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from alt_agi.contracts.core import (
     SourceSnapshot,
     IntelligenceRecord,
@@ -37,7 +39,7 @@ from alt_agi.contracts.intel_gate import IntelligenceGateValue
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
-_MODELS = {
+_MODELS: dict[str, type[BaseModel]] = {
     "source_snapshot": SourceSnapshot,
     "intelligence_record": IntelligenceRecord,
     "market_regime_assessment": MarketRegimeAssessment,

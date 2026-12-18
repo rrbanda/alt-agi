@@ -361,7 +361,7 @@ def fetch_fed() -> dict[str, Any]:
 def fetch_bls() -> dict[str, Any]:
     ua = _bls_user_agent()
     if not ua:
-        res = {
+        res: dict[str, Any] = {
             "available": False,
             "events": [],
             "retrieved_at": now_utc().isoformat(),

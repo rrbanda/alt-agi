@@ -325,9 +325,12 @@ def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfi
                 q_with, q_without = math.floor(t.quantity * g), t.quantity
 
     evaluable = q_with is not None and q_without is not None
-    pnl_with = per_share * q_with if evaluable else None
-    pnl_without = per_share * q_without if evaluable else None
-    effect = (pnl_with - pnl_without) if evaluable else None
+    pnl_with: Decimal | None = None
+    pnl_without: Decimal | None = None
+    effect: Decimal | None = None
+    if q_with is not None and q_without is not None:
+        pnl_with, pnl_without = per_share * q_with, per_share * q_without
+        effect = pnl_with - pnl_without
     return {
         "environment": t.environment,
         "session_date": t.session_date,

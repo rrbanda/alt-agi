@@ -320,7 +320,7 @@ async def run_skill(
 
         if observer.approval is not None:
             req = observer.approval
-            body: dict[str, Any] = {"choice": "deny"}
+            body = {"choice": "deny"}
             if req.get("request_id"):
                 body["request_id"] = req["request_id"]
             await _post_quiet(client, f"{run_url}/approval", api_key, body)

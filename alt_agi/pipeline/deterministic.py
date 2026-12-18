@@ -2348,7 +2348,7 @@ class DeterministicSkillRunner:
         same_scan = existing is not None and (
             (existing.get("typed_output") or {}).get("scan_intelligence_id") == scan.get("intelligence_id")
         )
-        if same_scan and existing.get("status") == "COMPLETE":
+        if same_scan and existing is not None and existing.get("status") == "COMPLETE":
             return {"created": False, "existing": existing}
 
         typed, limitations, halts_ok = build_eligibility(
@@ -2358,7 +2358,7 @@ class DeterministicSkillRunner:
             providers=providers,
             scan_intelligence_id=scan.get("intelligence_id"),
         )
-        if same_scan and not halts_ok:
+        if same_scan and existing is not None and not halts_ok:
             # Halts feed still down for the same scan: keep the existing record.
             return {"created": False, "existing": existing, "status": existing.get("status")}
         return self._publish_eligibility(typed, limitations, halts_ok, existing)

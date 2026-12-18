@@ -25,7 +25,7 @@ import logging
 import math
 import re
 from datetime import date
-from typing import Any
+from typing import Any, cast
 from collections.abc import Callable
 
 from alt_agi.adapters.data_errors import data_error
@@ -166,7 +166,7 @@ def odds_for_session(
         out["odds"].append(
             {
                 "event_type": entry["event_type"],
-                **market,
+                **cast("dict[str, Any]", market),  # err is None, so parse_market returned a market
                 "source": SOURCE,
                 "source_url": url,
                 "retrieved_at": retrieved,

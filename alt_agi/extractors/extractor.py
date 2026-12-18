@@ -230,7 +230,7 @@ class Extractor:
         if not isinstance(data, dict):
             return None, [], ["reply must be a JSON object"]
         try:
-            out = task.output_model.model_validate(data)
+            out: Any = task.output_model.model_validate(data)
         except ValidationError as exc:
             msgs = [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:8]]
             return None, [], [f"schema violation: {m}" for m in msgs]

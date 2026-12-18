@@ -57,6 +57,12 @@ from typing import Any
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.evidence_ledger import EvidenceLedgerRepo
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 # AdvisoryAnalysis lists whose items are claims and must cite evidence.
 CLAIM_FIELDS = ("observations", "disagreements", "hypotheses")
 # PIPELINE_AUDIT defects: claims too; these text fields carry numbers that must be grounded.
@@ -136,7 +142,7 @@ def _rendered_errors(evidence: list, entries: dict[str, dict], run_id: str) -> l
         if not isinstance(ev, dict):
             errors.append(f"evidence[{i}] is not an object")
             continue
-        eid = ev.get("evidence_id")
+        eid: Any = ev.get("evidence_id")
         entry = entries.get(eid)
         if entry is None or entry["run_id"] != run_id:
             continue  # reported by _id_errors
@@ -186,7 +192,7 @@ def default_environment() -> str:
 
 
 def scope_from_row(row: dict[str, Any]) -> RunScope:
-    args = row.get("args") if isinstance(row.get("args"), dict) else {}
+    args = _as_dict(row.get("args"))
     return RunScope(
         run_id=row["run_id"],
         skill=row.get("skill") or "",
@@ -217,12 +223,13 @@ def entry_is_public(entry: dict[str, Any], entries: dict[str, dict[str, Any]], _
     if not entry.get("payload_kept") or not isinstance(payload, dict):
         return False
     if tool in ("get_intelligence", "get_snapshot"):
-        ctx = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+        ctx = _as_dict(payload.get("context"))
         return (ctx.get("source_type") or payload.get("source_type")) == "PUBLIC_OBSERVATION"
     if tool == "list_intelligence":
-        items = payload.get("items") if isinstance(payload.get("items"), list) else []
+        raw_items = payload.get("items")
+        items = raw_items if isinstance(raw_items, list) else []
         for item in items:
-            ctx = item.get("context") if isinstance(item, dict) and isinstance(item.get("context"), dict) else {}
+            ctx = _as_dict(item.get("context")) if isinstance(item, dict) else {}
             if (ctx.get("source_type") or (item or {}).get("source_type")) != "PUBLIC_OBSERVATION":
                 return False
         return True
@@ -236,7 +243,7 @@ async def evidence_closure(ids: list[str]) -> dict[str, dict[str, Any]]:
     """Ledger entries for ``ids`` plus the entries their calc inputs reference."""
     entries = await ledger().get_many(list(dict.fromkeys(ids)))
     for _ in range(5):
-        missing = [
+        missing: list[Any] = [
             i.get("ref")
             for e in entries.values()
             for i in e.get("inputs") or []
@@ -269,7 +276,7 @@ def claim_is_public(
 
 
 def _claim_record_ids(item: dict[str, Any]) -> list[str]:
-    d = item.get("details") if isinstance(item.get("details"), dict) else {}
+    d = _as_dict(item.get("details"))
     return _ids(d.get("record_ids"))
 
 
@@ -395,7 +402,8 @@ class RunExposure:
 async def run_exposure(run_id: str) -> RunExposure:
     rows = await ledger().list_for_run(run_id, include_payload=True)
     entries = {r["evidence_id"]: r for r in rows}
-    public, private = [], []
+    public: list[dict[str, Any]] = []
+    private: list[dict[str, Any]] = []
     for r in rows:
         (public if entry_is_public(r, entries) else private).append(r)
     pub_tokens: set[str] = set()
@@ -408,7 +416,7 @@ async def run_exposure(run_id: str) -> RunExposure:
 
 
 def claim_texts(item: dict[str, Any]) -> list[str]:
-    d = item.get("details") if isinstance(item.get("details"), dict) else {}
+    d = _as_dict(item.get("details"))
     return [str(item.get("statement") or "")] + [str(d.get(f) or "") for f in DEFECT_FREE_TEXT_FIELDS[1:]]
 
 
@@ -472,8 +480,8 @@ def scope_errors(body: dict[str, Any], scope: RunScope, entries: dict[str, dict[
     from alt_agi.agent_tier.skill_outputs import is_expected_output, spec_for  # noqa: PLC0415
 
     errors: list[str] = []
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
-    typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
+    ctx = _as_dict(body.get("context"))
+    typed = _as_dict(body.get("typed_output"))
     tot = body.get("typed_output_type")
     spec = spec_for(scope.skill)
     if body.get("skill_name") != scope.skill:
@@ -496,7 +504,7 @@ def scope_errors(body: dict[str, Any], scope: RunScope, entries: dict[str, dict[
     if ctx.get("strategy_id") != scope.strategy_id:
         errors.append(f"strategy_id {ctx.get('strategy_id')!r} does not match the run's strategy {scope.strategy_id!r}")
     env = ctx.get("environment")
-    cited = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
+    cited: list[Any] = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
     cited = [c for c in cited if isinstance(c, str)]
     if env == "public":
         if spec is None or spec.scope != "public":
@@ -716,7 +724,8 @@ def calc_tainted(entry: dict[str, Any], entries: dict[str, dict[str, Any]], _dep
         if i.get("from") == "given":
             return True
         if i.get("from") == "ref":
-            ref = entries.get(i.get("ref"))
+            ref_id: Any = i.get("ref")
+            ref = entries.get(ref_id)
             if ref is None:
                 return True  # cannot show it is clean
             if ref.get("tool") == "calc" and (_depth >= 5 or calc_tainted(ref, entries, _depth + 1)):
@@ -737,7 +746,8 @@ def entry_values(entry: dict[str, Any], entries: dict[str, dict[str, Any]]) -> P
         out = PayloadValues(set(), set())
         for i in _input_list(entry):
             if i.get("from") == "ref":
-                ref = entries.get(i.get("ref"))
+                ref_id: Any = i.get("ref")
+                ref = entries.get(ref_id)
                 if ref is not None and ref.get("tool") == "calc" and calc_tainted(ref, entries):
                     continue
                 out |= payload_values(i.get("value"))
@@ -790,8 +800,8 @@ def _unsupported(
 def number_errors(
     body: dict[str, Any], entries: dict[str, dict[str, Any]], args: dict[str, Any] | None = None
 ) -> list[str]:
-    typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
-    cited = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
+    typed = _as_dict(body.get("typed_output"))
+    cited: list[Any] = [e.get("evidence_id") for e in body.get("evidence") or [] if isinstance(e, dict)]
     cited = [c for c in cited if isinstance(c, str)]
     args_values = payload_values(args).all() if args else None
     errors = _unsupported("summary", str(body.get("summary") or ""), cited, entries, args_values)
@@ -916,7 +926,7 @@ def execution_number_errors(typed: dict[str, Any], entries: dict[str, dict[str, 
 async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
     evidence = body.get("evidence") or []
     ev_ids = [e.get("evidence_id") for e in evidence if isinstance(e, dict)]
-    typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
+    typed = _as_dict(body.get("typed_output"))
     tot = body.get("typed_output_type")
     errors: list[str] = []
     claim_refs: list[tuple[str, list[str]]] = []
@@ -954,7 +964,7 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
                 )
             claim_refs.append((f"trade_explanations[{i}].grounded_in", grounded))
         if typed.get("analysis_kind") == "COPILOT_ANSWER":
-            answer = typed.get("copilot_answer") if isinstance(typed.get("copilot_answer"), dict) else {}
+            answer = _as_dict(typed.get("copilot_answer"))
             grounded = _ids(answer.get("grounded_in"))
             if not grounded:
                 errors.append(
@@ -990,7 +1000,7 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
     if tot == "AdvisoryAnalysis":
         from alt_agi.agent_tier.trade_explanations import explanation_errors  # noqa: PLC0415
 
-        ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+        ctx = _as_dict(body.get("context"))
         errors += explanation_errors(
             body,
             own,
@@ -1039,7 +1049,9 @@ async def check_experiment(body: dict[str, Any], run_id: str) -> list[str]:
             )
         refs.append(("thesis_challenge.challenge_evidence", cited))
     evidence = body.get("evidence") or []
-    ev_ids = [e.get("evidence_id") for e in evidence if isinstance(e, dict) and isinstance(e.get("evidence_id"), str)]
+    ev_ids: list[str] = [
+        e["evidence_id"] for e in evidence if isinstance(e, dict) and isinstance(e.get("evidence_id"), str)
+    ]
     entries = await ledger().get_many([i for _, ids in refs for i in ids] + ev_ids)
     for field, ids in refs:
         errors += _id_errors(field, ids, entries, run_id)
@@ -1056,8 +1068,8 @@ async def check_experiment_result(body: dict[str, Any], run_id: str) -> list[str
             "evidence_ids must cite at least one evidence id (the evaluation output read "
             "via alt-agi tools) from this run's ledger"
         )
-    ref_ids = [
-        i.get("ref")
+    ref_ids: list[str] = [
+        i["ref"]
         for i in body.get("inputs") or []
         if isinstance(i, dict) and i.get("from") == "ref" and isinstance(i.get("ref"), str)
     ]

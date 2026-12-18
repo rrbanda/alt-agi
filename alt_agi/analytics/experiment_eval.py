@@ -49,7 +49,7 @@ import hashlib
 import json
 import math
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, TypeGuard
 
 from alt_agi.contracts.experiments import SEGMENTS, time_range_bounds_error, time_range_error
 from alt_agi.market_calendar import is_trading_day
@@ -350,7 +350,7 @@ def build_evaluation_plan(
 MIN_OVERRIDES, MAX_OVERRIDES = 1, 3
 
 
-def _num(value: Any) -> bool:
+def _num(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 

@@ -31,9 +31,10 @@ import functools
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta, UTC
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 import httpx
@@ -56,6 +57,12 @@ from alt_agi.contracts.advisory import (
 )
 from alt_agi.contracts.core import SnapshotType
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 logger = logging.getLogger(__name__)
 _REJECTION_LOG_CHARS = 500
 
@@ -63,7 +70,10 @@ DATE = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session
 STRATEGY = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")]
 Scope = Literal["paper", "live", "public"]
 # Derived from the contract enum so new snapshot types (e.g. UNIVERSE) are never missing.
-SnapshotTypeName = Literal[tuple(t.value for t in SnapshotType)]  # type: ignore[valid-type]
+if TYPE_CHECKING:  # a Literal built at runtime from the enum is opaque to mypy
+    SnapshotTypeName = str
+else:
+    SnapshotTypeName = Literal[tuple(t.value for t in SnapshotType)]
 _SOURCE_TYPE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL", "public": "PUBLIC_OBSERVATION"}
 _MAX_TEXT = 4000
 
@@ -561,8 +571,8 @@ def summarize_snapshot(snap: dict[str, Any]) -> dict[str, Any]:
 
 
 def summarize_experiment(row: dict[str, Any]) -> dict[str, Any]:
-    spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
-    variant = row.get("variant") if isinstance(row.get("variant"), dict) else {}
+    spec = _as_dict(row.get("spec"))
+    variant = _as_dict(row.get("variant"))
     return {
         k: v
         for k, v in {
@@ -878,7 +888,7 @@ async def _ref_floor(ctx: Context) -> tuple[str | None, int]:
     return run.run_id, await ledger().max_seq(run.run_id)
 
 
-async def _resolve(ctx: Context, named: dict[str, InputRef | None]) -> tuple[dict, list[dict], list[str]]:
+async def _resolve(ctx: Context, named: Mapping[str, InputRef | None]) -> tuple[dict, list[dict], list[str]]:
     run_id, floor = await _ref_floor(ctx)
     try:
         return await resolve_inputs(named, run_id=run_id, floor_seq=floor)
@@ -1419,9 +1429,14 @@ async def publish_advisory_analysis(
             "(skills strategy-copilot / operator-copilot)"
         )
     reviewed = list(
-        dict.fromkeys([*reviewed_record_ids, *(r for item in [*checks, *defects] for r in item.record_ids)])
+        dict.fromkeys(
+            [
+                *reviewed_record_ids,
+                *(r for item in cast("list[AuditCheck | Defect]", [*checks, *defects]) for r in item.record_ids),
+            ]
+        )
     )
-    typed = {
+    typed: dict[str, Any] = {
         "advisory_only": True,
         "analysis_kind": kind,
         "reviewed_record_ids": reviewed,
@@ -1725,7 +1740,7 @@ async def create_experiment(
     if variant is not None:
         body["variant"] = variant.model_dump(exclude_none=True)
     status, res = await _call_raw(ctx, "POST", "/v1/experiments", body=body)
-    detail = res.get("detail") if isinstance(res, dict) else None
+    detail: Any = res.get("detail") if isinstance(res, dict) else None
     queue_full = status == 409 and isinstance(detail, dict) and detail.get("error") == "EXPERIMENT_QUEUE_FULL"
     if queue_full or (status == 200 and isinstance(res, dict) and res.get("duplicate")):
         # Server-side guard outcomes are recorded in the run's ledger: their evidence id is

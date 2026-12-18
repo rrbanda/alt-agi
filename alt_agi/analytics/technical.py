@@ -224,7 +224,7 @@ def adx(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> 
             mdm.append(down if down > up and down > 0 else Decimal(0))
             tr.append(max(h - lo, abs(h - pc), abs(lo - pc)))
 
-        s_tr, s_p, s_m = sum(tr[:period]), sum(pdm[:period]), sum(mdm[:period])
+        s_tr, s_p, s_m = sum(tr[:period], Decimal(0)), sum(pdm[:period], Decimal(0)), sum(mdm[:period], Decimal(0))
         dxs: list[Decimal] = []
 
         def _dx(st: Decimal, sp: Decimal, sm: Decimal) -> Decimal:

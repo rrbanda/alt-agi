@@ -19,7 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, UTC
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from alt_agi.adapters.data_errors import (
@@ -494,6 +494,7 @@ class YahooFinanceAdapter:
                         },
                         [error_from_exception(_PROVIDER, result, absence="price bars", symbol=symbol)],
                     )
+                result = cast("dict[str, Any]", result)  # an Exception was converted above
                 cache_put(_CACHE, _bars_key(symbol, days, before), now, result, _CACHE_TTL)
                 symbol_data[symbol] = result
                 ages.append(0)

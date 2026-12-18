@@ -17,7 +17,7 @@ import re
 from datetime import date
 from datetime import date as Date
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -139,13 +139,14 @@ class CatalogParam(BaseModel):
             for bound in (self.min, self.max):
                 if bound is not None and (isinstance(bound, str) or not math.isfinite(bound)):
                     raise ValueError(f"{self.name}: min/max must be finite numbers")
-            if self.min is not None and self.max is not None and self.min > self.max:
+            lo, hi = cast("float | None", self.min), cast("float | None", self.max)  # numbers, checked above
+            if lo is not None and hi is not None and lo > hi:
                 raise ValueError(f"{self.name}: min > max")
             if isinstance(cur, bool) or not isinstance(cur, (int, float)) or not math.isfinite(cur):
                 raise ValueError(f"{self.name}: current must be a finite number")
             if t == "int" and not float(cur).is_integer():
                 raise ValueError(f"{self.name}: current must be an integer")
-            if (self.min is not None and cur < self.min) or (self.max is not None and cur > self.max):
+            if (lo is not None and cur < lo) or (hi is not None and cur > hi):
                 raise ValueError(f"{self.name}: current outside [min, max]")
         elif t == "bool":
             if not isinstance(cur, bool):
@@ -164,7 +165,7 @@ class CatalogParam(BaseModel):
             for bound in (self.min, self.max):
                 if not is_hhmm(bound):
                     raise ValueError(f"{self.name}: min/max must be HH:MM for time_range|null")
-            if self.min >= self.max:
+            if cast(str, self.min) >= cast(str, self.max):  # HH:MM strings, checked above
                 raise ValueError(f"{self.name}: min must be before max")
             if cur is not None:
                 bad = time_range_bounds_error(cur, self.min, self.max, self.max_minutes)

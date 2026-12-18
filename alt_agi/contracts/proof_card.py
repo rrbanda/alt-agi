@@ -14,13 +14,13 @@ so a card can be pinned (e.g. in a PR body) and re-verified later.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.contracts.experiments import EvaluationThresholds, EvaluationWindow, ExperimentStatus
 
-PROOF_CARD_VERSION = 1
+PROOF_CARD_VERSION: Final = 1
 HYPOTHESIS_NOTE = (
     "free text written by the proposer; the server did not verify it — only the "
     "verdicts, metrics and pins below are server-computed"

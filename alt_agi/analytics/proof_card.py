@@ -426,7 +426,7 @@ def build_card(
 def forward_result_ids(exp: dict[str, Any]) -> list[str]:
     """The latest MAX_FORWARD_RESULTS forward result ids, oldest first (bounded)."""
     ids = [
-        h.get("result_id")
+        h["result_id"]
         for h in _l(_d(exp.get("forward_state")).get("history"))
         if isinstance(h, dict) and isinstance(h.get("result_id"), str)
     ]

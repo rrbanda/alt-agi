@@ -95,7 +95,13 @@ def annotate_catalysts(
         for task in tasks:
             jobs.append((sym, task, inp, id_map))
 
-    summary = {"limitations": limitations, "annotated": 0, "runs": len(jobs), "failed": 0, "unfinished": 0}
+    summary: dict[str, Any] = {
+        "limitations": limitations,
+        "annotated": 0,
+        "runs": len(jobs),
+        "failed": 0,
+        "unfinished": 0,
+    }
     if not jobs:
         return summary
 

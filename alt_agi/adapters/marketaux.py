@@ -64,7 +64,8 @@ def _parse_articles(data: Any) -> list[dict[str, Any]]:
     for item in data["data"]:
         if not isinstance(item, dict):
             raise ProviderInvalidData("article entry is not an object")
-        entities = item.get("entities") if isinstance(item.get("entities"), list) else []
+        raw_entities = item.get("entities")
+        entities = raw_entities if isinstance(raw_entities, list) else []
         articles.append(
             {
                 "uuid": item.get("uuid"),

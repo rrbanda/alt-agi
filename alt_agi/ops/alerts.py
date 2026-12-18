@@ -261,7 +261,7 @@ async def ingest_worker(
     fp = worker_fingerprint(payload, fields, env or payload.environment or "")
     now = _now()
     ttl = timedelta(minutes=settings.WORKER_ALERT_TTL_MINUTES)
-    labels = {"event": payload.event, "severity": _severity(payload.severity), **fields}
+    labels: dict[str, Any] = {"event": payload.event, "severity": _severity(payload.severity), **fields}
     if env or payload.environment:
         labels["environment"] = env or payload.environment
     row = {

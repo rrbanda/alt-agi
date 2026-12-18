@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -110,7 +111,7 @@ def as_numbers(name: str, value: Any) -> list[float]:
 
 
 async def resolve_inputs(
-    named: dict[str, InputRef | None], *, run_id: str | None, floor_seq: int
+    named: Mapping[str, InputRef | None], *, run_id: str | None, floor_seq: int
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     """Resolve named inputs → (values, inputs provenance list, derived_from ids)."""
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
@@ -129,7 +130,7 @@ async def resolve_inputs(
             values[name] = item.given
             inputs.append({"name": name, "value": item.given, "from": "given", "flag": GIVEN_FLAG})
             continue
-        entry = entries.get(item.ref)
+        entry = entries.get(cast(str, item.ref))  # InputRef._one_of: given is None, so ref is set
         if entry is None:
             raise RefError(f"{name}: unknown evidence id {item.ref!r}")
         if entry["run_id"] != run_id:
@@ -150,7 +151,7 @@ async def resolve_inputs(
         # The resolved scalar is recorded so a cited calc credits its operands in numeric
         # grounding (they came from referenced evidence); lists are not repeated here.
         inputs.append({"name": name, "ref": item.ref, "path": item.path, "from": "ref", "value": _scalar(values[name])})
-        derived.append(item.ref)
+        derived.append(cast(str, item.ref))
     return values, inputs, list(dict.fromkeys(derived))
 
 

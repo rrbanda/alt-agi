@@ -55,6 +55,12 @@ from alt_agi.storage.agent_findings import normalize_statement
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 MARKER_PREFIX = "alt-agi-finding:"
 LABEL = "agent-finding"
 _TITLE_MAX = 120
@@ -76,7 +82,7 @@ def et_day_bounds(now: datetime | None = None) -> tuple[date, datetime, datetime
 
 def record_check_keys(finding: dict[str, Any]) -> set[tuple[str, str]]:
     """(record_id, normalized check) pairs a defect finding is about."""
-    d = finding.get("details") if isinstance(finding.get("details"), dict) else {}
+    d = _as_dict(finding.get("details"))
     check = normalize_statement(str(d.get("check") or ""))
     return {(r, check) for r in d.get("record_ids") or [] if isinstance(r, str)}
 
@@ -141,7 +147,7 @@ def labels_for(severity: str | None) -> list[str]:
 
 
 def title_for(finding: dict[str, Any]) -> str:
-    d = finding.get("details") if isinstance(finding.get("details"), dict) else {}
+    d = _as_dict(finding.get("details"))
     sev = d.get("severity") or "unknown"
     head = f"[agent-finding][{sev}] {d.get('check') or finding.get('skill') or 'defect'}: "
     title = head + " ".join(str(finding.get("statement") or "").split())
@@ -156,7 +162,9 @@ async def _record_is_public(intelligence_id: str) -> bool:
             "SELECT source_type FROM intelligence WHERE intelligence_id=?", [intelligence_id]
         ).fetchone()
     )
-    return bool(row) and row[0] == "PUBLIC_OBSERVATION"
+    if not row:
+        return False
+    return row[0] == "PUBLIC_OBSERVATION"
 
 
 async def _record_category(record_ids: list[str]) -> str:
@@ -178,7 +186,7 @@ async def _record_category(record_ids: list[str]) -> str:
 
 async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
     """Title, body, labels and marker for one finding (server-side evidence)."""
-    d = finding.get("details") if isinstance(finding.get("details"), dict) else {}
+    d = _as_dict(finding.get("details"))
     fid = finding["finding_id"]
     run_id = finding.get("run_id") or ""
     grounded = [g for g in finding.get("grounded_in") or [] if isinstance(g, str)]

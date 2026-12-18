@@ -30,6 +30,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 # Skills whose published records count as "recent debrief / audit" evidence. pipeline-audit
 # arrives with PR #7; listing it before then is harmless.
 REVIEW_SKILLS = frozenset({"session-debrief", "pipeline-audit"})
@@ -58,7 +64,7 @@ def _read_catalog(rows: list[dict[str, Any]]) -> bool:
 def _read_review(rows: list[dict[str, Any]]) -> bool:
     for r in rows:
         tool, p = r.get("tool"), _payload(r)
-        args = r.get("args") if isinstance(r.get("args"), dict) else {}
+        args = _as_dict(r.get("args"))
         if tool == "list_intelligence":
             if p is None:  # digest-only = large = non-empty
                 if args.get("skill_name") in REVIEW_SKILLS:

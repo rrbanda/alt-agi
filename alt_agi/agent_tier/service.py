@@ -55,6 +55,12 @@ from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else a new empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
 logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
@@ -540,7 +546,7 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     problems = [f"evidence ids {unknown} are not in this run's ledger"] if unknown else []
 
     def _matches(entry: dict[str, Any], tool: str, required: dict[str, Any]) -> bool:
-        a = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+        a = _as_dict(entry.get("args"))
         payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else None
         if entry.get("tool") != tool or payload is None or not entry.get("payload_kept"):
             return False
@@ -674,7 +680,7 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
         fields["outcome"] = "published"
         fields["runtime"]["expected_records"] = expected
     elif no_op and not produced:
-        detail = row.get("outcome_detail") if isinstance(row.get("outcome_detail"), dict) else {}
+        detail = _as_dict(row.get("outcome_detail"))
         np = await no_op_problems(run_id, list(detail.get("evidence_ids") or []))
         if np:
             problems.append("no-op not justified: " + "; ".join(np))

@@ -192,7 +192,7 @@ async def _check_one(adapter: Any, symbol: str, session_date: date, since: datet
         return hit[1]
     cik, err = await adapter.lookup_cik(symbol)
     if cik is None:
-        out = {
+        out: dict[str, Any] = {
             "status": "UNAVAILABLE" if err else "NOT_FOUND",
             "veto": False,
             "reasons": [],

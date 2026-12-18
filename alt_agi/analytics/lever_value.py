@@ -335,8 +335,8 @@ def evaluate(
     per_lever_trades: dict[str, list[dict[str, Any]]] = {}
     session_trades: dict[tuple[str, str], list[bool]] = {}
     for t in trades:
-        dec = decisions.get((t.environment, t.session_date, t.symbol))
-        effects = dec["lever_effects"] if dec else None
+        trade_dec = decisions.get((t.environment, t.session_date, t.symbol))
+        effects = trade_dec["lever_effects"] if trade_dec else None
         session_trades.setdefault((t.environment, t.session_date), []).append(effects is not None)
         if effects is None:
             continue
