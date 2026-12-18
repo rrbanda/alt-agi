@@ -7,7 +7,6 @@
     "alt_agi/analytics/intel_gate_value.py": 11.19,
     "alt_agi/analytics/proof_card.py": 1.94,
     "alt_agi/contracts/experiments.py": 16.02,
-    "alt_agi/mcp_server/server.py": 0.0,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {
@@ -72,9 +71,6 @@
     "alt_agi/main.py::_agent_tier_problems": 27,
     "alt_agi/main.py::_validate_startup_config": 40,
     "alt_agi/mcp_server/asgi.py::McpEndpoint.__call__": 15,
-    "alt_agi/mcp_server/server.py::_publish_record": 18,
-    "alt_agi/mcp_server/server.py::get_market_data": 15,
-    "alt_agi/mcp_server/server.py::publish_advisory_analysis": 29,
     "alt_agi/ops/alerts.py::ingest_alertmanager": 16,
     "alt_agi/ops/freshness.py::evaluate": 36,
     "alt_agi/pipeline/catalyst_veto.py::assess": 29,

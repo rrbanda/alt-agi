@@ -113,6 +113,11 @@ alt_agi/
 │   │                     # bounded retries, orphan/shutdown handling, budgets, AGENT_SKILLS allowlist
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
 │   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
+│   ├── scope.py          # write scope stamped from the active run, data scope, read-only-run refusal
+│   ├── publishing.py     # advisory / execution / experiment request objects → REST bodies (evidence rendered)
+│   ├── read_evidence.py  # evidence-ledger recording of agent reads; reference resolution
+│   ├── read_queries.py   # typed read-tool requests → REST query params
+│   ├── read_views.py     # payload trimming policy (summaries, trimmed bars/news, after-session marks)
 │   ├── refs.py           # compute by reference ({ref, path} | {given}) against the evidence ledger
 │   ├── safe_calc.py      # AST-whitelist arithmetic for the `calc` tool (no eval/exec)
 │   ├── experiment_no_op.py # strategy-optimization no-op justification (queue full / no catalog / duplicate)
@@ -122,7 +127,11 @@ alt_agi/
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
-│   ├── server.py         # FastMCP (official `mcp` SDK) typed tools — thin wrappers over in-process REST
+│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / write_tools.py
+│   ├── core.py           # FastMCP instance, in-process REST calls, refusal → tool error, ledger run
+│   ├── models.py         # typed tool inputs / outputs (schemas frozen by tests/golden)
+│   ├── read_tools.py     # read tools — thin wrappers delegating to agent_tier read_*
+│   ├── write_tools.py    # write tools — build agent_tier.publishing request objects
 │   └── asgi.py           # /mcp: bearer auth + rate limit in front of the stateless streamable-HTTP transport
 ├── adapters/             # agent_harness (Hermes /v1/runs + SSE), backend (alt-backend export API), econ_calendar
 │                         # (Fed/BLS/BEA/Census), nasdaq_public (earnings, splits, halts RSS), yahoo_finance,
