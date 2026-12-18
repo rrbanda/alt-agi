@@ -6,6 +6,7 @@ All notable changes to alt-agi are documented here.
 
 ### Added
 
+- **Skip-lever counterfactuals**: `POST /v1/analytics/levers/skip-replays` is open only to the `EXPERIMENT_RUNNER_PRINCIPALS` and the runner role. It stores the alt-backend drift monitor's nightly BAR_MODELED replay of breakouts that `catalyst_veto` / `eligibility_exclusion` vetoed, as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, deterministic id). The lever registry turns these into value verdicts for the skip levers (`value_source: replay`; effect = minus the simulated gross P&L), replacing NOT_MEASURABLE once replays exist
 - **SIGNALS import**: the best-effort post-close import (deterministic id, bounded retries, alongside DECISION) stores alt-backend's SIGNALS snapshot, which has every breakout with its refusal reason and the levers on sizing refusals. The lever registry reports `n_blocked_entries` (entries a lever took below the minimum size) and `n_skipped_signals` (catalyst veto / eligibility exclusion). The Operator Copilot answers "why skipped" from it
 - **Lever guard alert**: the `experiment-promoter` role may POST `/v1/ops/alerts/worker` (also needs `ALT_AGI_WORKER_ALERT_PRINCIPALS`)
 

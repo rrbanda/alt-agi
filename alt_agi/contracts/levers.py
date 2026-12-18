@@ -52,6 +52,7 @@ class Lever(_M):
     n_blocked_entries: int = 0     # entries this lever took below the minimum size (SIGNALS)
     n_skipped_signals: int = 0     # breakouts this skip lever vetoed (SIGNALS)
     total_effect: float | None
+    value_source: Literal["realized", "replay", "none"] = "realized"   # replay = BAR_MODELED counterfactual
     value: LeverValue
 
 

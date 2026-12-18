@@ -1,11 +1,12 @@
 """Analytics endpoints — deterministic calculations, no LLM required."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from alt_agi.api.auth import require_token
 from alt_agi.analytics import market as mkt
@@ -420,3 +421,71 @@ async def levers(
         start=start.isoformat() if start else None, end=end.isoformat() if end else None,
         lever_id=lever_id, cfg=cfg)
     return LeverRegistry.model_validate(report)
+
+
+
+class SkipReplayItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    symbol: str = Field(min_length=1, max_length=16, pattern=r"^[A-Z0-9.\-]+$")
+    lever_id: Literal["catalyst_veto", "eligibility_exclusion"]
+    decision: str = Field(min_length=1, max_length=200)
+    sim_filled: bool
+    sim_quantity: int = Field(ge=0)
+    sim_pnl_gross: float | None = None
+    sim_pnl_optimistic: float | None = None
+
+
+class SkipReplayBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    session_date: date
+    items: list[SkipReplayItem] = Field(max_length=200)
+    engine_ref: str | None = Field(default=None, max_length=64)
+    engine_digest: str | None = Field(default=None, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
+@router.post("/levers/skip-replays", status_code=201)
+async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) -> dict:
+    # POST /v1/analytics/* is read scope at the policy layer: restrict this one write to the
+    # runner principal(s) so no read token can inject counterfactuals.
+    from alt_agi.api.auth import require_named_principal  # noqa: PLC0415
+    from alt_agi.config import settings as _s  # noqa: PLC0415
+    names = frozenset(n.strip() for n in (_s.EXPERIMENT_RUNNER_PRINCIPALS or "").split(",") if n.strip())
+    require_named_principal(_auth, names, "EXPERIMENT_RUNNER_PRINCIPALS")
+    """Store the nightly counterfactual replay of breakouts an alt-agi skip lever vetoed
+    (alt-backend drift monitor: the engine simulates every frozen candidate, vetoed or not).
+    Stored as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, BAR_MODELED); the lever
+    registry turns it into skip-lever value verdicts. Idempotent per (date, items)."""
+    import hashlib  # noqa: PLC0415
+    import json as _json  # noqa: PLC0415
+
+    from alt_agi.api.snapshots import snapshot_row  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+    from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+
+    sd = body.session_date.isoformat()
+    items = [i.model_dump() for i in body.items]
+    digest = hashlib.sha256(_json.dumps(items, sort_keys=True).encode()).hexdigest()
+    snap_id = f"skip-replay-{sd}-{digest[:16]}"
+    # deterministic content (the id hashes the items): a re-post is the same snapshot
+    now = f"{sd}T23:00:00+00:00"
+    snap = {"snapshot_id": snap_id, "snapshot_type": "SKIP_REPLAY",
+            "context": {"installation_id": "alt-backend", "environment": "paper",
+                        "account_ref": "replay", "strategy_id": "ALT-ORB-01", "strategy_version": "",
+                        "config_digest": body.engine_digest or "", "session_id": None,
+                        "session_date": sd, "data_feed": "sip", "source_type": "SHADOW_SIMULATION"},
+            "observed_at": now, "available_at": now, "quality": "COMPLETE",
+            "payload": {"session_date": sd, "items": items, "label": "BAR_MODELED",
+                        "engine_ref": body.engine_ref, "engine_digest": body.engine_digest,
+                        "note": body.note},
+            "limitations": ["counterfactual: the backtest engine's simulation of a breakout that "
+                            "live vetoed (BAR_MODELED, identical-fill assumption)"],
+            "source_ref": f"alt-backend drift {sd}"}
+    from alt_agi.storage.duckdb_repositories import ConflictError  # noqa: PLC0415
+    try:
+        result = await SnapshotRepo(get_duck()).insert(snapshot_row(snap))
+    except ConflictError:
+        result = "exists"   # same id = same items; metadata (engine digest) may differ
+    return {"snapshot_id": snap_id, "result": result, "items": len(items)}

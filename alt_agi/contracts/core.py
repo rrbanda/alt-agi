@@ -105,6 +105,9 @@ class SnapshotType(str, Enum):
     # ELIGIBILITY_EXCLUDED:<codes>, BELOW_MIN_QUANTITY_*) and, for sizing refusals, the
     # levers that acted on it (lever_effects).
     SIGNALS = "SIGNALS"
+    # Counterfactual replays of breakouts an alt-agi skip lever vetoed (alt-backend drift
+    # monitor, BAR_MODELED; source_type SHADOW_SIMULATION — research, never operational).
+    SKIP_REPLAY = "SKIP_REPLAY"
 
 
 # ── Candidate payload ─────────────────────────────────────────────────────────
