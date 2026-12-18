@@ -44,14 +44,14 @@ async def gateway_stray_run() -> str | None:
             continue
         try:
             gw_run = await agent_harness.get_run_status(
-                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
             )
         except Exception:
             continue
         status = str(gw_run.get("status") or "")
         if status in agent_harness.ACTIVE_GATEWAY_STATUSES:
             await agent_harness.stop_run(
-                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
             )
             return (
                 f"gateway still reports harness run {hid} (agent run {row['run_id']}) as {status!r}; "
@@ -75,7 +75,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
             settings.AGENT_URL,
-            settings.AGENT_API_KEY,
+            settings.AGENT_API_KEY.get_secret_value(),
             skill,
             {**args, "alt_agi_run_id": run_id},
             session_ref=run_id,
@@ -188,7 +188,7 @@ async def stop_orphans() -> int:
             continue
         try:
             ok = await agent_harness.stop_run(
-                settings.AGENT_URL, settings.AGENT_API_KEY, hid, runs_path=settings.AGENT_RUNS_PATH
+                settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), hid, runs_path=settings.AGENT_RUNS_PATH
             )
             logger.warning(
                 "agent_tier: stop of orphaned harness run %s (agent run %s) %s",

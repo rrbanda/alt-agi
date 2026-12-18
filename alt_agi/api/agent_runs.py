@@ -45,7 +45,7 @@ async def agent_status(
     active = service.current_run()
     return {
         "required": settings.agent_required,
-        "configured": bool(settings.AGENT_URL and settings.AGENT_API_KEY),
+        "configured": bool(settings.AGENT_URL and settings.AGENT_API_KEY.get_secret_value()),
         "mcp_enabled": settings.mcp_enabled,
         "agent_principals": sorted(agent_principals()),
         "gateway": gw,

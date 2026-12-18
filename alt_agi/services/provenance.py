@@ -277,7 +277,7 @@ def trade_snapshot_producers() -> set[str]:
     names = _csv(settings.TRADE_SNAPSHOT_PRODUCERS) - {_ANONYMOUS_TEST_PRINCIPAL, _LEGACY_TOKEN_PRINCIPAL}
     if not settings.require_auth:
         names.add(_ANONYMOUS_TEST_PRINCIPAL)
-    if settings.API_TOKEN:
+    if settings.API_TOKEN.get_secret_value():
         names.add(_LEGACY_TOKEN_PRINCIPAL)
     names |= {pipeline_principal_name()}
     try:

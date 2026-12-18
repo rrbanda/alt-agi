@@ -124,9 +124,10 @@ def _agent_tier_problems(tokens) -> list[str]:
     problems: list[str] = []
     if not settings.AGENT_URL:
         problems.append("ALT_AGI_AGENT_URL is not set (agent gateway)")
-    if not settings.AGENT_API_KEY:
+    agent_api_key = settings.AGENT_API_KEY.get_secret_value()
+    if not agent_api_key:
         problems.append("ALT_AGI_AGENT_API_KEY is not set (agent gateway bearer)")
-    elif settings.AGENT_API_KEY.strip() in KNOWN_DEFAULT_TOKENS:
+    elif agent_api_key.strip() in KNOWN_DEFAULT_TOKENS:
         problems.append("ALT_AGI_AGENT_API_KEY is a known default/placeholder value")
     if not settings.mcp_enabled:
         problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
@@ -264,7 +265,7 @@ def _validate_startup_config() -> None:
         if env_problem:
             logger.warning("config: %s — those polls would fail with 403", env_problem)
 
-    if settings.API_TOKEN:
+    if settings.API_TOKEN.get_secret_value():
         logger.warning(
             "config: ALT_AGI_API_TOKEN is DEPRECATED (single shared full-access token, principal=%s). "
             "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.",

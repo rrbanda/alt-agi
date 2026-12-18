@@ -87,7 +87,7 @@ class MarketauxAdapter:
     """Optional financial news retrieval via Marketaux API."""
 
     def __init__(self, api_token: str | None = None) -> None:
-        self._token = api_token or settings.MARKETAUX_API_TOKEN
+        self._token = api_token or settings.MARKETAUX_API_TOKEN.get_secret_value()
 
     def _available(self) -> bool:
         return bool(self._token)

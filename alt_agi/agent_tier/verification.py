@@ -174,7 +174,7 @@ async def _gateway_problems(result: agent_harness.RunResult) -> list[str]:
     try:
         status = await agent_harness.get_run_status(
             settings.AGENT_URL,
-            settings.AGENT_API_KEY,
+            settings.AGENT_API_KEY.get_secret_value(),
             result.run_id or "",
             runs_path=settings.AGENT_RUNS_PATH,
         )

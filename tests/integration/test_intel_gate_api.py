@@ -83,7 +83,7 @@ async def test_auth_and_environment_restricted_tokens(db, client, monkeypatch):
     await _seed(db)
     assert (await client.get(PATH)).status_code == 401
     assert (await client.get(PATH, headers=H("not-a-valid-token-xxxxxxxx"))).status_code == 401
-    tokens = json.loads(settings.API_TOKENS) + [
+    tokens = json.loads(settings.API_TOKENS.get_secret_value()) + [
         {"name": "paper-ui", "token": PAPER_ONLY_TOK, "scopes": ["read"], "environments": ["paper"]},
         {"name": "live-ui", "token": LIVE_ONLY_TOK, "scopes": ["read"], "environments": ["live"]}]
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(tokens))

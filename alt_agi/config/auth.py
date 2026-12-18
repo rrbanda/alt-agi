@@ -1,0 +1,89 @@
+"""Auth group: API tokens (secrets) and the principal lists the role registry reads.
+
+Every ``*_PRINCIPALS`` / ``*_PRODUCERS`` setting is a comma list of principal names from
+``ALT_AGI_API_TOKENS``; :mod:`alt_agi.config.roles` maps them to roles.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, SecretStr
+
+from alt_agi.config._types import CsvNames
+
+
+class AuthSettings(BaseModel):
+    # Legacy single shared token — full (admin) access. Deprecated: use API_TOKENS.
+    API_TOKEN: SecretStr = SecretStr("")
+    # Scoped tokens (JSON list). Each entry: {"name": str, "scopes": ["read"|"write"|"admin"],
+    # and exactly one of "token" (plaintext) or "token_sha256" (hex digest, preferred)}.
+    # Scopes are hierarchical: admin ⊇ write ⊇ read.
+    API_TOKENS: SecretStr = SecretStr("")
+    # Token the in-process pipeline uses to call this API (needs write). Falls back to API_TOKEN.
+    PIPELINE_API_TOKEN: SecretStr = SecretStr("")
+
+    # Principal names (from ALT_AGI_API_TOKENS) allowed to publish model_id="deterministic".
+    # Consumers treat deterministic records as the decision of record, so the claim must
+    # be tied to the pipeline's identity rather than asserted by any writer.
+    DETERMINISTIC_PRODUCERS: CsvNames = "pipeline,legacy-api-token,anonymous-test"
+    # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
+    # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
+    AGENT_PRINCIPALS: CsvNames = "hermes"
+    # Strategy Copilot requesters (plus admin-scoped principals); agent, role and
+    # deterministic principals never.
+    COPILOT_PRINCIPALS: CsvNames = "alt-ui"
+    # Principals (write scope) allowed to read escalations and record filed issues / their
+    # state. Admin is always allowed; agent principals never.
+    ISSUE_FILER_PRINCIPALS: CsvNames = "issue-filer"
+    # Experiment loop: the alt-backend backtest runner (publish catalog, claim, post results)
+    # and the host-side promoter (records the alt-backend PR and its merge/close). Neither
+    # may be an agent principal or a deterministic producer.
+    EXPERIMENT_RUNNER_PRINCIPALS: CsvNames = "experiment-runner"
+    EXPERIMENT_PROMOTER_PRINCIPALS: CsvNames = "experiment-promoter"
+    # Ops alerts. MONITORING_PRINCIPALS: role principals (Alertmanager / Prometheus) confined
+    # to POST /v1/ops/alerts/webhook and GET /metrics; exactly the write scope.
+    # WORKER_ALERT_PRINCIPALS: the only principals that may POST /v1/ops/alerts/worker.
+    MONITORING_PRINCIPALS: CsvNames = "monitoring"
+    WORKER_ALERT_PRINCIPALS: CsvNames = "orb-worker"
+    # Principals whose CANDIDATES snapshots the pipeline ranks (snapshots.produced_by).
+    # In production CANDIDATES arrive only through alt-agi's own backend import (in-process,
+    # stamped with the pipeline principal's name) or the admin POST /v1/import/backend; the
+    # pipeline principal and admin principals are always accepted. Snapshots from anyone
+    # else (e.g. a leaked write token) are never ranked. Rows written before the
+    # produced_by column existed (NULL) are accepted as legacy.
+    CANDIDATE_SNAPSHOT_PRODUCERS: CsvNames = "pipeline,legacy-api-token,anonymous-test"
+    # Principals that may write the account evidence the lever / intelligence-gate value
+    # checks and the debrief import count: TRADE_OUTCOME, DECISION, SIGNALS (and the
+    # post-close EXECUTIONS / PERFORMANCE dedupe). alt-backend's orb_eod publishes
+    # TRADE_OUTCOME as orb-worker; DECISION / SIGNALS / EXECUTIONS / PERFORMANCE arrive via
+    # alt-agi's backend import (pipeline principal). The pipeline principal and admin
+    # principals are always accepted; role and agent principals never. These snapshot
+    # types must be PAPER_ACTUAL / LIVE_ACTUAL. SKIP_REPLAY snapshots are accepted only
+    # from EXPERIMENT_RUNNER_PRINCIPALS (POST /v1/analytics/levers/skip-replays).
+    # anonymous-test is added only when auth is off (test/fixture) and legacy-api-token
+    # only when API_TOKEN is set (alt_agi.config.roles).
+    TRADE_SNAPSHOT_PRODUCERS: CsvNames = "orb-worker"
+
+    @property
+    def pipeline_token(self) -> str:
+        """Plain pipeline token: PIPELINE_API_TOKEN, falling back to API_TOKEN."""
+        return self.PIPELINE_API_TOKEN.get_secret_value() or self.API_TOKEN.get_secret_value()
+
+    @property
+    def issue_filer_principals(self) -> frozenset[str]:
+        return _names(self.ISSUE_FILER_PRINCIPALS)
+
+    @property
+    def monitoring_principals(self) -> frozenset[str]:
+        return _names(self.MONITORING_PRINCIPALS)
+
+    @property
+    def worker_alert_principals(self) -> frozenset[str]:
+        return _names(self.WORKER_ALERT_PRINCIPALS)
+
+    @property
+    def copilot_principals(self) -> frozenset[str]:
+        return _names(self.COPILOT_PRINCIPALS)
+
+
+def _names(raw: str | None) -> frozenset[str]:
+    return frozenset(p.strip() for p in (raw or "").split(",") if p.strip())

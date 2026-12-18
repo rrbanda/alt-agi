@@ -67,8 +67,9 @@ async def probe(*, force: bool = False, transport: httpx.AsyncBaseTransport | No
             result["error"] = "ALT_AGI_AGENT_URL is not set"
         else:
             headers = {"Accept": "application/json"}
-            if settings.AGENT_API_KEY:
-                headers["Authorization"] = f"Bearer {settings.AGENT_API_KEY}"
+            api_key = settings.AGENT_API_KEY.get_secret_value()
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
             t0 = time.monotonic()
             try:
                 async with httpx.AsyncClient(

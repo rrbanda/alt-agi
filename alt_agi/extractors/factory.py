@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from alt_agi.config import secret_value
 from alt_agi.extractors.backends import ExtractorBackend, NemotronBackend, OpenAICompatibleBackend
 from alt_agi.extractors.extractor import Extractor
 from alt_agi.extractors.recorder import HttpRunRecorder, RunRecorder
@@ -32,7 +33,7 @@ def build_backend(settings: Any) -> ExtractorBackend:
         return OpenAICompatibleBackend(
             base_url=settings.EXTRACTOR_URL,
             model=settings.EXTRACTOR_MODEL,
-            api_key=settings.EXTRACTOR_API_KEY,
+            api_key=secret_value(settings.EXTRACTOR_API_KEY),
             response_format=settings.EXTRACTOR_RESPONSE_FORMAT,
             seed=settings.EXTRACTOR_SEED,
             max_tokens=settings.EXTRACTOR_MAX_TOKENS,

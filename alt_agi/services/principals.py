@@ -145,7 +145,7 @@ def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
 
 
 def configured_tokens() -> tuple[_TokenEntry, ...]:
-    return _parse_tokens(settings.API_TOKENS, settings.API_TOKEN)
+    return _parse_tokens(settings.API_TOKENS.get_secret_value(), settings.API_TOKEN.get_secret_value())
 
 
 def known_default_tokens_in_use() -> list[str]:
