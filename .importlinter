@@ -131,8 +131,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.pipeline.runner -> alt_agi.api.snapshots
 
 [importlinter:contract:agent-tier-below-interfaces]
 name = agent_tier does not import api / mcp_server / main
@@ -145,8 +143,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.agent_tier.post_close_import -> alt_agi.api.imports
 
 [importlinter:contract:ops-extractors-below-interfaces]
 name = ops / extractors do not import api / mcp_server / main

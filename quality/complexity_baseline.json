@@ -1,5 +1,5 @@
 {
-  "average_grade": "B",
+  "average_grade": "A",
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/evidence.py": 0.0,
@@ -11,7 +11,7 @@
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/mcp_server/server.py": 0.0,
     "alt_agi/pipeline/deterministic.py": 0.0,
-    "alt_agi/pipeline/runner.py": 16.97,
+    "alt_agi/pipeline/runner.py": 17.22,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {
@@ -82,7 +82,6 @@
     "alt_agi/api/experiments.py::runner_result": 19,
     "alt_agi/api/health.py::trading_ready": 26,
     "alt_agi/api/session.py::session_explanations": 25,
-    "alt_agi/api/snapshots.py::_validate_snapshot": 32,
     "alt_agi/contracts/experiments.py::CatalogParam._current_is_valid": 37,
     "alt_agi/contracts/experiments.py::fidelity_provisional_reasons": 15,
     "alt_agi/extractors/evaluation.py::binary_metrics": 16,

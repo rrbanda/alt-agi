@@ -24,7 +24,7 @@ written. So the import:
 * is once per session and type: export snapshot ids embed ``observed_at`` (every
   export call is a new snapshot), so a type already stored for the backend
   ``session_id`` is not fetched again;
-* stores through the canonical snapshot path (api/imports.store_backend_snapshots);
+* stores through the canonical snapshot path (services/backend_import.store_backend_snapshots);
 * additionally, **best effort**, imports the session's DECISION snapshot (alt-backend
   ``/decisions?session_id=``: per-decision tier, baseline / shadow / actual quantity) for
   the intelligence-gate value check (analytics/intel_gate_value.py). It never affects the
@@ -235,7 +235,7 @@ async def maybe_import(now_et: datetime | None = None, *, adapter=None) -> dict[
 
 async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
     from alt_agi.adapters.backend import BackendAdapter  # noqa: PLC0415
-    from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
+    from alt_agi.services.backend_import import store_backend_snapshots  # noqa: PLC0415
 
     adapter = adapter or BackendAdapter()
     cap = await adapter.capabilities()
@@ -332,7 +332,7 @@ async def import_signals(st: dict[str, Any], adapter) -> str:
     """Best-effort SIGNALS import for ``st["session_id"]`` (the refusal reasons the
     Operator Copilot and the lever registry read). Never raises; never changes the import
     status. Bounded by DECISION_MAX_ATTEMPTS; retried with the DECISION retry."""
-    from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
+    from alt_agi.services.backend_import import store_backend_snapshots  # noqa: PLC0415
     from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
 
     s = st.setdefault("signals", {"status": "pending", "attempts": 0, "snapshot_id": None, "detail": None})
@@ -458,7 +458,7 @@ async def import_decisions(st: dict[str, Any], adapter) -> str:
 
 
 async def _fetch_and_store_decisions(session_id: str, adapter, d: dict[str, Any]) -> tuple[str, str]:
-    from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
+    from alt_agi.services.backend_import import store_backend_snapshots  # noqa: PLC0415
     from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
 
     snap = await adapter.get_decisions(session_id)
