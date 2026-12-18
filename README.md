@@ -1,39 +1,126 @@
 # alt-agi
 
-Typed, evidence-backed, point-in-time intelligence for algorithmic trading strategies.
+**Evidence-backed intelligence for algorithmic trading strategies, with AI that has to prove itself.**
 
-alt-agi is a FastAPI service with an embedded DuckDB store. It publishes schema-validated
-intelligence records (market regime, premarket scan, event calendar, eligibility, catalysts,
-candidate ranking). Every record cites the source snapshots it was built from and carries
-server-assigned transaction time, so `known_at` reads return what a consumer could have seen at
-that instant. Strategy and environment (paper / live) are runtime scope parameters. Today the
-consumer is the ALT-ORB-01 opening-range-breakout **paper** worker in alt-backend.
+alt-agi tells a trading strategy what it should know before and during the session: the market
+regime, the premarket movers, which symbols are untradable today, which catalysts are real, and which
+candidates deserve full size. Every answer is a typed, schema-validated record that cites the data it
+was built from and can be replayed exactly as it looked at any past instant.
 
-**What it is not:** a trading engine, broker client or scheduler. alt-agi never submits orders
-and never changes the strategy itself. A passing experiment ends as an *open* alt-backend pull
-request that a human merges.
+A deterministic pipeline makes the decisions. An AI agent tier (Hermes) works after the close, reviews
+those decisions, explains each trade and proposes strategy experiments. Deterministic code then
+backtests the experiments and judges the results. Nothing the AI says reaches an order, and the
+system measures whether the AI is adding value at all.
 
-> [AGENTS.md](AGENTS.md) is the detailed reference: every setting, endpoint, rule, migration and
-> invariant. This README is the overview.
+Today it serves the ALT-ORB-01 opening-range-breakout **paper** worker in
+[alt-backend](https://github.com/rrbanda/alt-backend). Strategy and environment (paper / live) are
+runtime parameters, so other strategies can use it.
+
+> [AGENTS.md](AGENTS.md) is the complete reference: every setting, endpoint, rule, migration and
+> invariant, generated from the code. This README is the product overview.
+
+---
+
+## Why alt-agi
+
+- **Fail-open, reduce-only.** If alt-agi is down, late or wrong, the strategy trades its baseline.
+  Intelligence can skip a symbol or shrink a size. It never adds a trade or increases risk.
+- **Deterministic decisions of record.** No LLM sits on the decision path. The worker consumes only
+  records produced by the deterministic pipeline.
+- **Auditable by construction.** Records are immutable, cite their source snapshots and carry
+  server-assigned time. `known_at` reads return exactly what a consumer could have seen at that
+  moment.
+- **AI that must earn its place.** Agent output is grounded in a server-side evidence ledger, and
+  every number it states must appear in that evidence. It is scored only on automatic signals:
+  closed issues, experiment verdicts and forward-confirmed promotions.
+- **Humans merge, machines measure.** Passing experiments become pull requests with a deterministic
+  proof card. Nothing is auto-merged, and promoted changes are monitored and reverted if they turn out
+  worse.
+
+---
+
+## Features
+
+### Decision-grade intelligence (deterministic pipeline)
+
+| Feature | What you get | Where |
+|---|---|---|
+| Premarket scan | Gappers with relative volume, from 08:00 ET, with a late re-scan from 09:15 | `GET /v1/premarket-scan` |
+| Market regime | Direction, structure, volatility and tail scenarios, premarket and refreshed at the open | `MarketRegimeAssessment` |
+| Event calendar | FOMC, CPI, PPI, NFP, GDP, PCE, OPEX / triple witching, early closes, earnings timing | `EventCalendar`, `GET /v1/market-data/event-calendar` |
+| Eligibility | Per-symbol hard exclusions (halts, splits within 2 sessions, price, liquidity), with halts re-checked every 5 minutes | `EligibilityAssessment`, `GET /v1/market-data/eligibility` |
+| Catalyst research | 8-K and news catalysts classified by keyword, with an optional Nemotron classifier | `CatalystAssessment` |
+| Candidate ranking | `approved` / `doubtful` tiers with predicted return, still published (marked degraded) when an input fails | `CandidateRanking` |
+| Intraday catalyst veto | SEC-filing veto on the order path (8-K 4.02 / 1.03, S-1 / F-1, NT filings); skip-only, and a symbol that cannot be checked is not vetoed | `GET /v1/market-data/catalyst-vetoes` |
+| Point-in-time reads | Any read replayed as of an instant, including supersession and quarantine | `known_at=` on intelligence, snapshot and scan reads |
+
+### AI agent tier (post-close, off the order path)
+
+| Feature | What you get | Where |
+|---|---|---|
+| Nightly schedule | Session debrief, regime review, catalyst review, pipeline audit and strategy optimization, 16:15–16:40 ET | `GET /v1/agent/status`, `GET /v1/agent/runs` |
+| Explain my day | A plain-English reason for every entered or skipped trade, checked against the recorded outcome and P&L | `GET /v1/session/{date}/explanations` |
+| Pipeline audit → issues | High-severity public defects filed automatically as GitHub issues by a host-side filer; alt-agi holds no GitHub token | `GET /v1/agent/findings` |
+| Strategy Copilot | Turns a plain-English idea into at most 3 catalog-validated experiments | `POST /v1/copilot/requests` (`mode: "propose"`) |
+| Operator Copilot | Answers an operator question from recorded data only, citing every record (read-only) | `POST /v1/copilot/requests` (`mode: "ask"`) |
+| Value report | `COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, from automatic signals only | `GET /v1/agent/value` |
+| Typed MCP tools | 22 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs | `/mcp` (streamable HTTP) |
+
+### Experiment loop (agent proposes, deterministic code decides)
+
+| Feature | What you get | Where |
+|---|---|---|
+| Parameter catalog | The backtestable parameters published by the alt-backend runner, with bounds and fidelity | `GET /v1/experiments/catalog` |
+| Rigorous verdicts | Paired-by-day t-test, minimum trades, IS/OOS split, drawdown and Sharpe guards, and agreement across every fidelity corner | `GET /v1/experiments/{id}` |
+| Replication | IMPROVED results re-run on a non-overlapping window, pinned to the same engine digest | experiment lifecycle |
+| Proof cards | A deterministic evidence card per experiment, also rendered as a PR body | `GET /v1/experiments/{id}/proof` |
+| Promotion and reversal | The promoter opens PRs and forward-monitors merged changes; a revert PR is opened if a change turns out worse | `GET /v1/experiments/{promotions,reversals}` |
+
+### Measuring the AI levers
+
+| Feature | What you get | Where |
+|---|---|---|
+| Lever registry | Every way alt-agi changes an entry, its bound, its observed mode, and a bootstrap verdict on whether it helps | `GET /v1/analytics/levers` |
+| Intelligence-gate value | Does the approved / doubtful gate beat trading without it? | `GET /v1/analytics/intelligence-gate` |
+| Skip-lever replays | Vetoed symbols measured through nightly counterfactual replays | `POST /v1/analytics/levers/skip-replays` |
+
+### Data and analytics
+
+| Feature | What you get | Where |
+|---|---|---|
+| Market-data proxies | 13 cached endpoints (daily / intraday bars, regime inputs, SEC filings, news, ETF flow, gap scanner, sector breadth, earnings and economic calendars, event risk), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
+| Deterministic analytics | Market, ranking, portfolio, execution and performance metrics (win rate, expectancy, drawdown, Sortino, VaR, Calmar) | `POST /v1/analytics/*` |
+| Snapshots | Observation records (candidates, executions, performance, trade outcomes, decisions) with provenance | `/v1/snapshots` |
+| LLM extractors (optional) | Schema-constrained 8-K / headline classification, recorded as shadow features only | `/v1/extractors/*` |
+
+### Operations
+
+| Feature | What you get | Where |
+|---|---|---|
+| Kill switch | A persisted halt flag, restored at startup and audited; consumers treat any non-200 as halted | `/v1/risk/{status,halt,reinstate,halt-events}` |
+| Dashboard API | A single-call session dashboard, history, a date picker and a live SSE stream | `/v1/session/{today,history,dates,stream}` |
+| Freshness | Expected premarket records checked against their ET deadlines | `GET /v1/ops/freshness` |
+| Ops alerts | Alertmanager and worker alerts stored and pushed to the UI | `GET /v1/ops/alerts`, SSE `ops_alert` |
+| Metrics | Prometheus `altagi_*` metrics plus 23 alert rules | `/metrics`, [`deploy/alerts/alt-agi.rules.yml`](deploy/alerts/alt-agi.rules.yml) |
+| Backups and retention | Daily `EXPORT DATABASE` backups and a retention purge that never deletes actual paper/live data | `/v1/db/{backup,backups,purge,stats}` |
+| Audit trails | An append-only admin audit log and quarantine log | `GET /v1/audit/admin`, `/v1/quarantine/*` |
 
 ---
 
 ## How a strategy uses it
 
-The worker reads alt-agi at fixed points around the open. Every read **fails open**: if a record is
-unavailable, missing, stale, malformed or non-deterministic, the worker trades its baseline.
-Intelligence can only **reduce** risk (skip a symbol or shrink a size). It never adds a symbol or
-increases a size, and the worker never waits on alt-agi or reads agent output.
+The worker reads alt-agi at fixed points around the open. Every read **fails open**, and the worker
+never waits on alt-agi or reads agent output.
 
 | Input | Endpoint | Effect on the worker |
 |---|---|---|
-| Premarket scan | `GET /v1/premarket-scan?session_date=` | Supplies the candidate universe (`candidates[]`) |
-| Eligibility | `GET /v1/intelligence?typed_output_type=EligibilityAssessment&...` | Hard exclusion of HALTED, split within 2 sessions, price < $5 or illiquid symbols; halts re-checked every 5 min |
+| Premarket scan | `GET /v1/premarket-scan?session_date=` | Supplies the candidate universe |
+| Eligibility | `GET /v1/intelligence?typed_output_type=EligibilityAssessment&...` | Hard exclusion of halted, recently split, sub-$5 or illiquid symbols; halts re-checked every 5 min |
 | Market regime | `GET /v1/intelligence?typed_output_type=MarketRegimeAssessment&...` | Size factors, credited only where they cut deeper than the strategy's own regime rule |
-| Candidate ranking | `GET /v1/intelligence?typed_output_type=CandidateRanking&...` | `approved` / `doubtful` tiers. In `active_paper` (alt-backend levers, reduce-only, on by default since alt-backend #76): doubtful entries trade ×0.5; approved entries scale by predicted return, clamped to [0.8, 1.0]. Kill switch `ALT_AGI_LEVERS_ENABLED`, per-lever `ALT_AGI_LEVERS_DISABLED`; every lever's effect is attributed per entry |
-| Event calendar | `GET /v1/market-data/event-calendar?session_date=` | Log-only (FOMC, CPI, earnings timing, early closes) |
-| Intraday catalyst veto | `GET /v1/market-data/catalyst-vetoes?symbols=` | **On the order path.** Deterministic SEC-filing check: 8-K items 4.02 / 1.03 (3.02 observe-only), S-1 / F-1, NT filings. Skip-only; a symbol that cannot be checked is not vetoed |
-| Trade outcomes | `POST /v1/snapshots` (`TRADE_OUTCOME`) after the close | Feeds the debrief, the gate value check and the lever registry |
+| Candidate ranking | `GET /v1/intelligence?typed_output_type=CandidateRanking&...` | In `active_paper`: doubtful entries trade ×0.5, and approved entries scale by predicted return within [0.8, 1.0] (reduce-only, attributed per entry, kill switch `ALT_AGI_LEVERS_ENABLED` on the worker) |
+| Intraday catalyst veto | `GET /v1/market-data/catalyst-vetoes?symbols=` | Skip-only SEC-filing veto |
+| Event calendar | `GET /v1/market-data/event-calendar?session_date=` | Logged only |
+| Trade outcomes | `POST /v1/snapshots` (`TRADE_OUTCOME`) after the close | Feeds the debrief, the explanations, the gate value check and the lever registry |
 
 Only records with `model_id == "deterministic"` are consumed. Worker modes (`disabled`, `shadow`,
 `active_paper`) are set on the alt-backend side and are paper only.
@@ -55,68 +142,27 @@ Only records with `model_id == "deterministic"` are consumed. Worker modes (`dis
                            Hermes agent gateway (:8642, post-close only)
 ```
 
-**Deterministic pipeline (decision of record).** No LLM on the decision path. On NYSE trading days
-it publishes the premarket scan, regime and event calendar between 08:00 and 09:28 ET, eligibility
-from 09:15 ET, and the catalyst and ranking chain for each trusted CANDIDATES snapshot from 09:35 ET.
-Halt status is re-checked every 5 minutes until the close. If an input fails, the ranking still
-publishes, marked degraded.
-
-**Agent tier (mandatory, off the order path).** Hermes reaches alt-agi only through the typed tools
-of alt-agi's own MCP server (22 tools, no raw SQL, no generic HTTP). It uses a write-scoped
-principal and can publish only advisory outputs. The default post-close schedule is
-`session-debrief@16:15`, `regime-review@16:20`, `catalyst-review@16:25`, `pipeline-audit@16:30`,
-`strategy-optimization@16:40` ET. A run counts as verified only when it completed and produced a
-record of the expected kind. That record must cite evidence from the run's own server-side ledger,
-and every number it states must appear in that evidence.
-
-Pipeline-audit defects become GitHub issues automatically, but only for public-environment findings.
-A host-side filer creates the issues; alt-agi holds no GitHub token. `GET /v1/agent/value` reports
-`COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, using only automatic signals: issue closures,
-experiment verdicts, and forward-confirmed or reverted promotions.
-
-**Measuring the AI levers.** `GET /v1/analytics/levers` lists every way alt-agi influences an entry
-and gives each lever a bootstrap verdict. `GET /v1/analytics/intelligence-gate` does the same for the
-tier gate. Vetoed symbols are never traded, so skip levers are measured from nightly counterfactual
-replays instead. The alt-backend runner posts these to `POST /v1/analytics/levers/skip-replays`, they
-are stored as `SKIP_REPLAY` snapshots, and the verdict is marked `value_source=replay`.
-
-**Experiment loop.** The agent proposes and deterministic code decides. The alt-backend runner
-publishes the parameter catalog. A variant is run across fidelity corners, and a verdict counts only
-when every corner agrees. An IMPROVED result is replicated on a non-overlapping window, pinned to the
-same engine digest. Promotable experiments become alt-backend PRs with a proof card
-(`GET /v1/experiments/{id}/proof`). Promoted changes are monitored forward, and a revert PR is
-opened if they turn out worse. Nothing is ever auto-merged.
-
-**Copilots.** `POST /v1/copilot/requests` with `mode: "propose"` (Strategy Copilot) turns a
-plain-English idea into at most 3 catalog-validated experiments. `mode: "ask"` (Operator Copilot)
-answers an operator question from recorded data only, citing every record. It is read-only and
-cannot create experiments.
-
-**Monitoring.** Prometheus `altagi_*` metrics at `/metrics`, with 24 alert rules in
-[`deploy/alerts/alt-agi.rules.yml`](deploy/alerts/alt-agi.rules.yml). Alertmanager posts to
-`/v1/ops/alerts/webhook`. The UI reads `GET /v1/ops/alerts` and the `ops_alert` events on
-`GET /v1/session/stream` (SSE). `GET /v1/ops/freshness` checks the expected premarket records
-against their ET deadlines.
-
----
+One FastAPI process with an embedded DuckDB file on a named Podman volume and a single scheduler for
+every background job. The code is layered: `contracts`, `services`, `storage/repos`, `adapters`,
+`pipeline/skills`, `agent_tier`, then the `api` / `mcp_server` interfaces, and import-linter enforces
+the boundaries. Hermes is the agent harness. alt-agi supplies the skills, the typed tools, the evidence
+ledger and the verification.
 
 ## Security model
 
-- **Scoped tokens.** `ALT_AGI_API_TOKENS` entries carry `read` ⊆ `write` ⊆ `admin` scopes and an
-  optional `environments` list. Requests outside that list get 403 `ENVIRONMENT_FORBIDDEN`.
-  `/health` is the only always-unauthenticated endpoint, and production refuses to start without
-  tokens.
-- **Deterministic producers.** Only these principals may claim `model_id=deterministic` or write the
-  operational records the worker consumes. Admin is no exception.
-- **Agent principals.** Every write must cite the active agent run and contain advisory outputs only.
-  Agent principals never write snapshots.
+- **Scoped tokens.** `read` ⊆ `write` ⊆ `admin`, with an optional `environments` list (requests
+  outside it get 403 `ENVIRONMENT_FORBIDDEN`). Tokens are stored as SHA-256 digests. Production
+  refuses to start without tokens, with placeholder tokens or with conflicting roles.
+- **Deterministic producers.** Only these principals may write the operational records the worker
+  consumes. Admin is no exception.
+- **Agent principals.** Every write must cite the active run, contain advisory outputs only and be
+  grounded in the run's evidence. Agent principals never write snapshots.
 - **Role principals.** The experiment runner, promoter, issue filer and monitoring principals are
   each confined to an endpoint allowlist, whatever their scopes.
-- **Trusted candidate producers.** The pipeline ranks only CANDIDATES snapshots from trusted
-  producers, so a leaked write token cannot inject a watchlist.
-- **Paper data stays private.** Reads without an `environment` return only `PUBLIC_OBSERVATION`.
-  Auto-filed issues and public proof cards never carry agent text from runs that read non-public
-  data.
+- **Trusted producers.** A leaked write token cannot inject a watchlist or forge the trade evidence
+  behind a lever or gate verdict.
+- **Paper data stays private.** Reads without an `environment` return public data only. Auto-filed
+  issues and public proof cards never carry agent text from runs that read non-public data.
 
 ---
 
@@ -130,10 +176,9 @@ curl -s http://127.0.0.1:8090/health
 # {"status":"ok","database":"ready","schema_version":18,...}
 ```
 
-`test` mode skips auth and uses an in-memory database. Interactive API docs are at `/docs`,
-`/redoc` and `/openapi.json` (93 paths, 99 operations). They are controlled by
-`ALT_AGI_DOCS_ENABLED` and should be off on production and internet-reachable hosts, so use the
-running service's OpenAPI spec locally. The agent's `/mcp` endpoint is not in the OpenAPI spec.
+`test` mode skips auth and uses an in-memory database. Interactive API docs are at `/docs`, `/redoc`
+and `/openapi.json` (93 paths, 99 operations; `ALT_AGI_DOCS_ENABLED`, which should be off on
+internet-reachable hosts).
 
 **Tests** (in-memory DuckDB and a fake Hermes gateway, no external services):
 
@@ -141,11 +186,15 @@ running service's OpenAPI spec locally. The agent's `/mcp` endpoint is not in th
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
 ```
 
+**Quality gates.** Lint, format, mypy (0 errors), strict import boundaries, complexity and size caps,
+golden API/MCP contracts and generated docs are all enforced in CI. The details and the scorecard are
+in [docs/engineering/quality.md](docs/engineering/quality.md).
+
 **Deployment.** Production is deployed from alt-backend's Ansible playbook `ansible/deploy.yml`,
-which uses pinned, provenance-verified image digests and refuses to deploy during market hours. For
-a local stack, run `podman compose -f compose.dev.yaml up -d` (`--profile agent` adds Hermes). Run
-exactly **one** alt-agi process (`--workers 1`) against a DuckDB file. Never copy the live
-`.duckdb` file; use `POST /v1/db/backup`.
+which uses pinned, provenance-verified image digests (`ghcr.io/rrbanda/alt-agi`) and refuses to
+deploy during market hours. For a local stack, run `podman compose -f compose.dev.yaml up -d`
+(`--profile agent` adds Hermes). Run exactly **one** alt-agi process against a DuckDB file, and back
+up with `POST /v1/db/backup`, never by copying the file.
 
 ---
 
@@ -161,7 +210,7 @@ exactly **one** alt-agi process (`--workers 1`) against a DuckDB file. Never cop
 | [Source isolation](docs/concepts/source-isolation.md) | Paper, live and public separation |
 | [Experiment loop](docs/concepts/experiment-loop.md) | Catalog, verdicts, replication, promotion, reversal |
 | [Agent value](docs/concepts/agent-value.md) | How the agent tier must prove value |
-| [Strategy Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests |
+| [Strategy and Operator Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests and operator questions |
 | [Extractors](docs/concepts/extractors.md) | LLM extractors as shadow features |
 | [Strategy integration](docs/guides/strategy-integration.md) | Wiring a strategy to alt-agi |
 | [Dashboard integration](docs/guides/dashboard-integration.md) | SSE stream and session endpoints |
@@ -172,6 +221,7 @@ exactly **one** alt-agi process (`--workers 1`) against a DuckDB file. Never cop
 | [Production](docs/deployment/production.md) | Production deployment |
 | [Monitoring](docs/deployment/monitoring.md) | Metrics and alert rules |
 | [Backup and restore](docs/deployment/backup-restore.md) | `EXPORT DATABASE` backups, offline restore |
+| [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
 ## License
 
