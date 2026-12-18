@@ -23,11 +23,11 @@ from fastapi import APIRouter, Depends, Header, Query
 from fastapi import Path as PathParam
 from fastapi.responses import StreamingResponse
 
-from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.storage.duckdb_database import get_duck, get_generation_registry
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
 from alt_agi.pipeline import runner as pipeline_runner
+from alt_agi.services import session_explanations as explanations_service
 from alt_agi import events as event_bus
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
@@ -564,9 +564,6 @@ async def session_dates(
 
 
 # ── "explain my day" ──────────────────────────────────────────────────────────
-_ACCOUNT_SOURCE_TYPES = {"paper": SourceType.PAPER_ACTUAL.value, "live": SourceType.LIVE_ACTUAL.value}
-
-
 @router.get("/{session_date}/explanations")
 async def session_explanations(
     session_date: str = PathParam(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD"),
@@ -587,83 +584,7 @@ async def session_explanations(
     missing_symbols | not_assessed); ``trade_outcome.stale`` is true when a newer
     TRADE_OUTCOME snapshot for the date exists than the one the explanations cite.
     """
-    from alt_agi.storage.agent_runs import AgentRunRepo  # noqa: PLC0415
-
     enforce_environment(_auth, environment)
-    db = get_duck()
-    source_type = _ACCOUNT_SOURCE_TYPES[environment]
-    rows = await IntelligenceRepo(db).list(
-        skill_name="session-debrief",
-        strategy_id=strategy_id,
-        environment=environment,
-        session_date=session_date,
-        source_type=source_type,
-        typed_output_type="AdvisoryAnalysis",
-        exclude_expired=False,
-        exclude_fixtures=True,
-        exclude_superseded=False,
-        limit=50,
+    return await explanations_service.session_explanations(
+        get_duck(), explanations_service.ExplanationsQuery(session_date, strategy_id, environment)
     )
-    latest_to = await SnapshotRepo(db).list(
-        snapshot_type="TRADE_OUTCOME",
-        source_type=source_type,
-        strategy_id=strategy_id,
-        session_date=session_date,
-        environment=environment,
-        exclude_fixtures=True,
-        limit=1,
-    )
-    latest_to_id = latest_to[0].get("snapshot_id") if latest_to else None
-    out: dict[str, Any] = {
-        "session_date": session_date,
-        "strategy_id": strategy_id,
-        "environment": environment,
-        "available": False,
-    }
-    runs = AgentRunRepo(db)
-    unverified = 0
-    for rec in rows:  # newest first
-        typed = typed_raw if isinstance(typed_raw := rec.get("typed_output"), dict) else {}
-        ctx = rec.get("context") or {}
-        if (
-            typed.get("analysis_kind") != "SESSION_DEBRIEF"
-            or not typed.get("trade_explanations")
-            or ctx.get("environment") != environment
-            or ctx.get("source_type") != source_type
-        ):
-            continue
-        run = await runs.get(rec.get("producer_run_id") or "")
-        if not run or not run.get("verified"):
-            unverified += 1
-            continue
-        coverage = typed.get("explanation_coverage") or {"status": "not_assessed"}
-        cited_to = coverage.get("trade_outcome_snapshot_id")
-        explanations = typed.get("trade_explanations") or []
-        return {
-            **out,
-            "available": True,
-            "intelligence_id": rec.get("intelligence_id"),
-            "producer_run_id": rec.get("producer_run_id"),
-            "run_verified": True,
-            "as_of": rec.get("as_of"),
-            "summary": rec.get("summary"),
-            "coverage": coverage,
-            "complete": coverage.get("status") == "complete" and (latest_to_id in (None, cited_to)),
-            "trade_outcome": {
-                "snapshot_id": cited_to,
-                "latest_snapshot_id": latest_to_id,
-                "stale": bool(latest_to_id and cited_to and latest_to_id != cited_to),
-            },
-            "explanations": explanations,
-            "entered": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "entered"),
-            "skipped": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "skipped"),
-            "limitations": rec.get("limitations") or [],
-            "advisory_only": True,
-        }
-    out["reason"] = (
-        f"{unverified} session-debrief record(s) with explanations, none from a verified run"
-        if unverified
-        else "no session-debrief with trade explanations for this date"
-    )
-    out["trade_outcome"] = {"snapshot_id": None, "latest_snapshot_id": latest_to_id, "stale": False}
-    return out
