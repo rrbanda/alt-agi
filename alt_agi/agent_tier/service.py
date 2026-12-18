@@ -18,7 +18,7 @@ Provenance flow
 4. Verification — what ``verified=true`` means (``_verify``), all of:
    a. the stream (or, after a drop, the status poll) ended ``completed`` and
       ``GET /v1/runs/{id}`` on the gateway confirms ``completed``;
-   b. the reviewed skill text was delivered inline (or skill_view was observed);
+   b. the reviewed skill text was delivered with the run (run instructions, sha256 recorded);
    c. the run published at least one record of the kind its skill is expected to
       produce (agent_tier/skill_outputs.py — e.g. session-debrief → AdvisoryAnalysis
       SESSION_DEBRIEF), OR it ended with a legitimate no-op (``report_no_op``: the

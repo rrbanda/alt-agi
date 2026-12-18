@@ -27,7 +27,7 @@ A run is **verified** when all of these hold (`agent_tier/verification.py::_veri
 
 1. the gateway's event stream (or, after a dropped stream, the status poll) ended
    `completed` and `GET /v1/runs/{id}` confirms `completed`;
-2. the reviewed skill text was delivered inline (sha256 in `runtime.skill_sha256`);
+2. the reviewed skill text was delivered with the run in the `/v1/runs` `instructions` (sha256 in `runtime.skill_sha256`);
 3. the run published at least one record of the kind its skill is expected to produce
    (`agent_tier/skill_outputs.py`: session-debrief → SESSION_DEBRIEF, regime-review →
    REGIME_REVIEW, catalyst-review → CATALYST_REVIEW, performance-evaluation →

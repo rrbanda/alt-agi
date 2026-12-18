@@ -499,12 +499,13 @@ failed, cancelled, interrupted, timeout, approval_denied, error, skipped. Runs l
 marked `error` (orphaned) at startup and stopped on the gateway.
 
 **Skill delivery.** Hermes does not expand `/skill` commands and the profile disables its `skills`
-toolset, so alt-agi sends `skills/<skill>/SKILL.md` + `skills/_shared/context.md` inline
-(`runtime.skill_sha256`) with args as a JSON block. Skills reference only MCP tools, contain no numbers
+toolset, so alt-agi sends `skills/<skill>/SKILL.md` + `skills/_shared/context.md` in the `/v1/runs`
+`instructions` field (after the system instructions, in a delimited `<alt_agi_skill>` block; sha256 in
+`runtime.skill_sha256`) and only the task + args (a JSON data block) in `input`; no skill text → no run. Skills reference only MCP tools, contain no numbers
 to copy and treat news/filing text as untrusted data.
 
 **Verification** (`verified=true` means all of): (a) the stream/status poll ended `completed` and
-`GET /v1/runs/{id}` confirms it; (b) the skill was delivered inline (or `skill_view` observed); (c) the
+`GET /v1/runs/{id}` confirms it; (b) the reviewed skill text was sent with the run; (c) the
 run published ≥ 1 record of its skill's expected kind (`outcome=published`; strategy-optimization may
 instead create one runnable experiment), or it ended with a justified `report_no_op` and published
 nothing (`outcome=no_op`, re-checked against the ledger); (d) every produced record passes the grounding

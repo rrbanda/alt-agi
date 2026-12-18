@@ -20,11 +20,15 @@ info:
 
     The API server does NOT expand `/skill args` slash commands for `/v1/runs` input
     (Hermes docs user-guide/features/api-server.md: structured content "is not
-    interpreted as a gateway slash command"). alt-agi therefore sends an explicit
-    instruction to call `skill_view` with the skill name and follow it, plus the run
-    arguments as a JSON block (data, not instructions). alt-agi checks the event
-    stream for a `tool.started` event with `tool == "skill_view"` naming the skill; a
-    run without it is recorded as unverified.
+    interpreted as a gateway slash command"). alt-agi therefore sends the reviewed
+    skill text itself (SKILL.md + skills/_shared/context.md from alt-agi's repository)
+    in the run's `instructions` field — after alt-agi's system instructions, inside a
+    delimited `<alt_agi_skill name="...">` block — and records its sha256 in the run's
+    `runtime.skill_sha256`. `input` carries only the task and the run arguments as a
+    JSON block (data, not instructions). Hermes applies `instructions` as the run's
+    ephemeral system prompt (layered on its core prompt, not persisted). The profile
+    disables the `skills` toolset, so there is no `skill_view` step; a run without
+    skill text is never started.
 
     ## Tools and provenance
 

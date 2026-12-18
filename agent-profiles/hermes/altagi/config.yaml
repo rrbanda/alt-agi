@@ -61,7 +61,8 @@ agent:
     # enabled `todo` and `vision` (vision_analyze can fetch arbitrary URLs = an egress path).
     - vision
     - todo
-    # No skill CRUD: alt-agi delivers the reviewed skill text inline in each run. A live
+    # No skill CRUD: alt-agi delivers the reviewed skill text with each run (the
+    # /v1/runs `instructions` field). A live
     # run showed the agent editing its own SKILL.md via skill_manage (same toolset as
     # skill_view/skills_list), so the whole `skills` toolset is disabled.
     - skills

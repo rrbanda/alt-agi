@@ -8,6 +8,8 @@ import pytest
 from alt_agi.adapters import agent_harness
 from tests.fakes.fake_hermes import API_KEY, FakeHermes, completed_scenario
 
+SKILL_TEXT = "# session-debrief\nReviewed procedure."
+
 
 @pytest.fixture(scope="module")
 def hermes():
@@ -28,7 +30,7 @@ def _reset(hermes):
 async def _run(hermes, skill="session-debrief", timeout=10.0, args=None):
     return await agent_harness.run_skill(
         hermes.base_url, API_KEY, skill, args or {"session_date": "2026-12-15"},
-        session_ref="agr_test123", total_timeout=timeout,
+        session_ref="agr_test123", total_timeout=timeout, skill_text=SKILL_TEXT,
     )
 
 
@@ -40,8 +42,7 @@ async def test_completed_run_captures_usage_tools_and_skill_load(hermes):
     assert res.status == "completed", res.error
     assert res.run_id and res.run_id.startswith("run_")
     assert res.skill_loaded is True
-    assert res.tools_called == ["skill_view", "mcp_altagi_get_session_summary",
-                                "mcp_altagi_publish_session_debrief"]
+    assert res.tools_called == ["mcp_altagi_get_session_summary", "mcp_altagi_publish_session_debrief"]
     assert res.usage["total_tokens"] == 1500
     assert res.runtime["model"] == "fake-model"
     assert res.output == "debrief published"
@@ -53,7 +54,12 @@ async def test_submit_body_is_explicit_skill_invocation_not_slash_command(hermes
     await _run(hermes, args={"session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"})
     body = hermes.submissions[0]
     assert not body["input"].startswith("/")  # API server does not expand slash commands
-    assert 'skill_view` tool with name "session-debrief"' in body["input"]
+    assert "skill_view" not in body["input"] and "<alt_agi_skill" not in body["input"]
+    # trusted procedure in instructions (after the system instructions), never in input
+    instr = body["instructions"]
+    assert instr.startswith(agent_harness.SYSTEM_INSTRUCTIONS)
+    assert '<alt_agi_skill name="session-debrief">\n' + SKILL_TEXT + "\n</alt_agi_skill>" in instr
+    assert "2026-12-15" not in instr  # args never reach the instructions
     block = body["input"].split("```json\n", 1)[1].split("\n```", 1)[0]
     assert json.loads(block) == {"session_date": "2026-12-15", "strategy_id": "ALT-ORB-01"}
     assert body["session_id"] == "agr_test123"
@@ -61,18 +67,16 @@ async def test_submit_body_is_explicit_skill_invocation_not_slash_command(hermes
     assert hermes.submit_headers[0]["idempotency-key"] == "agr_test123"
 
 
-async def test_skill_not_loaded_is_reported(hermes):
-    hermes.scenario = [("event", "tool.started", {"tool": "mcp_altagi_list_intelligence", "preview": ""}),
+async def test_skill_view_events_do_not_affect_skill_loaded(hermes):
+    """skill_loaded/skill_sha256 come from the skill text alt-agi sent, not from tool events."""
+    import hashlib
+
+    hermes.scenario = [("event", "tool.started", {"tool": "skill_view", "preview": "catalyst-review"}),
                        ("event", "run.completed", {"completed": True, "output": "", "usage": {}})]
     res = await _run(hermes)
     assert res.status == "completed"
-    assert res.skill_loaded is False
-
-
-async def test_skill_view_of_a_different_skill_does_not_count(hermes):
-    hermes.scenario = completed_scenario("catalyst-review")
-    res = await _run(hermes, skill="session-debrief")
-    assert res.skill_loaded is False
+    assert res.skill_loaded is True
+    assert res.skill_sha256 == hashlib.sha256(SKILL_TEXT.encode()).hexdigest()
 
 
 @pytest.mark.parametrize("terminal,status", [
@@ -147,7 +151,7 @@ async def test_harness_run_id_reported_right_after_submit(hermes):
         seen.append((hid, len(hermes.stops)))
     hermes.scenario = completed_scenario("session-debrief")
     res = await agent_harness.run_skill(hermes.base_url, API_KEY, "session-debrief", {}, session_ref="agr_s",
-                                        total_timeout=5, on_submitted=on_submitted)
+                                        total_timeout=5, on_submitted=on_submitted, skill_text=SKILL_TEXT)
     assert seen == [(res.run_id, 0)]
 
 
@@ -160,7 +164,7 @@ async def test_cancelled_run_is_stopped_on_the_gateway(hermes):
         submitted.set()
     task = asyncio.create_task(agent_harness.run_skill(
         hermes.base_url, API_KEY, "session-debrief", {}, session_ref="agr_c", total_timeout=30,
-        on_submitted=on_submitted))
+        on_submitted=on_submitted, skill_text=SKILL_TEXT))
     await asyncio.wait_for(submitted.wait(), 5)
     await asyncio.sleep(0.1)
     task.cancel()
@@ -180,7 +184,7 @@ async def test_approval_request_is_denied_and_run_stopped(hermes):
 
 async def test_bad_key_reports_submit_error(hermes):
     res = await agent_harness.run_skill(hermes.base_url, "wrong-key", "session-debrief", {},
-                                        session_ref="agr_x", total_timeout=5)
+                                        session_ref="agr_x", total_timeout=5, skill_text=SKILL_TEXT)
     assert res.status == "error"
     assert "HTTP 401" in res.error
     assert res.run_id is None
@@ -188,7 +192,7 @@ async def test_bad_key_reports_submit_error(hermes):
 
 async def test_unreachable_gateway_reports_error():
     res = await agent_harness.run_skill("http://127.0.0.1:9", API_KEY, "session-debrief", {},
-                                        session_ref="agr_x", total_timeout=5)
+                                        session_ref="agr_x", total_timeout=5, skill_text=SKILL_TEXT)
     assert res.status == "error"
     assert "submit failed" in res.error
 
@@ -227,7 +231,7 @@ async def test_submit_sends_model_only_when_configured(model, expected):
         return httpx.Response(200, json={"run_id": "run_x", "status": "completed"})
 
     await agent_harness.run_skill("http://gw", "k", "regime-review", {"session_date": "2026-12-16"},
-                                  session_ref="agr_1", model=model, total_timeout=5,
+                                  session_ref="agr_1", model=model, total_timeout=5, skill_text=SKILL_TEXT,
                                   transport=httpx.MockTransport(handler))
     assert seen["body"].get("model") == expected
     assert "model" not in seen["body"] or expected
@@ -235,7 +239,7 @@ async def test_submit_sends_model_only_when_configured(model, expected):
 
 @pytest.mark.asyncio
 async def test_inline_skill_text_is_delivered_and_marks_loaded():
-    """Reviewed skill text goes inline in the run input; loading no longer depends on the
+    """Reviewed skill text goes in the run instructions; loading does not depend on the
     model calling skill_view (the profile disables the skills toolset)."""
     import hashlib
     import httpx
@@ -257,6 +261,6 @@ async def test_inline_skill_text_is_delivered_and_marks_loaded():
                                         transport=httpx.MockTransport(handler))
     assert res.skill_loaded is True
     assert res.skill_sha256 == hashlib.sha256(text.encode()).hexdigest()
-    inp = seen["body"]["input"]
-    assert '<alt_agi_skill name="regime-review">' in inp and "Do the review." in inp
-    assert "skill_view" not in inp
+    instr = seen["body"]["instructions"]
+    assert '<alt_agi_skill name="regime-review">' in instr and "Do the review." in instr
+    assert "Do the review." not in seen["body"]["input"] and "skill_view" not in seen["body"]["input"]

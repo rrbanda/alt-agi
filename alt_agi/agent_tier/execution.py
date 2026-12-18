@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
-from alt_agi.agent_tier.catalog import load_skill_text
+from alt_agi.agent_tier.catalog import require_skill_text
 from alt_agi.agent_tier.verification import _verify
 from alt_agi.config import settings
 from alt_agi.services.agent_runs import agent_tier_state as state
@@ -71,6 +71,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         await repo.update(run_id, harness_run_id=harness_run_id)
 
     try:
+        skill_text = require_skill_text(skill)  # never start a run without the reviewed procedure
         await repo.update(run_id, status="running")
         _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
@@ -82,7 +83,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
             model=settings.AGENT_MODEL or None,
             total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS,
             runs_path=settings.AGENT_RUNS_PATH,
-            skill_text=load_skill_text(skill),
+            skill_text=skill_text,
             on_submitted=_submitted,
         )
         fields = await _verify(run_id, result)

@@ -480,7 +480,7 @@ def _fake_run_skill(publish: bool, status: str = "completed", skill_loaded: bool
                     "UPDATE intelligence SET typed_output=? WHERE intelligence_id=?",
                     [json.dumps(typed), body["intelligence_id"]]))
         return RunResult(run_id="run_fake1", status=status, usage={"total_tokens": 10},
-                         tools_called=["skill_view", "mcp_altagi_publish_session_debrief"],
+                         tools_called=["mcp_altagi_publish_session_debrief"],
                          skill_loaded=skill_loaded, error=None if status == "completed" else "boom")
     return _fake
 
@@ -508,7 +508,7 @@ async def test_verified_run(db, monkeypatch):
     assert row["status"] == "completed" and row["verified"] is True, row
     assert row["harness_run_id"] == "run_fake1"
     assert row["produced_record_ids"] == [f"{run_id}-x"]
-    assert "skill_view" in row["tools_called"]
+    assert row["tools_called"] == ["mcp_altagi_publish_session_debrief"]
     assert service.current_run() is None
 
 
@@ -526,7 +526,26 @@ async def test_run_without_skill_load_is_unverified(db, monkeypatch):
     monkeypatch.setattr(service.agent_harness, "get_run_status", _gw_completed)
     run_id = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
     row = await _wait_finished(run_id)
-    assert row["verified"] is False and "skill_view" in row["error"]
+    assert row["verified"] is False and "skill text was not delivered" in row["error"]
+
+
+async def test_run_without_reviewed_skill_text_never_reaches_the_gateway(db, monkeypatch):
+    from alt_agi.agent_tier import execution
+
+    calls: list = []
+
+    async def _never(*a, **k):
+        calls.append(a)
+        raise AssertionError("gateway must not be called")
+
+    monkeypatch.setattr(service.agent_harness, "run_skill", _never)
+    from alt_agi.agent_tier import catalog
+
+    monkeypatch.setattr(catalog, "load_skill_text", lambda skill: None)
+    run_id = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
+    row = await _wait_finished(run_id)
+    assert calls == [] and row["status"] == "error" and row["verified"] is False
+    assert "reviewed skill text" in row["error"]
 
 
 async def test_failed_run_recorded(db, monkeypatch):
