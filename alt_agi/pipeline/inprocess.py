@@ -428,7 +428,7 @@ class InProcessTransport:
             running = None
         if running is loop:
             raise CalledOnEventLoop
-        fut: concurrent.futures.Future[Reply] = asyncio.run_coroutine_threadsafe(make(), loop)
+        fut = _schedule(make, loop)
         try:
             return fut.result(timeout=self._timeout)
         except concurrent.futures.TimeoutError:
@@ -449,6 +449,38 @@ class InProcessTransport:
         if not reply.is_success:
             logger_det.error("pipeline: POST %s failed %d: %s", path, reply.status_code, _text(reply)[:500])
         return raise_for_status("POST", path, None, reply)
+
+
+def _schedule(
+    make: Callable[[], Coroutine[Any, Any, Reply]], loop: asyncio.AbstractEventLoop
+) -> concurrent.futures.Future[Reply]:
+    """Run ``make()`` on ``loop`` from another thread.
+
+    Unlike ``run_coroutine_threadsafe(make(), loop)``, the coroutine is created on the loop
+    thread, only once it is actually about to run: a call that times out before the loop
+    picks it up (busy / stopped loop), is cancelled first, or targets a closed loop (raises
+    ``RuntimeError`` here) never leaves an un-awaited coroutine behind."""
+    fut: concurrent.futures.Future[Reply] = concurrent.futures.Future()
+
+    def _start() -> None:
+        if not fut.set_running_or_notify_cancel():
+            return  # cancelled (timed out) before it started: never created
+        task = loop.create_task(make())
+
+        def _done(t: asyncio.Task[Reply]) -> None:
+            # Once started the request runs to completion, like an HTTP request whose
+            # client stopped waiting; its outcome is delivered only if still awaited.
+            if t.cancelled():
+                fut.set_exception(concurrent.futures.CancelledError())
+            elif (exc := t.exception()) is not None:
+                fut.set_exception(exc)
+            else:
+                fut.set_result(t.result())
+
+        task.add_done_callback(_done)
+
+    loop.call_soon_threadsafe(_start)
+    return fut
 
 
 def _text(reply: Reply) -> str:

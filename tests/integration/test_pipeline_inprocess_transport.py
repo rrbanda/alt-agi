@@ -100,6 +100,26 @@ def test_sync_call_on_the_loop_thread_raises_instead_of_deadlocking(env, app_loo
     assert asyncio.run_coroutine_threadsafe(on_loop(), app_loop).result(timeout=5) == 200
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_refused_and_timed_out_calls_leave_no_unawaited_coroutine(env):
+    """A call that never reaches the loop (stopped, then closed loop) must not create the
+    coroutine at all — no 'coroutine ... was never awaited' (a silently dropped request)."""
+    import gc
+    import warnings
+
+    idle = asyncio.new_event_loop()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        with pytest.raises(InProcessTimeout):
+            InProcessTransport(h.PIPE_TOK, loop=idle, timeout=0.1).get("/v1/intelligence")
+        idle.close()          # drops the pending callback: nothing was created to leak
+        closed = asyncio.new_event_loop()
+        closed.close()
+        with pytest.raises(RuntimeError):
+            InProcessTransport(h.PIPE_TOK, loop=closed).get("/v1/intelligence")
+        gc.collect()
+
+
 def test_no_loop_and_timeout(env):
     with pytest.raises(NoEventLoop):
         InProcessTransport(h.PIPE_TOK, loop=None).get("/v1/intelligence")

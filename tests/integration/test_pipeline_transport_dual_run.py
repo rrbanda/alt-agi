@@ -102,7 +102,7 @@ def _fake_market(monkeypatch, *, regime_raises: Exception | None = None, regime_
 # ── transports ──────────────────────────────────────────────────────────────
 
 def _http(client, token=h.PIPE_TOK):
-    return HttpTransport(BASE, token, 5.0, client=client)
+    return HttpTransport(BASE, token, client=client)
 
 
 def _inproc(loop, token=h.PIPE_TOK):

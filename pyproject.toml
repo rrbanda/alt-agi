@@ -51,7 +51,11 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 # tradingview-screener is vendored (removed from PyPI); same path the image sets via PYTHONPATH
 pythonpath = ["vendor"]
-filterwarnings = ["ignore::DeprecationWarning"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    # an un-awaited coroutine is a silently dropped call: always a failure
+    "error:coroutine .* was never awaited:RuntimeWarning",
+]
 markers = [
     "agent_eval: end-to-end agent skill tests (require live alt-agi server)",
     "requires_hermes: subset of agent_eval that calls hermes -z (skipped when Hermes unavailable)",

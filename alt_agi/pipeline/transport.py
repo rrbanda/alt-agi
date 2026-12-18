@@ -60,7 +60,8 @@ def log_failed_post(path: str, resp: httpx.Response) -> None:
 
 class HttpTransport:
     """REST over ``base_url`` with a bearer token. Uses the module-level ``httpx.get`` /
-    ``httpx.post`` (tests patching those keep working) unless an ``httpx.Client`` is given."""
+    ``httpx.post`` (tests patching those keep working) unless an ``httpx.Client`` is given
+    (whose own timeout configuration then applies)."""
 
     def __init__(self, base_url: str, token: str, timeout: float = 30.0, client: httpx.Client | None = None) -> None:
         self._base = base_url.rstrip("/")
@@ -68,15 +69,19 @@ class HttpTransport:
         self._timeout = timeout
         self._client = client
 
+    def _timeout_kw(self) -> dict[str, Any]:
+        # An injected client carries its own timeout configuration.
+        return {} if self._client is not None else {"timeout": self._timeout}
+
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         send = self._client.get if self._client is not None else httpx.get
-        resp = send(f"{self._base}{path}", headers=self._headers, params=params, timeout=self._timeout)
+        resp = send(f"{self._base}{path}", headers=self._headers, params=params, **self._timeout_kw())
         resp.raise_for_status()
         return resp.json()
 
     def post(self, path: str, body: dict[str, Any]) -> Any:
         send = self._client.post if self._client is not None else httpx.post
-        resp = send(f"{self._base}{path}", headers=self._headers, json=body, timeout=self._timeout)
+        resp = send(f"{self._base}{path}", headers=self._headers, json=body, **self._timeout_kw())
         if not resp.is_success:
             log_failed_post(path, resp)
         resp.raise_for_status()
