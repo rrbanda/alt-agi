@@ -2,9 +2,7 @@
   "average_grade": "A",
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
-    "alt_agi/agent_tier/service.py": 9.27,
-    "alt_agi/contracts/experiments.py": 16.02,
-    "alt_agi/storage/experiment_loop.py": 13.62
+    "alt_agi/contracts/experiments.py": 16.02
   },
   "functions_cc_ge_threshold": {
     "alt_agi/adapters/agent_harness.py::_RunObserver.handle": 20,
@@ -18,14 +16,6 @@
     "alt_agi/adapters/tradingview_screener.py::_run_scan_sync": 33,
     "alt_agi/adapters/yahoo_finance.py::YahooFinanceAdapter.daily_bars": 16,
     "alt_agi/adapters/yahoo_finance.py::_fetch_bars_sync": 33,
-    "alt_agi/agent_tier/post_close_import.py::_attempt": 22,
-    "alt_agi/agent_tier/post_close_import.py::_fetch_and_store_decisions": 17,
-    "alt_agi/agent_tier/post_close_import.py::import_signals": 24,
-    "alt_agi/agent_tier/post_close_import.py::maybe_import": 18,
-    "alt_agi/agent_tier/service.py::_verify": 22,
-    "alt_agi/agent_tier/service.py::maybe_start_scheduled": 20,
-    "alt_agi/agent_tier/service.py::no_op_problems": 17,
-    "alt_agi/agent_tier/service.py::parse_schedule": 17,
     "alt_agi/analytics/execution.py::order_outcome_summary": 18,
     "alt_agi/analytics/execution.py::per_order_metrics": 17,
     "alt_agi/analytics/market.py::distribution_day_count": 20,
@@ -42,7 +32,6 @@
     "alt_agi/extractors/tasks.py::build_input": 23,
     "alt_agi/main.py::_agent_tier_problems": 27,
     "alt_agi/main.py::_validate_startup_config": 40,
-    "alt_agi/mcp_server/asgi.py::McpEndpoint.__call__": 15,
     "alt_agi/ops/alerts.py::ingest_alertmanager": 16,
     "alt_agi/ops/freshness.py::evaluate": 36,
     "alt_agi/pipeline/catalyst_veto.py::assess": 29,
@@ -52,7 +41,6 @@
     "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 32,
     "alt_agi/pipeline/runner.py::_run_premarket_scan_if_needed": 20,
     "alt_agi/storage/agent_findings.py::extract_findings": 24,
-    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo._claim_forward_sync": 28,
     "alt_agi/storage/migrate_sqlite.py::migrate": 45,
     "alt_agi/storage/verify_migration.py::verify": 15
   },
