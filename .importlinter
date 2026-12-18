@@ -78,7 +78,6 @@ ignored_imports =
     alt_agi.analytics.intel_gate_value -> alt_agi.services.provenance
     alt_agi.analytics.lever_value -> alt_agi.services.provenance
     alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
-    alt_agi.analytics.proof_card -> alt_agi.agent_tier.escalation
 
 [importlinter:contract:adapters-outbound-only]
 name = adapters (outbound providers) do not import storage / api / pipeline / agent_tier / mcp_server / analytics

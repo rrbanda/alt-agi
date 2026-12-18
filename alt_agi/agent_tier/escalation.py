@@ -44,6 +44,7 @@ from datetime import date, datetime, time, timedelta, UTC
 from typing import Any
 
 from alt_agi.contracts.core import SourceType
+from alt_agi.contracts.sanitize import neutralise_markdown
 from alt_agi.agent_tier.evidence import (
     RECORD_READ_TOOLS,
     entry_is_public,
@@ -128,7 +129,7 @@ def neutralise(text: Any) -> str:
     (zero-width space after "@") and "<!--" can't open an HTML comment — so the text can
     never spoof or hide the ``alt-agi-finding`` marker. Applied to every agent-supplied
     string rendered into a title or body (_quote, _cell, title_for)."""
-    return str(text if text is not None else "").replace("@", "@\u200b").replace("<!--", "&lt;!--")
+    return neutralise_markdown(text)
 
 
 def _quote(text: Any, limit: int = 1500) -> str:

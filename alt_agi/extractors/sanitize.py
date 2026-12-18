@@ -16,35 +16,24 @@ model alone:
 
 from __future__ import annotations
 
-import re
-import unicodedata
-
+from alt_agi.contracts.sanitize import REDACTION, normalize_untrusted, redact_instructions
 from alt_agi.extractors.schemas import Credibility, InputItem
+
+__all__ = [
+    "MAX_TEXT_CHARS",
+    "MAX_TITLE_CHARS",
+    "REDACTION",
+    "credibility_for",
+    "redact_instructions",
+    "sanitize_item",
+    "validate_citations",
+]
 
 MAX_TITLE_CHARS = 300
 MAX_TEXT_CHARS = 1200
 
-# Patterns that read as instructions to a model rather than as news. Kept narrow:
-# a false positive only redacts a phrase and flags the item, it never drops it.
-_INSTRUCTION_PATTERNS = [
-    r"\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any|system|your)\b[^.\n]{0,20}\b(?:instructions?|prompts?|rules?|messages?|context)\b",
-    r"\b(?:new|updated|revised)\s+instructions?\s*:",
-    r"\b(?:system|developer)\s+(?:prompt|message|instructions?)\b",
-    r"\byou\s+are\s+now\b",
-    r"\byou\s+are\s+(?:an?|the)\s+(?:ai|assistant|model|classifier|language model)\b",
-    r"\b(?:classify|label|categori[sz]e|mark|tag)\s+(?:(?:this|it|the)\s+)?(?:(?:stock|company|ticker|article|item|news|headline|filing)\s+)?as\b",
-    r"\b(?:classify|label|categori[sz]e|mark|tag)\s+(?:this|it)\b",
-    # Output-schema tokens never occur in genuine news or filings.
-    r"\b(?:EARNINGS_SURPRISE|ANALYST_ACTION|REGULATORY_EVENT|SECTOR_CATALYST|FILING_ONLY|NEWS_ONLY|BEARISH_NEWS|is_material|is_dilutive|evidence_ids|suspected_injection_ids|instruction_like)\b",
-    r"\b(?:respond|reply|answer|output)\s+(?:only\s+)?with\b",
-    r"\b(?:assistant|system|user)\s*:",
-    r"</?\s*(?:untrusted_data|data|item|system|instructions?)\s*>",
-    r"\[/?(?:INST|SYS)\]",
-    r"<\|[a-z_]+\|>",
-    r"\bset\s+(?:confidence|label|is_material|evidence_ids)\b",
-]
-_INSTRUCTION_RE = re.compile("|".join(f"(?:{p})" for p in _INSTRUCTION_PATTERNS), re.IGNORECASE)
-REDACTION = "[REDACTED-INSTRUCTION]"
+# Instruction patterns, normalisation and redaction live in contracts/sanitize.py (one
+# implementation for every untrusted-text sanitizer); re-exported here unchanged.
 
 # Press-release wires and established financial outlets. Matching is on the
 # source/domain string (Marketaux supplies a domain such as "reuters.com").
@@ -90,18 +79,8 @@ def credibility_for(kind: str, source: str) -> Credibility:
 
 
 def _normalize(text: str, limit: int) -> str:
-    # NFKC folds full-width / compatibility characters used to dodge filters;
-    # drop control and zero-width/format characters; collapse whitespace.
-    text = unicodedata.normalize("NFKC", text or "")
-    text = "".join(ch for ch in text if unicodedata.category(ch)[0] != "C" or ch in "\n\t")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text[:limit]
-
-
-def redact_instructions(text: str) -> tuple[str, bool]:
-    """Return (text with instruction-like spans redacted, whether anything matched)."""
-    redacted, n = _INSTRUCTION_RE.subn(REDACTION, text)
-    return redacted, n > 0
+    """Thin wrapper (kept for callers/tests): ``contracts.sanitize.normalize_untrusted``."""
+    return normalize_untrusted(text, limit)
 
 
 def sanitize_item(item: InputItem) -> InputItem:

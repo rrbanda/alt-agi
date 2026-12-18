@@ -18,7 +18,7 @@ import json
 import re
 from typing import Any
 
-from alt_agi.agent_tier.escalation import neutralise
+from alt_agi.contracts.sanitize import neutralise_markdown as neutralise
 from alt_agi.contracts.experiments import (
     AMBIGUITY_UNAVAILABLE,
     fidelity_provisional_reasons,
