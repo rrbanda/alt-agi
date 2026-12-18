@@ -166,8 +166,9 @@ class EvidenceLedgerRepo:
             seq = int(row[0]) + 1
             kept = size <= max_entry and seq <= max_entries and int(row[1]) + size <= max_run_bytes
             evidence_id = mint_evidence_id(run_id, seq)
+            # S608: column names from internal constants; values bound.
             self._db._db.execute(
-                f"INSERT INTO agent_evidence ({', '.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",
+                f"INSERT INTO agent_evidence ({', '.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",  # noqa: S608
                 [
                     evidence_id,
                     run_id,
@@ -224,16 +225,20 @@ class EvidenceLedgerRepo:
             return {}
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE evidence_id IN ({','.join('?' * len(ids))})", ids
+                f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE evidence_id IN ({','.join('?' * len(ids))})",  # noqa: S608
+                ids,
             ).fetchall()
 
         return {r[0]: _row(r) for r in await self._db.run_async(_do)}
 
     async def list_for_run(self, run_id: str, *, include_payload: bool = False) -> list[dict[str, Any]]:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE run_id=? ORDER BY seq", [run_id]
+                f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE run_id=? ORDER BY seq",  # noqa: S608
+                [run_id],
             ).fetchall()
 
         rows = [_row(r) for r in await self._db.run_async(_do)]
@@ -253,14 +258,18 @@ class EvidenceLedgerRepo:
             db = self._db._db
             found = {
                 r[0]
+                # S608: only ? placeholders are interpolated.
                 for r in db.execute(
-                    f"SELECT intelligence_id FROM intelligence WHERE intelligence_id IN ({marks})", wanted
+                    f"SELECT intelligence_id FROM intelligence WHERE intelligence_id IN ({marks})",  # noqa: S608
+                    wanted,
                 ).fetchall()
             }
             found |= {
                 r[0]
+                # S608: only ? placeholders are interpolated.
                 for r in db.execute(
-                    f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({marks})", wanted
+                    f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({marks})",  # noqa: S608
+                    wanted,
                 ).fetchall()
             }
             return found

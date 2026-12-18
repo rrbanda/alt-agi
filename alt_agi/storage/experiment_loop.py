@@ -289,8 +289,9 @@ _JSON_COLS = {
     "forward_state",
     "forward_mode_verdicts",
 }
+# S608: column names from internal constants; values bound.
 _SELECT = (
-    "SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "
+    "SELECT e.experiment_id, e.hypothesis, e.spec, e.created_at, e.recorded_at, "  # noqa: S608
     + ", ".join(f"l.{c}" for c in _LC_COLS)
     + " FROM experiments e LEFT JOIN experiment_lifecycle l USING (experiment_id)"
 )
@@ -423,8 +424,9 @@ class ExperimentLoopRepo:
                     normalized, reasons = None, [f"baseline changed ({', '.join(changed)})"]
             digest = variant_digest(normalized, new_cat) if normalized else None
             if digest:
+                # S608: composed from fixed internal SQL fragments; every value is bound.
                 dup = db.execute(
-                    "SELECT experiment_id FROM experiment_lifecycle WHERE variant_digest=? "
+                    "SELECT experiment_id FROM experiment_lifecycle WHERE variant_digest=? "  # noqa: S608
                     f"AND experiment_id<>? AND status NOT IN {RETESTABLE_STATUSES} LIMIT 1",
                     [digest, exp_id],
                 ).fetchone()
@@ -501,8 +503,9 @@ class ExperimentLoopRepo:
                     return {"result": "exists", "experiment_id": exp_id, "status": st[0] if st else None}
                 vd = lifecycle.get("variant_digest")
                 if vd:
+                    # S608: composed from fixed internal SQL fragments; every value is bound.
                     dup = db.execute(
-                        "SELECT experiment_id, status FROM experiment_lifecycle WHERE variant_digest=? "
+                        "SELECT experiment_id, status FROM experiment_lifecycle WHERE variant_digest=? "  # noqa: S608
                         f"AND status NOT IN {RETESTABLE_STATUSES} ORDER BY created_at LIMIT 1",
                         [vd],
                     ).fetchone()
@@ -568,8 +571,10 @@ class ExperimentLoopRepo:
                     now,
                     now,
                 ]
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"INSERT INTO experiment_lifecycle ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals
+                    f"INSERT INTO experiment_lifecycle ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",  # noqa: S608
+                    vals,
                 )
                 db.execute("COMMIT")
                 return {"result": "created", "experiment_id": exp_id, "status": lifecycle["status"]}
@@ -633,8 +638,9 @@ class ExperimentLoopRepo:
                     claimed = self._claim_forward_sync(db, latest, principal, now, ttl, forward)
                 if latest is not None and claimed is None and queued_phases:
                     self._restamp_queued_sync(db, latest, now)
+                    # S608: only ? placeholders are interpolated.
                     r = db.execute(
-                        "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "
+                        "SELECT l.experiment_id, l.evaluation_plan, l.variant FROM experiment_lifecycle l "  # noqa: S608
                         "JOIN experiments e USING (experiment_id) WHERE l.status='QUEUED' "
                         "AND coalesce(l.phase, 'primary') IN (" + ",".join("?" * len(queued_phases)) + ") "
                         "ORDER BY e.recorded_at, l.experiment_id LIMIT 1",
@@ -895,8 +901,9 @@ class ExperimentLoopRepo:
                             ]
                         )
                     )
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"UPDATE experiment_lifecycle SET {sets}, claim_id=NULL, claimed_by=NULL, claimed_at=NULL, "
+                    f"UPDATE experiment_lifecycle SET {sets}, claim_id=NULL, claimed_by=NULL, claimed_at=NULL, "  # noqa: S608
                     "claim_expires_at=NULL, last_error=NULL, updated_at=? WHERE experiment_id=?",
                     vals + [now, experiment_id],
                 )
@@ -933,8 +940,9 @@ class ExperimentLoopRepo:
         attempts += 1
         status = "FAILED" if attempts >= max_attempts else "QUEUED"
         reasons = [f"attempts exhausted ({attempts}/{max_attempts}): {error[:500]}"] if status == "FAILED" else None
+        # S608: composed from fixed internal SQL fragments; every value is bound.
         db.execute(
-            "UPDATE experiment_lifecycle SET status=?, attempts=?, last_error=?, claim_id=NULL, "
+            "UPDATE experiment_lifecycle SET status=?, attempts=?, last_error=?, claim_id=NULL, "  # noqa: S608
             "claimed_by=NULL, claimed_at=NULL, claim_expires_at=NULL, updated_at=?"
             + (", status_reasons=?" if reasons else "")
             + " WHERE experiment_id=?",
@@ -1131,8 +1139,9 @@ class ExperimentLoopRepo:
                 if phase == "primary":
                     sets += ", sensitivity=?"
                     vals.append(sensitivity)
+                # S608: column names from internal constants; values bound.
                 db.execute(
-                    f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",
+                    f"UPDATE experiment_lifecycle SET {sets}, {clear} WHERE experiment_id=?",  # noqa: S608
                     vals + [now, experiment_id],
                 )
                 db.execute("COMMIT")
@@ -1335,8 +1344,9 @@ class ExperimentLoopRepo:
             return {}
 
         def _do():
+            # S608: only ? placeholders are interpolated.
             return self._db._db.execute(
-                "SELECT result_id, result, recorded_at FROM experiment_results WHERE result_id IN ("
+                "SELECT result_id, result, recorded_at FROM experiment_results WHERE result_id IN ("  # noqa: S608
                 + ",".join("?" * len(ids))
                 + ")",
                 ids,

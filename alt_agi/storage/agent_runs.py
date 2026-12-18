@@ -212,7 +212,8 @@ class AgentRunRepo:
         params.append(run_id)
 
         def _do() -> None:
-            self._db._db.execute(f"UPDATE agent_runs SET {', '.join(sets)} WHERE run_id=?", params)
+            # S608: column names from internal constants; values bound.
+            self._db._db.execute(f"UPDATE agent_runs SET {', '.join(sets)} WHERE run_id=?", params)  # noqa: S608
 
         await self._db.run_async(_do)
 
@@ -221,8 +222,10 @@ class AgentRunRepo:
 
     async def get(self, run_id: str) -> dict[str, Any] | None:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE run_id=?", [run_id]
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE run_id=?",  # noqa: S608
+                [run_id],
             ).fetchone()
 
         row = await self._db.run_async(_do)
@@ -262,8 +265,10 @@ class AgentRunRepo:
         params.append(limit)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs {clause} ORDER BY started_at DESC LIMIT ?", params
+                f"SELECT {', '.join(_COLS)} FROM agent_runs {clause} ORDER BY started_at DESC LIMIT ?",  # noqa: S608
+                params,
             ).fetchall()
 
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
@@ -283,8 +288,9 @@ class AgentRunRepo:
         """The run of ``trigger`` whose args.request_id is ``request_id`` (copilot requests)."""
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE trigger=? "
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE trigger=? "  # noqa: S608
                 "AND json_extract_string(args, '$.request_id')=? ORDER BY started_at DESC LIMIT 1",
                 [trigger, request_id],
             ).fetchone()
@@ -314,8 +320,9 @@ class AgentRunRepo:
         """Every attempt for (skill, trigger, session_date), oldest first."""
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE skill=? AND trigger=? AND session_date=? "
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE skill=? AND trigger=? AND session_date=? "  # noqa: S608
                 "ORDER BY started_at",
                 [skill, trigger, session_date],
             ).fetchall()
@@ -341,9 +348,8 @@ class AgentRunRepo:
             ).fetchall()
             for rid, _hid in rows:
                 self._db._db.execute(
-                    "UPDATE agent_runs SET status='error', finished_at=?, "
-                    f"error='{ORPHANED_PREFIX} alt-agi restarted while the run was active' WHERE run_id=?",
-                    [_now(), rid],
+                    "UPDATE agent_runs SET status='error', finished_at=?, error=? WHERE run_id=?",
+                    [_now(), f"{ORPHANED_PREFIX} alt-agi restarted while the run was active", rid],
                 )
             return [{"run_id": rid, "harness_run_id": hid} for rid, hid in rows]
 
@@ -354,8 +360,9 @@ class AgentRunRepo:
         gateway may still be running them (stop failed, crash). Newest first."""
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE harness_run_id IS NOT NULL "
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE harness_run_id IS NOT NULL "  # noqa: S608
                 "AND status NOT IN ('queued','running','completed','skipped') AND started_at >= ? "
                 "ORDER BY started_at DESC LIMIT ?",
                 [since, limit],

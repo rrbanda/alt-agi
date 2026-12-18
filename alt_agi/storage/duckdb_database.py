@@ -226,8 +226,9 @@ def _restamp_market_wide(conn: duckdb.DuckDBPyConnection, typed_output_types) ->
 
     types = sorted(typed_output_types)
     placeholders = ",".join("?" * len(types))
+    # S608: only ? placeholders are interpolated.
     cur = conn.execute(
-        f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "
+        f"SELECT * FROM intelligence WHERE source_type='PUBLIC_OBSERVATION' "  # noqa: S608
         f"AND typed_output_type IN ({placeholders}) AND strategy_id <> ?",
         [*types, MARKET_WIDE_STRATEGY_ID],
     )
@@ -321,12 +322,13 @@ def _migration_11_snapshot_session_date(conn: duckdb.DuckDBPyConnection) -> None
     idempotent. Idempotent (NULLs only).
     """
     types = sorted(SESSION_DATE_INFERRED_TYPES)
+    # S608: composed from fixed internal SQL fragments; every value is bound.
     conn.execute(
         r"""
         UPDATE snapshots
            SET session_date = json_extract_string(payload, '$.session_date')
          WHERE session_date IS NULL
-           AND snapshot_type IN ("""
+           AND snapshot_type IN ("""  # noqa: S608
         + ", ".join("?" for _ in types)
         + r""")
            AND regexp_full_match(coalesce(json_extract_string(payload, '$.session_date'), ''),
@@ -624,7 +626,8 @@ class DuckDatabase:
             counts: dict[str, int] = {}
             for t in tables:
                 try:
-                    row = self._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()
+                    # S608: table name from an internal constant list.
+                    row = self._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()  # noqa: S608
                     counts[t] = row[0] if row else 0
                 except Exception:
                     counts[t] = -1

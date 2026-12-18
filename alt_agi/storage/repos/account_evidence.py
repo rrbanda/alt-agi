@@ -80,8 +80,9 @@ class AccountEvidenceQueries:
         t_sql, t_params = trusted
 
         def _do():
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             return db._db.execute(
-                "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "
+                "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "  # noqa: S608
                 "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ?"
                 f"{t_sql} ORDER BY recorded_at DESC LIMIT 1",
                 [session_date, *t_params],

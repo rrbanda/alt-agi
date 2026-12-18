@@ -15,7 +15,8 @@ from alt_agi.storage.duckdb_database import DuckDatabase
 # An experiment's producing run: the lifecycle copy, else the spec's (legacy rows).
 EXP_RUN_SQL = "COALESCE(l.producer_run_id, json_extract_string(e.spec, '$.producer_run_id'))"
 # The producing run's skill (strategy-copilot = a human asked; anything else = autonomous).
-EXP_SKILL_SQL = f"(SELECT r.skill FROM agent_runs r WHERE r.run_id = {EXP_RUN_SQL})"
+# S608: composed from fixed internal SQL fragments; every value is bound.
+EXP_SKILL_SQL = f"(SELECT r.skill FROM agent_runs r WHERE r.run_id = {EXP_RUN_SQL})"  # noqa: S608
 
 
 def env_filter(
@@ -52,26 +53,30 @@ class AgentValueQueries:
 
         def _do():
             c = db._db
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             runs = c.execute(
-                "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "
+                "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "  # noqa: S608
                 f"WHERE started_at >= ?{run_where}",
                 [since, *run_params],
             ).fetchall()
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             findings = c.execute(
-                "SELECT f.kind, f.status, f.created_at, f.reviewed_at, f.occurrences, "
+                "SELECT f.kind, f.status, f.created_at, f.reviewed_at, f.occurrences, "  # noqa: S608
                 "COALESCE(r.verified, FALSE), f.grounded_in FROM agent_findings f "
                 "LEFT JOIN agent_runs r ON r.run_id = f.run_id "
                 f"WHERE f.created_at >= ?{f_where}",
                 [since, *f_params],
             ).fetchall()
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             backlog = c.execute(
-                "SELECT COUNT(*) FROM agent_findings f LEFT JOIN agent_runs r ON r.run_id = f.run_id "
+                "SELECT COUNT(*) FROM agent_findings f LEFT JOIN agent_runs r ON r.run_id = f.run_id "  # noqa: S608
                 "WHERE f.status='open' AND f.created_at < ? AND COALESCE(r.verified, FALSE) "
                 f"AND f.kind <> 'open_question'{f_where}",
                 [stale_before, *f_params],
             ).fetchone()[0]
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             exps = c.execute(
-                f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
+                f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "  # noqa: S608
                 f"{EXP_RUN_SQL}, "
                 "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id), "
                 "(SELECT COUNT(*) FROM experiment_results r WHERE r.experiment_id = e.experiment_id "
@@ -96,8 +101,10 @@ class AgentValueQueries:
             row = c.execute("SELECT value FROM metadata WHERE key=?", [meta_key]).fetchone()
             if row and row[0]:
                 return row[0]
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             first = c.execute(
-                f"SELECT MIN(started_at) FROM agent_runs WHERE trigger='schedule' AND verified{run_where}", run_params
+                f"SELECT MIN(started_at) FROM agent_runs WHERE trigger='schedule' AND verified{run_where}",  # noqa: S608
+                run_params,
             ).fetchone()[0]
             if first is None:
                 return None
@@ -117,12 +124,14 @@ class AgentValueQueries:
 
         def _do():
             c = db._db
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             runs = c.execute(
-                f"SELECT skill, status, verified, outcome, usage, run_id FROM agent_runs WHERE started_at >= ?{run_where}",
+                f"SELECT skill, status, verified, outcome, usage, run_id FROM agent_runs WHERE started_at >= ?{run_where}",  # noqa: S608
                 [start_dt, *run_params],
             ).fetchall()
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             findings = c.execute(
-                "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "
+                "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "  # noqa: S608
                 "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in, "
                 "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at "
                 "FROM agent_findings f LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
@@ -131,8 +140,9 @@ class AgentValueQueries:
                 f"WHERE f.created_at >= ?{f_where}",
                 [start_dt, *f_params],
             ).fetchall()
+            # S608: composed from fixed internal SQL fragments; every value is bound.
             exps = c.execute(
-                f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
+                f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "  # noqa: S608
                 f"{EXP_RUN_SQL}, {EXP_SKILL_SQL} FROM experiments e "
                 "LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
                 f"WHERE e.recorded_at >= ? AND {EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\'",

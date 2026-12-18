@@ -168,9 +168,11 @@ def list_runs_sync(
         args.append(until)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     cols = [c for c in _COLUMNS if include_payload or c not in _HEAVY]
-    total = cast(tuple, conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone())[0]
+    # S608: column names from internal constants; values bound.
+    total = cast(tuple, conn.execute(f"SELECT COUNT(*) FROM extractor_runs{clause}", args).fetchone())[0]  # noqa: S608
+    # S608: column names from internal constants; values bound.
     rows = conn.execute(
-        f"SELECT {', '.join(cols)} FROM extractor_runs{clause} ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",
+        f"SELECT {', '.join(cols)} FROM extractor_runs{clause} ORDER BY created_at DESC, run_id LIMIT ? OFFSET ?",  # noqa: S608
         args + [limit, offset],
     ).fetchall()
     return [_row_to_dict(cols, r) for r in rows], total
@@ -178,7 +180,8 @@ def list_runs_sync(
 
 def get_run_sync(conn: duckdb.DuckDBPyConnection, run_id: str) -> dict[str, Any] | None:
     cols = list(_COLUMNS)
-    row = conn.execute(f"SELECT {', '.join(cols)} FROM extractor_runs WHERE run_id = ?", [run_id]).fetchone()
+    # S608: column names from internal constants; values bound.
+    row = conn.execute(f"SELECT {', '.join(cols)} FROM extractor_runs WHERE run_id = ?", [run_id]).fetchone()  # noqa: S608
     return _row_to_dict(cols, row) if row else None
 
 

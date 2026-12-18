@@ -143,8 +143,9 @@ def migration_12_rebuild_agent_findings(conn: duckdb.DuckDBPyConnection) -> None
     exprs["occurrences"] = f"COALESCE({col('occurrences')}, 1)"
     conn.execute("DROP TABLE IF EXISTS agent_findings__rebuild")
     _create_table(conn, "agent_findings__rebuild")
+    # S608: column names from internal constants; values bound.
     conn.execute(
-        f"INSERT INTO agent_findings__rebuild ({', '.join(_COLS)}) "
+        f"INSERT INTO agent_findings__rebuild ({', '.join(_COLS)}) "  # noqa: S608
         f"SELECT {', '.join(exprs[c] for c in _COLS)} FROM agent_findings f "
         "LEFT JOIN agent_runs r ON r.run_id = f.run_id"
     )
@@ -375,8 +376,10 @@ class AgentFindingsRepo:
 
     async def get(self, finding_id: str) -> dict[str, Any] | None:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_findings WHERE finding_id=?", [finding_id]
+                f"SELECT {', '.join(_COLS)} FROM agent_findings WHERE finding_id=?",  # noqa: S608
+                [finding_id],
             ).fetchone()
 
         row = await self._db.run_async(_do)
@@ -416,8 +419,10 @@ class AgentFindingsRepo:
         params.append(limit)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_findings {clause} ORDER BY created_at DESC LIMIT ?", params
+                f"SELECT {', '.join(_COLS)} FROM agent_findings {clause} ORDER BY created_at DESC LIMIT ?",  # noqa: S608
+                params,
             ).fetchall()
 
         return [_row(r) for r in await self._db.run_async(_do)]
@@ -506,8 +511,9 @@ class AgentFindingsRepo:
         cols = ", ".join(f"f.{c}" for c in _COLS)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {cols} FROM agent_findings f "
+                f"SELECT {cols} FROM agent_findings f "  # noqa: S608
                 "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
                 "LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
                 "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
@@ -523,8 +529,9 @@ class AgentFindingsRepo:
         cols = ", ".join(f"f.{c}" for c in _COLS)
 
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {cols} FROM agent_finding_issues i JOIN agent_findings f ON f.finding_id = i.finding_id "
+                f"SELECT {cols} FROM agent_finding_issues i JOIN agent_findings f ON f.finding_id = i.finding_id "  # noqa: S608
                 "WHERE i.filed_at >= ? AND i.filed_at < ? ORDER BY i.filed_at",
                 [start, end],
             ).fetchall()
@@ -533,8 +540,10 @@ class AgentFindingsRepo:
 
     async def get_issue(self, finding_id: str) -> dict[str, Any] | None:
         def _do():
+            # S608: column names from internal constants; values bound.
             return self._db._db.execute(
-                f"SELECT {', '.join(_ISSUE_COLS)} FROM agent_finding_issues WHERE finding_id=?", [finding_id]
+                f"SELECT {', '.join(_ISSUE_COLS)} FROM agent_finding_issues WHERE finding_id=?",  # noqa: S608
+                [finding_id],
             ).fetchone()
 
         row = await self._db.run_async(_do)
