@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from alt_agi.pipeline.skills.catalyst_classify import CATALYST_BOOST_BY_TYPE
+from alt_agi.analytics.catalyst_classify import CATALYST_BOOST_BY_TYPE
 from alt_agi.pipeline.skills.common import typed_output
 
 

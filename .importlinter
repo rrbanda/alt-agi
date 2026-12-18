@@ -154,8 +154,6 @@ forbidden_modules =
     alt_agi.pipeline
     alt_agi.agent_tier
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.extractors.evaluation -> alt_agi.pipeline.deterministic
 
 [importlinter:contract:api-mcp-siblings]
 name = api does not import mcp_server (MCP is a thin adapter over REST, not the reverse)

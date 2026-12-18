@@ -102,7 +102,7 @@ alt_agi/
 │   ├── deterministic.py  # DeterministicSkillRunner facade (same public methods): scope, clock (now/_now_utc),
 │   │                     # transport (_get/_post), circuit breaker; re-exports the skills' helpers
 │   ├── skills/           # one module per skill, fetch → compute (pure) → publish: regime, catalyst
-│   │                     # (+ catalyst_classify), ranking (+ ranking_features), premarket, event_calendar,
+│   │                     # (classifier: analytics/catalyst_classify), ranking (+ ranking_features), premarket, event_calendar,
 │   │                     # eligibility, halts (HaltLiftTracker); common = ids, supersession, publish helpers
 │   ├── transport.py      # ALT_AGI_PIPELINE_TRANSPORT: HttpTransport, ShadowTransport (both), api_get (runner reads)
 │   ├── inprocess.py      # InProcessTransport: the pipeline's REST calls served by the services as the pipeline
@@ -150,6 +150,7 @@ alt_agi/
 │                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test),
 │                         # proof_card (experiment proof card: readiness, digest, PR-body markdown)
 │                         # intel_gate_value (does the intelligence gate help? verdict + seeded bootstrap)
+│                         # catalyst_classify (keyword / 8-K item catalyst classifier + optional Nemotron)
 ├── contracts/
 │   ├── core.py           # Pydantic v2 models (see "Models")
 │   ├── advisory.py       # AdvisoryAnalysis (advisory_only: true; checks/defects for PIPELINE_AUDIT)
