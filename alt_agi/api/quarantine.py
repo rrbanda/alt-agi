@@ -15,32 +15,21 @@ from __future__ import annotations
 from datetime import datetime, UTC
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
-from alt_agi.contracts.core import SourceType
-from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import require_token
-from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.repos.quarantine import QuarantineEntry, QuarantineRepo
+from alt_agi.services import quarantine as quarantine_svc
 
 router = APIRouter(prefix="/v1/quarantine", tags=["quarantine"])
-
-_KNOWN_PRODUCTION_INSTALLATIONS: set[str] = set()  # populated from config
 
 
 def _now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-async def _quarantine_record(
-    record_id: str,
-    record_type: str,
-    reason: str,
-    original_source_type: str,
-    note: str = "",
-) -> dict[str, Any]:
-    entry = QuarantineEntry(record_id, record_type, reason, original_source_type, note, _now_utc())
-    return await QuarantineRepo(get_duck()).quarantine(entry)
+def _clock() -> datetime:
+    """quarantined_at source, resolved at call time (tests patch ``_now_utc``)."""
+    return _now_utc()
 
 
 @router.post("/snapshots/{snapshot_id}")
@@ -53,23 +42,8 @@ async def quarantine_snapshot(
 
     Original record preserved. Excluded from operational retrieval.
     """
-    reason = body.get("reason", "")
-    note = body.get("note", "")
-    if not reason:
-        raise HTTPException(status_code=422, detail="reason required")
-
-    orig = await QuarantineRepo(get_duck()).snapshot_source_type(snapshot_id)
-    if orig is None:
-        raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
-
-    outcome = await _quarantine_record(snapshot_id, "snapshot", reason, orig, note)
-    return {
-        "snapshot_id": snapshot_id,
-        "result": outcome["result"],
-        "original_source_type": orig,
-        "new_source_type": SourceType.QUARANTINED_FIXTURE.value,
-        "cascaded_intelligence_ids": outcome["cascaded_intelligence_ids"],
-    }
+    cmd = quarantine_svc.QuarantineSnapshot.from_body(snapshot_id, body, _clock)
+    return await quarantine_svc.quarantine_snapshot(cmd)
 
 
 @router.get("/log")
@@ -77,18 +51,4 @@ async def list_quarantine_log(
     _auth=Depends(require_token),
 ) -> dict:
     """List all quarantined records for audit."""
-    rows = await QuarantineRepo(get_duck()).list_log()
-    return {
-        "items": [
-            {
-                "record_id": r[0],
-                "record_type": r[1],
-                "quarantine_reason": r[2],
-                "quarantined_at": r[3].isoformat() if isinstance(r[3], datetime) else str(r[3]),
-                "original_source_type": r[4],
-                "quarantine_note": r[5],
-            }
-            for r in rows
-        ],
-        "count": len(rows),
-    }
+    return await quarantine_svc.quarantine_log()

@@ -12,9 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from alt_agi.api.auth import require_token
-from alt_agi.config import settings
-from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import PurgeRepo
+from alt_agi.services import db_admin
 
 router = APIRouter(prefix="/v1/db", tags=["db-admin"])
 
@@ -31,22 +29,7 @@ async def db_stats(_auth=Depends(require_token)) -> dict:
            "total_rows":2300,"file_size_mb":4.2,"has_alerts":false,
            "retention_config":{"intel_retention_days":90,...}}
     """
-    db = get_duck()
-    stats = await db.table_stats()
-    purge_repo = PurgeRepo(db)
-    alert_info = await purge_repo.row_count_alert_check(threshold=settings.DB_ALERT_ROW_THRESHOLD)
-    return {
-        **stats,
-        "alert_threshold": settings.DB_ALERT_ROW_THRESHOLD,
-        "has_alerts": alert_info["has_alerts"],
-        "alerts": alert_info["alerts"],
-        "retention_config": {
-            "intel_retention_days": settings.INTEL_RETENTION_DAYS,
-            "snapshot_retention_days": settings.SNAPSHOT_RETENTION_DAYS,
-            "fixture_retention_days": settings.FIXTURE_RETENTION_DAYS,
-            "agent_audit_retention_days": settings.AGENT_AUDIT_RETENTION_DAYS,
-        },
-    }
+    return await db_admin.db_stats()
 
 
 @router.post("/purge")
@@ -95,16 +78,14 @@ async def purge_old_data(
         POST /v1/db/purge?dry_run=false
         → {"dry_run":false,"total_deleted":142,...}
     """
-    from alt_agi.ops.purge import run_purge  # noqa: PLC0415
-
-    return await run_purge(
-        get_duck(),
+    cmd = db_admin.PurgeCommand(
         dry_run=dry_run,
         intel_retention_days=intel_retention_days,
         snapshot_retention_days=snapshot_retention_days,
         fixture_retention_days=fixture_retention_days,
         agent_audit_retention_days=agent_audit_retention_days,
     )
+    return await db_admin.purge(cmd)
 
 
 @router.post("/checkpoint")
@@ -118,6 +99,4 @@ async def checkpoint(_auth=Depends(require_token)) -> dict:
         POST /v1/db/checkpoint
         → {"status":"ok","message":"Checkpoint completed"}
     """
-    db = get_duck()
-    await db.checkpoint()
-    return {"status": "ok", "message": "Checkpoint completed"}
+    return await db_admin.checkpoint()

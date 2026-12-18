@@ -15,61 +15,17 @@ across restarts. The actor is always the authenticated principal — any
 
 from __future__ import annotations
 
-import asyncio
-import logging
-from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from alt_agi.api.auth import Principal, require_scope, require_token
-from alt_agi.analytics.risk import kelly_position_size
-from alt_agi.storage.duckdb_database import DuckDatabase, get_duck
-from alt_agi.storage.ops_store import OpsRepo
+from alt_agi.services import risk as risk_svc
+from alt_agi.services.risk import HaltCommand, load_halt_state  # re-exported: back-compat
 
-logger = logging.getLogger(__name__)
+__all__ = ["load_halt_state", "router"]
 
 router = APIRouter(prefix="/v1/risk", tags=["risk"])
-
-# Read-through cache of the persisted state, keyed by the DuckDatabase instance so a
-# fresh database (restart, tests) always reloads from disk. Writes go to DuckDB first.
-_cache_lock = asyncio.Lock()
-_cache: dict[str, Any] = {"db": None, "state": None}
-
-
-async def load_halt_state(db: DuckDatabase | None = None, *, force: bool = False) -> dict[str, Any]:
-    db = db or get_duck()
-    async with _cache_lock:
-        if force or _cache["db"] is not db or _cache["state"] is None:
-            state = await OpsRepo(db).get_halt_state()
-            _cache.update(db=db, state=state)
-            if not state["trading_allowed"]:
-                logger.warning(
-                    "risk: trading HALTED (persisted) reason=%r set_by=%s halted_at=%s",
-                    state["halt_reason"],
-                    state["set_by"],
-                    state["halted_at"],
-                )
-        return dict(_cache["state"])
-
-
-async def _apply(halt: bool, reason: str | None, principal: Principal, request: Request) -> dict:
-    db = get_duck()
-    async with _cache_lock:
-        state = await OpsRepo(db).set_halt(
-            halt=halt,
-            reason=reason,
-            actor=principal.name,
-            request_id=getattr(request.state, "request_id", None),
-        )
-        _cache.update(db=db, state=state)
-    logger.warning(
-        "risk: trading %s by=%s reason=%r",
-        "HALTED" if halt else "REINSTATED",
-        principal.name,
-        reason,
-    )
-    return state
 
 
 @router.get("/status")
@@ -83,11 +39,7 @@ async def risk_status(_auth=Depends(require_token)) -> dict:
         GET /v1/risk/status
         → {"trading_allowed": true, "halt_reason": null, "halted_at": null, ...}
     """
-    try:
-        return await load_halt_state()
-    except Exception as exc:
-        logger.error("risk: cannot read persisted halt state: %s", exc)
-        raise HTTPException(status_code=503, detail="Halt state unavailable — treat as HALTED") from exc
+    return await risk_svc.risk_status()
 
 
 @router.post("/halt")
@@ -102,12 +54,8 @@ async def set_halt(
         {"halt": true, "reason": "Circuit breaker — VIX spike"}
         {"halt": false}  — reinstate trading
     """
-    halt = bool(body.get("halt", True))
-    reason = body.get("reason") or ("Manual halt" if halt else None)
-    if reason is not None:
-        reason = str(reason)[:500]
-    state = await _apply(halt, reason, principal, request)
-    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"], "set_by": state["set_by"]}
+    cmd = HaltCommand.from_body(body, principal.name, getattr(request.state, "request_id", None))
+    return await risk_svc.apply_halt(cmd)
 
 
 @router.post("/reinstate")
@@ -116,8 +64,8 @@ async def reinstate(
     principal: Principal = Depends(require_scope("admin")),
 ) -> dict:
     """Clear the trading halt (admin scope; persisted; audited)."""
-    state = await _apply(False, None, principal, request)
-    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"], "set_by": state["set_by"]}
+    cmd = HaltCommand(False, None, principal.name, getattr(request.state, "request_id", None))
+    return await risk_svc.apply_halt(cmd)
 
 
 @router.get("/halt-events")
@@ -126,8 +74,7 @@ async def halt_events(
     _auth=Depends(require_token),
 ) -> dict:
     """Append-only history of HALT / REINSTATE actions (newest first)."""
-    items = await OpsRepo(get_duck()).list_halt_events(limit)
-    return {"items": items, "count": len(items)}
+    return await risk_svc.halt_events(limit)
 
 
 @router.get("/position-size")
@@ -151,29 +98,5 @@ async def position_size(
         → {"symbol":"NVDA","max_shares":40,"max_notional":"20400.00","stop_distance":"12.50",
            "risk_dollars":"500.00","kelly_fraction":"0.0408","capped":false}
     """
-    try:
-        eq = Decimal(account_equity)
-        ep = Decimal(entry_price)
-        sl = Decimal(stop_loss)
-        rp = Decimal(risk_pct)
-        mf = Decimal(max_fraction)
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid decimal parameter: {exc}") from exc
-
-    if eq <= 0:
-        raise HTTPException(status_code=422, detail="account_equity must be positive")
-    if ep <= 0:
-        raise HTTPException(status_code=422, detail="entry_price must be positive")
-    if rp <= 0 or rp > Decimal("0.25"):
-        raise HTTPException(status_code=422, detail="risk_pct must be between 0 and 0.25")
-    if mf <= 0 or mf > Decimal("1"):
-        raise HTTPException(status_code=422, detail="max_fraction must be between 0 and 1")
-
-    result = kelly_position_size(
-        account_equity=eq,
-        risk_per_trade_pct=rp,
-        entry_price=ep,
-        stop_loss=sl,
-        max_fraction_cap=mf,
-    )
-    return {"symbol": symbol, **result}
+    req = risk_svc.PositionSizeRequest(symbol, account_equity, entry_price, stop_loss, risk_pct, max_fraction)
+    return risk_svc.position_size(req)

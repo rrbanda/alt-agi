@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import HTTPException
+from alt_agi.contracts.errors import ValidationFailed
 
 from alt_agi.api.risk import position_size
 
@@ -46,6 +46,6 @@ async def test_zero_stop_distance_returns_error_body():
     ({"max_fraction": "1.5"}, "max_fraction must be between 0 and 1"),
 ])
 async def test_invalid_parameters_are_422(kw, detail):
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ValidationFailed) as exc:
         await _ps(**kw)
     assert exc.value.status_code == 422 and str(exc.value.detail).startswith(detail)

@@ -47,7 +47,8 @@ def reset_module_runtime_state() -> None:
     from alt_agi import events, observability
     from alt_agi.adapters import sec_edgar
     from alt_agi.agent_tier import gateway, post_close_import, service
-    from alt_agi.api import event_risk, ratelimit, risk
+    from alt_agi.api import event_risk, ratelimit
+    from alt_agi.services import risk
     from alt_agi.pipeline import catalyst_veto, deterministic, runner
 
     # pipeline/runner.py
@@ -84,7 +85,7 @@ def reset_module_runtime_state() -> None:
     gateway._lock = _asyncio.Lock()
     # agent_tier/post_close_import.py
     post_close_import.reset()
-    # api/risk.py (kill-switch read-through cache), api/ratelimit.py
+    # services/risk.py (kill-switch read-through cache), api/ratelimit.py
     risk._cache.update(db=None, state=None)
     risk._cache_lock = _asyncio.Lock()
     ratelimit.reset()
