@@ -733,9 +733,11 @@ Full spec: `docs/concepts/experiment-loop.md` (contract v1.7). Summary:
 
 ### Strategy Copilot — natural-language experiment requests
 
-Full spec: `docs/concepts/strategy-copilot.md`. `POST /v1/copilot/requests {"text"}` (write + a
-`COPILOT_PRINCIPALS` name or admin) sanitises the text (control chars dropped, backticks / angle brackets
-replaced), mints `cop_<hex>` and starts a `strategy-copilot` run through `service.start_run` (trigger
+Full spec: `docs/concepts/strategy-copilot.md`. `POST /v1/copilot/requests {"text", "mode"}` (write + a
+`COPILOT_PRINCIPALS` name or admin; `mode` = `propose` (default) or `ask`) sanitises the text (control chars
+dropped, backticks / angle brackets replaced), mints `cop_<hex>` and starts a `strategy-copilot` run
+(`mode: "ask"` → the read-only `operator-copilot` skill, which answers from recorded data and creates no
+experiments) through `service.start_run` (trigger
 `copilot`, `requested_by` = principal, the copilot timeout) with the text in
 `args.untrusted_user_request {label, text}` — data, never instructions (`GET /v1/agent/runs[/{id}]` show it as
 `[redacted: copilot request]` to anyone but the requester, copilot principals and admins); the run has the standard MCP
