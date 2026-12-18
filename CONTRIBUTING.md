@@ -15,9 +15,14 @@ No external services needed. Tests use in-memory DuckDB.
 ## Running tests
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1426 passed: 678 unit, 114 contract, 580 integration, 42 workflows, 12 eval
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
+uv run python scripts/quality_gate.py   # ratchets + hard caps for new code
+uv run python scripts/gen_docs.py       # after changing endpoints / settings / tools / skills / alerts
 ```
+
+Quality gates, hard caps for new code (no file > 600 SLOC, no function > 80 lines or
+CC ≥ 15, no `global`, no import-linter exceptions) and the current scorecard:
+[docs/engineering/quality.md](docs/engineering/quality.md).
 
 `tests/agent/` needs a live Hermes gateway and is not part of the default run.
 The main categories:

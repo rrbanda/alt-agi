@@ -91,6 +91,8 @@ nav:
     - Production: deployment/production.md
     - Backup and restore: deployment/backup-restore.md
     - Monitoring: deployment/monitoring.md
+  - Engineering:
+    - Code quality: engineering/quality.md
 
 extra:
   social:
