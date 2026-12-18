@@ -9,41 +9,17 @@ POST /v1/extractors/runs           — record a run (write; used by the pipeline
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, Field
-
 from alt_agi.contracts.errors import NotFound, ValidationFailed
 from alt_agi.api.auth import require_scope
-from alt_agi.services.provenance import forbid_agent_principal
+from alt_agi.services import extractor_runs
+from alt_agi.services.extractor_runs import ExtractorRunIn
 from alt_agi.storage.repos.extractor_runs import ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
 
 router = APIRouter(prefix="/v1/extractors", tags=["extractors"])
-
-_SHA_PATTERN = r"^[0-9a-f]{64}$"
-
-
-class ExtractorRunIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    run_id: str = Field(min_length=4, max_length=80, pattern=r"^[A-Za-z0-9_.:-]+$")
-    task: str = Field(min_length=1, max_length=64)
-    task_version: str = Field(min_length=1, max_length=32)
-    prompt_sha256: str = Field(pattern=_SHA_PATTERN)
-    model: str = Field(min_length=1, max_length=200)
-    provider: str = Field(min_length=1, max_length=64)
-    params: dict[str, Any] = Field(default_factory=dict)
-    input_digest: str = Field(pattern=_SHA_PATTERN)
-    input: dict[str, Any]
-    raw_response: str | None = Field(default=None, max_length=65536)
-    parsed: dict[str, Any] | None = None
-    valid: bool
-    error: str | None = Field(default=None, max_length=4000)
-    latency_ms: int | None = Field(default=None, ge=0)
-    intelligence_id: str | None = Field(default=None, max_length=200)
 
 
 @router.get("/tasks")
@@ -60,14 +36,7 @@ async def list_tasks(_p=Depends(require_scope("read"))) -> dict:
 
 @router.post("/runs", status_code=201)
 async def record_run(body: ExtractorRunIn, _p=Depends(require_scope("write"))) -> dict:
-    forbid_agent_principal(_p, "extractor runs")
-    row = body.model_dump()
-    if body.valid and body.parsed is None:
-        raise ValidationFailed(detail="valid runs must include parsed output")
-    if not body.valid and not body.error:
-        raise ValidationFailed(detail="invalid runs must include an error")
-    result = await ExtractorRunRepo(get_duck()).insert(row)  # ExtractorRunConflict -> 409 (alt_agi.api.errors)
-    return {"run_id": body.run_id, "created": result == "created"}
+    return await extractor_runs.record_run(body, _p)
 
 
 @router.get("/runs")

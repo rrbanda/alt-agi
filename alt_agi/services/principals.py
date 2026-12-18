@@ -19,7 +19,7 @@ from typing import Any
 
 from alt_agi.config import KNOWN_DEFAULT_TOKENS, settings
 from alt_agi.contracts.core import SourceType
-from alt_agi.contracts.errors import EnvironmentForbidden, Forbidden
+from alt_agi.contracts.errors import EnvironmentForbidden, Forbidden, ServiceUnavailable, Unauthorized
 
 
 SCOPES = ("read", "write", "admin")
@@ -196,6 +196,24 @@ def role_principal_names() -> frozenset[str]:
 
 
 ANONYMOUS_TEST_PRINCIPAL = Principal("anonymous-test", frozenset({"admin"}), authenticated=False)
+BEARER_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+
+
+def resolve_bearer_token(token: str | None) -> Principal:
+    """The principal a request presenting ``Authorization: Bearer <token>`` acts as.
+
+    The one authentication rule shared by HTTP (``alt_agi.api.auth.resolve_principal``)
+    and in-process callers (the pipeline's in-process transport): auth skipped in
+    test/fixture → the anonymous test principal; no tokens configured → 503; a missing or
+    unknown token → 401 with the Bearer challenge."""
+    if not settings.require_auth:
+        return ANONYMOUS_TEST_PRINCIPAL
+    if not configured_tokens():
+        raise ServiceUnavailable(detail="API tokens not configured")
+    principal = authenticate(token) if token else None
+    if principal is None:
+        raise Unauthorized(detail="Unauthorized", headers=BEARER_CHALLENGE)
+    return principal
 
 
 def require_named_principal(principal: Principal, names: frozenset[str], setting: str) -> None:

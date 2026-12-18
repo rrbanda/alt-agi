@@ -21,54 +21,15 @@ memory — correct for alt-agi's single-process model.
 
 from __future__ import annotations
 
-import time
-from functools import lru_cache
-
 from fastapi import Request
-from limits import parse
-from limits.storage import MemoryStorage
-from limits.strategies import MovingWindowRateLimiter
 
-from alt_agi.contracts.errors import RateLimited
 from alt_agi.api.auth import resolve_principal
 from alt_agi.config import settings
+from alt_agi.services.ratelimit import _limiter, _parsed, _storage, enforce, hit, peek, reset
 
-_storage = MemoryStorage()
-_limiter = MovingWindowRateLimiter(_storage)
+__all__ = ["_limiter", "_parsed", "_storage", "hit", "peek", "reset"]
 
 _HEAVY_ANALYTICS_PATHS = frozenset({"/v1/analytics/performance"})
-
-
-@lru_cache(maxsize=16)
-def _parsed(spec: str):
-    return parse(spec)
-
-
-def reset() -> None:
-    """Clear all counters (tests / operator use)."""
-    _storage.reset()
-
-
-def hit(bucket: str, spec: str, key: str) -> int | None:
-    """Consume one unit for ``key``; returns Retry-After seconds when over the limit."""
-    if not settings.RATE_LIMIT_ENABLED or not spec:
-        return None
-    item = _parsed(spec)
-    if _limiter.hit(item, bucket, key):
-        return None
-    stats = _limiter.get_window_stats(item, bucket, key)
-    return max(1, int(stats.reset_time - time.time()))
-
-
-def peek(bucket: str, spec: str, key: str) -> int | None:
-    """Like ``hit`` but consumes nothing: Retry-After seconds when ``key`` is at the limit."""
-    if not settings.RATE_LIMIT_ENABLED or not spec:
-        return None
-    item = _parsed(spec)
-    if _limiter.test(item, bucket, key):
-        return None
-    stats = _limiter.get_window_stats(item, bucket, key)
-    return max(1, int(stats.reset_time - time.time()))
 
 
 def _check(request: Request, bucket: str, spec: str) -> None:
@@ -76,19 +37,7 @@ def _check(request: Request, bucket: str, spec: str) -> None:
         return
     principal = resolve_principal(request)  # raises 401 before consuming budget
     key = principal.name if principal.authenticated else (request.client.host if request.client else "unknown")
-    item = _parsed(spec)
-    if not _limiter.hit(item, bucket, key):
-        stats = _limiter.get_window_stats(item, bucket, key)
-        retry_after = max(1, int(stats.reset_time - time.time()))
-        raise RateLimited(
-            detail={
-                "error": "RATE_LIMITED",
-                "bucket": bucket,
-                "limit": spec,
-                "detail": "Upstream-provider protection limit reached; retry later.",
-            },
-            headers={"Retry-After": str(retry_after)},
-        )
+    enforce(bucket, spec, key)
 
 
 async def market_data_limit(request: Request) -> None:

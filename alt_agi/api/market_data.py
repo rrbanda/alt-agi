@@ -19,22 +19,19 @@ from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
-from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
-from alt_agi.adapters.sec_edgar import SecEdgarAdapter
-from alt_agi.adapters.marketaux import MarketauxAdapter
-from alt_agi.adapters.tickertrace import TickerTraceAdapter
-from alt_agi.adapters.tradingview_screener import TradingViewScreenerAdapter
+from alt_agi.services import market_data as md_svc
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
-# Module-level singletons — adapters are stateless except for in-process cache
-_yahoo = YahooFinanceAdapter()
-_edgar = SecEdgarAdapter()
-_marketaux = MarketauxAdapter()
-_tickertrace = TickerTraceAdapter()
-_tv_screener = TradingViewScreenerAdapter()
+# The adapter singletons (provider caches, EDGAR throttle) live in the service so the
+# pipeline's in-process transport shares them; aliased here for back-compat.
+_yahoo = md_svc.yahoo
+_edgar = md_svc.edgar
+_marketaux = md_svc.marketaux
+_tickertrace = md_svc.tickertrace
+_tv_screener = md_svc.tv_screener
 
-_VALID_INTERVALS = {"1m", "5m", "15m", "30m", "60m"}
+_VALID_INTERVALS = md_svc.VALID_INTERVALS
 
 
 @router.get("/daily")
@@ -67,11 +64,7 @@ async def daily_bars(
     Example:
         GET /v1/market-data/daily?symbols=SPY,QQQ&days=10
     """
-    # Normalize VIX → ^VIX transparently so callers can use either form
-    from alt_agi.adapters.yahoo_finance import _TICKER_MAP  # noqa: PLC0415
-
-    symbol_list = [_TICKER_MAP.get(s.strip().upper(), s.strip().upper()) for s in symbols.split(",") if s.strip()]
-    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days, before=before), nested_key="symbols")
+    return await md_svc.daily_bars(symbols, days, before)
 
 
 @router.get("/regime-inputs")
@@ -102,7 +95,7 @@ async def regime_inputs(
     Example:
         GET /v1/market-data/regime-inputs?days=10
     """
-    return finalize(await _yahoo.spy_regime_inputs(days=days, before=before))
+    return await md_svc.regime_inputs(days, before)
 
 
 @router.get("/sec-filings")
@@ -127,42 +120,7 @@ async def sec_filings(
     Example:
         GET /v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max_results=5
     """
-    form_list = [f.strip() for f in forms.split(",") if f.strip()]
-    cik, cik_error = await _edgar.lookup_cik(symbol)
-    if cik_error:
-        # The lookup failed: that says nothing about whether the company files.
-        return with_errors(
-            {
-                "available": False,
-                "symbol": symbol,
-                "cik": None,
-                "filings": [],
-                "limitations": [],
-                "source_type": SourceType.PUBLIC_OBSERVATION.value,
-            },
-            [cik_error],
-        )
-    if not cik:
-        return finalize(
-            {
-                "available": False,
-                "symbol": symbol,
-                "cik": None,
-                "filings": [],
-                "limitations": [f"CIK_NOT_FOUND: SEC EDGAR has no CIK for {symbol!r}"],
-                "source_type": SourceType.PUBLIC_OBSERVATION.value,
-            }
-        )
-    filings, fetch_error = await _edgar.fetch_filings(cik, forms=form_list, max_results=max_results)
-    resp = {
-        "available": fetch_error is None,
-        "symbol": symbol,
-        "cik": cik,
-        "filings": filings,
-        "limitations": [],
-        "source_type": SourceType.PUBLIC_OBSERVATION.value,
-    }
-    return with_errors(resp, [fetch_error]) if fetch_error else finalize(resp)
+    return await md_svc.sec_filings(symbol, forms, max_results)
 
 
 @router.get("/news")
@@ -292,9 +250,7 @@ async def intraday_bars(
     Example:
         GET /v1/market-data/intraday?symbol=SPY&interval=5m&days=1
     """
-    if interval not in _VALID_INTERVALS:
-        raise ValidationFailed(detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}")
-    return finalize(await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days))
+    return await md_svc.intraday_bars(symbol, interval, days)
 
 
 @router.get("/earnings-calendar")

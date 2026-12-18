@@ -80,11 +80,11 @@ from typing import Any
 
 from fastapi import Request
 
-from alt_agi.config import settings
-from alt_agi.contracts.errors import Forbidden, ServiceUnavailable, Unauthorized
+from alt_agi.contracts.errors import Forbidden
 from alt_agi.services.principals import (  # re-exported: back-compat for callers/tests
     _RANK,
     ANONYMOUS_TEST_PRINCIPAL,
+    BEARER_CHALLENGE,
     LEGACY_PRINCIPAL,
     PUBLIC_ENVIRONMENT,
     SCOPES,
@@ -101,6 +101,7 @@ from alt_agi.services.principals import (  # re-exported: back-compat for caller
     known_default_tokens_in_use,
     principal_roles,
     require_named_principal,
+    resolve_bearer_token,
     role_principal_names,
 )
 
@@ -240,7 +241,7 @@ def enforce_role_confinement(request: Request, principal: Principal) -> None:
 
 
 _ANONYMOUS_TEST = ANONYMOUS_TEST_PRINCIPAL
-_BEARER_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+_BEARER_CHALLENGE = BEARER_CHALLENGE
 
 
 def resolve_principal(request: Request) -> Principal:
@@ -248,17 +249,9 @@ def resolve_principal(request: Request) -> Principal:
     cached = getattr(request.state, "principal", None)
     if isinstance(cached, Principal):
         return cached
-    if not settings.require_auth:
-        request.state.principal = _ANONYMOUS_TEST
-        return _ANONYMOUS_TEST
-    if not configured_tokens():
-        raise ServiceUnavailable(detail="API tokens not configured")
     auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer ") or len(auth) <= 7:
-        raise Unauthorized(detail="Unauthorized", headers=_BEARER_CHALLENGE)
-    principal = authenticate(auth[7:])
-    if principal is None:
-        raise Unauthorized(detail="Unauthorized", headers=_BEARER_CHALLENGE)
+    token = auth[7:] if auth.startswith("Bearer ") and len(auth) > 7 else None
+    principal = resolve_bearer_token(token)
     request.state.principal = principal
     return principal
 
