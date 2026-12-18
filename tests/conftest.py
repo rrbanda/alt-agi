@@ -47,7 +47,7 @@ def reset_module_runtime_state() -> None:
     from alt_agi import events, observability
     from alt_agi.adapters import sec_edgar
     from alt_agi.agent_tier import gateway, post_close_import, service
-    from alt_agi.api import ratelimit, risk
+    from alt_agi.api import event_risk, ratelimit, risk
     from alt_agi.pipeline import catalyst_veto, deterministic, runner
 
     # pipeline/runner.py
@@ -97,8 +97,13 @@ def reset_module_runtime_state() -> None:
     with observability._job_lock:
         observability._job_failures.clear()
     observability._monitoring_heartbeat_unix[0] = None
-    # adapters/sec_edgar.py (request throttle stamp)
+    # api/event_risk.py (catalyst-veto per-principal symbol budget)
+    with event_risk._veto_usage_lock:
+        event_risk._veto_usage.clear()
+    # adapters/sec_edgar.py (request throttle stamps, class-level CIK cache)
     sec_edgar._last_request_time = 0.0
+    sec_edgar._next_request_slot = 0.0
+    sec_edgar.SecEdgarAdapter._cik_cache.clear()
 
 
 @_pytest.fixture(autouse=True)
