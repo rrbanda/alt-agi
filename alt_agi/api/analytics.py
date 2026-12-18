@@ -1,7 +1,7 @@
 """Analytics endpoints — deterministic calculations, no LLM required."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -14,7 +14,6 @@ from alt_agi.analytics import ranking as rnk
 from alt_agi.analytics import portfolio as pfl
 from alt_agi.analytics import execution as exc_
 from alt_agi.analytics import performance as perf
-from alt_agi.analytics import technical as tech
 from alt_agi.contracts.intel_gate import IntelligenceGateValue
 from alt_agi.contracts.levers import LeverRegistry
 

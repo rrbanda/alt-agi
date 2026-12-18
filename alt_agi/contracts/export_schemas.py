@@ -16,7 +16,6 @@ from alt_agi.contracts.core import (
     IntelligenceConsumptionEvent, TradeOutcomeFeedback,
     PremktScanResult, PerformanceEvaluation,
     TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
-    StrategyContext, EvidenceEntry,
     EventCalendar, EligibilityAssessment,
 )
 from alt_agi.contracts.advisory import AdvisoryAnalysis, CopilotAnswer

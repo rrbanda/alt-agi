@@ -40,7 +40,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
 from alt_agi.contracts.advisory import (

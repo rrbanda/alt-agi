@@ -8,7 +8,6 @@ Usage: python -m alt_agi.storage.verify_migration --sqlite /tmp/alt-agi-live.db 
 from __future__ import annotations
 
 import argparse
-import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
