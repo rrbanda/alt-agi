@@ -127,10 +127,11 @@ alt_agi/
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
-│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / write_tools.py
+│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
 │   ├── core.py           # FastMCP instance, in-process REST calls, refusal → tool error, ledger run
 │   ├── models.py         # typed tool inputs / outputs (schemas frozen by tests/golden)
 │   ├── read_tools.py     # read tools — thin wrappers delegating to agent_tier read_*
+│   ├── research_tools.py # read tools — value checks, calc, experiments, market data
 │   ├── write_tools.py    # write tools — build agent_tier.publishing request objects
 │   └── asgi.py           # /mcp: bearer auth + rate limit in front of the stateless streamable-HTTP transport
 ├── adapters/             # agent_harness (Hermes /v1/runs + SSE), backend (alt-backend export API), econ_calendar
