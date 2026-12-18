@@ -13,6 +13,7 @@ from alt_agi.contracts.errors import EnvironmentForbidden
 
 from alt_agi.api import health as health_mod
 from alt_agi.api.auth import Principal
+from alt_agi.services import trading_ready as ready_svc
 
 
 class _FakeDB:
@@ -49,8 +50,8 @@ def _repos(monkeypatch, *, snaps=(), rankings=(), premarket=()):
             calls["intel"].append(kw)
             return list(rankings if kw.get("skill_name") == "opportunity-ranking" else premarket)
 
-    monkeypatch.setattr(health_mod, "SnapshotRepo", Snap)
-    monkeypatch.setattr(health_mod, "IntelligenceRepo", Intel)
+    monkeypatch.setattr(ready_svc, "SnapshotRepo", Snap)
+    monkeypatch.setattr(ready_svc, "IntelligenceRepo", Intel)
     return calls
 
 
