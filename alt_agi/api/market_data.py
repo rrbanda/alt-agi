@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Query
 
 from fastapi import HTTPException
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
 from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
@@ -138,7 +139,7 @@ async def sec_filings(
                 "cik": None,
                 "filings": [],
                 "limitations": [],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
             },
             [cik_error],
         )
@@ -150,7 +151,7 @@ async def sec_filings(
                 "cik": None,
                 "filings": [],
                 "limitations": [f"CIK_NOT_FOUND: SEC EDGAR has no CIK for {symbol!r}"],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
             }
         )
     filings, fetch_error = await _edgar.fetch_filings(cik, forms=form_list, max_results=max_results)
@@ -160,7 +161,7 @@ async def sec_filings(
         "cik": cik,
         "filings": filings,
         "limitations": [],
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
     return with_errors(resp, [fetch_error]) if fetch_error else finalize(resp)
 
@@ -268,7 +269,7 @@ async def sector_uptrend(_auth=Depends(require_token)) -> dict:
 
     sector_data_resp = await _yahoo.sector_uptrend_data()
     result = sector_uptrend_participation(sector_data_resp.get("sectors", {}))
-    result["source_type"] = "PUBLIC_OBSERVATION"
+    result["source_type"] = SourceType.PUBLIC_OBSERVATION.value
     result["retrieved_at"] = sector_data_resp.get("retrieved_at")
     result["limitations"] = sector_data_resp.get("limitations", [])
     result["cache_age_seconds"] = sector_data_resp.get("cache_age_seconds", 0)
@@ -330,7 +331,7 @@ async def earnings_calendar(
                         "available": False,
                         "symbol": sym,
                         "limitations": [f"FETCH_ERROR: {res}"],
-                        "source_type": "PUBLIC_OBSERVATION",
+                        "source_type": SourceType.PUBLIC_OBSERVATION.value,
                     },
                     [error_from_exception("yahoo-finance", res, absence="scheduled earnings", symbol=sym)],
                 )
@@ -342,7 +343,7 @@ async def earnings_calendar(
         {
             "results": output,
             "symbol_count": len(output),
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
         },
         nested_key="results",
     )
@@ -392,5 +393,5 @@ async def economic_calendar(
         "sources": [src for r in results for src in r.get("sources", [])],
         "limitations": [err for r in results for err in r.get("errors", [])],
         "data_errors": [e for r in results for e in r.get("data_errors", [])],
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     } | {"data_status": "partial" if any(r.get("data_errors") for r in results) else "ok"}

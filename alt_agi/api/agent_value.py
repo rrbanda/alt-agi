@@ -23,6 +23,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier.value import agent_value
 from alt_agi.api.agent_runs import principal_environments
@@ -244,7 +245,7 @@ async def get_finding(finding_id: str, _auth=Depends(require_token)) -> dict:
 
 def _enforce_finding(principal, row: dict) -> None:
     env = row.get("environment")
-    enforce_record_access(principal, "PUBLIC_OBSERVATION" if env == "public" else None, env)
+    enforce_record_access(principal, SourceType.PUBLIC_OBSERVATION.value if env == "public" else None, env)
 
 
 @router.post("/findings/{finding_id}/review")

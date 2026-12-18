@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import (
@@ -29,13 +30,13 @@ router = APIRouter(prefix="/v1/snapshots", tags=["snapshots"])
 _VALID_SNAPSHOT_TYPES = {t.value for t in SnapshotType}
 _VALID_QUALITY = {"COMPLETE", "PARTIAL", "UNAVAILABLE"}
 _VALID_SOURCE_TYPES = {
-    "LIVE_ACTUAL",
-    "PAPER_ACTUAL",
-    "HISTORICAL_REPLAY",
-    "SHADOW_SIMULATION",
-    "PUBLIC_OBSERVATION",
-    "SYNTHETIC_FIXTURE",
-    "QUARANTINED_FIXTURE",
+    SourceType.LIVE_ACTUAL.value,
+    SourceType.PAPER_ACTUAL.value,
+    SourceType.HISTORICAL_REPLAY.value,
+    SourceType.SHADOW_SIMULATION.value,
+    SourceType.PUBLIC_OBSERVATION.value,
+    SourceType.SYNTHETIC_FIXTURE.value,
+    SourceType.QUARANTINED_FIXTURE.value,
 }
 
 

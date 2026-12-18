@@ -85,6 +85,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.config import KNOWN_DEFAULT_TOKENS, settings
 from alt_agi.contracts.errors import Forbidden
 
@@ -118,7 +119,7 @@ class Principal:
 
     def can_access_record(self, source_type: str | None, environment: str | None) -> bool:
         """PUBLIC_OBSERVATION always; any other record needs its environment allowed."""
-        if self.environments is None or source_type == "PUBLIC_OBSERVATION":
+        if self.environments is None or source_type == SourceType.PUBLIC_OBSERVATION.value:
             return True
         return bool(environment) and environment in self.environments
 

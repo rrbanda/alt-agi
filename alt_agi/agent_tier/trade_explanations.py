@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from alt_agi.contracts.core import SourceType
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -313,7 +314,7 @@ def explanation_errors(
         return []
     errors: list[str] = []
     ctx = _as_dict(body.get("context"))
-    if ctx.get("environment") == "public" or ctx.get("source_type") == "PUBLIC_OBSERVATION":
+    if ctx.get("environment") == "public" or ctx.get("source_type") == SourceType.PUBLIC_OBSERVATION.value:
         errors.append(
             "trade_explanations are account data: they cannot be published on a public (PUBLIC_OBSERVATION) record"
         )

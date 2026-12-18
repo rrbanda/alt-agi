@@ -18,6 +18,7 @@ from datetime import datetime, UTC
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import (
     cache_get,
     cache_put,
@@ -350,7 +351,7 @@ class TradingViewScreenerAdapter:
             phase,
             min_premarket_volume,
         )
-        result["source_type"] = "PUBLIC_OBSERVATION"
+        result["source_type"] = SourceType.PUBLIC_OBSERVATION.value
         result["retrieved_at"] = _now_utc_str()
         result["filters"] = {
             "min_gap_pct": min_gap_pct,

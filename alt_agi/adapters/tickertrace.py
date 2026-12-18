@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 import httpx
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import cache_get, cache_put, error_from_exception, with_errors
 from alt_agi.config import settings
 
@@ -99,7 +100,7 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
         "data": data,
         "limitations": [],
         "retrieved_at": _now_utc_str(),
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
     cache_put(_CACHE, cache_key, now, result, _CACHE_TTL)
     return {**result, "cache_age_seconds": 0}

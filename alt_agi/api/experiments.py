@@ -222,7 +222,7 @@ def _metrics_errors(name: str, metrics: Any) -> list[str]:
     return errors
 
 
-_RESULT_ENVIRONMENT = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+_RESULT_ENVIRONMENT = {SourceType.LIVE_ACTUAL.value: "live", SourceType.PAPER_ACTUAL.value: "paper"}
 
 
 def _result_visible(principal: Any, source_type: str | None) -> bool:
@@ -637,7 +637,7 @@ def _result_body(
     result = {
         "result_id": result_id,
         "experiment_id": experiment_id,
-        "source_type": "HISTORICAL_REPLAY",
+        "source_type": SourceType.HISTORICAL_REPLAY.value,
         "baseline_metrics": base_full,
         "variant_metrics": var_full,
         "comparison": compare_experiments(base_full, var_full, sorted(base_full)),

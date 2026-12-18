@@ -53,7 +53,7 @@ class FixtureAdapter:
             "session_id": f"fixture-session-{session_date}",
             "market_open": f"{session_date}T14:30:00+00:00",
             "market_close": f"{session_date}T21:00:00+00:00",
-            "session_type": "SYNTHETIC_FIXTURE",
+            "session_type": SourceType.SYNTHETIC_FIXTURE.value,
         }
         dig = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         return {
@@ -162,7 +162,7 @@ class FixtureAdapter:
             "available_at": freeze_ts.isoformat(),
             "quality": DataQuality.COMPLETE.value,
             "payload": payload,
-            "limitations": ["SYNTHETIC_FIXTURE"],
+            "limitations": [SourceType.SYNTHETIC_FIXTURE.value],
         }
 
     def portfolio_snapshot(self, session_date: str = "2026-01-01") -> dict:
@@ -198,7 +198,7 @@ class FixtureAdapter:
             "available_at": now.isoformat(),
             "quality": DataQuality.PARTIAL.value,
             "payload": payload,
-            "limitations": ["SYNTHETIC_FIXTURE", "Protection coverage unknown"],
+            "limitations": [SourceType.SYNTHETIC_FIXTURE.value, "Protection coverage unknown"],
         }
 
     def executions_snapshot(self, session_date: str = "2026-01-01") -> dict:
@@ -233,7 +233,7 @@ class FixtureAdapter:
             "available_at": now.isoformat(),
             "quality": DataQuality.PARTIAL.value,
             "payload": payload,
-            "limitations": ["SYNTHETIC_FIXTURE", "Cost estimates unavailable"],
+            "limitations": [SourceType.SYNTHETIC_FIXTURE.value, "Cost estimates unavailable"],
         }
 
     def performance_snapshot(self, session_date: str = "2026-01-01") -> dict:
@@ -262,7 +262,7 @@ class FixtureAdapter:
             "equity_end": "100290.00",
             "deposits": "0.00",
             "withdrawals": "0.00",
-            "source_type": "SYNTHETIC_FIXTURE",
+            "source_type": SourceType.SYNTHETIC_FIXTURE.value,
             "completeness": "PARTIAL",
         }
         dig = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -276,5 +276,5 @@ class FixtureAdapter:
             "available_at": now.isoformat(),
             "quality": DataQuality.PARTIAL.value,
             "payload": payload,
-            "limitations": ["SYNTHETIC_FIXTURE", "Net P&L unknown — costs unavailable"],
+            "limitations": [SourceType.SYNTHETIC_FIXTURE.value, "Net P&L unknown — costs unavailable"],
         }

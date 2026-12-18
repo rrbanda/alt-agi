@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.analytics import market as mkt
 from alt_agi.analytics import ranking as rnk
@@ -510,7 +511,7 @@ async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) 
             "session_id": None,
             "session_date": sd,
             "data_feed": "sip",
-            "source_type": "SHADOW_SIMULATION",
+            "source_type": SourceType.SHADOW_SIMULATION.value,
         },
         "observed_at": now,
         "available_at": now,

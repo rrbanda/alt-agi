@@ -3,6 +3,7 @@ from datetime import datetime, UTC
 
 from fastapi import APIRouter, Depends, Query
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.config import settings
 from alt_agi.market_calendar import session_date_et
@@ -148,7 +149,7 @@ async def trading_ready(
         status = rec.get("status")
         complete = status == "COMPLETE"
         source_type = (rec.get("context") or {}).get("source_type", "")
-        is_fixture = source_type in ("SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE")
+        is_fixture = source_type in (SourceType.SYNTHETIC_FIXTURE.value, SourceType.QUARANTINED_FIXTURE.value)
         valid_until_str = rec.get("valid_until")
         expired = True
         if valid_until_str:

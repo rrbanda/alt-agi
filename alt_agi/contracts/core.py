@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from alt_agi.contracts import registry as _registry
+
 from alt_agi.contracts.experiments import (
     EvaluationPlan,
     EvaluationWindow,
@@ -34,14 +36,8 @@ SCHEMA_VERSION = "v1"
 # record), strategy-filtered reads always include them, and their SSE events go to
 # every strategy's subscribers.
 MARKET_WIDE_STRATEGY_ID = "__market__"
-MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset(
-    {
-        "MarketRegimeAssessment",
-        "PremktScanResult",
-        "EventCalendar",
-        "EligibilityAssessment",
-    }
-)
+# Derived from the typed-output registry (TypedOutputSpec.market_wide).
+MARKET_WIDE_TYPED_OUTPUT_TYPES = _registry.MARKET_WIDE_TYPED_OUTPUT_TYPES
 
 
 # ── Shared identity context ───────────────────────────────────────────────────
@@ -81,6 +77,21 @@ class SourceType(str, Enum):
     PUBLIC_OBSERVATION = "PUBLIC_OBSERVATION"  # public market data, shareable
     SYNTHETIC_FIXTURE = "SYNTHETIC_FIXTURE"  # test/dev, always excluded
     QUARANTINED_FIXTURE = "QUARANTINED_FIXTURE"  # corrupted, always excluded
+
+
+# Operational retrieval: account observations + public data. Everything else is research /
+# test data, returned only with exclude_fixtures=false (storage isolation_clause()).
+OPERATIONAL_SOURCE_TYPES = frozenset(
+    {SourceType.LIVE_ACTUAL.value, SourceType.PAPER_ACTUAL.value, SourceType.PUBLIC_OBSERVATION.value}
+)
+NON_OPERATIONAL_SOURCE_TYPES = frozenset(
+    {
+        SourceType.SYNTHETIC_FIXTURE.value,
+        SourceType.QUARANTINED_FIXTURE.value,
+        SourceType.HISTORICAL_REPLAY.value,
+        SourceType.SHADOW_SIMULATION.value,
+    }
+)
 
 
 # ── Data quality ──────────────────────────────────────────────────────────────

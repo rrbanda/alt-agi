@@ -9,11 +9,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, EvidenceEntry, IntelligenceRecord
+from alt_agi.contracts.registry import TYPED_OUTPUT_SPECS, typed_output_model
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
@@ -35,25 +37,8 @@ from alt_agi.storage.digests import intelligence_digest
 
 router = APIRouter(prefix="/v1/intelligence", tags=["intelligence"])
 
-_VALID_TYPED_OUTPUT_TYPES = {
-    "MarketRegimeAssessment",
-    "CatalystAssessment",
-    "CandidateRanking",
-    "PortfolioContext",
-    "StrategyProfileRecommendation",
-    "ExecutionProfileRecommendation",
-    "ExperimentSpecification",
-    "ExperimentResult",
-    "PerformanceEvaluation",
-    "PremktScanResult",
-    "TradeSignal",
-    "PositionSizeRecommendation",
-    "ExecutionAnalysis",
-    "EventCalendar",
-    "EligibilityAssessment",
-    "AdvisoryAnalysis",
-    "",
-}
+# Every registered typed output, plus "" (no typed output).
+_VALID_TYPED_OUTPUT_TYPES = set(TYPED_OUTPUT_SPECS) | {""}
 
 
 def _parse_ts(v: str) -> datetime:
@@ -175,62 +160,13 @@ async def generating_records(_auth=Depends(require_token)) -> dict:
     return {"generating": entries, "count": len(entries)}
 
 
-_TYPED_OUTPUT_VALIDATORS: dict[str, type[BaseModel]] = {}
-
-
-def _build_validators() -> None:
-    """Lazily populate typed_output validator map from contracts.core Pydantic models."""
-    from alt_agi.contracts.core import (
-        MarketRegimeAssessment,
-        CatalystAssessment,
-        CandidateRanking,
-        PortfolioContext,
-        StrategyProfileRecommendation,
-        ExecutionProfileRecommendation,
-        ExperimentSpecification,
-        ExperimentResult,
-        PremktScanResult,
-        PerformanceEvaluation,
-        TradeSignal,
-        PositionSizeRecommendation,
-        ExecutionAnalysis,
-    )
-
-    _TYPED_OUTPUT_VALIDATORS.update(
-        {
-            "MarketRegimeAssessment": MarketRegimeAssessment,
-            "CatalystAssessment": CatalystAssessment,
-            "CandidateRanking": CandidateRanking,
-            "PortfolioContext": PortfolioContext,
-            "StrategyProfileRecommendation": StrategyProfileRecommendation,
-            "ExecutionProfileRecommendation": ExecutionProfileRecommendation,
-            "ExperimentSpecification": ExperimentSpecification,
-            "ExperimentResult": ExperimentResult,
-            "PremktScanResult": PremktScanResult,
-            "PerformanceEvaluation": PerformanceEvaluation,
-            "TradeSignal": TradeSignal,
-            "PositionSizeRecommendation": PositionSizeRecommendation,
-            "ExecutionAnalysis": ExecutionAnalysis,
-        }
-    )
-    from alt_agi.contracts.core import EligibilityAssessment, EventCalendar  # noqa: PLC0415
-
-    _TYPED_OUTPUT_VALIDATORS.update({"EventCalendar": EventCalendar, "EligibilityAssessment": EligibilityAssessment})
-    from alt_agi.contracts.advisory import AdvisoryAnalysis  # noqa: PLC0415
-
-    _TYPED_OUTPUT_VALIDATORS["AdvisoryAnalysis"] = AdvisoryAnalysis
-
-
 def _validate_typed_output(typed_output_type: str, typed_output: Any, errors: list[str]) -> None:
     """Validate typed_output against the declared Pydantic model (COMPLETE records only).
 
     Uses contracts/core.py models — the same schemas exported to contracts/v1/*.json.
     Pydantic v2 model_validate handles string→datetime coercion automatically.
     """
-    if not _TYPED_OUTPUT_VALIDATORS:
-        _build_validators()
-
-    model_cls = _TYPED_OUTPUT_VALIDATORS.get(typed_output_type)
+    model_cls = typed_output_model(typed_output_type)
     if model_cls is None:
         return  # unknown or empty type — outer validation already flagged it
 
@@ -307,13 +243,13 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
     # source_type is required and must agree with the trading environment so the
     # read-side isolation (LIVE_ACTUAL⇔live, PAPER_ACTUAL⇔paper) cannot be bypassed.
     _valid_source_types = {
-        "LIVE_ACTUAL",
-        "PAPER_ACTUAL",
-        "HISTORICAL_REPLAY",
-        "SHADOW_SIMULATION",
-        "PUBLIC_OBSERVATION",
-        "SYNTHETIC_FIXTURE",
-        "QUARANTINED_FIXTURE",
+        SourceType.LIVE_ACTUAL.value,
+        SourceType.PAPER_ACTUAL.value,
+        SourceType.HISTORICAL_REPLAY.value,
+        SourceType.SHADOW_SIMULATION.value,
+        SourceType.PUBLIC_OBSERVATION.value,
+        SourceType.SYNTHETIC_FIXTURE.value,
+        SourceType.QUARANTINED_FIXTURE.value,
     }
     ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     ctx_source_type = ctx.get("source_type") or ""
@@ -517,7 +453,7 @@ async def create_intelligence(
             if scope_errors:
                 raise HTTPException(status_code=422, detail={"errors": scope_errors})
         source_types = await snap_repo.get_source_types(snap_ids)
-        quarantined = [sid for sid in snap_ids if source_types.get(sid) == "QUARANTINED_FIXTURE"]
+        quarantined = [sid for sid in snap_ids if source_types.get(sid) == SourceType.QUARANTINED_FIXTURE.value]
         if quarantined:
             raise HTTPException(
                 status_code=422,

@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import require_token
 from alt_agi.storage.duckdb_database import get_duck
@@ -128,7 +129,7 @@ async def quarantine_snapshot(
         "snapshot_id": snapshot_id,
         "result": outcome["result"],
         "original_source_type": orig,
-        "new_source_type": "QUARANTINED_FIXTURE",
+        "new_source_type": SourceType.QUARANTINED_FIXTURE.value,
         "cascaded_intelligence_ids": outcome["cascaded_intelligence_ids"],
     }
 

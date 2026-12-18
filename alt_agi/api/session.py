@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, Query
 from fastapi import Path as PathParam
 from fastapi.responses import StreamingResponse
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import enforce_environment, require_token
 from alt_agi.storage.duckdb_database import get_duck, get_generation_registry
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo, SnapshotRepo
@@ -563,7 +564,7 @@ async def session_dates(
 
 
 # ── "explain my day" ──────────────────────────────────────────────────────────
-_ACCOUNT_SOURCE_TYPES = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
+_ACCOUNT_SOURCE_TYPES = {"paper": SourceType.PAPER_ACTUAL.value, "live": SourceType.LIVE_ACTUAL.value}
 
 
 @router.get("/{session_date}/explanations")

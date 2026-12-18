@@ -39,12 +39,13 @@ from typing import Any
 from collections.abc import Callable
 
 from alt_agi import observability
+from alt_agi.contracts.core import OPERATIONAL_SOURCE_TYPES
 from alt_agi.market_calendar import ET, is_trading_day, session_date_et
 
 logger = logging.getLogger(__name__)
 
 RANKING_SLA_SECONDS = 300
-_OPERATIONAL = ("PUBLIC_OBSERVATION", "PAPER_ACTUAL", "LIVE_ACTUAL")
+_OPERATIONAL = tuple(sorted(OPERATIONAL_SOURCE_TYPES))  # SQL IN-list parameters
 _SEVERITY = {"NOT_A_SESSION": 0, "NOT_EXPECTED": 0, "OK": 0, "PENDING": 1, "DEGRADED": 2, "LATE": 2, "MISSING": 3}
 
 

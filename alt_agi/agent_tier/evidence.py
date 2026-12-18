@@ -54,6 +54,7 @@ from datetime import datetime, UTC
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.evidence_ledger import EvidenceLedgerRepo
 
@@ -224,13 +225,13 @@ def entry_is_public(entry: dict[str, Any], entries: dict[str, dict[str, Any]], _
         return False
     if tool in ("get_intelligence", "get_snapshot"):
         ctx = _as_dict(payload.get("context"))
-        return (ctx.get("source_type") or payload.get("source_type")) == "PUBLIC_OBSERVATION"
+        return (ctx.get("source_type") or payload.get("source_type")) == SourceType.PUBLIC_OBSERVATION.value
     if tool == "list_intelligence":
         raw_items = payload.get("items")
         items = raw_items if isinstance(raw_items, list) else []
         for item in items:
             ctx = _as_dict(item.get("context")) if isinstance(item, dict) else {}
-            if (ctx.get("source_type") or (item or {}).get("source_type")) != "PUBLIC_OBSERVATION":
+            if (ctx.get("source_type") or (item or {}).get("source_type")) != SourceType.PUBLIC_OBSERVATION.value:
                 return False
         return True
     if tool == "calc" and _depth < 5:

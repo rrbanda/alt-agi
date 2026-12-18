@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
@@ -297,7 +298,7 @@ def _public_ctx(today: str) -> dict[str, Any]:
         "config_digest": "",
         "session_date": today,
         "data_feed": "public",
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
 
 
@@ -849,7 +850,7 @@ async def _run_pipeline_for_snapshot(
     public_ctx = {
         **context,
         "installation_id": settings.PIPELINE_INSTALLATION_ID,
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
     # Step 3 uses paper context — CandidateRanking is derived from PAPER_ACTUAL candidates;
     # preserve source_type from the snapshot rather than overriding it.

@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import (
     cache_get,
     cache_put,
@@ -232,7 +233,7 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
                 "interval": interval,
                 "bars": [],
                 "limitations": ["YFINANCE_NOT_INSTALLED"],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
                 "retrieved_at": _now_utc(),
             },
             [
@@ -261,7 +262,7 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
                     "interval": interval,
                     "bars": [],
                     "limitations": [f"NO_DATA: yfinance returned no intraday data for {symbol}"],
-                    "source_type": "PUBLIC_OBSERVATION",
+                    "source_type": SourceType.PUBLIC_OBSERVATION.value,
                     "retrieved_at": _now_utc(),
                 },
                 [
@@ -295,7 +296,7 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
             "bar_count": len(bars),
             "bars": bars,
             "limitations": [],
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
         }
     except Exception as exc:
@@ -307,7 +308,7 @@ def _fetch_intraday_sync(symbol: str, interval: str, days: int) -> dict[str, Any
                 "interval": interval,
                 "bars": [],
                 "limitations": [f"YAHOO_FINANCE_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
                 "retrieved_at": _now_utc(),
             },
             [error_from_exception(_PROVIDER, exc, absence="intraday bars", symbol=symbol)],
@@ -325,7 +326,7 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
                 "available": False,
                 "symbol": symbol,
                 "limitations": ["YFINANCE_NOT_INSTALLED"],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
                 "retrieved_at": _now_utc(),
             },
             [
@@ -349,7 +350,7 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
                     "available": False,
                     "symbol": symbol,
                     "limitations": ["NO_EARNINGS_DATA: yfinance returned no calendar data"],
-                    "source_type": "PUBLIC_OBSERVATION",
+                    "source_type": SourceType.PUBLIC_OBSERVATION.value,
                     "retrieved_at": _now_utc(),
                 },
                 [
@@ -408,7 +409,7 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
             "revenue_low": _decimal_str(cal_dict.get("Revenue Low")),
             "revenue_high": _decimal_str(cal_dict.get("Revenue High")),
             "limitations": [],
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
         }
     except Exception as exc:
@@ -418,7 +419,7 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
                 "available": False,
                 "symbol": symbol,
                 "limitations": [f"EARNINGS_FETCH_ERROR: {type(exc).__name__}: {str(exc)[:120]}"],
-                "source_type": "PUBLIC_OBSERVATION",
+                "source_type": SourceType.PUBLIC_OBSERVATION.value,
                 "retrieved_at": _now_utc(),
             },
             [error_from_exception(_PROVIDER, exc, absence="scheduled earnings", symbol=symbol)],
@@ -509,7 +510,7 @@ class YahooFinanceAdapter:
         data_errors = [e for sd in ordered.values() for e in sd.get("data_errors") or []]
         output: dict[str, Any] = {
             "symbols": ordered,
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
             "limitations": all_limitations,
             "data_errors": data_errors,
@@ -534,7 +535,7 @@ class YahooFinanceAdapter:
         vix = data["symbols"].get("^VIX", {})
 
         result: dict[str, Any] = {
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": data["retrieved_at"],
             "limitations": list(data["limitations"]),
             "cache_age_seconds": data.get("cache_age_seconds", 0),
@@ -687,7 +688,7 @@ class YahooFinanceAdapter:
 
         return {
             "sectors": result,
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "retrieved_at": _now_utc(),
             "limitations": limitations,
             "cache_age_seconds": data.get("cache_age_seconds", 0),

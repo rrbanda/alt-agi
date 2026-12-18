@@ -57,6 +57,7 @@ import time
 from datetime import date, datetime, time as dtime, UTC
 from typing import Any
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.market_calendar import ET, previous_trading_day, session_close_et
 
 METHOD_VERSION = "catalyst-veto-v1"
@@ -280,6 +281,6 @@ async def check_symbols(
         "observe_only_reasons": sorted(OBSERVE_ONLY),
         "symbols": results,
         "limitations": limitations,
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
         "source": "SEC EDGAR submissions (data.sec.gov)",
     }

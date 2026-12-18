@@ -44,6 +44,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
 from alt_agi.contracts.advisory import (
     AdvisoryKind,
@@ -74,7 +75,11 @@ if TYPE_CHECKING:  # a Literal built at runtime from the enum is opaque to mypy
     SnapshotTypeName = str
 else:
     SnapshotTypeName = Literal[tuple(t.value for t in SnapshotType)]
-_SOURCE_TYPE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL", "public": "PUBLIC_OBSERVATION"}
+_SOURCE_TYPE = {
+    "paper": SourceType.PAPER_ACTUAL.value,
+    "live": SourceType.LIVE_ACTUAL.value,
+    "public": SourceType.PUBLIC_OBSERVATION.value,
+}
 _MAX_TEXT = 4000
 
 INSTRUCTIONS = (
@@ -425,7 +430,7 @@ async def _publish_record(
             "config_digest": "",
             "session_date": session_date,
             "data_feed": "agent",
-            "source_type": _SOURCE_TYPE.get(data_scope, "PAPER_ACTUAL"),
+            "source_type": _SOURCE_TYPE.get(data_scope, SourceType.PAPER_ACTUAL.value),
         },
         "input_snapshot_ids": input_snapshot_ids,
         "as_of": _iso(as_of),

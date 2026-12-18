@@ -18,6 +18,7 @@ from datetime import date, datetime, UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.market_calendar import previous_trading_day, session_date_et
 from alt_agi.storage.duckdb_database import get_duck
@@ -67,7 +68,7 @@ def _published(rec: dict, key: str) -> dict:
         "status": rec.get("status"),
         key: rec.get("typed_output"),
         "limitations": rec.get("limitations", []),
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
 
 
@@ -108,7 +109,7 @@ async def event_calendar(
         "session_date": sd,
         "event_calendar": typed,
         "limitations": limitations,
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
 
 
@@ -143,7 +144,7 @@ async def eligibility(
             "session_date": sd,
             "eligibility": None,
             "limitations": ["NO_SYMBOLS: no premarket scan for this session and no symbols given"],
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
         }
     from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
 
@@ -159,7 +160,7 @@ async def eligibility(
         "session_date": sd,
         "eligibility": typed,
         "limitations": limitations,
-        "source_type": "PUBLIC_OBSERVATION",
+        "source_type": SourceType.PUBLIC_OBSERVATION.value,
     }
 
 

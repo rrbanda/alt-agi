@@ -18,7 +18,7 @@ from typing import Any, cast
 
 import duckdb
 
-from alt_agi.contracts.core import MARKET_WIDE_TYPED_OUTPUT_TYPES
+from alt_agi.contracts.core import MARKET_WIDE_TYPED_OUTPUT_TYPES, NON_OPERATIONAL_SOURCE_TYPES, SourceType
 from alt_agi.contracts.errors import Conflict
 from alt_agi.storage.digests import (
     experiment_digest,
@@ -42,17 +42,9 @@ class ConflictError(Conflict):
 
 # ── Environment isolation ─────────────────────────────────────────────────────
 
-OPERATIONAL_SOURCE_TYPES = frozenset({"LIVE_ACTUAL", "PAPER_ACTUAL", "PUBLIC_OBSERVATION"})
-NON_OPERATIONAL_SOURCE_TYPES = frozenset(
-    {
-        "SYNTHETIC_FIXTURE",
-        "QUARANTINED_FIXTURE",
-        "HISTORICAL_REPLAY",
-        "SHADOW_SIMULATION",
-    }
-)
+# OPERATIONAL_SOURCE_TYPES / NON_OPERATIONAL_SOURCE_TYPES: contracts.core.
 # Source types bound to a specific trading environment.
-ENVIRONMENT_BOUND_SOURCE_TYPES = {"LIVE_ACTUAL": "live", "PAPER_ACTUAL": "paper"}
+ENVIRONMENT_BOUND_SOURCE_TYPES = {SourceType.LIVE_ACTUAL.value: "live", SourceType.PAPER_ACTUAL.value: "paper"}
 # Real account observations — never deleted by the scheduled (automatic) purge.
 ACTUAL_SOURCE_TYPES = tuple(sorted(ENVIRONMENT_BOUND_SOURCE_TYPES))
 
@@ -64,7 +56,7 @@ ACTUAL_SOURCE_TYPES = tuple(sorted(ENVIRONMENT_BOUND_SOURCE_TYPES))
 
 def is_market_wide(source_type: str | None, typed_output_type: str | None) -> bool:
     """True for PUBLIC_OBSERVATION records of a market-wide typed output type."""
-    return source_type == "PUBLIC_OBSERVATION" and typed_output_type in MARKET_WIDE_TYPED_OUTPUT_TYPES
+    return source_type == SourceType.PUBLIC_OBSERVATION.value and typed_output_type in MARKET_WIDE_TYPED_OUTPUT_TYPES
 
 
 def strategy_clause(strategy_id: str, alias: str = "") -> tuple[str, list[Any]]:
@@ -148,7 +140,7 @@ def isolation_clause(environment: str | None, exclude_fixtures: bool = True, ali
 
 def isolation_description(environment: str | None, exclude_fixtures: bool = True) -> dict[str, Any]:
     """Human/machine-readable description of the isolation applied to a read."""
-    allowed = ["PUBLIC_OBSERVATION"]
+    allowed = [SourceType.PUBLIC_OBSERVATION.value]
     for st, env in ENVIRONMENT_BOUND_SOURCE_TYPES.items():
         if environment == env:
             allowed.append(st)

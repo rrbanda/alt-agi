@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 
 logger = logging.getLogger(__name__)
@@ -781,7 +782,7 @@ class DeterministicSkillRunner:
         record_ctx = {
             **self._ctx,
             "environment": "public",
-            "source_type": "PUBLIC_OBSERVATION",
+            "source_type": SourceType.PUBLIC_OBSERVATION.value,
             "strategy_id": MARKET_WIDE_STRATEGY_ID,
             "account_ref": "",
             "config_digest": "",

@@ -43,6 +43,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, UTC
 from typing import Any
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.agent_tier.evidence import (
     RECORD_READ_TOOLS,
     entry_is_public,
@@ -164,7 +165,7 @@ async def _record_is_public(intelligence_id: str) -> bool:
     )
     if not row:
         return False
-    return row[0] == "PUBLIC_OBSERVATION"
+    return row[0] == SourceType.PUBLIC_OBSERVATION.value
 
 
 async def _record_category(record_ids: list[str]) -> str:

@@ -36,39 +36,17 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
 from alt_agi.contracts.errors import AgentWriteForbidden
+from alt_agi.contracts import registry as _registry
 
-# Typed outputs an agent principal may publish. Everything else (MarketRegimeAssessment,
-# CatalystAssessment, CandidateRanking, PremktScanResult, TradeSignal,
-# PositionSizeRecommendation, ...) is operational and deterministic-only for agents.
-ADVISORY_TYPED_OUTPUTS = frozenset(
-    {
-        "AdvisoryAnalysis",
-        "ExecutionAnalysis",  # model added by the contracts track (Track A)
-        "PerformanceEvaluation",
-        "ExperimentSpecification",
-        "ExperimentResult",
-    }
-)
-
-
-# Operational records: shared market-wide or consumed by the ORB worker. Writable only
-# by DETERMINISTIC_PRODUCERS principals (rule 4).
-OPERATIONAL_TYPED_OUTPUTS = frozenset(
-    {
-        "MarketRegimeAssessment",
-        "CatalystAssessment",
-        "CandidateRanking",
-        "PremktScanResult",
-        "EventCalendar",
-        "EligibilityAssessment",
-        # Nothing produces these today; reserving them stops any other writer from
-        # publishing sizing / signal-like records the order path might come to trust.
-        "TradeSignal",
-        "PositionSizeRecommendation",
-    }
-)
+# Both sets are derived from the typed-output registry (alt_agi/contracts/registry.py):
+# ADVISORY_TYPED_OUTPUTS — the only typed outputs an agent principal may publish;
+# OPERATIONAL_TYPED_OUTPUTS — shared market-wide or consumed by the ORB worker, writable
+# only by DETERMINISTIC_PRODUCERS principals (rule 4).
+ADVISORY_TYPED_OUTPUTS = _registry.ADVISORY_TYPED_OUTPUTS
+OPERATIONAL_TYPED_OUTPUTS = _registry.OPERATIONAL_TYPED_OUTPUTS
 
 AGENT_RUN_ID_PREFIX = "agr_"
 
@@ -261,9 +239,9 @@ TRADE_EVIDENCE_SNAPSHOT_TYPES = frozenset({"TRADE_OUTCOME", "DECISION", "SIGNALS
 # Post-close import inputs: deduped by (type, session_id), so a planted row must not
 # count as "already imported".
 IMPORT_EVIDENCE_SNAPSHOT_TYPES = frozenset({"EXECUTIONS", "PERFORMANCE"})
-ACCOUNT_SOURCE_TYPES: tuple[str, ...] = ("PAPER_ACTUAL", "LIVE_ACTUAL")
+ACCOUNT_SOURCE_TYPES: tuple[str, ...] = (SourceType.PAPER_ACTUAL.value, SourceType.LIVE_ACTUAL.value)
 SKIP_REPLAY_SNAPSHOT_TYPE = "SKIP_REPLAY"
-SKIP_REPLAY_SOURCE_TYPES: tuple[str, ...] = ("SHADOW_SIMULATION",)
+SKIP_REPLAY_SOURCE_TYPES: tuple[str, ...] = (SourceType.SHADOW_SIMULATION.value,)
 _ANONYMOUS_TEST_PRINCIPAL = "anonymous-test"
 _LEGACY_TOKEN_PRINCIPAL = "legacy-api-token"
 
