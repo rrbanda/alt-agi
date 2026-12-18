@@ -14,8 +14,12 @@ OFFERING_PRICED †           424B1 / 424B4 / 424B5 prospectus (priced offering 
                             Ignored for financial issuers (SIC 6000–6299: banks, credit,
                             brokers), whose prospectuses are routine debt programmes.
 OFFERING_REGISTERED         S-1 / F-1 (new registration statement, not amendments; not
-                            S-3 / S-3ASR shelves, which are routine for large caps)
-UNREGISTERED_EQUITY_SALE    8-K item 3.02 (PIPE / private placement: dilution)
+                            S-3 / S-3ASR shelves, which are routine for large caps).
+                            Ignored for filers without an SIC code and for trusts (SIC
+                            6189 asset-backed, 6221 commodity, 6726 unit investment trusts):
+                            their registrations are product launches, not dilution.
+UNREGISTERED_EQUITY_SALE †  8-K item 3.02 (PIPE / private placement, but also routine
+                            stock-for-acquisition and convertible-note conversions)
 DELISTING †                 8-K item 3.01 (notice of delisting / listing-rule failure, but
                             also voluntary exchange transfers and debt-series notices)
 DELISTING_FORM25 †          Form 25 / 25-NSE
@@ -26,8 +30,11 @@ LATE_FILING                 NT 10-K / NT 10-Q / NT 20-F
 
 † Observe-only (reported in ``observed``, never vetoes): EDGAR submissions do not say
 whether a 424B5 takedown, a Form 25 or an 8-K item 3.01 concerns the common stock, a debt
-series or a voluntary exchange transfer, so these reasons would block good large-cap
-entries on routine paperwork until measured.
+series or a voluntary exchange transfer, nor whether an item 3.02 sale is a dilutive PIPE,
+so these reasons would block good large-cap entries on routine paperwork until measured.
+
+8-K items are read from the original 8-K only: an 8-K/A re-files an event already
+disclosed (usually days earlier, often only to add exhibits), so it is not news today.
 
 Budget: the whole request is bounded (CHECK_BUDGET_SECONDS, under the worker's timeout);
 symbols not checked in time are UNAVAILABLE (fail open). A past session is evaluated as of
@@ -65,10 +72,15 @@ REASONS = ("OFFERING_PRICED", "OFFERING_REGISTERED", "UNREGISTERED_EQUITY_SALE",
 # these would sticky-block good large-cap entries. Observed until measured.
 # 8-K item 3.01 too: voluntary exchange transfers (NYSE↔Nasdaq) and debt-series delisting
 # notices file it, so it misfires on large caps the same way.
-OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25", "DELISTING"})
+# 8-K item 3.02 too: stock issued in acquisitions / note conversions files it, not only PIPEs.
+OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25", "DELISTING",
+                                          "UNREGISTERED_EQUITY_SALE"})
 CHECK_BUDGET_SECONDS = 12.0      # whole request: under the worker's 20 s timeout
 PER_SYMBOL_TIMEOUT_SECONDS = 4.0
 FINANCIAL_SIC = range(6000, 6300)
+# Trust registrants (asset-backed, commodity, unit investment trusts): S-1/F-1 launches a
+# product, it does not dilute an operating company's equity.
+TRUST_SIC = frozenset({6189, 6221, 6726})
 MAX_SYMBOLS = 30
 CACHE_TTL_SECONDS = 90.0
 
@@ -104,7 +116,9 @@ def _sic(raw: Any) -> int | None:
 def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
            until: datetime | None = None) -> dict[str, Any]:
     """Pure rule evaluation for one issuer. Returns {veto, reasons, matched}."""
-    financial = (_sic(sic) or 0) in FINANCIAL_SIC
+    sic_code = _sic(sic)
+    financial = (sic_code or 0) in FINANCIAL_SIC
+    registration_exempt = sic_code is None or sic_code == 0 or sic_code in TRUST_SIC
     reasons: set[str] = set()
     matched: list[dict[str, Any]] = []
     for f in filings:
@@ -117,13 +131,13 @@ def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
         hit: list[str] = []
         if form in OFFERING_PRICED_FORMS and not financial:
             hit.append("OFFERING_PRICED")
-        if form in OFFERING_REGISTERED_FORMS:
+        if form in OFFERING_REGISTERED_FORMS and not registration_exempt:
             hit.append("OFFERING_REGISTERED")
         if form in LATE_FILING_FORMS:
             hit.append("LATE_FILING")
         if form in DELISTING_FORMS:
             hit.append("DELISTING_FORM25")
-        if form.startswith("8-K"):
+        if form == "8-K":   # the original only; an 8-K/A re-files an earlier event
             for item in f.get("items") or []:
                 r = ITEM_REASONS.get(str(item).strip())
                 if r:

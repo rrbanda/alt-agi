@@ -122,6 +122,11 @@ def _names(raw: str) -> set[str]:
     return {p.strip() for p in raw.split(",") if p.strip()}
 
 
+# Safe-id pattern (same alphabet as the other ids at the API boundary): experiment ids end
+# up in URL paths, PR branch names and the proof card's HTML comment.
+EXPERIMENT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+
+
 def runner_principals() -> set[str]:
     return _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
 
@@ -290,6 +295,9 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
     experiment_id = body.get("experiment_id")
     if not experiment_id:
         raise HTTPException(status_code=422, detail="experiment_id required")
+    if not isinstance(experiment_id, str) or not EXPERIMENT_ID_RE.fullmatch(experiment_id):
+        raise HTTPException(status_code=422, detail=(
+            "experiment_id must be 1-200 characters of letters, digits, '.', '_', ':' or '-'"))
     for f in ["hypothesis", "baseline_strategy_id", "created_at"]:
         if not body.get(f):
             raise HTTPException(status_code=422, detail=f"Missing required field: {f}")
@@ -959,12 +967,15 @@ async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
     return await AgentRunRepo(get_duck()).get(run_id)
 
 
-async def _hypothesis_disclosure(card: dict[str, Any]) -> tuple[bool, str]:
+async def _hypothesis_disclosure(card: dict[str, Any],
+                                 run: dict[str, Any] | None = None) -> tuple[bool, str]:
     """(show the hypothesis in markdown?, withheld line). The markdown goes into PUBLIC PR
     bodies: the proposer's free text is shown only when the proposing agent run read no
-    non-public evidence (``run_exposure``). Fail closed: no run id, an unknown run, or a
+    non-public evidence (``run_exposure``). Fail closed: no run id, an unknown run, a
+    copilot run (its untrusted_user_request text is an operator's private request), or a
     run that read account data → withheld (the JSON card, authenticated, keeps it)."""
     from alt_agi.agent_tier.evidence import run_exposure  # noqa: PLC0415
+    from alt_agi.agent_tier.service import COPILOT_SKILLS, COPILOT_TRIGGER  # noqa: PLC0415
     exp_id = quote(str(card["identity"]["experiment_id"]), safe="")
     tail = f"; full text: GET /v1/experiments/{exp_id}/proof (authenticated)"
     proposer = card["identity"]["proposer"]
@@ -972,6 +983,9 @@ async def _hypothesis_disclosure(card: dict[str, Any]) -> tuple[bool, str]:
         return False, "Agent rationale withheld (no proposing agent run is recorded)" + tail
     if not proposer["run_found"]:
         return False, "Agent rationale withheld (the proposing run is unknown)" + tail
+    if (run or {}).get("trigger") == COPILOT_TRIGGER or (run or {}).get("skill") in COPILOT_SKILLS \
+            or proposer.get("skill") in COPILOT_SKILLS:
+        return False, "Agent rationale withheld (proposed by a copilot run from a private request)" + tail
     if (await run_exposure(proposer["producer_run_id"])).read_non_public:
         return False, "Agent rationale withheld (the proposing run read account data)" + tail
     return True, ""
@@ -1004,7 +1018,7 @@ async def get_experiment_proof(
                       generated_at=datetime.now(timezone.utc).isoformat())
     digest = card["provenance"]["content_digest"]
     if format == "markdown":
-        show, withheld = await _hypothesis_disclosure(card)
+        show, withheld = await _hypothesis_disclosure(card, run)
         return Response(content=render_markdown(card, show_hypothesis=show, withheld_reason=withheld),
                         media_type="text/markdown; charset=utf-8", headers={"X-Proof-Card-Digest": digest})
     return JSONResponse(content=card, headers={"X-Proof-Card-Digest": digest})

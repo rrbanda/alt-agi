@@ -331,14 +331,18 @@ session's close include:
 | Reason | Filing |
 |---|---|
 | `OFFERING_PRICED` | 424B1 / 424B4 / 424B5. Not 424B2/424B3 (bank note supplements, resale paperwork); ignored for SIC 6000–6299 financials |
-| `OFFERING_REGISTERED` | S-1 / F-1 (not amendments, not S-3 shelves) |
-| `UNREGISTERED_EQUITY_SALE` | 8-K item 3.02 |
+| `OFFERING_REGISTERED` | S-1 / F-1 (not amendments, not S-3 shelves); ignored for filers without SIC and trusts (SIC 6189 / 6221 / 6726) |
+| `UNREGISTERED_EQUITY_SALE` | 8-K item 3.02 — observe-only (never vetoes) |
 | `DELISTING` | 8-K item 3.01, Form 25 / 25-NSE |
 | `NON_RELIANCE` | 8-K item 4.02 |
 | `BANKRUPTCY` | 8-K item 1.03 |
 | `LATE_FILING` | NT 10-K / NT 10-Q / NT 20-F |
 
-Query: `symbols` (required, comma-separated, at most 30), `session_date` (default: today ET).
+8-K items count from the original 8-K only (an 8-K/A re-files an earlier event).
+
+Query: `symbols` (required, comma-separated, at most 30), `session_date` (today ET (default) or the
+previous trading day; anything else → 422). Per principal at most `CATALYST_VETO_SYMBOL_BUDGET` symbols
+per `CATALYST_VETO_BUDGET_WINDOW_SECONDS` (429 + Retry-After).
 Each symbol gets a status: `CHECKED`, `NOT_FOUND` (no EDGAR registrant, e.g. most ETFs) or
 `UNAVAILABLE` (the lookup failed; the symbol is **not** vetoed, so the check fails open). Results
 are cached 90 s per symbol. EDGAR acceptance times are read as US/Eastern wall-clock time, so a

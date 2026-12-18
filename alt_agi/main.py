@@ -171,6 +171,12 @@ def _experiment_role_problems(tokens=()) -> list[str]:
         clash = sorted(names & (agent_principals() | deterministic_producers()))
         if clash:
             problems.append(f"ALT_AGI_{role} {clash} overlap agent principals / deterministic producers")
+    # Runner and promoter are separate duties: the runner produces the evidence a promotion
+    # is judged on, so one identity must not hold both roles.
+    clash = sorted(runner_principals() & promoter_principals())
+    if clash:
+        problems.append(f"ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS and ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS "
+                        f"overlap: {clash} (runner and promoter must be distinct principals)")
     # The issue filer records escalated agent findings as GitHub issues: never an agent
     # principal (the agent must not confirm its own findings; the endpoint 403s it anyway).
     clash = sorted(settings.issue_filer_principals & agent_principals())

@@ -11,12 +11,14 @@ with ``published=false`` (it is not stored).
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from alt_agi.api.auth import require_token
-from alt_agi.market_calendar import session_date_et
+from alt_agi.market_calendar import previous_trading_day, session_date_et
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo
 
@@ -130,10 +132,58 @@ async def eligibility(
             "limitations": limitations, "source_type": "PUBLIC_OBSERVATION"}
 
 
+# Per-principal symbol budget for the catalyst veto: principal -> [(monotonic ts, symbols)].
+_veto_usage: dict[str, list[tuple[float, int]]] = {}
+_veto_usage_lock = threading.Lock()
+
+
+def _reset_veto_budget() -> None:
+    with _veto_usage_lock:
+        _veto_usage.clear()
+
+
+def _charge_veto_budget(principal: str, n_symbols: int, now: float | None = None) -> float | None:
+    """Charge ``n_symbols`` to ``principal``'s rolling window. Returns None when within
+    CATALYST_VETO_SYMBOL_BUDGET, else the seconds until enough budget frees up (not charged)."""
+    from alt_agi.config import settings  # noqa: PLC0415
+    window = float(settings.CATALYST_VETO_BUDGET_WINDOW_SECONDS)
+    budget = settings.CATALYST_VETO_SYMBOL_BUDGET
+    t = time.monotonic() if now is None else now
+    with _veto_usage_lock:
+        used = [(ts, n) for ts, n in _veto_usage.get(principal, []) if t - ts < window]
+        total = sum(n for _, n in used)
+        if total + n_symbols > budget:
+            _veto_usage[principal] = used
+            freed, retry = total + n_symbols - budget, window
+            for ts, n in used:
+                freed -= n
+                if freed <= 0:
+                    retry = window - (t - ts)
+                    break
+            return max(retry, 1.0)
+        used.append((t, n_symbols))
+        _veto_usage[principal] = used
+        return None
+
+
+def _veto_session(session_date: str | None) -> str:
+    """Today (ET) or the previous trading day only — any other date would mint a fresh
+    cache key per request and drain the shared SEC EDGAR budget."""
+    sd = _session(session_date)
+    today = date.fromisoformat(session_date_et())
+    allowed = {today.isoformat(), previous_trading_day(today).isoformat()}
+    if sd not in allowed:
+        raise HTTPException(status_code=422, detail=(
+            f"session_date must be today ({today.isoformat()}, ET) or the previous trading day "
+            f"({previous_trading_day(today).isoformat()})"))
+    return sd
+
+
 @router.get("/catalyst-vetoes")
 async def catalyst_vetoes(
     symbols: str = Query(..., max_length=400, description="Comma-separated symbols (at most 30)"),
-    session_date: str | None = Query(None, description="YYYY-MM-DD ET (default: today)"),
+    session_date: str | None = Query(None, description="YYYY-MM-DD ET: today (default) or the "
+                                                       "previous trading day"),
     _auth=Depends(require_token),
 ) -> dict:
     """Intraday catalyst veto for the ORB worker's remaining candidates: SEC filings
@@ -141,11 +191,18 @@ async def catalyst_vetoes(
     (priced / registered offering, PIPE, delisting, non-reliance, bankruptcy, late
     filing). Deterministic, public data, cached 90 s per symbol. Skip-only for the
     worker. A symbol that could not be checked is UNAVAILABLE and is not vetoed."""
-    sd = _session(session_date)
+    sd = _veto_session(session_date)
     syms = _symbols(symbols)
     if not syms:
         raise HTTPException(status_code=422, detail="symbols is required")
-    from alt_agi.pipeline.catalyst_veto import MAX_SYMBOLS, check_symbols  # noqa: PLC0415
-    if len(set(syms)) > MAX_SYMBOLS:
-        raise HTTPException(status_code=422, detail=f"at most {MAX_SYMBOLS} symbols")
-    return await check_symbols(date.fromisoformat(sd), syms)
+    from alt_agi.pipeline import catalyst_veto  # noqa: PLC0415
+    if len(set(syms)) > catalyst_veto.MAX_SYMBOLS:
+        raise HTTPException(status_code=422, detail=f"at most {catalyst_veto.MAX_SYMBOLS} symbols")
+    retry = _charge_veto_budget(getattr(_auth, "name", None) or "anonymous", len(set(syms)))
+    if retry is not None:
+        raise HTTPException(status_code=429, headers={"Retry-After": str(int(retry + 0.999))}, detail={
+            "error": "CATALYST_VETO_BUDGET_EXCEEDED",
+            "detail": "per-principal catalyst-veto symbol budget exhausted "
+                      "(ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET per "
+                      "ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS)"})
+    return await catalyst_veto.check_symbols(date.fromisoformat(sd), syms)

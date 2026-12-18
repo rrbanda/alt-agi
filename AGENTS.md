@@ -177,6 +177,8 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_PIPELINE_API_TOKEN` | `""` | plaintext token the in-process pipeline uses (falls back to `API_TOKEN`) |
 | `ALT_AGI_DETERMINISTIC_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | |
 | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline,legacy-api-token,anonymous-test` | CANDIDATES producers the pipeline ranks (+ pipeline principal + admins) |
+| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `orb-worker,legacy-api-token,anonymous-test` | TRADE_OUTCOME / DECISION / SIGNALS producers (+ pipeline principal + admins; never role/agent principals) |
+| `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` / `_BUDGET_WINDOW_SECONDS` | `300` / `60` | per-principal symbols per window on `/v1/market-data/catalyst-vetoes` (429 beyond) |
 | `ALT_AGI_AGENT_PRINCIPALS` | `hermes` | |
 | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | |
 | `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `experiment-runner` | |
@@ -348,6 +350,15 @@ constant time against every configured digest. `required_scope(method, path)`:
   principals (`provenance.candidate_snapshot_producers`); NULL `produced_by` is accepted only for rows
   recorded before migration 17 (cutoff in `metadata`). `GET /v1/snapshots?trusted_candidate_producers=true`
   applies this filter in SQL before `limit`. A leaked write token therefore cannot inject a watchlist.
+- **Account-evidence snapshot producers**: TRADE_OUTCOME / DECISION / SIGNALS must be PAPER_ACTUAL or
+  LIVE_ACTUAL (422) and come from `TRADE_SNAPSHOT_PRODUCERS` ∪ pipeline principal ∪ admins, minus role and
+  agent principals (403 `UNTRUSTED_SNAPSHOT_PRODUCER`); SKIP_REPLAY must be SHADOW_SIMULATION from
+  `EXPERIMENT_RUNNER_PRINCIPALS`. The lever / gate loaders and the post-close import dedupe re-apply the
+  source + producer filter in SQL (`provenance.trusted_evidence_sql`; NULL `produced_by` = in-process or
+  legacy, accepted). A leaked write token therefore cannot forge a lever/gate verdict or block an import.
+- Runner and promoter principal sets must be disjoint (production refuses to start, dev warns).
+- COPILOT_ANSWER intelligence is readable via `/v1/intelligence*` only by the requester, copilot
+  principals or admin (never agents) — the `GET /v1/copilot/requests/{id}` rule.
 
 ### Environment access
 
@@ -598,7 +609,7 @@ Full spec: `docs/concepts/experiment-loop.md` (contract v1.7). Summary:
   NOT_REPLICATED, REPLICATION_NOT_COMPARABLE, FORWARD_WORSE, REVERTED, STATUS_NOT_PROMOTABLE.
   `?format=markdown` renders it for (public) PR bodies: server-computed fields only, the digest in a
   marker comment, and the hypothesis only when the proposing run read no non-public evidence
-  (`run_exposure`; no run / unknown run / account reads → withheld), fenced and `neutralise()`d.
+  (`run_exposure`; no run / unknown run / copilot run / account reads → withheld), fenced and `neutralise()`d.
 
 ### Strategy Copilot — natural-language experiment requests
 
@@ -803,6 +814,9 @@ point-in-time. Purged rows are gone.
     per-arm metrics over exactly the plan's trading days, required corners present → else 422; expired
     claim → 409.
 16. Bodies above the size limits → 413; rate limits → 429.
+17. `experiment_id` must match `[A-Za-z0-9._:-]{1,200}` (422).
+18. `GET /v1/market-data/catalyst-vetoes`: `session_date` only today (ET) or the previous trading day
+    (422); per-principal symbol budget (429).
 
 ---
 

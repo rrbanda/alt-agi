@@ -139,6 +139,20 @@ class Settings(BaseSettings):
     # else (e.g. a leaked write token) are never ranked. Rows written before the
     # produced_by column existed (NULL) are accepted as legacy.
     CANDIDATE_SNAPSHOT_PRODUCERS: str = "pipeline,legacy-api-token,anonymous-test"
+    # Principals that may write the account evidence the lever / intelligence-gate value
+    # checks and the debrief import count: TRADE_OUTCOME, DECISION, SIGNALS (and the
+    # post-close EXECUTIONS / PERFORMANCE dedupe). alt-backend's orb_eod publishes
+    # TRADE_OUTCOME as orb-worker; DECISION / SIGNALS / EXECUTIONS / PERFORMANCE arrive via
+    # alt-agi's backend import (pipeline principal). The pipeline principal and admin
+    # principals are always accepted; role and agent principals never. These snapshot
+    # types must be PAPER_ACTUAL / LIVE_ACTUAL. SKIP_REPLAY snapshots are accepted only
+    # from EXPERIMENT_RUNNER_PRINCIPALS (POST /v1/analytics/levers/skip-replays).
+    TRADE_SNAPSHOT_PRODUCERS: str = "orb-worker,legacy-api-token,anonymous-test"
+
+    # GET /v1/market-data/catalyst-vetoes: per-principal budget of symbols (not requests)
+    # checked per rolling window — each uncached symbol costs up to two SEC EDGAR requests.
+    CATALYST_VETO_SYMBOL_BUDGET: int = Field(default=300, ge=1)
+    CATALYST_VETO_BUDGET_WINDOW_SECONDS: int = Field(default=60, ge=1)
 
     # LLM extractors (alt_agi/extractors) — schema-constrained classification of
     # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst

@@ -385,6 +385,7 @@ async def load_signal_snapshots(db, *, environment: str | None, strategy_id: str
     """SIGNALS (or SKIP_REPLAY) snapshots under the caller's environment isolation (fail
     closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
     explicit account environment, scoped to it."""
+    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
     from alt_agi.storage.duckdb_repositories import isolation_clause  # noqa: PLC0415
 
     research = snapshot_type == "SKIP_REPLAY"
@@ -393,7 +394,9 @@ async def load_signal_snapshots(db, *, environment: str | None, strategy_id: str
     iso_sql, iso_params = isolation_clause(environment, not research)
     col = "COALESCE(session_date, json_extract_string(payload, '$.session_date'))"
     # replays: only the drift monitor's SHADOW_SIMULATION rows (never fixtures)
-    sql, params = (" AND source_type='SHADOW_SIMULATION'" if research else ""), []
+    # SIGNALS: account-sourced rows from trusted producers; SKIP_REPLAY: the runner's
+    # SHADOW_SIMULATION rows only (never fixtures / PUBLIC_OBSERVATION / other principals)
+    sql, params = trusted_evidence_sql(snapshot_type)
     if strategy_id:
         sql, params = sql + " AND strategy_id=?", [*params, strategy_id]
     if start:
