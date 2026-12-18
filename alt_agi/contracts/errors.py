@@ -63,3 +63,9 @@ class RateLimited(DomainError):
 
 class ServiceUnavailable(DomainError):
     status_code = 503
+
+
+class OperationFailed(DomainError):
+    """An expected operation failed server-side (e.g. a backup); the detail says why."""
+
+    status_code = 500

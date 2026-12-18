@@ -111,7 +111,7 @@ def redact_run(row: dict[str, Any], principal: Any) -> dict[str, Any]:
     args = row.get("args")
     if not isinstance(args, dict) or not isinstance(args.get(ARGS_KEY), dict):
         return row
-    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.config import settings  # noqa: PLC0415
 
     name = getattr(principal, "name", None)
@@ -230,7 +230,7 @@ async def copilot_answer_errors(
     """Problems with a COPILOT_ANSWER typed output ([] when it passes). ``entries`` = this run's
     ledger entries (closure of the cited ids); ``scope`` = the run's RunScope (None → unknown run)."""
     from alt_agi.agent_tier.evidence import entry_values, payload_values, text_numbers  # noqa: PLC0415
-    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
     from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
 
     answer = typed.get("copilot_answer") if isinstance(typed.get("copilot_answer"), dict) else None

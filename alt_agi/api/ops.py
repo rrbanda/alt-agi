@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
-from alt_agi.api.auth import Principal, enforce_environment, require_named_principal, require_token
+from alt_agi.api.auth import Principal, require_token
 from alt_agi.api.ratelimit import ops_alerts_limit
-from alt_agi.config import settings
-from alt_agi.ops import alerts as alerts_mod
+from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.ops.alerts import AlertmanagerWebhook, WorkerAlert
+from alt_agi.services import ops_alerts
 from alt_agi.ops.freshness import compute_freshness
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -34,7 +34,7 @@ async def freshness(
         try:
             date.fromisoformat(session_date)
         except ValueError:
-            raise HTTPException(status_code=422, detail="session_date must be YYYY-MM-DD") from None
+            raise ValidationFailed(detail="session_date must be YYYY-MM-DD") from None
     return await compute_freshness(get_duck(), session_date)
 
 
@@ -52,8 +52,7 @@ async def alertmanager_webhook(payload: AlertmanagerWebhook, principal: Principa
     instead of being stored as a problem. State changes are pushed as ``ops_alert`` SSE
     events on /v1/session/stream.
     """
-    require_named_principal(principal, settings.monitoring_principals, "MONITORING_PRINCIPALS")
-    return await alerts_mod.ingest_alertmanager(get_duck(), payload, received_by=principal.name)
+    return await ops_alerts.ingest_alertmanager(payload, principal)
 
 
 @router.post("/alerts/worker", dependencies=[Depends(ops_alerts_limit)])
@@ -71,26 +70,7 @@ async def worker_alert(payload: WorkerAlert, principal: Principal = Depends(requ
     alt-backend's sender (app/alerting.py) sends ``Authorization: Bearer <its alt-agi token>``
     when the webhook is alt-agi itself (same origin); requests without a bearer get 401.
     """
-    require_named_principal(principal, settings.worker_alert_principals, "WORKER_ALERT_PRINCIPALS")
-    env = alerts_mod._account_env(payload.environment)
-    # A worker restricted to paper may not raise alerts tagged for live (and vice versa).
-    enforce_environment(principal, env)
-    if principal.environments is not None and env is None:
-        # A restricted principal may not create environment-neutral alerts (visible to all).
-        allowed = sorted(e for e in principal.environments if e in alerts_mod.ACCOUNT_ENVIRONMENTS)
-        if len(allowed) != 1:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error": "ENVIRONMENT_REQUIRED",
-                    "detail": f"environment must be one of {allowed} for this principal",
-                },
-            )
-        env = allowed[0]
-    try:
-        return await alerts_mod.ingest_worker(get_duck(), payload, received_by=principal.name, environment=env)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return await ops_alerts.ingest_worker_alert(payload, principal)
 
 
 @router.get("/alerts", dependencies=[Depends(ops_alerts_limit)])
@@ -109,9 +89,4 @@ async def list_alerts(
     data; an alert tagged with an account environment (paper/live) is only returned to
     principals allowed that environment.
     """
-    if since is not None and since.tzinfo is None:
-        raise HTTPException(status_code=422, detail="since must be timezone-aware")
-    severities = [s.strip().lower() for s in severity.split(",") if s.strip()] if severity else None
-    return await alerts_mod.summary(
-        get_duck(), environments=principal.environments, status=status, severities=severities, since=since, limit=limit
-    )
+    return await ops_alerts.list_alerts(principal, status=status, severity=severity, since=since, limit=limit)

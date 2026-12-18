@@ -129,8 +129,10 @@ def test_principal_attached_and_constant_time_compare(monkeypatch):
     assert p.name == "hermes" and p.has("read") and p.has("write") and not p.has("admin")
     assert auth_mod.authenticate(WRITE_TOK + "x") is None
     calls = []
-    real = auth_mod.hmac.compare_digest
-    monkeypatch.setattr(auth_mod.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b))
+    from alt_agi.services import principals as principals_mod  # authenticate() lives here
+
+    real = principals_mod.hmac.compare_digest
+    monkeypatch.setattr(principals_mod.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b))
     auth_mod.authenticate(READ_TOK)  # first entry matches, but every entry is still compared
     assert len(calls) == 3
 

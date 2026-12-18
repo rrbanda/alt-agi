@@ -1,4 +1,4 @@
-"""Behaviour pinning for POST /v1/import/backend (alt_agi.api.imports).
+"""Behaviour pinning for POST /v1/import/backend (alt_agi.services.backend_import).
 
 The backend adapter is faked; tests pin the provenance gate (fail closed), the
 503/422 error bodies, and the accounting of store_backend_snapshots. Snapshot
@@ -7,9 +7,9 @@ validation itself is stubbed — its rules are covered by the snapshot tests.
 from __future__ import annotations
 
 import pytest
-from fastapi import HTTPException
 
-from alt_agi.api import imports as imports_mod
+from alt_agi.contracts.errors import DomainError
+from alt_agi.services import backend_import as imports_mod
 from alt_agi.api.auth import Principal
 from alt_agi.storage.duckdb_repositories import ConflictError
 
@@ -50,26 +50,26 @@ def adapter(monkeypatch):
 
 
 async def _call(body=None):
-    return await imports_mod.import_from_backend(body or {}, _auth=ADMIN)
+    return await imports_mod.import_from_backend(body or {}, ADMIN)
 
 
 async def test_unconfigured_base_url_is_503(monkeypatch):
     monkeypatch.setattr(imports_mod.settings, "BACKEND_BASE_URL", "")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call()
     assert exc.value.status_code == 503 and "BACKEND_BASE_URL not configured" in exc.value.detail
 
 
 async def test_backend_unavailable_is_503(adapter):
     adapter.available = False
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call()
     assert exc.value.status_code == 503 and "unavailable" in exc.value.detail
 
 
 async def test_test_deployment_is_provenance_rejected(adapter):
     adapter.caps = {"is_production_deployment": False, "provenance_warning": "w", "installation_id": "test-1"}
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call()
     assert exc.value.status_code == 422
     d = exc.value.detail
@@ -78,14 +78,14 @@ async def test_test_deployment_is_provenance_rejected(adapter):
 
 async def test_missing_flag_is_provenance_rejected(adapter):
     adapter.caps = {}
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call()
     assert exc.value.status_code == 422 and exc.value.detail["error"] == "PROVENANCE_REJECTED"
 
 
 async def test_capabilities_error_fails_closed(adapter):
     adapter.caps = RuntimeError("boom")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call()
     assert exc.value.status_code == 503
     assert exc.value.detail["error"] == "PROVENANCE_UNVERIFIABLE" and "boom" in exc.value.detail["detail"]
@@ -95,13 +95,13 @@ async def test_import_backend_unavailable_mid_import_is_503(adapter):
     from alt_agi.adapters.backend import BackendUnavailableError
 
     adapter.snaps = BackendUnavailableError("rate limited")
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call({"snapshot_type": "CANDIDATES"})
     assert exc.value.status_code == 503 and exc.value.detail == "rate limited"
 
 
 async def test_no_snapshots_is_503(adapter):
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainError) as exc:
         await _call({"snapshot_type": "CANDIDATES", "session_date": "2026-12-16"})
     assert exc.value.status_code == 503 and "no snapshots" in exc.value.detail
     assert adapter.seen == {"snapshot_type": "CANDIDATES", "session_date": "2026-12-16"}
@@ -145,9 +145,9 @@ class _Duck:
 def store_env(monkeypatch):
     repo = _Repo({"new": "created", "dup": "exists", "conf": ConflictError("x"), "err": RuntimeError("disk")})
     duck = type("D", (_Duck,), {"checkpoints": 0})
-    monkeypatch.setattr(imports_mod, "_snap_repo", lambda: repo)
+    monkeypatch.setattr(imports_mod, "snapshot_repo", lambda: repo)
     monkeypatch.setattr(imports_mod, "get_duck", lambda: duck())
-    monkeypatch.setattr(imports_mod, "_validate_snapshot",
+    monkeypatch.setattr(imports_mod, "validate_snapshot",
                         lambda s: ["bad payload"] if s.get("invalid") else [])
     monkeypatch.setattr(imports_mod, "snapshot_row",
                         lambda s, default_source_ref, default_quality: {
@@ -174,7 +174,7 @@ async def test_store_counts_every_outcome(store_env):
 
 
 async def test_store_defaults_to_pipeline_principal_and_skips_checkpoint(store_env, monkeypatch):
-    from alt_agi.api import provenance
+    from alt_agi.services import provenance
 
     repo, duck = store_env
     monkeypatch.setattr(provenance, "pipeline_principal_name", lambda: "pipeline")

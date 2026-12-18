@@ -126,7 +126,8 @@ async def _auto_import_if_needed(today: str) -> None:
     logger.info("pipeline: auto-import triggered session=%s", today)
     try:
         from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError  # noqa: F401
-        from alt_agi.api.snapshots import _validate_snapshot, _repo as _snap_repo
+        from alt_agi.services import provenance as _prov  # noqa: PLC0415
+        from alt_agi.services import snapshots as _snap_svc  # noqa: PLC0415
         from alt_agi.storage.duckdb_database import get_duck
         from alt_agi.storage.duckdb_repositories import ConflictError
 
@@ -136,42 +137,18 @@ async def _auto_import_if_needed(today: str) -> None:
             logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", today)
             return
 
-        from alt_agi.api.provenance import pipeline_principal_name  # noqa: PLC0415
-
-        producer = pipeline_principal_name()
-        repo = _snap_repo()
+        producer = _prov.pipeline_principal_name()
+        repo = _snap_svc.snapshot_repo()
         imported = 0
         for snap in snapshots:
             snap_id = snap.get("snapshot_id")
             if not snap_id:
                 continue
-            errors = _validate_snapshot(snap)
+            errors = _snap_svc.validate_snapshot(snap)
             if errors:
                 logger.warning("pipeline: auto-import snapshot %s failed validation: %s", snap_id, errors)
                 continue
-            context = snap.get("context", {})
-            row = {
-                "snapshot_id": snap_id,
-                "snapshot_type": snap.get("snapshot_type", ""),
-                "installation_id": context.get("installation_id", ""),
-                "environment": context.get("environment", ""),
-                "account_ref": context.get("account_ref", ""),
-                "strategy_id": context.get("strategy_id", ""),
-                "strategy_version": context.get("strategy_version", ""),
-                "config_digest": context.get("config_digest", ""),
-                "session_id": context.get("session_id"),
-                "session_date": context.get("session_date"),
-                "data_feed": context.get("data_feed", ""),
-                "source_type": context.get("source_type", ""),
-                "quality": snap.get("quality", "PARTIAL"),
-                "content_digest": snap.get("content_digest", ""),
-                "observed_at": snap.get("observed_at", ""),
-                "available_at": snap.get("available_at", ""),
-                "payload": snap.get("payload", {}),
-                "limitations": snap.get("limitations", []),
-                "source_ref": snap.get("source_ref", "backend"),
-                "produced_by": producer,
-            }
+            row = _snap_svc.pipeline_import_row(snap, producer)
             try:
                 result = await repo.insert(row)
                 if result == "created":
@@ -615,7 +592,7 @@ async def _trusted_candidates(snapshots: list[dict]) -> list[dict]:
     (pipeline principal), admin imports and CANDIDATE_SNAPSHOT_PRODUCERS are ranked — a
     leaked write token cannot inject a watchlist. Pre-migration-17 rows (produced_by NULL,
     recorded before the column appeared) are accepted as legacy."""
-    from alt_agi.api.provenance import candidate_snapshot_producers, candidate_snapshot_trusted  # noqa: PLC0415
+    from alt_agi.services.provenance import candidate_snapshot_producers, candidate_snapshot_trusted  # noqa: PLC0415
     from alt_agi.storage.duckdb_database import SNAPSHOT_PRODUCED_BY_SINCE_KEY, get_duck  # noqa: PLC0415
 
     if not snapshots:

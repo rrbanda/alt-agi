@@ -53,9 +53,19 @@ alt_agi/
 ├── market_calendar.py # NYSE holidays + early closes (algorithmic): is_trading_day, next/previous_trading_day,
 │                      # session_date_et, session_close_et, monthly_opex_date, is_quarterly_expiration_month
 ├── observability.py   # altagi_* Prometheus metrics (providers, freshness, pipeline, kill switch, backup, purge, DB, agent)
-├── api/
-│   ├── auth.py           # scoped Bearer tokens, central required_scope() policy, environments, ROLE_ALLOWLISTS
+├── services/          # use cases (typed command + explicit principal → domain errors); never import api
+│   ├── principals.py     # Principal, token parsing/authentication, roles, environment-access rule
 │   ├── provenance.py     # write-side provenance rules (deterministic producers, agent principals, grounding)
+│   ├── intelligence/     # validation, publish (PublishIntelligence), queries (list/history/export/premarket)
+│   ├── snapshots.py      # snapshot validation + rows (also the pipeline auto-import), create/list/get
+│   ├── backend_import.py # POST /v1/import/backend + store_backend_snapshots (post-close import)
+│   ├── experiments/      # catalog, create, claim, evaluation, runner, promotions, results, queries
+│   ├── copilot.py        # copilot request guards + read rules (COPILOT_ANSWER visibility)
+│   ├── risk.py, quarantine.py, db_admin.py, ops_alerts.py
+├── api/                  # thin HTTP adapters: parse → call a service → serialize (contracts.errors → HTTP
+│   │                     # in api/errors.py only; dict bodies kept where typing would change the OpenAPI golden)
+│   ├── auth.py           # HTTP side of auth: required_scope() policy, ROLE_ALLOWLISTS, require_token
+│   ├── provenance.py     # re-export shim of services/provenance.py
 │   ├── audit.py          # AdminAuditMiddleware + GET /v1/audit/admin (append-only admin_audit_log)
 │   ├── bodylimit.py      # 413 above MAX_REQUEST_BODY_BYTES (2 MB) / MAX_LARGE_REQUEST_BODY_BYTES (32 MB)
 │   ├── ratelimit.py      # per-principal limits: /v1/market-data/*, POST /v1/analytics/performance, /mcp, /v1/ops/alerts*,

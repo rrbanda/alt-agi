@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 
 from alt_agi.api import ratelimit
 from alt_agi.api.auth import authenticate, configured_tokens
-from alt_agi.api.provenance import is_agent_principal
+from alt_agi.services.provenance import is_agent_principal
 from alt_agi.config import settings
 from alt_agi.mcp_server.server import mcp
 

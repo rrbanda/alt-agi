@@ -71,3 +71,20 @@ def test_codes():
     assert EnvironmentForbidden.code == "ENVIRONMENT_FORBIDDEN"
     assert AgentWriteForbidden.code == "AGENT_WRITE_FORBIDDEN"
     assert DomainError.code is None
+
+
+def test_no_inline_http_exception_outside_the_error_mapper():
+    """Phase 3: business and router code raise domain errors; only api/errors.py builds
+    HTTP exceptions (one mapping, identical bodies — pinned by tests/golden)."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "alt_agi"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        if path.relative_to(root).as_posix() in {"api/errors.py", "contracts/errors.py"}:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Name) and node.id == "HTTPException":
+                offenders.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert offenders == []

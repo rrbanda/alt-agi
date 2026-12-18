@@ -15,8 +15,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query
 
-from fastapi import HTTPException
-
+from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
@@ -294,9 +293,7 @@ async def intraday_bars(
         GET /v1/market-data/intraday?symbol=SPY&interval=5m&days=1
     """
     if interval not in _VALID_INTERVALS:
-        raise HTTPException(
-            status_code=422, detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}"
-        )
+        raise ValidationFailed(detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}")
     return finalize(await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days))
 
 
@@ -317,7 +314,7 @@ async def earnings_calendar(
 
     symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     if not symbol_list:
-        raise HTTPException(status_code=422, detail="At least one symbol required")
+        raise ValidationFailed(detail="At least one symbol required")
 
     tasks = [_yahoo.earnings_calendar(sym) for sym in symbol_list]
     results = await _asyncio.gather(*tasks, return_exceptions=True)

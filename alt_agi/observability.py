@@ -372,9 +372,9 @@ class _StateCollector:
     @staticmethod
     def _kill_switch() -> Iterable:
         try:
-            from alt_agi.api import risk  # noqa: PLC0415
+            from alt_agi.services import risk  # noqa: PLC0415
 
-            state = risk._cache.get("state")  # noqa: SLF001
+            state = risk.cached_state()
         except Exception:
             return
         if not state:

@@ -520,7 +520,7 @@ async def load_signal_snapshots(
     """SIGNALS (or SKIP_REPLAY) snapshots under the caller's environment isolation (fail
     closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
     explicit account environment, scoped to it."""
-    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
 
     # Through the storage facade (the known analytics -> storage edge, removed when these
     # loaders move to the service layer — refactoring plan step 23).

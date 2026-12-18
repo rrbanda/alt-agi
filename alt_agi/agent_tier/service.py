@@ -150,7 +150,7 @@ def ledger_run_for(principal: str | None) -> ActiveRun | None:
     and so can never be cited.
     """
     global _ledger_owner
-    from alt_agi.api.provenance import is_agent_principal  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
 
     run = _active
     if run is None or not is_agent_principal(principal):
@@ -280,8 +280,8 @@ def normalize_args(skill: str, args: dict[str, Any], session_date: str | None) -
 
 def agent_principal_environments() -> frozenset[str] | None:
     """Union of the environments lists of the agent principals' tokens (None = unrestricted)."""
-    from alt_agi.api.auth import configured_tokens  # noqa: PLC0415
-    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+    from alt_agi.services.principals import configured_tokens  # noqa: PLC0415
+    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
 
     try:
         entries = [e for e in configured_tokens() if e.name in agent_principals()]

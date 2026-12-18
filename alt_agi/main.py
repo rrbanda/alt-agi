@@ -89,7 +89,7 @@ def _pipeline_token_problem() -> str | None:
     falls back to baseline. The token value itself is never logged.
     """
     from alt_agi.api.auth import authenticate  # noqa: PLC0415
-    from alt_agi.api.provenance import deterministic_producers  # noqa: PLC0415
+    from alt_agi.services.provenance import deterministic_producers  # noqa: PLC0415
 
     token = settings.pipeline_token
     if not token:
@@ -119,7 +119,7 @@ def _agent_tier_problems(tokens) -> list[str]:
     write-scoped — never admin — agent principal in ALT_AGI_API_TOKENS. No secret values
     are included in the messages.
     """
-    from alt_agi.api.provenance import agent_principals  # noqa: PLC0415
+    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
     from alt_agi.config import KNOWN_DEFAULT_TOKENS  # noqa: PLC0415
 
     problems: list[str] = []
@@ -175,7 +175,7 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     a deterministic producer; none may be a CANDIDATES snapshot producer, and a configured role
     token must hold exactly the write scope (never admin: role tokens live in host env files)."""
     from alt_agi.api.experiments import promoter_principals, runner_principals  # noqa: PLC0415
-    from alt_agi.api.provenance import _csv, agent_principals, deterministic_producers  # noqa: PLC0415
+    from alt_agi.services.provenance import _csv, agent_principals, deterministic_producers  # noqa: PLC0415
 
     problems = []
     for role, names in (
