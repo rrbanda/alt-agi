@@ -21,6 +21,7 @@ class _M(BaseModel):
 class LeverConfigEcho(_M):
     min_sessions: int
     min_applied_trades: int
+    min_nonzero_sessions: int = 10
     bootstrap_resamples: int
     confidence: float
     seed: int

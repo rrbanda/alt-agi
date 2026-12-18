@@ -30,11 +30,19 @@ def test_accepted_time_read_as_eastern():
 @pytest.mark.parametrize("filing,reason", [
     (_f("424B5"), "OFFERING_PRICED"),
     (_f("424B4"), "OFFERING_PRICED"),
+    (_f("25-NSE"), "DELISTING_FORM25"),
+])
+def test_debt_ambiguous_filings_are_observed_not_vetoed(filing, reason):
+    """424B5 takedowns / Form 25 can be debt series (EDGAR does not say): reported only."""
+    out = cv.assess([filing], sic="2834", since=SINCE, until=NOW)
+    assert out["veto"] is False and out["reasons"] == [] and out["observed"] == [reason]
+
+
+@pytest.mark.parametrize("filing,reason", [
     (_f("S-1"), "OFFERING_REGISTERED"),
     (_f("F-1"), "OFFERING_REGISTERED"),
     (_f("8-K", items=["3.02", "9.01"]), "UNREGISTERED_EQUITY_SALE"),
     (_f("8-K", items=["3.01"]), "DELISTING"),
-    (_f("25-NSE"), "DELISTING"),
     (_f("8-K", items=["4.02"]), "NON_RELIANCE"),
     (_f("8-K/A", items=["1.03"]), "BANKRUPTCY"),
     (_f("NT 10-Q"), "LATE_FILING"),
@@ -58,19 +66,22 @@ def test_routine_filings_do_not_veto(filing):
 
 
 def test_financial_issuer_prospectus_ignored_but_8k_items_count():
-    assert not cv.assess([_f("424B5")], sic="6021", since=SINCE, until=NOW)["veto"]
+    assert cv.assess([_f("424B5")], sic="6021", since=SINCE, until=NOW)["observed"] == []
     assert cv.assess([_f("8-K", items=["4.02"])], sic="6021", since=SINCE, until=NOW)["veto"]
-    assert cv.assess([_f("424B5")], sic="6798", since=SINCE, until=NOW)["veto"]   # REIT equity
+    assert cv.assess([_f("424B5")], sic="6798", since=SINCE, until=NOW)["observed"] == ["OFFERING_PRICED"]
 
 
 def test_time_window():
     before = _f("424B5", accepted="2030-01-02T15:30:00.000Z")     # during the prior session
     after_close = _f("424B5", accepted="2030-01-02T16:30:00.000Z")
     future = _f("424B5", accepted="2030-01-03T12:00:00.000Z")     # after `until` (11:00 ET)
-    assert not cv.assess([before], sic=None, since=SINCE, until=NOW)["veto"]
-    assert cv.assess([after_close], sic=None, since=SINCE, until=NOW)["veto"]
-    assert not cv.assess([future], sic=None, since=SINCE, until=NOW)["veto"]
-    assert not cv.assess([_f("424B5", accepted=None)], sic=None, since=SINCE, until=NOW)["veto"]
+    def hit(f):
+        o = cv.assess([f], sic=None, since=SINCE, until=NOW)
+        return bool(o["reasons"] or o["observed"])
+    assert not hit(before)
+    assert hit(after_close)
+    assert not hit(future)
+    assert not hit(_f("424B5", accepted=None))
 
 
 class FakeEdgar:
@@ -95,13 +106,13 @@ class FakeEdgar:
 
 async def test_check_symbols_statuses_and_cache():
     cv._clear_cache()
-    edgar = FakeEdgar({"AAAA": [_f("424B5")], "BBBB": [_f("10-Q")], "CCCC": []},
+    edgar = FakeEdgar({"AAAA": [_f("S-1")], "BBBB": [_f("10-Q")], "CCCC": []},
                       missing={"ETFX"}, broken={"CCCC"})
     out = await cv.check_symbols(SD, ["aaaa", "BBBB", "CCCC", "ETFX", "LOOKUPFAIL", "AAAA"],
                                  adapter=edgar, now=NOW)
     s = out["symbols"]
     assert list(s) == ["AAAA", "BBBB", "CCCC", "ETFX", "LOOKUPFAIL"]
-    assert out["vetoed"] == ["AAAA"] and s["AAAA"]["reasons"] == ["OFFERING_PRICED"]
+    assert out["vetoed"] == ["AAAA"] and s["AAAA"]["reasons"] == ["OFFERING_REGISTERED"]
     assert s["BBBB"]["status"] == "CHECKED" and not s["BBBB"]["veto"]
     assert s["CCCC"]["status"] == "UNAVAILABLE" and not s["CCCC"]["veto"]
     assert s["CCCC"]["error"] == "sec-edgar unavailable"
@@ -136,3 +147,29 @@ async def test_adapter_caches_all_tickers_and_returns_sic(monkeypatch):
     assert sum(u.endswith("company_tickers.json") for u in calls) == 1
     filings, meta, err = await a.fetch_submissions("0000000001")
     assert err is None and meta["sic"] == "2834" and filings[0]["form"] == "424B5"
+
+
+async def test_time_budget_marks_remaining_unavailable(monkeypatch):
+    cv._clear_cache()
+    monkeypatch.setattr(cv, "CHECK_BUDGET_SECONDS", 0.3)
+    monkeypatch.setattr(cv, "PER_SYMBOL_TIMEOUT_SECONDS", 0.2)
+
+    class Slow(FakeEdgar):
+        async def lookup_cik(self, symbol):
+            import asyncio
+            await asyncio.sleep(0.25)
+            return "0000000001", None
+    out = await cv.check_symbols(SD, ["AAAA", "BBBB", "CCCC"], adapter=Slow(), now=NOW)
+    assert all(r["status"] == "UNAVAILABLE" and not r["veto"] for r in out["symbols"].values())
+    assert any(r["error"] == "time budget exhausted" for r in out["symbols"].values())
+    cv._clear_cache()
+
+
+async def test_past_session_is_point_in_time():
+    cv._clear_cache()
+    late = _f("S-1", accepted="2030-01-03T17:30:00.000Z")   # after that session's close
+    edgar = FakeEdgar({"AAAA": [late]})
+    later = datetime(2030, 1, 10, 15, 0, tzinfo=timezone.utc)
+    out = await cv.check_symbols(SD, ["AAAA"], adapter=edgar, now=later)
+    assert out["vetoed"] == []
+    cv._clear_cache()

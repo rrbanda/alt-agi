@@ -147,6 +147,18 @@ def _active_run():
     return run
 
 
+def _writable_run(tool: str):
+    """The active run, refusing every write tool in a read-only (operator-copilot) run.
+    publish_advisory_analysis is the only write such a run has (its skill's only kind is
+    COPILOT_ANSWER, and REST provenance re-checks it)."""
+    from alt_agi.agent_tier.service import OPERATOR_COPILOT_SKILL  # noqa: PLC0415
+    run = _active_run()
+    if run.skill == OPERATOR_COPILOT_SKILL:
+        raise ToolError(f"{tool} is not available in a read-only operator-copilot run — answer with "
+                        "publish_advisory_analysis(analysis_kind=COPILOT_ANSWER) only")
+    return run
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1146,7 +1158,7 @@ async def publish_execution_analysis(
 ) -> PublishResult:
     from alt_agi.agent_tier.evidence import ledger  # noqa: PLC0415
     from alt_agi.contracts.core import ExecutionAnalysis  # noqa: PLC0415
-    run = _active_run()
+    run = _writable_run("publish_execution_analysis")
     entry = (await ledger().get_many([analytics_evidence_id])).get(analytics_evidence_id)
     if (entry is None or entry["run_id"] != run.run_id or entry.get("tool") != "get_execution_analytics"
             or not entry.get("payload_kept") or not isinstance((entry.get("payload") or {}).get("analytics"), dict)):
@@ -1182,7 +1194,7 @@ async def report_no_op(
     evidence_ids: EVIDENCE_IDS = Field(min_length=1),
 ) -> NoOpRecorded:
     from alt_agi.agent_tier.service import NoOpRefused, record_no_op  # noqa: PLC0415
-    run = _active_run()
+    run = _writable_run("report_no_op")
     try:
         await record_no_op(run.run_id, reason, list(evidence_ids))
     except NoOpRefused as exc:
@@ -1274,7 +1286,7 @@ async def create_experiment(
     variant: VariantInput | None = Field(
         default=None, description="The backtestable change: 1–3 catalog parameter overrides"),
 ) -> ExperimentCreated:
-    run = _active_run()
+    run = _writable_run("create_experiment")
     experiment_id = f"exp-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
     body = {
         "experiment_id": experiment_id, "hypothesis": hypothesis,
@@ -1355,7 +1367,7 @@ async def publish_experiment_result(
         min_length=1, max_length=50,
         description="Evidence ids of the evaluation output(s) the metrics were read from"),
 ) -> ResultPublished:
-    run = _active_run()
+    run = _writable_run("publish_experiment_result")
     result_id = f"res-{run.run_id[4:16]}-{uuid.uuid4().hex[:8]}"
     named = {f"baseline_metrics.{k}": v for k, v in baseline_metrics.items()}
     named |= {f"variant_metrics.{k}": v for k, v in variant_metrics.items()}

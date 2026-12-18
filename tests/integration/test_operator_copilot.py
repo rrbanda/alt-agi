@@ -84,7 +84,21 @@ async def test_ask_answer_rejections_and_no_experiments(db, client):
         cat = (await _call(sess, "get_experiment_catalog", {}))["evidence_id"]
         # the run may not queue a backtest
         res = await sess.call_tool("create_experiment", _experiment_args(cat, {"rvol_min": 1.5}))
-        assert res.isError and ("EXPERIMENT_RUN_LIMIT" in res.content[0].text or "max_per_run" in res.content[0].text)
+        assert res.isError and "read-only operator-copilot" in res.content[0].text
+        # a NOT_RUNNABLE (free-text) experiment is refused too — not only QUEUED ones
+        bad = _experiment_args(cat, {"rvol_min": 1.5})
+        bad.pop("variant")
+        res = await sess.call_tool("create_experiment", bad)
+        assert res.isError and "read-only operator-copilot" in res.content[0].text
+        # every other write tool is refused in the MCP layer
+        for tool, args in (("publish_execution_analysis", {"summary": "s", "analytics_evidence_id": ev}),
+                           ("report_no_op", {"reason": "nothing", "evidence_ids": [ev]}),
+                           ("publish_experiment_result", {
+                               "experiment_id": "exp-x", "baseline_metrics": {}, "variant_metrics": {},
+                               "sample_size": 1, "evidence_ids": [ev]})):
+            res = await sess.call_tool(tool, args)
+            assert res.isError and "read-only operator-copilot" in res.content[0].text, (
+                tool, res.content[0].text[:300])
         # proposals are refused
         msg = await _refused(sess, _ask_answer(ev, text="Here you go.", proposals=[
             {"experiment_id": "exp-x", "parameters": {"rvol_min": 1.5}, "rationale": "x"}]))
@@ -118,3 +132,20 @@ def test_schedule_refuses_operator_copilot(monkeypatch):
     monkeypatch.setattr(settings, "AGENT_SCHEDULE", "operator-copilot@17:00")
     with pytest.raises(ValueError, match="on-demand only"):
         service.parse_schedule()
+
+
+async def test_rest_refuses_writes_citing_a_read_only_run(db, client):
+    """Defense in depth: even a direct REST write (bypassing the MCP tools) that cites the
+    operator-copilot run is refused by provenance."""
+    from alt_agi.api.provenance import read_only_run_error
+    await _ask_run("agr_operator00002")
+    assert read_only_run_error("agr_operator00002", typed_output_type="AdvisoryAnalysis",
+                               analysis_kind="COPILOT_ANSWER") is None
+    assert read_only_run_error("agr_operator00002", typed_output_type="ExecutionAnalysis")
+    assert read_only_run_error("agr_operator00002")                 # experiments / results
+    assert read_only_run_error("agr_other", typed_output_type="ExecutionAnalysis") is None
+    body = {"experiment_id": "exp-ro", "hypothesis": "h", "baseline_strategy_id": "ALT-ORB-01",
+            "created_at": "2030-01-02T21:00:00Z", "model_id": "hermes-agent",
+            "producer_run_id": "agr_operator00002"}
+    r = await client.post("/v1/experiments", json=body, headers=H(HERMES_TOK))
+    assert r.status_code in (403, 422) and "read-only operator-copilot" in r.text

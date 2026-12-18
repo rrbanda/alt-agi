@@ -132,3 +132,19 @@ async def test_forward_window_without_regime_sessions_is_not_a_failure(db):
     ExperimentLoopRepo._forward_fail_sync(db._db, "e-err", "RuntimeError: boom", now, 3)
     st = _state("e-err")
     assert st["attempts"] == 2 and st["checked_through"] is None
+
+
+
+def test_playbook_rejects_not_backtestable_and_fidelity_blocked():
+    cat = {**PB_CATALOG,
+           "params": [*[p for p in PB_CATALOG["params"] if p["name"] != "breakeven_at_r"],
+                      {"name": "breakeven_at_r", "type": "enum", "current": "none",
+                       "choices": ["none", "0.5", "1.0"], "fidelity_ok": False}],
+           "fidelity": {"status": "partial", "gaps": [{"text": "breakeven bar-resolution", "affects": ["breakeven_at_r"]}]},
+           "not_backtestable": [*PB_CATALOG["not_backtestable"], "eod_exit_min_before_close"]}
+    _, r1 = validate_variant({"base_preset": "production", "overrides": {},
+                              "playbook": {"when": "vix_stress", "set": {"breakeven_at_r": "1.0"}}}, cat)
+    assert any("fidelity_ok is false" in r for r in r1)
+    _, r2 = validate_variant({"base_preset": "production", "overrides": {},
+                              "playbook": {"when": "vix_stress", "set": {"eod_exit_min_before_close": 25}}}, cat)
+    assert any("not backtestable" in r for r in r2)

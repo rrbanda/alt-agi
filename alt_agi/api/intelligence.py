@@ -504,10 +504,12 @@ async def create_intelligence(
             f"principal {producer!r} may not publish model_id='deterministic' "
             f"(reserved for: {sorted(deterministic_producers)})"
         ))
+    _typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
     prov_errors = await provenance_errors(
         producer=producer, model_id=claimed_model,
         producer_run_id=body.get("producer_run_id"),
         typed_output_type=body.get("typed_output_type", ""),
+        analysis_kind=_typed.get("analysis_kind"),
     )
     if not prov_errors:
         prov_errors = await grounding_errors(

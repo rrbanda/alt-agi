@@ -8,7 +8,7 @@ catalyst:
 ==========================  ==========================================================
 reason                      rule
 ==========================  ==========================================================
-OFFERING_PRICED             424B1 / 424B4 / 424B5 prospectus (priced offering or shelf
+OFFERING_PRICED †           424B1 / 424B4 / 424B5 prospectus (priced offering or shelf
                             takedown). Not 424B2 / 424B3: banks file 424B2 structured-note
                             supplements daily and 424B3 is mostly resale/merger paperwork.
                             Ignored for financial issuers (SIC 6000–6299: banks, credit,
@@ -16,11 +16,20 @@ OFFERING_PRICED             424B1 / 424B4 / 424B5 prospectus (priced offering or
 OFFERING_REGISTERED         S-1 / F-1 (new registration statement, not amendments; not
                             S-3 / S-3ASR shelves, which are routine for large caps)
 UNREGISTERED_EQUITY_SALE    8-K item 3.02 (PIPE / private placement: dilution)
-DELISTING                   8-K item 3.01, or Form 25 / 25-NSE
+DELISTING                   8-K item 3.01 (notice of delisting / listing-rule failure)
+DELISTING_FORM25 †          Form 25 / 25-NSE
 NON_RELIANCE                8-K item 4.02 (prior financial statements cannot be relied on)
 BANKRUPTCY                  8-K item 1.03
 LATE_FILING                 NT 10-K / NT 10-Q / NT 20-F
 ==========================  ==========================================================
+
+† Observe-only (reported in ``observed``, never vetoes): EDGAR submissions do not say
+whether a 424B5 takedown or a Form 25 concerns equity or a debt series, so these reasons
+would block good large-cap entries on routine debt paperwork until measured.
+
+Budget: the whole request is bounded (CHECK_BUDGET_SECONDS, under the worker's timeout);
+symbols not checked in time are UNAVAILABLE (fail open). A past session is evaluated as of
+its close (point-in-time).
 
 Fail open: a symbol whose filings cannot be fetched is ``UNAVAILABLE`` and not vetoed
 (the veto only ever removes AI influence from the decision to skip; an outage must not
@@ -48,7 +57,13 @@ DELISTING_FORMS = frozenset({"25", "25-NSE"})
 ITEM_REASONS = {"3.02": "UNREGISTERED_EQUITY_SALE", "3.01": "DELISTING",
                 "4.02": "NON_RELIANCE", "1.03": "BANKRUPTCY"}
 REASONS = ("OFFERING_PRICED", "OFFERING_REGISTERED", "UNREGISTERED_EQUITY_SALE", "DELISTING",
-           "NON_RELIANCE", "BANKRUPTCY", "LATE_FILING")
+           "DELISTING_FORM25", "NON_RELIANCE", "BANKRUPTCY", "LATE_FILING")
+# Reported but NOT vetoing: EDGAR submissions do not say whether a 424B5 takedown or a Form 25
+# concerns equity or a debt series (a maturing note's Form 25, a corporate bond takedown), so
+# these would sticky-block good large-cap entries. Observed until measured.
+OBSERVE_ONLY: frozenset[str] = frozenset({"OFFERING_PRICED", "DELISTING_FORM25"})
+CHECK_BUDGET_SECONDS = 12.0      # whole request: under the worker's 20 s timeout
+PER_SYMBOL_TIMEOUT_SECONDS = 4.0
 FINANCIAL_SIC = range(6000, 6300)
 MAX_SYMBOLS = 30
 CACHE_TTL_SECONDS = 90.0
@@ -103,7 +118,7 @@ def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
         if form in LATE_FILING_FORMS:
             hit.append("LATE_FILING")
         if form in DELISTING_FORMS:
-            hit.append("DELISTING")
+            hit.append("DELISTING_FORM25")
         if form.startswith("8-K"):
             for item in f.get("items") or []:
                 r = ITEM_REASONS.get(str(item).strip())
@@ -114,7 +129,9 @@ def assess(filings: list[dict[str, Any]], *, sic: Any, since: datetime,
             matched.append({"form": form, "items": list(f.get("items") or []),
                             "accepted_at": f.get("accepted_at"),
                             "accession_no": f.get("accession_no"), "reasons": sorted(set(hit))})
-    return {"veto": bool(reasons), "reasons": [r for r in REASONS if r in reasons], "matched": matched}
+    vetoing = [r for r in REASONS if r in reasons and r not in OBSERVE_ONLY]
+    observed = [r for r in REASONS if r in reasons and r in OBSERVE_ONLY]
+    return {"veto": bool(vetoing), "reasons": vetoing, "observed": observed, "matched": matched}
 
 
 # ── service (EDGAR, cached) ───────────────────────────────────────────────────
@@ -143,12 +160,12 @@ async def _check_one(adapter: Any, symbol: str, session_date: date, since: datet
     cik, err = await adapter.lookup_cik(symbol)
     if cik is None:
         out = {"status": "UNAVAILABLE" if err else "NOT_FOUND", "veto": False, "reasons": [],
-               "matched": [], "error": _err_text(err)}
+               "observed": [], "matched": [], "error": _err_text(err)}
     else:
         filings, meta, ferr = await adapter.fetch_submissions(cik)
         if ferr:
-            out = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "matched": [],
-                   "error": _err_text(ferr)}
+            out = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
+                   "matched": [], "error": _err_text(ferr)}
         else:
             out = {"status": "CHECKED", **assess(filings, sic=(meta or {}).get("sic"), since=since,
                                                   until=now), "error": None}
@@ -165,14 +182,27 @@ async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any 
         adapter = SecEdgarAdapter()
     now = now or datetime.now(timezone.utc)
     since = window_start(session_date)
+    # point-in-time: a past session is evaluated as of its close, never with later filings
+    close = session_close_et(session_date)
+    until = min(now, close.astimezone(timezone.utc)) if close is not None else now
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and s.strip()))[:MAX_SYMBOLS]
     results: dict[str, dict[str, Any]] = {}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CHECK_BUDGET_SECONDS
     for s in syms:  # sequential: the adapter enforces SEC's courtesy throttle
+        left = deadline - loop.time()
+        if left <= 0.2:
+            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
+                          "matched": [], "error": "time budget exhausted",
+                          "checked_at": now.isoformat()}
+            continue
         try:
-            results[s] = await asyncio.wait_for(_check_one(adapter, s, session_date, since, now), 15)
+            results[s] = await asyncio.wait_for(
+                _check_one(adapter, s, session_date, since, until),
+                min(PER_SYMBOL_TIMEOUT_SECONDS, left))
         except Exception as exc:  # noqa: BLE001 — one symbol never fails the batch
-            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "matched": [],
-                          "error": type(exc).__name__, "checked_at": now.isoformat()}
+            results[s] = {"status": "UNAVAILABLE", "veto": False, "reasons": [], "observed": [],
+                          "matched": [], "error": type(exc).__name__, "checked_at": now.isoformat()}
     limitations = []
     n_unavail = sum(1 for r in results.values() if r["status"] == "UNAVAILABLE")
     if n_unavail:
@@ -183,6 +213,8 @@ async def check_symbols(session_date: date, symbols: list[str], *, adapter: Any 
         "window_start": since.isoformat(),
         "as_of": now.isoformat(),
         "vetoed": sorted(s for s, r in results.items() if r["veto"]),
+        "observed": sorted(s for s, r in results.items() if r.get("observed")),
+        "observe_only_reasons": sorted(OBSERVE_ONLY),
         "symbols": results,
         "limitations": limitations,
         "source_type": "PUBLIC_OBSERVATION",

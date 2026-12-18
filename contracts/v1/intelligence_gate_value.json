@@ -127,8 +127,18 @@
           "title": "Doubtful Sizing Applied",
           "type": "boolean"
         },
+        "min_doubtful_trades": {
+          "default": 30,
+          "title": "Min Doubtful Trades",
+          "type": "integer"
+        },
         "min_gated_trades": {
           "title": "Min Gated Trades",
+          "type": "integer"
+        },
+        "min_nonzero_sessions": {
+          "default": 10,
+          "title": "Min Nonzero Sessions",
           "type": "integer"
         },
         "min_sessions": {
@@ -521,12 +531,22 @@
     "GateVerdictBlock": {
       "additionalProperties": false,
       "properties": {
+        "doubtful_trades": {
+          "default": 0,
+          "title": "Doubtful Trades",
+          "type": "integer"
+        },
         "evaluable_sessions": {
           "title": "Evaluable Sessions",
           "type": "integer"
         },
         "gated_trades": {
           "title": "Gated Trades",
+          "type": "integer"
+        },
+        "nonzero_sessions": {
+          "default": 0,
+          "title": "Nonzero Sessions",
           "type": "integer"
         },
         "reason": {

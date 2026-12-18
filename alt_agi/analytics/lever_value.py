@@ -109,6 +109,9 @@ CAVEATS: list[str] = [
 class LeverValueConfig:
     min_sessions: int = 20
     min_applied_trades: int = 10
+    # sessions where the lever changed P&L (a bootstrap over mostly-zero sessions is
+    # anti-conservative)
+    min_nonzero_sessions: int = 10
     bootstrap_resamples: int = 5000
     confidence: float = 0.95
     seed: int = 1729
@@ -150,9 +153,11 @@ def _verdict(effects: list[float], n_applied: int, cfg: LeverValueConfig) -> dic
                              confidence=cfg.confidence, seed=cfg.seed)
     n = len(effects)
     pct = int(cfg.confidence * 100)
-    if n < cfg.min_sessions or n_applied < cfg.min_applied_trades:
-        v, why = "COLLECTING", (f"{n} evaluable session(s) (need {cfg.min_sessions}) and {n_applied} applied "
-                                f"trade(s) (need {cfg.min_applied_trades})")
+    n_nonzero = sum(1 for e in effects if e != 0)
+    if n < cfg.min_sessions or n_applied < cfg.min_applied_trades or n_nonzero < cfg.min_nonzero_sessions:
+        v, why = "COLLECTING", (f"{n} evaluable session(s) (need {cfg.min_sessions}), {n_applied} applied "
+                                f"trade(s) (need {cfg.min_applied_trades}) and {n_nonzero} session(s) where "
+                                f"the lever changed P&L (need {cfg.min_nonzero_sessions})")
     elif all(e == 0 for e in effects):
         v, why = "NO_DETECTABLE_EFFECT", "the lever never changed a traded size in the window"
     elif boot["ci_low"] is None:
@@ -305,6 +310,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
                    "first_session": sessions[0] if sessions else None,
                    "last_session": sessions[-1] if sessions else None},
         "config": {"min_sessions": cfg.min_sessions, "min_applied_trades": cfg.min_applied_trades,
+                   "min_nonzero_sessions": cfg.min_nonzero_sessions,
                    "bootstrap_resamples": cfg.bootstrap_resamples, "confidence": cfg.confidence,
                    "seed": cfg.seed},
         "levers": levers_out,

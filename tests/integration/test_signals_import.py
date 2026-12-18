@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from alt_agi.agent_tier import post_close_import
 from alt_agi.analytics.lever_value import signal_counts
 from alt_agi.config import settings
@@ -86,3 +88,24 @@ async def test_registry_reports_blocked_and_skipped(db, client, monkeypatch):
     assert lv["catalyst_veto"]["n_skipped_signals"] == 1
     assert lv["eligibility_exclusion"]["n_skipped_signals"] == 1
     assert body["data_availability"]["signal_sessions"] == 1
+
+
+@pytest.mark.real_trade_outcome_wait
+async def test_import_waits_for_trade_outcome_without_consuming_attempts(db, monkeypatch):
+    from alt_agi.api.snapshots import snapshot_row
+    monkeypatch.setattr(settings, "BACKEND_BASE_URL", "http://reader:8000")
+    monkeypatch.setattr(post_close_import, "RETRY_SECONDS", 0.0)
+    fake = SignalsBackend()
+    st = await post_close_import.maybe_import(AT, adapter=fake)
+    state = post_close_import._initial(SD)
+    assert state["status"] == "pending" and "TRADE_OUTCOME" in state["detail"]
+    assert state["attempts"] == 0 and state.get("waits", 0) >= 1
+    assert st["status"] != "complete"
+    body = {"snapshot_id": "to-wait", "snapshot_type": "TRADE_OUTCOME",
+            "context": {**FX["decision_export"]["context"], "session_date": SD},
+            "observed_at": f"{SD}T21:06:00Z", "available_at": f"{SD}T21:06:00Z", "quality": "COMPLETE",
+            "payload": {"session_date": SD, "closed_trades": []}, "source_ref": "test"}
+    assert await SnapshotRepo(db).insert(snapshot_row(body)) == "created"
+    st = await post_close_import.maybe_import(AT, adapter=fake)
+    state = post_close_import._initial(SD)
+    assert state["status"] == "complete" and state["trade_outcome_id"] == "to-wait"

@@ -27,6 +27,8 @@ class GateWindow(_M):
 class GateConfigEcho(_M):
     min_sessions: int
     min_gated_trades: int
+    min_doubtful_trades: int = 30
+    min_nonzero_sessions: int = 10
     bootstrap_resamples: int
     confidence: float
     seed: int
@@ -51,6 +53,8 @@ class GateVerdictBlock(_M):
     reason: str
     evaluable_sessions: int
     gated_trades: int
+    doubtful_trades: int = 0      # the only trades the gate can change (approved effect is 0)
+    nonzero_sessions: int = 0     # complete sessions whose gate effect is not 0
     sessions_helped: int
     sessions_hurt: int
     sessions_neutral: int
