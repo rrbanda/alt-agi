@@ -186,6 +186,24 @@ class AgentRunRepo:
             ).fetchall()
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
+    async def active_count(self, *, trigger: str, requested_by: str) -> int:
+        """Queued / running runs of ``trigger`` requested by ``requested_by`` (copilot in-flight cap)."""
+        def _do():
+            return self._db._db.execute(
+                "SELECT COUNT(*) FROM agent_runs WHERE trigger=? AND requested_by=? "
+                "AND status IN ('queued','running')", [trigger, requested_by]).fetchone()[0]
+        return int(await self._db.run_async(_do))
+
+    async def get_by_request(self, *, trigger: str, request_id: str) -> dict[str, Any] | None:
+        """The run of ``trigger`` whose args.request_id is ``request_id`` (copilot requests)."""
+        def _do():
+            return self._db._db.execute(
+                f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE trigger=? "
+                "AND json_extract_string(args, '$.request_id')=? ORDER BY started_at DESC LIMIT 1",
+                [trigger, request_id]).fetchone()
+        row = await self._db.run_async(_do)
+        return _row_to_dict(row) if row else None
+
     async def usage_since(self, since: datetime) -> list[dict[str, Any]]:
         """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
         def _do():

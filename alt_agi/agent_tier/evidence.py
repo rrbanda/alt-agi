@@ -42,7 +42,8 @@ names (S&P 500, Nasdaq-100, Russell 2000), the unit constants 0/1/2/100/252/365/
 hypothesis ``test_plan``, ``open_questions`` and ``limitations``. ExecutionAnalysis
 numbers must equal the ``analytics`` of a cited ``get_execution_analytics`` evidence entry.
 SESSION_DEBRIEF ``trade_explanations`` ("explain my day") are checked against the cited
-TRADE_OUTCOME read — see agent_tier/trade_explanations.py.
+TRADE_OUTCOME read — see agent_tier/trade_explanations.py. A COPILOT_ANSWER's proposals,
+fragments and numbers are checked by agent_tier/copilot.py.
 """
 from __future__ import annotations
 
@@ -785,6 +786,13 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
                 errors.append(f"trade_explanations[{i}] has empty grounded_in — every explanation must cite "
                               "evidence ids from this run's ledger (the TRADE_OUTCOME read for entered trades)")
             claim_refs.append((f"trade_explanations[{i}].grounded_in", grounded))
+        if typed.get("analysis_kind") == "COPILOT_ANSWER":
+            answer = typed.get("copilot_answer") if isinstance(typed.get("copilot_answer"), dict) else {}
+            grounded = _ids(answer.get("grounded_in"))
+            if not grounded:
+                errors.append("copilot_answer.grounded_in is empty — the answer must cite evidence ids "
+                              "from this run's ledger (at least the get_experiment_catalog read)")
+            claim_refs.append(("copilot_answer.grounded_in", grounded))
         errors += await _reviewed_errors(_ids(typed.get("reviewed_record_ids")))
     elif tot == "ExecutionAnalysis":
         claim_refs.append(("typed_output.evidence_ids", _ids(typed.get("evidence_ids"))))
@@ -818,6 +826,10 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
             environment=scope.environment if scope is not None else ctx.get("environment"),
             strategy_id=scope.strategy_id if scope is not None else ctx.get("strategy_id"),
             args_values=payload_values(scope.args).all() if scope is not None and scope.args else None)
+        if typed.get("analysis_kind") == "COPILOT_ANSWER":
+            from alt_agi.agent_tier.copilot import copilot_answer_errors  # noqa: PLC0415
+            errors += await copilot_answer_errors(typed, intelligence_id=body.get("intelligence_id"),
+                                                  run_id=run_id, scope=scope, entries=own)
     return errors
 
 

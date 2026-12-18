@@ -25,6 +25,7 @@ def test_all_contract_files_exist():
         "experiment_result.json",
         "intelligence_consumption_event.json",
         "trade_outcome_feedback.json",
+        "copilot_answer.json",
         "index.json",
     ]
     for fname in expected:

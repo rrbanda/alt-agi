@@ -39,6 +39,12 @@ How an agent proposal becomes a deterministic backtest: the runner's parameter c
 
 ---
 
+### [Strategy Copilot](strategy-copilot.md)
+
+Ask in plain English, get 0–3 experiments strictly from the backtest catalog plus a plain-language answer: what was proposed, what was not possible and why, and a proof-card link per experiment. The request is untrusted data, the catalog check is the hard boundary, verdicts stay deterministic and nothing is auto-applied.
+
+---
+
 ### [Typed Outputs](typed-outputs.md)
 
 All 16 typed output types with field tables and example JSON. Covers what each type means, which skill produces it, and how to filter by `typed_output_type` in queries. Includes `MarketRegimeAssessment`, `CatalystAssessment`, `CandidateRanking`, `TradeSignal`, `PositionSizeRecommendation`, and 11 others.

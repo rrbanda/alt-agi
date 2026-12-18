@@ -57,6 +57,7 @@ from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
+from alt_agi.api.copilot import router as copilot_router
 from alt_agi.api.agent_value import router as agent_value_router
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL, TokenConfigError, configured_tokens, known_default_tokens_in_use, require_token,
@@ -191,6 +192,12 @@ def _experiment_role_problems(tokens=()) -> list[str]:
     clash = sorted(workers & roles)
     if clash:
         problems.append(f"ALT_AGI_WORKER_ALERT_PRINCIPALS {clash} are role principals (confined)")
+    # Strategy Copilot requesters: human / UI identities only — an agent would spawn its own runs,
+    # a role principal is confined away from the endpoint, a deterministic producer is the pipeline.
+    clash = sorted(set(settings.copilot_principals) & (agent_principals() | deterministic_producers() | roles))
+    if clash:
+        problems.append(f"ALT_AGI_COPILOT_PRINCIPALS {clash} overlap agent / role principals or "
+                        "deterministic producers")
     clash = sorted(roles & _csv(settings.CANDIDATE_SNAPSHOT_PRODUCERS))
     if clash:
         problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
@@ -458,6 +465,7 @@ app.include_router(backup_router)
 app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
 app.include_router(agent_runs_router)
+app.include_router(copilot_router)
 app.include_router(agent_value_router)
 
 # MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route

@@ -239,7 +239,12 @@ only on automatic signals — no human reviews needed:
   `experiments_evaluated` / `experiments_improved` from
   `alt_agi.storage.experiments_eval.experiment_outcome_counts(db)` (verdicts in
   `experiment_lifecycle`, agent-proposed `agr_…` experiments only; +1 per forward-confirmed and
-  −1 per reverted promotion — see [Experiment loop](experiment-loop.md)); never
+  −1 per reverted promotion — see [Experiment loop](experiment-loop.md));
+  `experiments.by_origin` splits the proposals into `copilot` (created by a
+  [Strategy Copilot](strategy-copilot.md) run — a human asked) and `autonomous` (every other
+  skill). Copilot-origin experiments **count** toward the verdict like any other `agr_…`
+  experiment: the agent designed the variant and the verdict is the same deterministic one;
+  `by_origin` lets a reader discount them; never
   inferred from proposal status, a spec field or an agent-reported `acceptance_met`; `tokens_per_confirmed_defect` (cost proxy);
   `median_hours_to_settle` (defect created → issue closure synced).
 - **Verdict**:

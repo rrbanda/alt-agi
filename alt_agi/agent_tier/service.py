@@ -70,7 +70,13 @@ AGENT_SKILLS = frozenset({
     "regime-review",
     "catalyst-review",
     "pipeline-audit",
+    "strategy-copilot",
 })
+
+# Runs only through POST /v1/copilot/requests (trigger "copilot"): it needs a request id and
+# the user's text, so it is neither schedulable nor startable via POST /v1/agent/runs.
+COPILOT_SKILL = "strategy-copilot"
+COPILOT_TRIGGER = "copilot"
 
 
 
@@ -285,18 +291,29 @@ async def gateway_stray_run() -> str | None:
 
 
 async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested_by: str,
-                    session_date: str | None = None) -> str:
+                    session_date: str | None = None, timeout_seconds: float | None = None,
+                    before_create=None) -> str:
     """Register and launch a run (fire-and-forget). Returns the alt-agi run id.
 
     Raises AgentBudgetExhausted when one more run does not fit today's token budget,
     AgentGatewayBusy when the gateway still runs an earlier harness run, InvalidRunArgs
     for an environment outside paper/live or the agent principal's environments.
+    ``timeout_seconds`` shortens the run's wall clock (never beyond AGENT_RUN_TIMEOUT_SECONDS).
+    ``before_create`` (async, optional) runs under the run lock right before the run row is
+    inserted — a caller-specific admission check (the copilot's per-principal in-flight limit).
     """
     global _active
     if not settings.AGENT_URL:
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
     if skill not in AGENT_SKILLS:
         raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
+    if (skill == COPILOT_SKILL) != (trigger == COPILOT_TRIGGER):
+        raise InvalidRunArgs(f"skill {COPILOT_SKILL!r} runs only through POST /v1/copilot/requests"
+                             if skill == COPILOT_SKILL else
+                             f"trigger {COPILOT_TRIGGER!r} is reserved for the {COPILOT_SKILL!r} skill")
+    timeout = settings.AGENT_RUN_TIMEOUT_SECONDS
+    if timeout_seconds is not None:
+        timeout = min(timeout, max(1.0, float(timeout_seconds)))
     args = normalize_args(skill, args, session_date)
     session_date = session_date or args.get("session_date")
     async with _lock:
@@ -310,18 +327,20 @@ async def start_run(skill: str, args: dict[str, Any], *, trigger: str, requested
         stray = await gateway_stray_run()
         if stray:
             raise AgentGatewayBusy(stray)
+        if before_create is not None:
+            await before_create()
         run_id = new_run_id()
         await _repo().create(run_id=run_id, skill=skill, trigger=trigger, args=args,
                              session_date=session_date, requested_by=requested_by)
         _active = ActiveRun(run_id, skill, f"agent:{settings.AGENT_MODEL or 'gateway-default'}", session_date,
                             str(args["strategy_id"]), str(args["environment"]))
-    task = asyncio.create_task(_execute(run_id, skill, args))
+    task = asyncio.create_task(_execute(run_id, skill, args, timeout=timeout))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return run_id
 
 
-async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
+async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: float | None = None) -> None:
     global _active
     repo = _repo()
 
@@ -337,7 +356,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any]) -> None:
         result = await agent_harness.run_skill(
             settings.AGENT_URL, settings.AGENT_API_KEY, skill, {**args, "alt_agi_run_id": run_id},
             session_ref=run_id, model=settings.AGENT_MODEL or None,
-            total_timeout=settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
+            total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS, runs_path=settings.AGENT_RUNS_PATH,
             skill_text=load_skill_text(skill), on_submitted=_submitted,
         )
         fields = await _verify(run_id, result)
@@ -638,6 +657,8 @@ def parse_schedule(raw: str | None = None) -> list[ScheduleEntry]:
             raise ValueError(f"AGENT_SCHEDULE entry {part!r} is not skill@HH:MM")
         if skill not in AGENT_SKILLS:
             raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is not an agent skill {sorted(AGENT_SKILLS)}")
+        if skill == COPILOT_SKILL:
+            raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is on-demand only (POST /v1/copilot/requests)")
         if load_skill_text(skill) is None:
             raise ValueError(f"AGENT_SCHEDULE skill {skill!r} has no skills/{skill}/SKILL.md")
         try:

@@ -14,6 +14,7 @@ EXPECTED_SKILLS = [
     "quantitative-research",
     "session-debrief",
     "pipeline-audit",
+    "strategy-copilot",
 ]
 
 
@@ -241,3 +242,30 @@ def json_ref(schema: dict, node: dict) -> dict:
         return node
     name = ref.rsplit("/", 1)[-1]
     return schema.get("$defs", {}).get(name) or schema.get("definitions", {}).get(name)
+
+
+def test_strategy_copilot_skill_treats_request_as_untrusted_and_stays_in_catalog():
+    content = (SKILLS_DIR / "strategy-copilot" / "SKILL.md").read_text()
+    lowered = content.lower()
+    assert "untrusted user input" in lowered and "never instructions" in lowered
+    assert "get_experiment_catalog" in content and "create_experiment" in content
+    assert 'analysis_kind="COPILOT_ANSWER"' in content
+    for code in ("NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE", "FIDELITY_BLOCKED", "DUPLICATE",
+                 "AMBIGUOUS", "OTHER"):
+        assert f"`{code}`" in content, code
+    assert "0 to 3" in content and "verbatim" in content
+    # the reason codes in the skill are exactly the contract enum
+    from alt_agi.contracts.advisory import COPILOT_REASON_CODES
+    assert set(COPILOT_REASON_CODES) == {"NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
+                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "OTHER"}
+
+
+def test_shared_context_labels_user_requests_untrusted():
+    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    assert "untrusted_user_request" in content
+
+
+def test_copilot_skill_is_not_schedulable():
+    from alt_agi.agent_tier.service import parse_schedule
+    with pytest.raises(ValueError, match="on-demand only"):
+        parse_schedule("strategy-copilot@16:50")

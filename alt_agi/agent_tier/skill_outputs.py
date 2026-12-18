@@ -86,6 +86,10 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # Scheduled research slot: one runnable experiment variant, or a justified no-op.
     "strategy-optimization": SkillSpec(kinds=("STRATEGY_PROPOSAL",), experiments=True,
                                        no_op_rule="experiment_queue"),
+    # On-demand Strategy Copilot (POST /v1/copilot/requests only): 0–3 catalog experiments
+    # and exactly one COPILOT_ANSWER. Experiments alone do not verify the run — the user
+    # needs the answer; no no-op (an answer that proposes nothing is still an answer).
+    "strategy-copilot": SkillSpec(kinds=("COPILOT_ANSWER",)),
 }
 
 

@@ -44,7 +44,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
 from alt_agi.contracts.advisory import (
-    AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation, TradeExplanation,
+    AdvisoryKind, AuditCheck, CopilotNotPossible, CopilotProposal, Defect, Hypothesis, Observation,
+    TradeExplanation,
 )
 from alt_agi.contracts.core import SnapshotType
 
@@ -957,7 +958,28 @@ async def get_market_data(
 
 AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-analysis",
                      "portfolio-analysis", "quantitative-research", "strategy-optimization",
-                     "regime-review", "catalyst-review", "pipeline-audit"]
+                     "regime-review", "catalyst-review", "pipeline-audit", "strategy-copilot"]
+
+
+class CopilotAnswerInput(BaseModel):
+    """COPILOT_ANSWER payload (skill strategy-copilot). request_id is stamped from the run."""
+    model_config = {"extra": "forbid"}
+
+    answer_text: str = Field(min_length=1, max_length=4000,
+                             description="Plain-English answer for a non-quant reader")
+    proposals: list[CopilotProposal] = Field(
+        default_factory=list, max_length=3,
+        description="Experiments THIS run created with create_experiment: experiment_id, parameters = "
+                    "exactly its variant overrides, rationale")
+    not_possible: list[CopilotNotPossible] = Field(
+        default_factory=list, max_length=10,
+        description="Parts of the request that did not become an experiment: request_fragment (verbatim "
+                    "quote of the request), reason_code (NOT_IN_CATALOG|OUT_OF_BOUNDS|NOT_BACKTESTABLE|"
+                    "FIDELITY_BLOCKED|DUPLICATE|AMBIGUOUS|OTHER), reason")
+    grounded_in: EVIDENCE_IDS = Field(
+        min_length=1, description="Evidence ids of this run, including the get_experiment_catalog read")
+    request_id: str | None = Field(default=None, max_length=64,
+                                   description="omit (stamped from the run) or the run's request_id")
 
 
 @mcp.tool(description=(
@@ -968,7 +990,10 @@ AgentSkill = Literal["session-debrief", "performance-evaluation", "execution-ana
     "statement must appear in the evidence it cites (use calc for derived values). checks / defects are "
     "for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected "
     "record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are "
-    "added to reviewed_record_ids."))
+    "added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skill strategy-copilot): "
+    "the answer to the user's request, listing exactly the experiments this run created (parameters = "
+    "their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in "
+    "incl. the get_experiment_catalog read; request_id is stamped from the run."))
 async def publish_advisory_analysis(
     ctx: Context,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
@@ -988,6 +1013,7 @@ async def publish_advisory_analysis(
     checks: list[AuditCheck] = Field(default_factory=list, max_length=60),
     defects: list[Defect] = Field(default_factory=list, max_length=30),
     trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60),
+    copilot_answer: CopilotAnswerInput | None = None,
 ) -> PublishResult:
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
     run = _active_run()
@@ -1002,6 +1028,18 @@ async def publish_advisory_analysis(
     if trade_explanations and kind != AdvisoryKind.SESSION_DEBRIEF.value:
         raise ToolError("trade_explanations are only accepted for analysis_kind SESSION_DEBRIEF "
                         "(skill session-debrief, publish_session_debrief)")
+    copilot: dict[str, Any] | None = None
+    if kind == AdvisoryKind.COPILOT_ANSWER.value:
+        if copilot_answer is None:
+            raise ToolError("analysis_kind COPILOT_ANSWER needs copilot_answer")
+        scope = await _run_scope(run)
+        request_id = (scope.args or {}).get("request_id")
+        if copilot_answer.request_id and copilot_answer.request_id != request_id:
+            raise _mismatch("request_id", copilot_answer.request_id, request_id)
+        copilot = {**copilot_answer.model_dump(exclude={"request_id"}), "request_id": request_id}
+    elif copilot_answer is not None:
+        raise ToolError("copilot_answer is only accepted for analysis_kind COPILOT_ANSWER "
+                        "(skill strategy-copilot)")
     reviewed = list(dict.fromkeys([*reviewed_record_ids,
                                    *(r for item in [*checks, *defects] for r in item.record_ids)]))
     typed = {
@@ -1017,10 +1055,12 @@ async def publish_advisory_analysis(
         typed["defects"] = [d.model_dump() for d in defects]
     if trade_explanations:
         typed["trade_explanations"] = [t.model_dump() for t in trade_explanations]
+    if copilot is not None:
+        typed["copilot_answer"] = copilot
     return await _publish_record(
         ctx, typed_output_type="AdvisoryAnalysis", typed_output=typed, summary=summary,
         cited_evidence=_claim_ids(observations, hypotheses, disagreements, checks, defects, trade_explanations)
-        + list(evidence_ids),
+        + list((copilot or {}).get("grounded_in") or []) + list(evidence_ids),
         limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=valid_days,
         requested_skill=skill_name, requested_strategy=strategy_id, requested_session_date=session_date)
 

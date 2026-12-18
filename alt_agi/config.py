@@ -290,6 +290,25 @@ class Settings(BaseSettings):
     EXPERIMENT_FORWARD_MIN_TRADES: int = 200
     EXPERIMENT_FORWARD_MIN_OOS_TRADES: int = 50
 
+    # Strategy Copilot (docs/concepts/strategy-copilot.md): POST /v1/copilot/requests starts a
+    # `strategy-copilot` agent run for a natural-language request. COPILOT_PRINCIPALS (plus
+    # admin-scoped principals) may submit; agent, role and deterministic principals never.
+    # Each principal: at most RATE_LIMIT_COPILOT accepted requests and one in-flight run;
+    # requests longer than COPILOT_MAX_TEXT_CHARS → 422; each run is stopped after
+    # COPILOT_RUN_TIMEOUT_SECONDS (capped by AGENT_RUN_TIMEOUT_SECONDS) and may create at most
+    # COPILOT_MAX_PROPOSALS runnable experiments (instead of EXPERIMENT_MAX_PER_RUN). The
+    # daily token budget / per-run cap and the single active agent run apply as for any run.
+    COPILOT_PRINCIPALS: str = "alt-ui"
+    RATE_LIMIT_COPILOT: str = "10/hour"
+    COPILOT_MAX_TEXT_CHARS: int = Field(default=2000, ge=1, le=10000)
+    COPILOT_RUN_TIMEOUT_SECONDS: float = Field(default=600.0, gt=0)
+    COPILOT_MAX_PROPOSALS: int = Field(default=3, ge=1, le=3)
+    # Schedule protection: no new copilot request on NYSE trading days inside this ET window
+    # ("HH:MM-HH:MM"; empty disables) — the post-close agent cycle owns the single agent slot.
+    # Starts at the session close instead on early-close days, and ends no earlier than the
+    # last AGENT_SCHEDULE slot + 30 min. Inside it: 409 COPILOT_SCHEDULE_WINDOW + Retry-After.
+    COPILOT_BLACKOUT_ET: str = "16:00-17:30"
+
     # CORS — origins allowed to call the API from a browser
     # Comma-separated list, e.g. "http://localhost:3000,https://dashboard.example.com"
     # Empty string blocks all cross-origin requests (safe default for production).
@@ -303,6 +322,24 @@ class Settings(BaseSettings):
         if not (sep and hh.isdigit() and mm.isdigit() and 0 <= int(hh) < 24 and 0 <= int(mm) < 60):
             raise ValueError(f"must be HH:MM (24h, US/Eastern), got {v!r}")
         return f"{int(hh):02d}:{int(mm):02d}"
+
+    @field_validator("COPILOT_BLACKOUT_ET")
+    @classmethod
+    def _blackout(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            return ""
+        start, sep, end = v.partition("-")
+        try:
+            a = [int(x) for x in start.strip().split(":")]
+            b = [int(x) for x in end.strip().split(":")]
+            ok = sep and len(a) == 2 and len(b) == 2 and 0 <= a[0] < 24 and 0 <= b[0] < 24 \
+                and 0 <= a[1] < 60 and 0 <= b[1] < 60 and (a[0], a[1]) < (b[0], b[1])
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ValueError(f"COPILOT_BLACKOUT_ET {v!r} must be 'HH:MM-HH:MM' (start before end) or empty")
+        return f"{a[0]:02d}:{a[1]:02d}-{b[0]:02d}:{b[1]:02d}"
 
     @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
@@ -339,6 +376,10 @@ class Settings(BaseSettings):
     @property
     def worker_alert_principals(self) -> frozenset[str]:
         return frozenset(p.strip() for p in (self.WORKER_ALERT_PRINCIPALS or "").split(",") if p.strip())
+
+    @property
+    def copilot_principals(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in (self.COPILOT_PRINCIPALS or "").split(",") if p.strip())
 
     @property
     def mcp_enabled(self) -> bool:

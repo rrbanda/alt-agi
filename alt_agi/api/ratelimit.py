@@ -10,6 +10,9 @@ Applied (router-level dependencies in main.py) only to:
 - ``POST /v1/analytics/performance`` → ``RATE_LIMIT_HEAVY_ANALYTICS`` (GARCH fit)
 - ``/mcp`` (agent tool calls)        → ``RATE_LIMIT_MCP`` (checked in mcp_server/asgi.py)
 - ``/v1/ops/alerts*``                 → ``RATE_LIMIT_OPS_ALERTS`` (route dependencies in api/ops.py)
+- ``POST /v1/copilot/requests``       → ``RATE_LIMIT_COPILOT`` (checked in api/copilot.py after the
+  request is validated: each accepted request starts an LLM agent run, so this one protects the
+  token budget, not an upstream provider)
 
 Key = authenticated principal name (falls back to client IP), so the pipeline,
 the ORB worker and the agent each get their own budget. Storage is in-process
@@ -90,7 +93,7 @@ async def heavy_analytics_limit(request: Request) -> None:
 def validate_limits() -> None:
     """Fail fast on unparsable limit strings (called at startup)."""
     for name in ("RATE_LIMIT_MARKET_DATA", "RATE_LIMIT_HEAVY_ANALYTICS", "RATE_LIMIT_MCP",
-                 "RATE_LIMIT_OPS_ALERTS"):
+                 "RATE_LIMIT_OPS_ALERTS", "RATE_LIMIT_COPILOT"):
         spec = getattr(settings, name)
         if spec:
             try:
