@@ -47,10 +47,6 @@ class UnknownSkill(ValueError):
     pass
 
 
-class AgentBudgetExhausted(RuntimeError):
-    pass
-
-
 class AgentGatewayBusy(RuntimeError):
     """The gateway still runs a harness run alt-agi considers finished (stop failed,
     crash) — starting another would interleave two agents on one hermes token."""

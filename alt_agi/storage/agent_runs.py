@@ -61,7 +61,7 @@ TERMINAL_STATUSES = (
     "timeout",
     "approval_denied",
     "error",
-    "skipped",  # never submitted (e.g. daily token budget exhausted); reason in ``error``
+    "skipped",  # never submitted (e.g. slot missed / invalid scope); reason in ``error``
 )
 
 _JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids", "outcome_detail")
@@ -299,7 +299,7 @@ class AgentRunRepo:
         return _row_to_dict(row) if row else None
 
     async def usage_since(self, since: datetime) -> builtins.list[dict[str, Any]]:
-        """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
+        """(run_id, status, usage) of runs started at/after ``since`` — for usage reporting."""
 
         def _do():
             return self._db._db.execute(

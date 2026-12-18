@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from alt_agi.contracts.errors import Conflict, NotFound, RateLimited, ServiceUnavailable, ValidationFailed
+from alt_agi.contracts.errors import Conflict, NotFound, ServiceUnavailable, ValidationFailed
 from alt_agi.agent_tier import service
 from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
@@ -132,6 +132,4 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         raise ValidationFailed(detail=str(exc)) from None
     except (service.AgentBusy, service.AgentGatewayBusy) as exc:
         raise Conflict(detail=str(exc)) from None
-    except service.AgentBudgetExhausted as exc:
-        raise RateLimited(detail=str(exc)) from None
     return {"run_id": run_id, "status": "queued", "message": "Agent run started — poll GET /v1/agent/runs/{run_id}"}

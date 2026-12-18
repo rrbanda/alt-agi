@@ -225,7 +225,7 @@ groups:
           severity: warning
         annotations:
           summary: "Scheduled agent run {{ $labels.skill }} has not started today"
-          description: "Check GET /v1/agent/status (gateway, schedule, budget) and the alt-agi logs. The tier is mandated ON."
+          description: "Check GET /v1/agent/status (gateway, schedule, usage) and the alt-agi logs. The tier is mandated ON."
 
       - alert: AltAgiAgentScheduledRunFailed
         expr: altagi_agent_scheduled_run_failed == 1
@@ -244,15 +244,6 @@ groups:
         annotations:
           summary: "Agent gateway unreachable for 15 minutes"
           description: "GET {AGENT_URL}/v1/models has not answered 2xx. alt-agi itself stays healthy; agent runs cannot start. See GET /v1/agent/status?refresh=true."
-
-      - alert: AltAgiAgentBudgetExhausted
-        expr: altagi_agent_budget_exhausted == 1
-        for: 1m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Agent daily token budget exhausted"
-          description: "The remaining budget (altagi_agent_budget_remaining_tokens) cannot fit one more run; scheduled runs are skipped (recorded with the reason) until the next ET day. Review per-run usage (runtime.over_token_cap) before raising ALT_AGI_AGENT_DAILY_TOKEN_BUDGET."
 
       - alert: AltAgiAgentFindingsUnreviewed
         expr: altagi_agent_findings_oldest_open_age_seconds > 7 * 86400

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import re
 import time
 import uuid as _uuid
@@ -18,6 +19,7 @@ from starlette.requests import Request as _Request
 
 from alt_agi.api.errors import register_exception_handlers
 from alt_agi.config import settings
+from alt_agi.config.agent import RETIRED_ENV_VARS
 
 # ---------------------------------------------------------------------------
 # Structlog — configure once at import time.
@@ -138,12 +140,6 @@ def _agent_tier_problems(tokens) -> list[str]:
             problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
     except ValueError as exc:
         problems.append(str(exc))
-    if settings.AGENT_DAILY_TOKEN_BUDGET < 0 or settings.AGENT_MAX_TOKENS_PER_RUN < 0:
-        problems.append("ALT_AGI_AGENT_*_TOKEN settings must be >= 0 (0 = unlimited)")
-    elif (
-        settings.AGENT_DAILY_TOKEN_BUDGET > 0 and settings.AGENT_MAX_TOKENS_PER_RUN > settings.AGENT_DAILY_TOKEN_BUDGET
-    ):
-        problems.append("ALT_AGI_AGENT_MAX_TOKENS_PER_RUN exceeds ALT_AGI_AGENT_DAILY_TOKEN_BUDGET")
     names = agent_principals()
     agents = [e for e in tokens if e.name in names]
     writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
@@ -196,6 +192,13 @@ def _pipeline_environment_problem() -> str | None:
     return None
 
 
+def _note_retired_env_vars() -> None:
+    """Retired settings are accepted and ignored (deployments keep starting); say so once."""
+    retired = [name for name in RETIRED_ENV_VARS if os.environ.get(name)]
+    if retired:
+        logger.info("config: %s set but retired — ignored (the agent tier has no token budget)", ", ".join(retired))
+
+
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
     try:
@@ -211,6 +214,8 @@ def _validate_startup_config() -> None:
         env_problem = _pipeline_environment_problem()
         if env_problem:
             logger.warning("config: %s — those polls would fail with 403", env_problem)
+
+    _note_retired_env_vars()
 
     if settings.API_TOKEN.get_secret_value():
         logger.warning(

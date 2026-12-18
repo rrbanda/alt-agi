@@ -118,7 +118,7 @@ alt_agi/
 │   ├── execution.py      # one run: harness submit → verify → record; token accounting; stray/orphan stops
 │   ├── verification.py   # _verify (what verified=true means) and the justified no-op outcome
 │   ├── schedule.py       # AGENT_SCHEDULE parsing, slot retry constants, scheduled run args
-│   ├── budget.py         # daily token budget / per-run cap state
+│   ├── usage.py          # today's token usage for /v1/agent/status (no budget; limits constant)
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
 │   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
 │   ├── scope.py          # write scope stamped from the active run, data scope, read-only-run refusal
@@ -295,8 +295,6 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_AGENT_SCHEDULE` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` | ET; each time ≥ 16:00 and < 20:00; known skills with a SKILL.md; no duplicates |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` / `_ENVIRONMENT` | `ALT-ORB-01` / `paper` | old `AGENT_DEBRIEF_*` names accepted |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `60` | agent loop (probe, metrics, schedule, import) |
-| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `0` | 0 = unlimited (owner decision: quality over cost); >0 skips runs once exhausted |
-| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `0` | >0 only flags `runtime.over_token_cap`; never stops a run |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` / `_TIMEOUT_SECONDS` | `60` / `5.0` | |
 | `ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES` | `262144` | kept payload per evidence entry |
 | `ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN` | `2000` | |
@@ -331,7 +329,7 @@ token that does not authenticate to a write-scoped `DETERMINISTIC_PRODUCERS` pri
 CANDIDATES producers, or not holding exactly `["write"]`; `COPILOT_PRINCIPALS` overlapping agent / role
 principals or deterministic producers; worker-alert principals that are agent or role
 principals; and, while `agent_required`: missing `AGENT_URL`, missing or placeholder `AGENT_API_KEY`, MCP
-disabled, empty/invalid `AGENT_SCHEDULE`, negative or inconsistent token budgets, no write-scoped agent
+disabled, empty/invalid `AGENT_SCHEDULE`, no write-scoped agent
 principal, an agent principal with admin scope, `AGENT_SCHEDULE_ENVIRONMENT` not paper/live or outside the
 agent principal's environments. Non-production logs the same problems as warnings. Invalid
 `API_TOKENS`, rate-limit strings or `PIPELINE_ENVIRONMENTS` fail startup everywhere.
@@ -516,8 +514,8 @@ nothing (`outcome=no_op`, re-checked against the ledger); (d) every produced rec
 `strategy-optimization@16:40`. Attempts that never reached the agent, were orphaned / interrupted by
 shutdown, or were lost by the gateway before producing records are retried (backoff 120 s, 300 s; ≤ 3
 attempts per slot); nothing starts at/after 20:00 ET (a never-attempted slot is recorded
-`skipped: missed: after cutoff 20:00 ET`). With a daily token budget set, runs that do not fit are
-`skipped` (on demand: 429). On demand: `POST /v1/agent/runs {"skill", "args"}` (admin) → 202.
+`skipped: missed: after cutoff 20:00 ET`). There is no token budget (usage is reported; the retired
+`AGENT_DAILY_TOKEN_BUDGET` / `AGENT_MAX_TOKENS_PER_RUN` env vars are ignored). On demand: `POST /v1/agent/runs {"skill", "args"}` (admin) → 202.
 
 **Post-close import** (`services/post_close_import.py`, needs `BACKEND_BASE_URL`): EXECUTIONS and
 PERFORMANCE from alt-backend's export API, due at close + 10 min (16:10 ET; 13:10 on early-close days),
@@ -608,8 +606,8 @@ trading days) → `VALUE_SHOWN` (value points ≥ `AGENT_VALUE_MIN_CONFIRMED` an
 `NO_VALUE_YET` (recommendation "consider ALT_AGI_AGENT_REQUIRED=false"; config is never changed
 automatically). Details: `docs/concepts/agent-value.md`.
 
-**Liveness.** `GET /v1/agent/status` (config, cached gateway probe, today's schedule slots, budget,
-post-close import). `/health.agent_tier` shows the cached probe only; alt-agi's liveness never depends on
+**Liveness.** `GET /v1/agent/status` (config, cached gateway probe, today's schedule slots, token
+usage (`budget`, limits constant `unlimited`), post-close import). `/health.agent_tier` shows the cached probe only; alt-agi's liveness never depends on
 the gateway.
 
 ### Experiment loop — agent proposes, deterministic code decides
@@ -675,7 +673,7 @@ replaced), mints `cop_<hex>` and starts a `strategy-copilot` run through `servic
 allowlist only and `create_experiment`'s catalog validation stays the hard boundary. Guardrails: the post-close cycle window `COPILOT_BLACKOUT_ET` (409
 `COPILOT_SCHEDULE_WINDOW` + Retry-After, trading days, early-close aware), text ≤
 `COPILOT_MAX_TEXT_CHARS` (422), one in-flight copilot run per principal (409 `COPILOT_IN_FLIGHT`, re-checked
-under the run lock), `RATE_LIMIT_COPILOT` per principal (429), the daily token budget (429), the single
+under the run lock), `RATE_LIMIT_COPILOT` per principal (429), the single
 active agent run (409), `COPILOT_MAX_PROPOSALS` runnable experiments per run. The agent ends with
 `publish_advisory_analysis(analysis_kind=COPILOT_ANSWER, copilot_answer={answer_text, proposals[≤3]
 {experiment_id, parameters, rationale}, not_possible[] {request_fragment, reason_code, reason},
@@ -922,8 +920,8 @@ POST   /v1/experiments/{id}/promotion            admin REJECTED override only (a
 POST   /v1/extractors/runs                       write (not agents)
 GET    /v1/extractors/runs | /runs/{id} | /tasks read
 GET    /v1/agent/runs | /{run_id}                read  (copilot request text redacted unless requester / COPILOT_PRINCIPALS / admin)
-POST   /v1/agent/runs                            admin {"skill","args"} → 202; 409 busy, 429 over budget, 422 bad env / strategy-copilot
-POST   /v1/copilot/requests                      write + COPILOT_PRINCIPALS or admin; {"text"} → 202 {request_id, run_id, status}; 409 in flight / busy / schedule window, 422 length, 429 rate / budget
+POST   /v1/agent/runs                            admin {"skill","args"} → 202; 409 busy, 422 bad env / strategy-copilot
+POST   /v1/copilot/requests                      write + COPILOT_PRINCIPALS or admin; {"text"} → 202 {request_id, run_id, status}; 409 in flight / busy / schedule window, 422 length, 429 rate
 GET    /v1/copilot/requests/{id}                 read  requester, COPILOT_PRINCIPALS or admin: status + CopilotAnswer (verified runs) with proof-card links
 GET    /v1/agent/status                          read  ?refresh=true re-probes the gateway
 GET    /v1/agent/findings | /{id}                read
@@ -995,7 +993,7 @@ until `WORKER_ALERT_TTL_MINUTES` after the last notification. Changes emit SSE `
 freshness evaluation timestamp; pipeline enabled / errors / consecutive errors / per-job failures and
 last success; kill switch; backup configured / last success / last scheduled; purge runs / deleted rows /
 last success; DB file size, table rows, row threshold, volume size/free; trading session today; agent
-runs, tokens, over-cap runs, budget (remaining / exhausted / skips), gateway up, tier required, findings
+runs, tokens, gateway up, tier required, findings
 (total, oldest open age), scheduled run missing/failed, value verdict, confirmed defects, escalations
 pending / oldest pending age; ops alerts firing by severity, monitoring heartbeat age.
 

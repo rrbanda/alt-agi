@@ -18,9 +18,8 @@ Guardrails: no new request on trading days inside the post-close agent cycle
 (``COPILOT_BLACKOUT_ET``, early-close aware → 409 ``COPILOT_SCHEDULE_WINDOW`` + Retry-After);
 text ≤ ``COPILOT_MAX_TEXT_CHARS``; one in-flight copilot run per principal (409
 ``COPILOT_IN_FLIGHT``); ``RATE_LIMIT_COPILOT`` accepted requests per principal (429); the
-daily token budget (429), the per-run token cap flag and the single active agent run (409)
-apply as for every run; the run is stopped after ``COPILOT_RUN_TIMEOUT_SECONDS``. The run's
-tools are the standard altagi MCP allowlist — the copilot adds no tool, and
+single active agent run (409) applies as for every run; the run is stopped after
+``COPILOT_RUN_TIMEOUT_SECONDS``. The run's tools are the standard altagi MCP allowlist — the copilot adds no tool, and
 ``create_experiment``'s catalog validation stays the hard boundary. No new table: the request
 is the agent run (``agent_runs.args.request_id``), so it follows the agent-audit retention;
 generic run reads (``GET /v1/agent/runs[/{id}]``) show its text only to the requester,
@@ -111,8 +110,6 @@ async def _start_copilot_run(skill: str, args: dict[str, Any], key: str, in_flig
         raise ValidationFailed(detail=str(exc)) from None
     except (service.AgentBusy, service.AgentGatewayBusy) as exc:
         raise Conflict(detail={"error": "AGENT_BUSY", "detail": str(exc)}) from None
-    except service.AgentBudgetExhausted as exc:
-        raise RateLimited(detail={"error": "AGENT_BUDGET_EXHAUSTED", "detail": str(exc)}) from None
 
 
 @router.post("/requests", status_code=202)

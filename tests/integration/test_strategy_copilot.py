@@ -74,7 +74,6 @@ def auth_on(monkeypatch):
     monkeypatch.setattr(settings, "AGENT_API_KEY", "k")
     monkeypatch.setattr(settings, "BACKEND_BASE_URL", "")
     monkeypatch.setattr(settings, "MCP_ENABLED", True)
-    monkeypatch.setattr(settings, "AGENT_DAILY_TOKEN_BUDGET", 0)
     # a fixed mid-morning ET instant on a synthetic trading day: outside the copilot blackout
     _set_now(monkeypatch, datetime(2030, 1, 2, 10, 0, tzinfo=ET))
     from alt_agi.api import ratelimit
@@ -465,15 +464,6 @@ async def test_single_in_flight_run_per_principal(db, client, monkeypatch):
     r = await client.post("/v1/copilot/requests", json={"text": "second idea"}, headers=H(UI_TOK))
     assert r.status_code == 202
     await _wait_finished(r.json()["run_id"])
-
-
-async def test_daily_token_budget_applies(db, client, monkeypatch):
-    async def _exhausted(*a, **k):
-        return {"can_start_run": False, "used_tokens": 10, "daily_budget_tokens": 10, "date": SESSION,
-                "remaining_tokens": 0, "max_tokens_per_run": 5}
-    monkeypatch.setattr(service, "budget_state", _exhausted)
-    r = await client.post("/v1/copilot/requests", json={"text": "test something"}, headers=H(UI_TOK))
-    assert r.status_code == 429 and r.json()["detail"]["error"] == "AGENT_BUDGET_EXHAUSTED"
 
 
 async def test_unverified_run_returns_no_answer(db, client, monkeypatch):

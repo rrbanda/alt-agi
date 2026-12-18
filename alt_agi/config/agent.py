@@ -14,6 +14,13 @@ from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 
 from alt_agi.config._types import CsvNames, HHMMRange, OptionalDate, OptionalUrl
 
+# Env vars of removed settings: still accepted (ignored) so existing deployments keep
+# starting; startup logs a note when one is set (main._validate_startup_config).
+RETIRED_ENV_VARS: tuple[str, ...] = (
+    "ALT_AGI_AGENT_DAILY_TOKEN_BUDGET",  # daily token budget — removed (no budget)
+    "ALT_AGI_AGENT_MAX_TOKENS_PER_RUN",  # per-run over_token_cap flag — removed
+)
+
 
 class AgentSettings(BaseModel):
     # OWNER MANDATE: the agent tier is ON in every deployment (advisory, off the order
@@ -50,16 +57,10 @@ class AgentSettings(BaseModel):
         validation_alias=AliasChoices("ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT", "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT"),
     )
     AGENT_POLL_INTERVAL_SECONDS: int = Field(default=60, ge=1)
-    # Cost controls. A run (scheduled or on demand) starts only while a full per-run cap
-    # still fits in what is left of today's (ET) budget; scheduled entries that do not fit
-    # are recorded as skipped. Runs whose usage exceeds the per-run cap are flagged
-    # (runtime.over_token_cap) — verification is unaffected. Token usage is always measured
-    # and reported (agent_runs, /v1/agent/value, metrics). Owner decision (2026-12-16):
-    # quality over cost — by default nothing limits a run. 0 = unlimited. Set >0 only to opt
-    # in to a daily budget (skips runs once exhausted) or a per-run review flag (never stops
-    # a run). Negative values are reported by the startup check.
-    AGENT_DAILY_TOKEN_BUDGET: int = 0
-    AGENT_MAX_TOKENS_PER_RUN: int = 0
+    # No token budget (owner decision: cost is not a concern). Token usage is always
+    # measured and reported (agent_runs, /v1/agent/value, metrics). The retired
+    # ALT_AGI_AGENT_DAILY_TOKEN_BUDGET / ALT_AGI_AGENT_MAX_TOKENS_PER_RUN env vars are
+    # ignored (startup logs a note when set) — see RETIRED_ENV_VARS.
     # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
     # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
     # liveness (/health) never depends on it.
@@ -106,7 +107,7 @@ class AgentSettings(BaseModel):
     # requests longer than COPILOT_MAX_TEXT_CHARS → 422; each run is stopped after
     # COPILOT_RUN_TIMEOUT_SECONDS (capped by AGENT_RUN_TIMEOUT_SECONDS) and may create at most
     # COPILOT_MAX_PROPOSALS runnable experiments (instead of EXPERIMENT_MAX_PER_RUN). The
-    # daily token budget / per-run cap and the single active agent run apply as for any run.
+    # single active agent run applies as for any run.
     COPILOT_MAX_TEXT_CHARS: int = Field(default=2000, ge=1, le=10000)
     COPILOT_RUN_TIMEOUT_SECONDS: float = Field(default=600.0, gt=0)
     COPILOT_MAX_PROPOSALS: int = Field(default=3, ge=1, le=3)

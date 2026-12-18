@@ -148,13 +148,13 @@ Schema-constrained classification of point-in-time text, recorded as `llm_*` sha
 
 **Mandatory** (ON in every deployment; production refuses to start without it) and
 **off the order path**. alt-agi runs the post-close `ALT_AGI_AGENT_SCHEDULE` on trading
-days and accepts on-demand runs via `POST /v1/agent/runs` (admin), within a daily token
-budget. See [Agent value measurement](../concepts/agent-value.md). The agent uses only alt-agi's typed MCP tools (`/mcp`)
+days and accepts on-demand runs via `POST /v1/agent/runs` (admin); there is no token
+budget (usage is reported). See [Agent value measurement](../concepts/agent-value.md). The agent uses only alt-agi's typed MCP tools (`/mcp`)
 and publishes advisory records that never supersede deterministic ones.
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_REQUIRED` | `bool` (optional) | unset (= true in production) | Refuse to start unless the agent tier is fully configured (URL, key, MCP, write-scoped agent principal, valid schedule, budgets). Non-production only warns. | `false` only to opt out explicitly (logged). |
+| `ALT_AGI_AGENT_REQUIRED` | `bool` (optional) | unset (= true in production) | Refuse to start unless the agent tier is fully configured (URL, key, MCP, write-scoped agent principal, valid schedule). Non-production only warns. | `false` only to opt out explicitly (logged). |
 | `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required (production). |
 | `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Required (production). |
 | `ALT_AGI_AGENT_MODEL` | `str` | `""` | Empty = the agent profile's configured model; a value is sent as the provider model id. | Rarely. |
@@ -163,8 +163,6 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
 | `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
-| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `0` | 0 = unlimited (default; owner decision: quality over cost). If >0: a run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Usage is always reported in `/v1/agent/value`. |
-| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `int` | `0` | 0 = no flag. If >0, runs above it are flagged `runtime.over_token_cap` for cost review (never stopped; verification unchanged). | |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Agent loop interval (gateway probe, metrics, schedule). | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
@@ -205,7 +203,7 @@ and publishes advisory records that never supersede deterministic ones.
 
 ### Strategy Copilot
 
-On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copilot](../concepts/strategy-copilot.md)). Needs the agent tier (`ALT_AGI_AGENT_URL`); the daily token budget, the per-run token cap flag and the single active agent run apply as for any run.
+On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copilot](../concepts/strategy-copilot.md)). Needs the agent tier (`ALT_AGI_AGENT_URL`); the single active agent run applies as for any run.
 
 | Variable | Type | Default | Description | Production |
 |---|---|---|---|---|

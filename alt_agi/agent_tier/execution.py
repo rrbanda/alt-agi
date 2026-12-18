@@ -146,28 +146,18 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
 
 
 def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
-    """Record the run's token usage in runtime and flag runs over the per-run cap.
-
-    ``verified`` is not changed — a costly run can still be a correct one; the flag
-    (runtime.over_token_cap + altagi_agent_runs_over_token_cap_total) is for cost review.
-    """
-    from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS, inc_metric  # noqa: PLC0415
+    """Record the run's token usage (as reported by the gateway) in runtime and metrics.
+    Reported only — there is no token budget or per-run cap."""
+    from alt_agi.observability import AGENT_TOKENS, inc_metric  # noqa: PLC0415
 
     tokens = run_tokens(fields.get("usage"))
-    cap = settings.AGENT_MAX_TOKENS_PER_RUN
     runtime = fields.get("runtime")
     if not isinstance(runtime, dict):
         runtime = fields["runtime"] = {}
     runtime["tokens"] = tokens
-    runtime["token_cap"] = cap
-    runtime["over_token_cap"] = bool(cap and tokens > cap)
     if tokens:
         inc_metric(AGENT_TOKENS, tokens)
-    if runtime["over_token_cap"]:
-        inc_metric(AGENT_OVER_TOKEN_CAP)
-        logger.warning(
-            "agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d", run_id, skill, tokens, cap
-        )
+        logger.info("agent_tier: run %s (%s) used %d tokens", run_id, skill, tokens)
 
 
 def _publish(event: str, payload: dict[str, Any]) -> None:
