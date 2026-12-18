@@ -15,7 +15,7 @@ from alt_agi.contracts.errors import NotFound, ValidationFailed
 from alt_agi.api.auth import require_scope
 from alt_agi.services import extractor_runs
 from alt_agi.services.extractor_runs import ExtractorRunIn
-from alt_agi.storage.repos.extractor_runs import ExtractorRunRepo
+from alt_agi.storage.repos.extractor_runs import ExtractorRunFilter, ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -60,19 +60,21 @@ async def list_runs(
         if ts is not None and ts.tzinfo is None:
             raise ValidationFailed(detail=f"{name} must be timezone-aware")
     items, total = await ExtractorRunRepo(get_duck()).list(
-        task=task,
-        task_version=task_version,
-        prompt_sha256=prompt_sha256,
-        model=model,
-        provider=provider,
-        valid=valid,
-        intelligence_id=intelligence_id,
-        input_digest=input_digest,
-        since=since,
-        until=until,
-        include_payload=include_payload,
-        limit=limit,
-        offset=offset,
+        ExtractorRunFilter(
+            task=task,
+            task_version=task_version,
+            prompt_sha256=prompt_sha256,
+            model=model,
+            provider=provider,
+            valid=valid,
+            intelligence_id=intelligence_id,
+            input_digest=input_digest,
+            since=since,
+            until=until,
+            include_payload=include_payload,
+            limit=limit,
+            offset=offset,
+        )
     )
     return {"items": items, "count": len(items), "total": total, "limit": limit, "offset": offset}
 

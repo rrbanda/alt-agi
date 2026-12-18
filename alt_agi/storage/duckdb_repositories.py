@@ -24,7 +24,7 @@ from alt_agi.storage.repos.common import (
     ts as _ts,
 )
 from alt_agi.storage.repos.experiments import ExperimentRepo
-from alt_agi.storage.repos.intelligence import _INTEL_COLS, IntelligenceRepo
+from alt_agi.storage.repos.intelligence import _INTEL_COLS, IntelligenceFilter, IntelligenceRepo
 from alt_agi.storage.repos.isolation import (
     ACTUAL_SOURCE_TYPES,
     ENVIRONMENT_BOUND_SOURCE_TYPES,
@@ -48,6 +48,7 @@ __all__ = [
     "ConflictError",
     "EvidenceWindow",
     "ExperimentRepo",
+    "IntelligenceFilter",
     "IntelligenceRepo",
     "PurgeRepo",
     "SnapshotRepo",
