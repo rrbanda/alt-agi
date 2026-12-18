@@ -92,8 +92,10 @@ curl -X POST http://127.0.0.1:8090/v1/agent/runs \
 curl -H "Authorization: Bearer $READ_TOKEN" http://127.0.0.1:8090/v1/agent/runs/<run_id>
 ```
 
-A run is `verified` when the gateway reports it completed, the agent called
-`skill_view` for the skill, and at least one record carries the run's `producer_run_id`.
+A run is `verified` when the gateway reports it completed, the reviewed skill text was
+sent with the run (in the `/v1/runs` `instructions` field; its sha256 is recorded in
+`runtime.skill_sha256`), and the run published its expected output (or a justified
+no-op) carrying the run's `producer_run_id`.
 
 ## Adding a tool
 

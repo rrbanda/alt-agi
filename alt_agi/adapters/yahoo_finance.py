@@ -30,6 +30,7 @@ from alt_agi.adapters.data_errors import (
     error_from_exception,
     with_errors,
 )
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -379,15 +380,11 @@ def _fetch_earnings_sync(symbol: str) -> dict[str, Any]:
         earnings_date: str | None = None
         if raw_date is not None:
             if isinstance(raw_date, (list, tuple)) and len(raw_date) > 0:
-                try:
+                with contextlib.suppress(Exception):
                     earnings_date = str(pd.Timestamp(raw_date[0]).date())
-                except Exception:
-                    pass
             else:
-                try:
+                with contextlib.suppress(Exception):
                     earnings_date = str(pd.Timestamp(raw_date).date())
-                except Exception:
-                    pass
 
         def _decimal_str(val) -> str | None:
             if val is None:
@@ -485,7 +482,7 @@ class YahooFinanceAdapter:
             extra = (before,) if before is not None else ()
             tasks = [loop.run_in_executor(None, _fetch_bars_sync, symbol, days, *extra) for symbol in missing]
             raw_results = await asyncio.gather(*tasks, return_exceptions=True)
-            for symbol, result in zip(missing, raw_results):
+            for symbol, result in zip(missing, raw_results, strict=False):
                 if isinstance(result, Exception):
                     result = with_errors(
                         {

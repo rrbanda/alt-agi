@@ -58,7 +58,7 @@ def relative_strength(symbol_returns: Sequence[Decimal], benchmark_returns: Sequ
         ctx.prec = 60
         sym_cum = Decimal(1)
         bench_cum = Decimal(1)
-        for s, b in zip(symbol_returns, benchmark_returns):
+        for s, b in zip(symbol_returns, benchmark_returns, strict=False):
             sym_cum *= 1 + _d(s)
             bench_cum *= 1 + _d(b)
         if bench_cum == 0:

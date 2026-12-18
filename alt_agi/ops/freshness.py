@@ -41,6 +41,7 @@ from alt_agi import observability
 from alt_agi.contracts.core import OPERATIONAL_SOURCE_TYPES
 from alt_agi.market_calendar import ET, is_trading_day, session_date_et
 from alt_agi.storage.repos import freshness as freshness_queries
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -92,12 +93,14 @@ async def _load_rows(db, session_date: str) -> tuple[list[dict], list[dict]]:
                     "model_id",
                 ),
                 r,
+                strict=False,
             )
         )
         for r in intel
     ]
     snap_rows = [
-        dict(zip(("snapshot_id", "content_digest", "recorded_ts", "environment", "strategy_id"), r)) for r in snaps
+        dict(zip(("snapshot_id", "content_digest", "recorded_ts", "environment", "strategy_id"), r, strict=False))
+        for r in snaps
     ]
     return intel_rows, snap_rows
 
@@ -250,10 +253,8 @@ def db_disk_usage(db_path: str, configured_volume_bytes: int = 0) -> dict[str, i
         return None
     file_bytes = 0
     for path in (db_path, db_path + ".wal"):
-        try:
+        with contextlib.suppress(OSError):
             file_bytes += os.path.getsize(path)
-        except OSError:
-            pass
     try:
         usage = shutil.disk_usage(os.path.dirname(db_path) or ".")
     except OSError:

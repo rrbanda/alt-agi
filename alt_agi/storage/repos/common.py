@@ -12,6 +12,7 @@ from typing import Any
 import duckdb
 
 from alt_agi.contracts.errors import Conflict
+import contextlib
 
 
 class ConflictError(Conflict):
@@ -43,7 +44,7 @@ def ts(dt_or_str: Any) -> datetime:
 def row_to_dict(row: Any, columns: list[str]) -> dict[str, Any]:
     """Convert DuckDB row tuple to dict, serializing datetime to ISO."""
     result = {}
-    for col, val in zip(columns, row):
+    for col, val in zip(columns, row, strict=False):
         if isinstance(val, datetime):
             result[col] = val.isoformat()
         elif isinstance(val, str):
@@ -61,10 +62,8 @@ def insert_sql(table: str, cols: list[str]) -> str:
 
 
 def rollback_quietly(conn: duckdb.DuckDBPyConnection) -> None:
-    try:
+    with contextlib.suppress(Exception):
         conn.execute("ROLLBACK")
-    except Exception:
-        pass
 
 
 def in_transaction(conn: duckdb.DuckDBPyConnection, fn: Callable[[], Any]) -> Any:
@@ -130,10 +129,8 @@ def parse_json_fields(d: dict[str, Any], fields: tuple[str, ...]) -> dict[str, A
     """Decode the JSON-string columns ``fields`` in place (left as-is when not valid JSON)."""
     for f in fields:
         if isinstance(d.get(f), str):
-            try:
+            with contextlib.suppress(Exception):
                 d[f] = json.loads(d[f])
-            except Exception:
-                pass
     return d
 
 

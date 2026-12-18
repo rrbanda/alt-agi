@@ -70,4 +70,4 @@ async def claim_environments(
     if not exposure.read_non_public:
         return envs
     fallback = await _fallback_environment(run_id, record_environment)
-    return [fallback if env == "public" and _leaks(it, exposure) else env for env, it in zip(envs, items)]
+    return [fallback if env == "public" and _leaks(it, exposure) else env for env, it in zip(envs, items, strict=False)]

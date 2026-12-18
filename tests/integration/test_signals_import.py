@@ -6,7 +6,7 @@ import copy
 
 import pytest
 
-from alt_agi.agent_tier import post_close_import
+from alt_agi.services import post_close_import
 from alt_agi.analytics.lever_value import signal_counts
 from alt_agi.config import settings
 from alt_agi.storage.duckdb_repositories import SnapshotRepo

@@ -24,6 +24,7 @@ from alt_agi.contracts.agent_runs import (
     SUBMIT_HTTP_PREFIX,
 )
 from alt_agi.storage.duckdb_database import DuckDatabase
+import contextlib
 
 
 def run_tokens(usage: Any) -> int:
@@ -61,7 +62,7 @@ TERMINAL_STATUSES = (
     "timeout",
     "approval_denied",
     "error",
-    "skipped",  # never submitted (e.g. daily token budget exhausted); reason in ``error``
+    "skipped",  # never submitted (e.g. slot missed / invalid scope); reason in ``error``
 )
 
 _JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids", "outcome_detail")
@@ -111,14 +112,12 @@ def _now() -> datetime:
 
 
 def _row_to_dict(row: tuple) -> dict[str, Any]:
-    out = dict(zip(_COLS, row))
+    out = dict(zip(_COLS, row, strict=False))
     for col in _JSON_COLS:
         val = out.get(col)
         if isinstance(val, str):
-            try:
+            with contextlib.suppress(ValueError):
                 out[col] = json.loads(val)
-            except ValueError:
-                pass
     for col in ("started_at", "finished_at"):
         if isinstance(out.get(col), datetime):
             out[col] = out[col].astimezone(UTC).isoformat()
@@ -299,7 +298,7 @@ class AgentRunRepo:
         return _row_to_dict(row) if row else None
 
     async def usage_since(self, since: datetime) -> builtins.list[dict[str, Any]]:
-        """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
+        """(run_id, status, usage) of runs started at/after ``since`` — for usage reporting."""
 
         def _do():
             return self._db._db.execute(

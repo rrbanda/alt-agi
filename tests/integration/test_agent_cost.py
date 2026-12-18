@@ -1,4 +1,4 @@
-"""Agent-tier cost controls: daily token budget, per-run cap flag, trimmed MCP payloads.
+"""Agent-tier cost: token usage reporting (no budget) and trimmed MCP payloads.
 
 Live reference: a regime-review run used ~72k tokens (an earlier untrimmed run 278k).
 Read-tool payloads are re-sent to the model every turn, so their size is the main
@@ -12,6 +12,7 @@ import pytest
 
 from alt_agi.adapters.agent_harness import RunResult
 from alt_agi.agent_tier import service
+from alt_agi.agent_tier.usage import usage_state
 from alt_agi.config import settings
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
@@ -53,69 +54,30 @@ def test_run_tokens(usage, expected):
     assert run_tokens(usage) == expected
 
 
-# ── daily budget ─────────────────────────────────────────────────────────────
+# ── token usage (reported; no budget) ────────────────────────────────────────
 
-async def test_budget_state_counts_todays_usage(db, monkeypatch):
-    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
-    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
+async def test_usage_state_counts_todays_usage_with_constant_unlimited_limits(db):
     await _spend(db, 72_000, run_id="agr_a")
     await _spend(db, 50_000, run_id="agr_b")
-    state = await service.budget_state()
-    assert state["used_tokens"] == 122_000 and state["remaining_tokens"] == 278_000
-    assert state["can_start_run"] is True and state["runs_today"] == 2
-    from alt_agi.observability import AGENT_BUDGET_REMAINING
-    assert AGENT_BUDGET_REMAINING._value.get() == 278_000
+    state = await usage_state()
+    assert state["used_tokens"] == 122_000 and state["runs_today"] == 2
+    # the former budget fields stay (payload compatibility) with constant values
+    assert state["unlimited"] is True and state["can_start_run"] is True
+    assert state["daily_budget_tokens"] is None and state["max_tokens_per_run"] is None
+    assert state["remaining_tokens"] is None
 
 
-async def test_on_demand_refused_when_a_run_no_longer_fits(db, client, monkeypatch):
-    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
-    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
-    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
-    from alt_agi.observability import AGENT_BUDGET_SKIPS
+async def test_heavy_usage_never_refuses_or_skips_a_run(db, monkeypatch):
+    """No token budget: a day with heavy usage still starts on-demand and scheduled runs."""
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
-    await _spend(db, 300_000)   # 100k left < 150k per-run cap
-    before = _counter(AGENT_BUDGET_SKIPS, trigger="on_demand")
-    with pytest.raises(service.AgentBudgetExhausted, match="daily token budget exhausted"):
-        await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
-    r = await client.post("/v1/agent/runs", json={"skill": "session-debrief"}, headers=H(ADMIN_TOK))
-    assert r.status_code == 429 and "300000 of 400000" in r.text
-    assert _counter(AGENT_BUDGET_SKIPS, trigger="on_demand") == before + 2
-    assert len(await AgentRunRepo(db).list()) == 1        # nothing new was submitted
-    # raising the budget lets runs start again
-    monkeypatch.setattr(settings, "AGENT_DAILY_TOKEN_BUDGET", 1_000_000)
+    await _spend(db, 50_000_000)
     run_id = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
-    await _wait_finished(run_id)
+    row = await _wait_finished(run_id)
+    assert row["status"] == "failed"  # started and ran (the fake run fails), not skipped
 
 
-async def test_scheduled_runs_skipped_with_reason_when_budget_exhausted(db, monkeypatch):
-    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
-    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
-    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
-    from datetime import datetime
-    calls = []
-
-    async def _never(*a, **k):
-        calls.append(1)
-        return RunResult(run_id="r", status="failed")
-    monkeypatch.setattr(service.agent_harness, "run_skill", _never)
-    await _spend(db, 390_000)
-    now = datetime(2026, 12, 15, 16, 21, tzinfo=ET)
-    assert await service.maybe_start_scheduled(now) is None
-    rows = [r for r in await AgentRunRepo(db).list() if r["trigger"] == "schedule"]
-    assert sorted(r["skill"] for r in rows) == ["regime-review", "session-debrief"]
-    assert all(r["status"] == "skipped" and "budget exhausted" in r["error"] for r in rows)
-    assert not calls                                       # the gateway was never called
-    assert await service.maybe_start_scheduled(now) is None
-    assert len([r for r in await AgentRunRepo(db).list() if r["trigger"] == "schedule"]) == 2  # not retried
-    state = await service.schedule_state(now)
-    assert [e["status"] for e in state["entries"][:2]] == ["skipped", "skipped"]
-
-
-async def test_over_cap_run_is_flagged_not_unverified(db, monkeypatch):
-    # Budgets are opt-in (default 0 = unlimited); this test opts in explicitly.
-    monkeypatch.setattr(service.settings, "AGENT_DAILY_TOKEN_BUDGET", 400_000, raising=False)
-    monkeypatch.setattr(service.settings, "AGENT_MAX_TOKENS_PER_RUN", 150_000, raising=False)
-    from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS
+async def test_run_usage_is_recorded_without_a_cap_flag(db, monkeypatch):
+    from alt_agi.observability import AGENT_TOKENS
     inner = _fake_run_skill(publish=True)
 
     async def _costly(*a, **k):
@@ -124,20 +86,33 @@ async def test_over_cap_run_is_flagged_not_unverified(db, monkeypatch):
         return result
     monkeypatch.setattr(service.agent_harness, "run_skill", _costly)
     monkeypatch.setattr(service.agent_harness, "get_run_status", _gw_completed)
-    flagged, tokens = _counter(AGENT_OVER_TOKEN_CAP), _counter(AGENT_TOKENS)
+    tokens = _counter(AGENT_TOKENS)
     run_id = await service.start_run("session-debrief", {"session_date": "2026-12-15"},
                                      trigger="on_demand", requested_by="op")
     row = await _wait_finished(run_id)
-    assert row["verified"] is True                         # verification is unchanged
-    assert row["runtime"]["tokens"] == 200_000 and row["runtime"]["over_token_cap"] is True
-    assert _counter(AGENT_OVER_TOKEN_CAP) == flagged + 1 and _counter(AGENT_TOKENS) == tokens + 200_000
+    assert row["verified"] is True
+    assert row["runtime"]["tokens"] == 200_000
+    assert "over_token_cap" not in row["runtime"] and "token_cap" not in row["runtime"]
+    assert _counter(AGENT_TOKENS) == tokens + 200_000
 
 
-async def test_within_cap_run_not_flagged(db, monkeypatch):
-    monkeypatch.setattr(service.agent_harness, "run_skill", _fake_run_skill(publish=False, status="failed"))
-    run_id = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")
-    row = await _wait_finished(run_id)
-    assert row["runtime"]["over_token_cap"] is False and row["runtime"]["tokens"] == 10
+def test_retired_budget_env_vars_are_ignored(monkeypatch, caplog):
+    """alt-backend may still set the retired env vars: they parse to nothing and startup
+    only logs a note."""
+    import logging
+
+    from alt_agi import main
+    from alt_agi.config import Settings
+    from alt_agi.config.agent import RETIRED_ENV_VARS
+
+    for name in RETIRED_ENV_VARS:
+        monkeypatch.setenv(name, "400000")
+    fresh = Settings()
+    assert not hasattr(fresh, "AGENT_DAILY_TOKEN_BUDGET") and not hasattr(fresh, "AGENT_MAX_TOKENS_PER_RUN")
+    caplog.set_level(logging.INFO, logger="alt_agi.main")
+    main._validate_startup_config()
+    notes = [r.getMessage() for r in caplog.records if "retired" in r.getMessage()]
+    assert notes and all(name in notes[0] for name in RETIRED_ENV_VARS)
 
 
 # ── MCP payload trimming ─────────────────────────────────────────────────────
@@ -259,14 +234,3 @@ def test_skills_only_use_mcp_limits_the_tools_accept():
             assert int(m.group(1)) <= 25, (path, m.group(0))
         for m in re.finditer(r"\bmax_results=(\d+)", path.read_text()):
             assert int(m.group(1)) <= 20, (path, m.group(0))
-
-
-
-async def test_default_is_unlimited_and_never_refuses(db, monkeypatch):
-    """Owner decision: quality over cost — by default no token limit refuses or skips a run;
-    usage is still measured and reported."""
-    from alt_agi.config import settings
-    assert settings.AGENT_DAILY_TOKEN_BUDGET == 0 and settings.AGENT_MAX_TOKENS_PER_RUN == 0
-    state = await service.budget_state()
-    assert state["unlimited"] is True and state["can_start_run"] is True
-    assert state["remaining_tokens"] is None

@@ -12,12 +12,13 @@ from zoneinfo import ZoneInfo
 
 from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
-from alt_agi.agent_tier.catalog import load_skill_text
+from alt_agi.agent_tier.catalog import require_skill_text
 from alt_agi.agent_tier.verification import _verify
 from alt_agi.config import settings
 from alt_agi.services.agent_runs import agent_tier_state as state
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         await repo.update(run_id, harness_run_id=harness_run_id)
 
     try:
+        skill_text = require_skill_text(skill)  # never start a run without the reviewed procedure
         await repo.update(run_id, status="running")
         _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
@@ -82,7 +84,7 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
             model=settings.AGENT_MODEL or None,
             total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS,
             runs_path=settings.AGENT_RUNS_PATH,
-            skill_text=load_skill_text(skill),
+            skill_text=skill_text,
             on_submitted=_submitted,
         )
         fields = await _verify(run_id, result)
@@ -91,30 +93,41 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
         # retried after the restart instead of being lost for the day.
         st.active = None
-        from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
-
-        try:
-            produced = await asyncio.shield(repo.produced_records(run_id))
-        except BaseException:
-            produced = []
-        try:
-            await asyncio.shield(
-                repo.finish(
-                    run_id,
-                    status="error",
-                    verified=False,
-                    produced_record_ids=produced,
-                    error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
-                )
-            )
-        except BaseException:
-            pass
+        await _record_shutdown(repo, run_id)
         raise
     except Exception as exc:  # never let a run crash the loop
         logger.error("agent_tier: run %s crashed: %s", run_id, exc, exc_info=True)
         fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
     finally:
         st.active = None  # writes after this point are refused (run no longer active)
+    await _record_finished(repo, run_id, skill, args, fields)
+
+
+async def _record_shutdown(repo: AgentRunRepo, run_id: str) -> None:
+    """Best effort, shielded from the cancellation in progress: store the run as ended by
+    shutdown, with the records it produced so far."""
+    from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
+
+    try:
+        produced = await asyncio.shield(repo.produced_records(run_id))
+    except BaseException:
+        produced = []
+    with contextlib.suppress(BaseException):
+        await asyncio.shield(
+            repo.finish(
+                run_id,
+                status="error",
+                verified=False,
+                produced_record_ids=produced,
+                error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
+            )
+        )
+
+
+async def _record_finished(
+    repo: AgentRunRepo, run_id: str, skill: str, args: dict[str, Any], fields: dict[str, Any]
+) -> None:
+    """Store the verified result, count it and announce it (SSE + log)."""
     _account_tokens(run_id, skill, fields)
     try:
         await repo.finish(run_id, **fields)
@@ -145,35 +158,23 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
 
 
 def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
-    """Record the run's token usage in runtime and flag runs over the per-run cap.
-
-    ``verified`` is not changed — a costly run can still be a correct one; the flag
-    (runtime.over_token_cap + altagi_agent_runs_over_token_cap_total) is for cost review.
-    """
-    from alt_agi.observability import AGENT_OVER_TOKEN_CAP, AGENT_TOKENS, inc_metric  # noqa: PLC0415
+    """Record the run's token usage (as reported by the gateway) in runtime and metrics.
+    Reported only — there is no token budget or per-run cap."""
+    from alt_agi.observability import AGENT_TOKENS, inc_metric  # noqa: PLC0415
 
     tokens = run_tokens(fields.get("usage"))
-    cap = settings.AGENT_MAX_TOKENS_PER_RUN
     runtime = fields.get("runtime")
     if not isinstance(runtime, dict):
         runtime = fields["runtime"] = {}
     runtime["tokens"] = tokens
-    runtime["token_cap"] = cap
-    runtime["over_token_cap"] = bool(cap and tokens > cap)
     if tokens:
         inc_metric(AGENT_TOKENS, tokens)
-    if runtime["over_token_cap"]:
-        inc_metric(AGENT_OVER_TOKEN_CAP)
-        logger.warning(
-            "agent_tier: run %s (%s) used %d tokens — over the per-run cap of %d", run_id, skill, tokens, cap
-        )
+        logger.info("agent_tier: run %s (%s) used %d tokens", run_id, skill, tokens)
 
 
 def _publish(event: str, payload: dict[str, Any]) -> None:
-    try:
+    with contextlib.suppress(Exception):
         event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_SCHEDULE_STRATEGY_ID)
-    except Exception:
-        pass
 
 
 async def stop_orphans() -> int:

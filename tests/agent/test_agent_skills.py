@@ -4,7 +4,7 @@ Agent skill integration tests.
 Part 1 — deterministic tier output (no agent): seeded records are API-readable and
          schema-correct.
 Part 2 — real Hermes gateway (requires_hermes): alt-agi starts a run via
-         POST /v1/agent/runs; Hermes loads the skill with skill_view and uses the
+         POST /v1/agent/runs with the skill text in the run instructions; Hermes uses the
          alt-agi MCP tools. Assertions are on alt-agi's own ledger and records:
            - the run is verified (completed, skill loaded, records produced)
            - every produced record carries producer_run_id = the alt-agi run id

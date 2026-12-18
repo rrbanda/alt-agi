@@ -178,7 +178,7 @@ async def _run(db, run_id: str, *, trigger="schedule", status="completed", verif
             "UPDATE agent_runs SET status='skipped', error='budget' WHERE run_id=?", [run_id]))
         return
     await repo.finish(run_id, status=status, verified=verified, usage={"total_tokens": tokens},
-                      runtime={"over_token_cap": tokens > 150_000})
+                      runtime={})
 
 
 async def test_value_without_runs_says_tier_not_exercised(db, client):
@@ -242,7 +242,7 @@ def _gauge(metric, **labels) -> float:
     return (metric.labels(**labels) if labels else metric)._value.get()
 
 
-async def test_refresh_metrics_flags_missing_failed_backlog_and_budget(db, monkeypatch):
+async def test_refresh_metrics_flags_missing_failed_and_backlog(db, monkeypatch):
     from alt_agi import observability as obs
     # 17:00 ET on a trading day: debrief failed, regime-review missing, catalyst-review not yet late
     now = datetime(2026, 12, 15, 16, 52, tzinfo=ET)
@@ -261,7 +261,6 @@ async def test_refresh_metrics_flags_missing_failed_backlog_and_budget(db, monke
     assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="catalyst-review") == 0   # 16:25 + 30 min not reached
     assert _gauge(obs.AGENT_FINDINGS, status="open") == 1 and _gauge(obs.AGENT_FINDINGS, status="confirmed") == 1
     assert _gauge(obs.AGENT_FINDINGS_OLDEST_OPEN_AGE) > 7 * 86400
-    assert _gauge(obs.AGENT_BUDGET_EXHAUSTED) == 0
     # weekend: nothing is missing
     await refresh_metrics(datetime(2026, 12, 19, 18, 0, tzinfo=ET))
     assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="regime-review") == 0
@@ -281,24 +280,11 @@ async def test_missed_slot_skip_still_counts_as_missing(db, monkeypatch):
     for skill in ("session-debrief", "regime-review"):
         assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill=skill) == 1
         assert _gauge(obs.AGENT_SCHEDULED_FAILED, skill=skill) == 0
-    # a budget skip (not a missed slot) is not "missing"
+    # another skip reason (not a missed slot) is not "missing"
     await db.run_async(lambda: db._db.execute(
-        "UPDATE agent_runs SET error='daily token budget exhausted' WHERE skill='regime-review'"))
+        "UPDATE agent_runs SET error='invalid scope: environment' WHERE skill='regime-review'"))
     await refresh_metrics(late)
     assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="regime-review") == 0
-
-
-async def test_budget_exhausted_gauge(db, monkeypatch):
-    from alt_agi import observability as obs
-    from alt_agi.config import settings
-    monkeypatch.setattr(settings, "AGENT_DAILY_TOKEN_BUDGET", 100)
-    monkeypatch.setattr(settings, "AGENT_MAX_TOKENS_PER_RUN", 100)
-    repo = AgentRunRepo(db)
-    await repo.create(run_id="agr_b", skill="session-debrief", trigger="on_demand", args={}, session_date=None,
-                      requested_by="op")
-    await repo.finish("agr_b", status="completed", usage={"total_tokens": 150})
-    await refresh_metrics()
-    assert _gauge(obs.AGENT_BUDGET_EXHAUSTED) == 1 and _gauge(obs.AGENT_BUDGET_REMAINING) == 0
 
 
 def test_value_measurement_stays_off_the_order_path():

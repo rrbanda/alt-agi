@@ -17,7 +17,8 @@ import httpx
 import pytest
 
 from alt_agi.adapters.agent_harness import RunResult
-from alt_agi.agent_tier import post_close_import, service
+from alt_agi.agent_tier import service
+from alt_agi.services import post_close_import
 from alt_agi.agent_tier.value import agent_value
 from alt_agi.config import settings
 from alt_agi.main import app

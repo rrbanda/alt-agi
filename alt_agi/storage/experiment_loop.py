@@ -42,6 +42,7 @@ from alt_agi.storage.experiment_forward import (  # forward helpers re-exported
     last_completed_session,  # noqa: F401
 )
 from alt_agi.storage.experiment_loop_support import ExperimentRules, _dump, _iso, _j, _sha
+import contextlib
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
 FINAL_STATUSES = ("PROMOTED", "REJECTED")
@@ -146,7 +147,7 @@ def _row(r: tuple, *, include_claim: bool = False) -> dict[str, Any]:
         "created_at": _iso(r[3]),
         "recorded_at": _iso(r[4]),
     }
-    for col, val in zip(_LC_COLS, r[5:]):
+    for col, val in zip(_LC_COLS, r[5:], strict=False):
         d[col] = _j(val) if col in _JSON_COLS else _iso(val)
     if d["status"] is None:  # no lifecycle row (should not happen post-migration)
         d.update(status="NOT_RUNNABLE", status_reasons=[LEGACY_REASON], attempts=0)
@@ -430,10 +431,8 @@ class ExperimentLoopRepo(ForwardClaims):
                 db.execute("COMMIT")
                 return {"result": "created", "experiment_id": exp_id, "status": lifecycle["status"]}
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     db.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
 
         return await self._db.run_async(_do)
@@ -619,10 +618,8 @@ class ExperimentLoopRepo(ForwardClaims):
                 db.execute("COMMIT")
                 return {"created": True, "status": status}
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     db.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
 
         return await self._db.run_async(_do)
@@ -856,10 +853,8 @@ class ExperimentLoopRepo(ForwardClaims):
                 db.execute("COMMIT")
                 return {"created": True, "status": status}
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     db.execute("ROLLBACK")
-                except Exception:
-                    pass
                 raise
 
         return await self._db.run_async(_do)

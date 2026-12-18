@@ -47,10 +47,6 @@ class UnknownSkill(ValueError):
     pass
 
 
-class AgentBudgetExhausted(RuntimeError):
-    pass
-
-
 class AgentGatewayBusy(RuntimeError):
     """The gateway still runs a harness run alt-agi considers finished (stop failed,
     crash) — starting another would interleave two agents on one hermes token."""
@@ -70,7 +66,7 @@ _SKILLS_ROOT = Path(__file__).resolve().parent.parent.parent / "skills"
 def load_skill_text(skill: str) -> str | None:
     """Reviewed skill procedure delivered inline to the agent: the skill's SKILL.md plus
     the shared context, read from alt-agi's own repository (never from the agent).
-    Returns None if the skill file is missing (the harness then falls back to skill_view)."""
+    Returns None if the skill file is missing (the run is then refused: no skill text, no run)."""
     if not skill or "/" in skill or skill.startswith(("_", ".")):
         return None
     path = _SKILLS_ROOT / skill / "SKILL.md"
@@ -81,6 +77,19 @@ def load_skill_text(skill: str) -> str | None:
     if shared.is_file():
         parts.append("\n\n<!-- shared context: skills/_shared/context.md -->\n" + shared.read_text())
     return "".join(parts)
+
+
+class SkillTextMissing(RuntimeError):
+    def __init__(self, skill: str) -> None:
+        super().__init__(f"reviewed skill text for {skill!r} not found (skills/{skill}/SKILL.md)")
+
+
+def require_skill_text(skill: str) -> str:
+    """:func:`load_skill_text` or :class:`SkillTextMissing` — a run is never started without it."""
+    text = load_skill_text(skill)
+    if text is None:
+        raise SkillTextMissing(skill)
+    return text
 
 
 def normalize_args(skill: str, args: dict[str, Any], session_date: str | None) -> dict[str, Any]:

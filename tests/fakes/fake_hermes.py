@@ -172,10 +172,9 @@ class FakeHermes:
 
 def completed_scenario(skill: str, tools: list[str] | None = None) -> list[tuple]:
     steps: list[tuple] = [
+        # no skill_view: the skills toolset is disabled; alt-agi sends the skill text in
+        # the run instructions (``skill`` only labels the scenario)
         ("keepalive",),
-        ("event", "tool.started", {"tool": "skill_view", "preview": f"skill_view {skill}", "tool_call_id": "c1"}),
-        ("event", "tool.completed", {"tool": "skill_view", "duration": 0.01, "error": False,
-                                     "tool_call_id": "c1", "preview": "..."}),
     ]
     for i, t in enumerate(tools or []):
         steps.append(("event", "tool.started", {"tool": t, "preview": t, "tool_call_id": f"t{i}"}))

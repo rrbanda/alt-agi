@@ -25,6 +25,7 @@ Two kinds of metrics:
 
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -37,6 +38,7 @@ from prometheus_client import REGISTRY, Counter, Gauge
 from prometheus_client.core import GaugeMetricFamily
 
 from alt_agi.runtime import get_runtime
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -174,22 +176,6 @@ PIPELINE_TRANSPORT_MISMATCHES = _get_or_create(
     "authoritative HTTP result, by method and route template",
     ("method", "route"),
 )
-AGENT_OVER_TOKEN_CAP = _get_or_create(
-    Counter,
-    "altagi_agent_runs_over_token_cap",
-    "Agent runs whose usage exceeded AGENT_MAX_TOKENS_PER_RUN",
-)
-AGENT_BUDGET_SKIPS = _get_or_create(
-    Counter,
-    "altagi_agent_budget_skips",
-    "Agent runs refused/skipped because the daily token budget could not fit one more run",
-    ("trigger",),
-)
-AGENT_BUDGET_EXHAUSTED = _get_or_create(
-    Gauge,
-    "altagi_agent_budget_exhausted",
-    "1 when today's remaining token budget cannot fit one more run (AGENT_MAX_TOKENS_PER_RUN)",
-)
 AGENT_FINDINGS = _get_or_create(
     Gauge,
     "altagi_agent_findings_total",
@@ -234,11 +220,6 @@ AGENT_ESCALATIONS_OLDEST_PENDING_AGE = _get_or_create(
     "altagi_agent_escalations_oldest_pending_age_seconds",
     "Age of the oldest eligible-but-unfiled escalation; 0 when none (issue filer not running?)",
 )
-AGENT_BUDGET_REMAINING = _get_or_create(
-    Gauge,
-    "altagi_agent_budget_remaining_tokens",
-    "AGENT_DAILY_TOKEN_BUDGET minus tokens used by agent runs started today (ET)",
-)
 
 # ── ops alerts (POST /v1/ops/alerts/*) ───────────────────────────────────────
 OPS_ALERTS_FIRING = _get_or_create(
@@ -282,10 +263,8 @@ MONITORING_HEARTBEAT_AGE.set_function(_monitoring_heartbeat_age)
 
 def inc_metric(metric, amount: float = 1, **labels: str) -> None:
     """Increment a counter without ever breaking the caller."""
-    try:
+    with contextlib.suppress(Exception):
         (metric.labels(**labels) if labels else metric).inc(amount)
-    except Exception:
-        pass
 
 
 def record_provider_call(provider: str, *, ok: bool) -> None:
@@ -476,18 +455,13 @@ def newest_backup_timestamp(backup_dir: str) -> float | None:
     return None
 
 
-_collector_registered = False
-
-
+@functools.cache
 def register_state_collector() -> None:
-    global _collector_registered
-    if _collector_registered:
-        return
+    """Register the pipeline / kill-switch / backup collector once per process."""
     try:
         REGISTRY.register(_StateCollector())
-    except ValueError:
+    except ValueError:  # already registered (module reloaded)
         pass
-    _collector_registered = True
 
 
 register_state_collector()

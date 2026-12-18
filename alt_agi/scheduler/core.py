@@ -35,6 +35,7 @@ from datetime import datetime, timedelta, UTC
 from typing import Any, Protocol
 
 from alt_agi.market_calendar import next_trading_day_at
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -224,10 +225,8 @@ class Scheduler:
             self._wake.clear()
             nxt = await self.tick()
             delay = None if nxt is None else max((nxt - self.clock.now()).total_seconds(), 0.0)
-            try:
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=delay)
-            except TimeoutError:
-                pass
 
     async def start(self) -> None:
         if self._loop_task is not None:

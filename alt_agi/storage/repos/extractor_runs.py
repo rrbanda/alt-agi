@@ -86,7 +86,7 @@ def insert_run_sync(conn: duckdb.DuckDBPyConnection, row: dict[str, Any]) -> str
 
 def _row_to_dict(cols: list[str], values: tuple) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for c, v in zip(cols, values):
+    for c, v in zip(cols, values, strict=False):
         if c in _JSON_COLS and isinstance(v, str):
             v = json.loads(v)
         elif isinstance(v, datetime):

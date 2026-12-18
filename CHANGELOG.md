@@ -4,6 +4,16 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **Agent runs**: the reviewed skill text now travels in the Hermes `/v1/runs` `instructions` field (after alt-agi's system instructions, in a delimited `<alt_agi_skill>` block); `input` carries only the task and the run arguments. The dead `skill_view` fallback is removed; a run whose SKILL.md is missing is refused before the gateway is called
+- **Hermes profile**: `agent.run_budget_seconds: 870` — a second wall-clock guard under `AGENT_RUN_TIMEOUT_SECONDS` (900)
+- **Post-close import** moved to `services/post_close_import.py` (a backend data import, not agent work; `agent_tier/post_close_import.py` is a shim)
+
+### Removed
+
+- **Agent token budget**: `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` / `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`, the 429 `AGENT_BUDGET_EXHAUSTED` refusal, budget skips, `runtime.over_token_cap`, the `altagi_agent_budget_*` / `altagi_agent_runs_over_token_cap` metrics and the `AltAgiAgentBudgetExhausted` alert. The old env vars are ignored (startup logs a note). Token usage is still recorded and reported; `/v1/agent/status` keeps its `budget` object with constant limit fields (`unlimited: true`)
+
 ### Added
 
 - **Skip-lever counterfactuals**: `POST /v1/analytics/levers/skip-replays` is open only to the `EXPERIMENT_RUNNER_PRINCIPALS` and the runner role. It stores the alt-backend drift monitor's nightly BAR_MODELED replay of breakouts that `catalyst_veto` / `eligibility_exclusion` vetoed, as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, deterministic id). The lever registry turns these into value verdicts for the skip levers (`value_source: replay`; effect = minus the simulated gross P&L), replacing NOT_MEASURABLE once replays exist

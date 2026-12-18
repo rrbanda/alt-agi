@@ -18,7 +18,7 @@ Provenance flow
 4. Verification — what ``verified=true`` means (``_verify``), all of:
    a. the stream (or, after a drop, the status poll) ended ``completed`` and
       ``GET /v1/runs/{id}`` on the gateway confirms ``completed``;
-   b. the reviewed skill text was delivered inline (or skill_view was observed);
+   b. the reviewed skill text was delivered with the run (run instructions, sha256 recorded);
    c. the run published at least one record of the kind its skill is expected to
       produce (agent_tier/skill_outputs.py — e.g. session-debrief → AdvisoryAnalysis
       SESSION_DEBRIEF), OR it ended with a legitimate no-op (``report_no_op``: the
@@ -45,12 +45,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from alt_agi.adapters import agent_harness
-from alt_agi.agent_tier.budget import budget_reason as _budget_reason, budget_state
 from alt_agi.agent_tier.catalog import (
     AGENT_SKILLS,
     COPILOT_SKILL,
     OPERATOR_COPILOT_SKILL,
-    AgentBudgetExhausted,
     AgentBusy,
     AgentGatewayBusy,
     AgentTierDisabled,
@@ -78,6 +76,7 @@ from alt_agi.agent_tier.execution import (
     stop_orphans,
 )
 from alt_agi.agent_tier.state import ActiveRun, AgentTierState
+from alt_agi.agent_tier.usage import usage_state
 from alt_agi.agent_tier.verification import (
     _produced_intelligence,
     _runnable_experiments,
@@ -86,13 +85,15 @@ from alt_agi.agent_tier.verification import (
     record_no_op,
 )
 from alt_agi.services import agent_runs as _agent_runs
+from alt_agi.services import post_close_import
 from alt_agi.services.agent_runs import COPILOT_SKILLS, COPILOT_TRIGGER, agent_tier_state
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
+import contextlib
 
-# Re-exported: callers and tests use ``service.<name>`` for the run catalogue, budget,
+# Re-exported: callers and tests use ``service.<name>`` for the run catalogue,
 # schedule parsing and verification that live in the sibling modules.
 __all__ = [
     "AGENT_SKILLS",
@@ -102,7 +103,6 @@ __all__ = [
     "SCHEDULE_MAX_ATTEMPTS",
     "SCHEDULE_RETRY_BACKOFF_SECONDS",
     "SCHEDULE_RETRY_CUTOFF",
-    "AgentBudgetExhausted",
     "AgentBusy",
     "AgentGatewayBusy",
     "AgentTierDisabled",
@@ -118,7 +118,6 @@ __all__ = [
     "_verify",
     "agent_harness",
     "agent_principal_environments",
-    "budget_state",
     "gateway_stray_run",
     "load_skill_text",
     "no_op_problems",
@@ -184,8 +183,7 @@ async def start_run(
 ) -> str:
     """Register and launch a run (fire-and-forget). Returns the alt-agi run id.
 
-    Raises AgentBudgetExhausted when one more run does not fit today's token budget,
-    AgentGatewayBusy when the gateway still runs an earlier harness run, InvalidRunArgs
+    Raises AgentGatewayBusy when the gateway still runs an earlier harness run, InvalidRunArgs
     for an environment outside paper/live or the agent principal's environments.
     ``timeout_seconds`` shortens the run's wall clock (never beyond AGENT_RUN_TIMEOUT_SECONDS).
     ``before_create`` (async, optional) runs under the run lock right before the run row is
@@ -210,12 +208,6 @@ async def start_run(
     async with st.lock:
         if st.active is not None:
             raise AgentBusy(f"agent run {st.active.run_id} ({st.active.skill}) is still active")
-        budget = await budget_state()
-        if not budget["can_start_run"]:
-            from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
-
-            inc_metric(AGENT_BUDGET_SKIPS, trigger=trigger)
-            raise AgentBudgetExhausted(_budget_reason(budget))
         stray = await gateway_stray_run()
         if stray:
             raise AgentGatewayBusy(stray)
@@ -247,7 +239,7 @@ async def status_extras() -> dict[str, Any]:
     except Exception as exc:
         out["schedule"] = {"error": str(exc)}
     try:
-        out["budget"] = await budget_state()
+        out["budget"] = await usage_state()  # usage only; limits constant (no token budget)
     except Exception as exc:
         out["budget"] = {"error": str(exc)}
     return out
@@ -317,7 +309,6 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
                 "detail": detail,
             }
         )
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
 
     return {
         "session_date": session_date,
@@ -331,7 +322,6 @@ async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: dat
     """The debrief waits (bounded) for the post-close import; None = start now."""
     if entry.skill != "session-debrief":
         return None
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
 
     if post_close_import.settled(session_date, now_et):
         return None
@@ -381,9 +371,6 @@ async def _start_scheduled(entry: ScheduleEntry, session_date: str, detail: str 
         st.deferrals[(entry.skill, session_date)] = str(exc)
         logger.warning("agent_tier: scheduled %s deferred — %s", entry.skill, exc)
         return True, None
-    except AgentBudgetExhausted as exc:  # raced with an on-demand run
-        await _skip_slot(entry, session_date, str(exc))
-        return False, None
     except InvalidRunArgs as exc:
         await _skip_slot(entry, session_date, f"invalid scope: {exc}")
         return False, None
@@ -397,10 +384,6 @@ async def _ready_to_start(entry: ScheduleEntry, session_date: str, now_et: datet
     """True = start the slot now; False = skipped or deferred (go on to the next entry);
     None = stop this poll (gateway down)."""
     st = state()
-    skip = await _schedule_skip_reason(entry, session_date)
-    if skip:
-        await _skip_slot(entry, session_date, skip)
-        return False
     wait = await _defer_for_inputs(entry, session_date, now_et)
     if wait:
         # The debrief waits for the post-close import, but later slots (regime-review,
@@ -461,17 +444,6 @@ async def maybe_start_scheduled(now_et: datetime | None = None) -> str | None:
         stop, run_id = await _poll_slot(entry, session_date, now_et)
         if stop:
             return run_id
-    return None
-
-
-async def _schedule_skip_reason(entry: ScheduleEntry, session_date: str) -> str | None:
-    """Why a due scheduled entry must be skipped (recorded, not retried), or None."""
-    budget = await budget_state()
-    if not budget["can_start_run"]:
-        from alt_agi.observability import AGENT_BUDGET_SKIPS, inc_metric  # noqa: PLC0415
-
-        inc_metric(AGENT_BUDGET_SKIPS, trigger="schedule")
-        return _budget_reason(budget)
     return None
 
 
@@ -540,15 +512,6 @@ async def experiment_claim_expiry_job() -> None:
         logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
 
 
-async def post_close_import_job() -> None:
-    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
-
-    try:
-        await post_close_import.maybe_import()
-    except Exception:
-        logger.error("agent_tier: post-close import error", exc_info=True)
-
-
 async def schedule_job() -> None:
     try:
         run_id = await maybe_start_scheduled()
@@ -563,7 +526,5 @@ async def shutdown() -> None:
     for task in list(st.tasks):
         task.cancel()
     for task in list(st.tasks):
-        try:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
-        except (asyncio.CancelledError, Exception):
-            pass

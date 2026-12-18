@@ -166,7 +166,7 @@ def _daily_diffs(arms: dict[str, Any], segment: str) -> list[float]:
     b, v = arms["baseline"][segment]["daily"], arms["variant"][segment]["daily"]
     if [str(x["date"]) for x in b] != [str(x["date"]) for x in v]:
         raise ValueError(f"{segment}: baseline and variant daily dates differ")
-    return [float(y["sum_r"]) - float(x["sum_r"]) for x, y in zip(b, v)]
+    return [float(y["sum_r"]) - float(x["sum_r"]) for x, y in zip(b, v, strict=False)]
 
 
 # ── Verdict ──────────────────────────────────────────────────────────────────

@@ -117,7 +117,7 @@ def rsi(closes: Sequence, period: int = 14) -> list[Decimal]:
             return Decimal("100") - Decimal("100") / (1 + rs)
 
         result[period] = _rsi(avg_gain, avg_loss)
-        for i, (g, l) in enumerate(zip(gains[period:], losses[period:]), start=period + 1):
+        for i, (g, l) in enumerate(zip(gains[period:], losses[period:], strict=False), start=period + 1):
             avg_gain = (avg_gain * (p - 1) + g) / p
             avg_loss = (avg_loss * (p - 1) + l) / p
             result[i] = _rsi(avg_gain, avg_loss)
@@ -154,7 +154,7 @@ def macd(
     signal_line: list[Decimal] = [Decimal("NaN")] * n
     histogram: list[Decimal] = [Decimal("NaN")] * n
     valid_indices = [i for i, v in enumerate(macd_line) if not v.is_nan()]
-    for idx, sig in zip(valid_indices[signal_period - 1 :], signal_vals[signal_period - 1 :]):
+    for idx, sig in zip(valid_indices[signal_period - 1 :], signal_vals[signal_period - 1 :], strict=False):
         if not sig.is_nan():
             signal_line[idx] = sig
             histogram[idx] = macd_line[idx] - sig

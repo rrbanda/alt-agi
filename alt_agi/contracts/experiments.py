@@ -520,7 +520,7 @@ class ArmPeriodMetrics(ArmPeriodSummary):
     @model_validator(mode="after")
     def _daily_consistent(self) -> ArmPeriodMetrics:
         dates = [d.date for d in self.daily]
-        if any(a >= b for a, b in zip(dates, dates[1:])):
+        if any(a >= b for a, b in zip(dates, dates[1:], strict=False)):
             raise ValueError("daily dates must be unique and in ascending order")
         n = sum(d.n for d in self.daily)
         if n != self.n_trades:

@@ -18,7 +18,7 @@ EXPORTED = {
     "altagi_kill_switch_halted", "altagi_backup_last_success_timestamp_seconds",
     "altagi_backup_last_scheduled_timestamp_seconds", "altagi_backup_configured",
     "altagi_agent_scheduled_run_missing", "altagi_agent_scheduled_run_failed", "altagi_agent_gateway_up",
-    "altagi_agent_budget_exhausted", "altagi_agent_budget_remaining_tokens",
+
     "altagi_agent_findings_oldest_open_age_seconds", "altagi_agent_escalations_oldest_pending_age_seconds",
     "altagi_agent_value_verdict",
     "altagi_db_file_size_bytes", "altagi_db_volume_size_bytes", "altagi_db_volume_free_bytes",
@@ -33,8 +33,9 @@ def test_rules_file_shape_and_metric_names():
     assert {"AltAgiPipelineErrorStreak", "AltAgiPremarketScanMissing", "AltAgiPremarketRegimeMissing",
             "AltAgiRankingMissingAfterSnapshot", "AltAgiDbRowThreshold", "AltAgiKillSwitchHalted",
             "AltAgiBackupStale", "AltAgiAgentScheduledRunMissing", "AltAgiAgentScheduledRunFailed",
-            "AltAgiAgentGatewayDown", "AltAgiAgentBudgetExhausted", "AltAgiAgentFindingsUnreviewed",
+            "AltAgiAgentGatewayDown", "AltAgiAgentFindingsUnreviewed",
             "AltAgiAgentEscalationsNotFiled", "AltAgiAgentNoValueYet"} <= names
+    assert "AltAgiAgentBudgetExhausted" not in names  # no token budget any more
     for r in rules:
         assert r["labels"]["severity"] in {"critical", "warning", "info"}
         used = set(re.findall(r"\baltagi_[a-z_]+", r["expr"]))

@@ -183,7 +183,7 @@ async def _gateway_problems(result: agent_harness.RunResult) -> list[str]:
     except Exception as exc:
         problems.append(f"gateway status check failed: {exc}")
     if not result.skill_loaded:
-        problems.append("the skill was not delivered inline and skill_view was not observed")
+        problems.append("the reviewed skill text was not delivered with the run")
     return problems
 
 

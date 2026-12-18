@@ -222,7 +222,7 @@ def information_ratio(
     n = len(strategy_returns)
     if n < 2 or n != len(benchmark_returns):
         return None
-    active = [_d(s) - _d(b) for s, b in zip(strategy_returns, benchmark_returns)]
+    active = [_d(s) - _d(b) for s, b in zip(strategy_returns, benchmark_returns, strict=False)]
     nd = _d(n)
     mean_active = sum(active) / nd
     # Sample variance (denominator n-1)

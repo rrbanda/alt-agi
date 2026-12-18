@@ -184,13 +184,10 @@ promtool check rules deploy/alerts/alt-agi.rules.yml
 | `AltAgiAgentScheduledRunMissing` | a scheduled agent run has not started 30 min after its `AGENT_SCHEDULE` slot (trading days) |
 | `AltAgiAgentScheduledRunFailed` | today's scheduled agent run finished without a verified completion |
 | `AltAgiAgentGatewayDown` | agent gateway `GET /v1/models` failing for 15 min (critical; alt-agi itself stays healthy) |
-| `AltAgiAgentBudgetExhausted` | today's agent token budget cannot fit one more run |
 | `AltAgiAgentFindingsUnreviewed` | oldest open agent finding older than 7 days (value cannot be shown without reviews) |
 
 Agent-tier metrics (the tier is mandatory and advisory — none of these affect trading):
 `altagi_agent_runs_total{status}`, `altagi_agent_tokens_total`,
-`altagi_agent_runs_over_token_cap_total`, `altagi_agent_budget_skips_total{trigger}`,
-`altagi_agent_budget_remaining_tokens`, `altagi_agent_budget_exhausted`,
 `altagi_agent_gateway_up`, `altagi_agent_tier_required`, `altagi_agent_findings_total{status}`,
 `altagi_agent_findings_oldest_open_age_seconds`, `altagi_agent_scheduled_run_missing{skill}`,
 `altagi_agent_scheduled_run_failed{skill}`. See [Agent value measurement](../concepts/agent-value.md).

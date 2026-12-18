@@ -39,6 +39,7 @@ from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 from alt_agi import events as event_bus
 from alt_agi import observability
 from alt_agi.pipeline.state import state
+import contextlib
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
 PUBLIC_DATA_ENVIRONMENT = "public"
@@ -1036,14 +1037,12 @@ async def _run_pipeline_for_snapshot(
         complete_generation(strategy_id, session_date, "CatalystAssessment")
         complete_generation(strategy_id, session_date, "CandidateRanking")
         elapsed = time.monotonic() - start
-        try:
+        with contextlib.suppress(Exception):
             event_bus.publish_nowait(
                 "pipeline_error",
                 {**scope, "snapshot_id": snap_id, "error": str(exc), "elapsed_seconds": round(elapsed, 1)},
                 strategy_id=strategy_id,
             )
-        except Exception:
-            pass
         if isinstance(exc, TimeoutError):
             run_entry.update({"status": "timeout", "elapsed_seconds": round(elapsed, 1), "error": str(exc)})
             st.status["last_run_result"] = "timeout"

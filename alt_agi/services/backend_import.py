@@ -8,7 +8,7 @@ validated and stored by ``store_backend_snapshots``:
 * ``import_session_candidates`` — the pipeline's CANDIDATES auto-import at the OR freeze
   (pipeline/runner.py), stamped with the pipeline principal.
 * the post-close EXECUTIONS / PERFORMANCE / DECISION / SIGNALS import
-  (agent_tier/post_close_import.py), which calls ``store_backend_snapshots`` directly.
+  (services/post_close_import.py), which calls ``store_backend_snapshots`` directly.
 """
 
 from __future__ import annotations

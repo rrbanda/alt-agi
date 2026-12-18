@@ -27,7 +27,7 @@ A run is **verified** when all of these hold (`agent_tier/verification.py::_veri
 
 1. the gateway's event stream (or, after a dropped stream, the status poll) ended
    `completed` and `GET /v1/runs/{id}` confirms `completed`;
-2. the reviewed skill text was delivered inline (sha256 in `runtime.skill_sha256`);
+2. the reviewed skill text was delivered with the run in the `/v1/runs` `instructions` (sha256 in `runtime.skill_sha256`);
 3. the run published at least one record of the kind its skill is expected to produce
    (`agent_tier/skill_outputs.py`: session-debrief → SESSION_DEBRIEF, regime-review →
    REGIME_REVIEW, catalyst-review → CATALYST_REVIEW, performance-evaluation →
@@ -192,7 +192,7 @@ rigorously.
 
 `GET /v1/agent/value?window_days=30` (read scope) summarises the window:
 
-- **runs** — scheduled vs on-demand, completion rate, verified rate, skips (budget),
+- **runs** — scheduled vs on-demand, completion rate, verified rate, skips (missed slots / invalid scope),
   `verified_published` vs `verified_no_op` (a justified "nothing to review" counts as
   verified but separately, and never raises the failed-run alert);
 - **tokens** — total, average per attempted run, and per *verified* run (the honest
@@ -273,12 +273,14 @@ verdict is a follow-up.
 
 ## Cost controls
 
-- `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` and `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` (default 0 =
-  unlimited; owner decision: quality over cost). A run starts only while a full per-run
-  cap still fits in what is left of today's budget; on-demand requests get HTTP 429 and
-  scheduled entries are recorded as `skipped` with the reason.
-- Runs over the per-run cap are flagged `runtime.over_token_cap` (their verification is
-  not changed — a costly run can still be correct).
+- No token budget (owner decision: cost is not a concern). Token usage Hermes reports is
+  recorded per run (`runtime.tokens`), totalled in `/v1/agent/value` and
+  `altagi_agent_tokens_total`, and shown in `GET /v1/agent/status` (`budget.used_tokens`;
+  the former limit fields there are constant: `unlimited: true`). The retired
+  `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` / `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` env vars are
+  ignored (startup logs a note).
+- Wall clock bounds every run: `AGENT_RUN_TIMEOUT_SECONDS` (alt-agi stops the run) and the
+  Hermes profile's `agent.run_budget_seconds` (870 s; the agent is told to wrap up at 80 %).
 - MCP read tools return compact JSON summaries by default; full records are one
   `get_*` / `include_full` call away. Reference: a live regime-review run took 47 s and
   ~72k tokens (an earlier untrimmed run 278k).
@@ -292,7 +294,6 @@ verdict is a follow-up.
 | `AltAgiAgentScheduledRunMissing` | a scheduled entry has no run 30 min after its slot on a trading day |
 | `AltAgiAgentScheduledRunFailed` | today's scheduled run finished without a verified completion (a verified no-op is a success; an attempt awaiting its bounded retry is not failed yet) |
 | `AltAgiAgentGatewayDown` | `GET {AGENT_URL}/v1/models` failing for 15 min (critical) |
-| `AltAgiAgentBudgetExhausted` | one more run no longer fits today's budget |
 | `AltAgiAgentFindingsUnreviewed` | the oldest open finding is older than 7 days |
 | `AltAgiAgentEscalationsNotFiled` | an eligible defect has had no issue recorded for 24 h (host filer down) |
 | `AltAgiAgentNoValueYet` | the autonomous verdict has been `NO_VALUE_YET` for a day (info) |

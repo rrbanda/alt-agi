@@ -11,6 +11,9 @@ every field and derived property must match it value for value.
 One intended difference (refactoring plan step 24): the CANDIDATE_SNAPSHOT_PRODUCERS
 default is ``pipeline`` (was ``pipeline,legacy-api-token,anonymous-test``); the test and
 legacy principals are now gated exactly as for TRADE_SNAPSHOT_PRODUCERS.
+
+Removed since (``REMOVED_FIELDS``): the agent token budget settings. Their env vars are
+still accepted and ignored (alt_agi.config.agent.RETIRED_ENV_VARS).
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import pytest
 
 from alt_agi.config import Settings
 
+REMOVED_FIELDS = {"AGENT_DAILY_TOKEN_BUDGET", "AGENT_MAX_TOKENS_PER_RUN"}  # no token budget
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 
 SCENARIOS = {
@@ -129,7 +133,11 @@ def test_effective_values_match_pre_refactor_settings(monkeypatch, scenario):
         except Exception as e:  # noqa: BLE001 — a property that raised must still raise
             got["@" + p] = f"raises {type(e).__name__}"
     # db_url resolves a relative DB_PATH against the working directory.
-    expected = {k: v.replace("<cwd>", os.getcwd()) if isinstance(v, str) else v for k, v in EXPECTED[scenario].items()}
+    expected = {
+        k: v.replace("<cwd>", os.getcwd()) if isinstance(v, str) else v
+        for k, v in EXPECTED[scenario].items()
+        if k not in REMOVED_FIELDS
+    }
     assert set(got) == set(expected), "field set changed"
     mismatches = {
         k: (expected[k], got[k]) for k in expected if json.loads(json.dumps(got[k], default=str)) != expected[k]

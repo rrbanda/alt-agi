@@ -41,6 +41,7 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_MAX_REQUEST_BODY_BYTES` | `int` | `2097152` | Request body cap (413 above) for every request, `/mcp` included. | Rarely. |
 | `ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES` | `int` | `33554432` | Cap for bulk endpoints: `POST /v1/snapshots`, `POST /v1/intelligence`, `PUT /v1/experiments/catalog`, `POST /v1/experiments/{id}/runner-result` and `/results`. | Raise only if runner results with many corners exceed 32 MB. |
 | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `str` | `pipeline` | Principals whose CANDIDATES snapshots the pipeline ranks (plus the pipeline principal and admin principals; `anonymous-test` only when auth is off and `legacy-api-token` only when `ALT_AGI_API_TOKEN` is set, whether listed or not; never role or agent principals). Others' snapshots are stored but never ranked. | Add the principal of any other trusted CANDIDATES producer. |
+| `ALT_AGI_TRADE_SNAPSHOT_PRODUCERS` | `str` | `orb-worker` | Principals whose TRADE_OUTCOME / DECISION / SIGNALS snapshots are trusted account evidence (plus the pipeline principal and admins; `anonymous-test` / `legacy-api-token` gated as above; never role or agent principals); others get 403 `UNTRUSTED_SNAPSHOT_PRODUCER`. | The ORB worker principal. |
 
 ---
 
@@ -70,7 +71,9 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
 | `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
 | `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `str` | `300/minute` | `/v1/ops/alerts*` (webhook, worker, list), per principal. |
-| `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run — protects the token budget). |
+| `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run). |
+| `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` | `int` | `300` | `GET /v1/market-data/catalyst-vetoes`: symbols (not requests) per principal per window; 429 beyond. |
+| `ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS` | `int` | `60` | Window of the catalyst-veto symbol budget. |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 
@@ -148,13 +151,13 @@ Schema-constrained classification of point-in-time text, recorded as `llm_*` sha
 
 **Mandatory** (ON in every deployment; production refuses to start without it) and
 **off the order path**. alt-agi runs the post-close `ALT_AGI_AGENT_SCHEDULE` on trading
-days and accepts on-demand runs via `POST /v1/agent/runs` (admin), within a daily token
-budget. See [Agent value measurement](../concepts/agent-value.md). The agent uses only alt-agi's typed MCP tools (`/mcp`)
+days and accepts on-demand runs via `POST /v1/agent/runs` (admin); there is no token
+budget (usage is reported). See [Agent value measurement](../concepts/agent-value.md). The agent uses only alt-agi's typed MCP tools (`/mcp`)
 and publishes advisory records that never supersede deterministic ones.
 
 | Variable | Type | Default | Description | When to set |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_REQUIRED` | `bool` (optional) | unset (= true in production) | Refuse to start unless the agent tier is fully configured (URL, key, MCP, write-scoped agent principal, valid schedule, budgets). Non-production only warns. | `false` only to opt out explicitly (logged). |
+| `ALT_AGI_AGENT_REQUIRED` | `bool` (optional) | unset (= true in production) | Refuse to start unless the agent tier is fully configured (URL, key, MCP, write-scoped agent principal, valid schedule). Non-production only warns. | `false` only to opt out explicitly (logged). |
 | `ALT_AGI_AGENT_URL` | `str` | `""` | Agent gateway base URL (e.g. `http://hermes:8642`). | Required (production). |
 | `ALT_AGI_AGENT_API_KEY` | `str` | `""` | Bearer for the gateway (Hermes `API_SERVER_KEY`). | Required (production). |
 | `ALT_AGI_AGENT_MODEL` | `str` | `""` | Empty = the agent profile's configured model; a value is sent as the provider model id. | Rarely. |
@@ -163,8 +166,6 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_SCHEDULE` | `str` | `session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40` | `skill@HH:MM` (ET) entries; each once per NYSE trading day, sequential, deduped via `agent_runs`. Times must be ≥ 16:00. | Add/remove skills. |
 | `ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID` | `str` | `ALT-ORB-01` | Strategy scheduled runs review (old name `AGENT_DEBRIEF_STRATEGY_ID` accepted). | |
 | `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` | `str` | `paper` | Account environment scheduled runs review (old name `AGENT_DEBRIEF_ENVIRONMENT` accepted). | |
-| `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` | `int` | `0` | 0 = unlimited (default; owner decision: quality over cost). If >0: a run starts only if a full per-run cap still fits; otherwise on-demand → 429, scheduled → `skipped`. | Usage is always reported in `/v1/agent/value`. |
-| `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN` | `int` | `0` | 0 = no flag. If >0, runs above it are flagged `runtime.over_token_cap` for cost review (never stopped; verification unchanged). | |
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Agent loop interval (gateway probe, metrics, schedule). | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
@@ -205,7 +206,7 @@ and publishes advisory records that never supersede deterministic ones.
 
 ### Strategy Copilot
 
-On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copilot](../concepts/strategy-copilot.md)). Needs the agent tier (`ALT_AGI_AGENT_URL`); the daily token budget, the per-run token cap flag and the single active agent run apply as for any run.
+On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copilot](../concepts/strategy-copilot.md)). Needs the agent tier (`ALT_AGI_AGENT_URL`); the single active agent run applies as for any run.
 
 | Variable | Type | Default | Description | Production |
 |---|---|---|---|---|

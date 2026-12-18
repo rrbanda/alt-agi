@@ -90,6 +90,7 @@ def pipeline_job() -> Job:
 
 def agent_jobs() -> list[Job]:
     from alt_agi.agent_tier import service  # noqa: PLC0415
+    from alt_agi.services import post_close_import  # noqa: PLC0415
 
     def call(name: str) -> Callable[[], Any]:
         async def run() -> None:
@@ -100,12 +101,15 @@ def agent_jobs() -> list[Job]:
     async def on_start() -> None:
         await service.startup_sweep()
 
+    async def post_close_import_run() -> None:  # a backend data import (services/), not agent work
+        await post_close_import.run_job()
+
     trigger = Interval(lambda: settings.AGENT_POLL_INTERVAL_SECONDS)
     return [
         Job("agent.gateway_probe", call("gateway_probe_job"), trigger, group="agent", on_start=on_start),
         Job("agent.metrics", call("metrics_job"), group="agent"),
         Job("experiments.claim_expiry", call("experiment_claim_expiry_job"), group="agent"),
-        Job("agent.post_close_import", call("post_close_import_job"), group="agent"),
+        Job("agent.post_close_import", post_close_import_run, group="agent"),
         Job("agent.schedule", call("schedule_job"), group="agent"),
     ]
 

@@ -272,10 +272,14 @@ async def test_agent_loop_isolates_every_step_failure(agent_steps, monkeypatch, 
         ("WARNING", "agent_tier: gateway probe error"),
         ("WARNING", "agent_tier: metrics refresh failed"),
         ("WARNING", "agent_tier: experiment claim expiry failed"),
-        ("ERROR", "agent_tier: post-close import error"),
         ("ERROR", "agent_tier: scheduler error"),
     ]
-    assert all(r.exc_info for r in caplog.records if r.name == "alt_agi.agent_tier.service")
+    # the post-close import is a services/ job now (same message, its own logger)
+    assert [(lvl, msg) for _, lvl, msg in _logs(caplog, "alt_agi.services.post_close_import")] == [
+        ("ERROR", "agent_tier: post-close import error"),
+    ]
+    loggers = ("alt_agi.agent_tier.service", "alt_agi.services.post_close_import")
+    assert all(r.exc_info for r in caplog.records if r.name in loggers)
 
 
 # ── backup schedule ──────────────────────────────────────────────────────────
@@ -494,7 +498,7 @@ class _WaitingBackend:
     ],
 )
 async def test_post_close_import_timeline(monkeypatch, day, first, last, attempts):
-    from alt_agi.agent_tier import post_close_import as pci
+    from alt_agi.services import post_close_import as pci
 
     monkeypatch.setattr(pci.settings, "BACKEND_BASE_URL", "http://backend:8000")
     y, m, d = (int(x) for x in day.split("-"))

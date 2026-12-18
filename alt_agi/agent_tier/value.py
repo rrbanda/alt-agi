@@ -72,9 +72,9 @@ SCHEDULE_GRACE_MINUTES = 30
 
 def _run_stats(runs: list) -> dict[str, Any]:
     by_status: dict[str, int] = {}
-    scheduled = on_demand = verified = completed = over_cap = no_op = 0
+    scheduled = on_demand = verified = completed = no_op = 0
     tokens_total = 0
-    for _rid, trigger, status, ver, usage, runtime, outcome in runs:
+    for _rid, trigger, status, ver, usage, _runtime, outcome in runs:
         by_status[status] = by_status.get(status, 0) + 1
         if trigger == "schedule":
             scheduled += 1
@@ -83,7 +83,6 @@ def _run_stats(runs: list) -> dict[str, Any]:
         verified += 1 if ver else 0
         no_op += 1 if ver and outcome == "no_op" else 0
         completed += 1 if status == "completed" else 0
-        over_cap += 1 if _json(runtime).get("over_token_cap") else 0
         tokens_total += run_tokens(_json(usage))
     skipped = by_status.get("skipped", 0)
     attempted = len(runs) - skipped - by_status.get("queued", 0) - by_status.get("running", 0)
@@ -100,7 +99,7 @@ def _run_stats(runs: list) -> dict[str, Any]:
         "verified_rate": _rate(verified, attempted),
         "verified_published": verified - no_op,
         "verified_no_op": no_op,
-        "over_token_cap": over_cap,
+        "over_token_cap": 0,  # retired per-run cap flag; kept constant for payload compatibility
     }
     tokens = {
         "total": tokens_total,
@@ -305,7 +304,7 @@ def _schedule_entry_flags(entry: dict[str, Any], *, now_et: datetime, trading_da
 
 
 async def refresh_metrics(now_et: datetime | None = None) -> None:
-    """Findings by status, review backlog age, scheduled-run missing/failed, budget."""
+    """Findings by status, review backlog age, scheduled-run missing/failed."""
     from alt_agi import observability as obs  # noqa: PLC0415
     from alt_agi.agent_tier import service  # noqa: PLC0415
     from alt_agi.storage.agent_findings import AgentFindingsRepo  # noqa: PLC0415
@@ -314,9 +313,6 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     await _refresh_finding_gauges(obs, repo)
     await _refresh_verdict_gauges(obs)
     await _refresh_escalation_gauges(obs, repo)
-
-    budget = await service.budget_state(now_et)
-    obs.AGENT_BUDGET_EXHAUSTED.set(0 if budget["can_start_run"] else 1)
 
     try:
         state = await service.schedule_state(now_et)

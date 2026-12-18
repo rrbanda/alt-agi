@@ -16,8 +16,11 @@ Gates
               maintainability index < 20 (existing offenders may not get worse either);
               xenon: average complexity grade must stay <= the baseline grade
   mypy        error count <= baseline
-  imports     import-linter contracts in .importlinter (today's violations are listed as
-              ignored_imports there; any new upward import fails)
+  size        hard caps for NEW code (plan S1/S2/S9): no new file > 600 SLOC, no new
+              function > 80 lines, no `global` statement anywhere; the files / functions
+              in quality/size_baseline.json may not grow
+  imports     import-linter contracts in .importlinter, STRICT: no `ignore_imports`
+              exceptions are allowed in any contract (the gate fails if one appears)
 Coverage has its own floor (pyproject [tool.coverage.report] fail_under), enforced by
 the pytest run in CI.
 """
@@ -25,6 +28,8 @@ the pytest run in CI.
 from __future__ import annotations
 
 import argparse
+import ast
+import configparser
 import json
 import re
 import subprocess
@@ -37,6 +42,8 @@ QUALITY = ROOT / "quality"
 SRC = "alt_agi"
 CC_LIMIT = 15
 MI_LIMIT = 20.0
+FILE_SLOC_LIMIT = 600  # plan S1 hard limit (target 400)
+FUNCTION_LINES_LIMIT = 80  # plan S2 hard limit (target 40); lines = def .. last line
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
@@ -106,6 +113,50 @@ def measure_mypy() -> dict:
     return {"total": len(errors), "by_code": dict(sorted(by_code.items()))}
 
 
+def _function_lengths(path: Path) -> dict[str, int]:
+    """``qualname -> lines`` (def line through last line, decorators excluded) for every
+    function in ``path``; nested functions are qualified by their parents."""
+    out: dict[str, int] = {}
+    seen: Counter = Counter()
+
+    def visit(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = f"{prefix}{child.name}"
+                if not isinstance(child, ast.ClassDef):
+                    seen[name] += 1
+                    key = name + (f"#{seen[name]}" if seen[name] > 1 else "")
+                    out[key] = (child.end_lineno or child.lineno) - child.lineno + 1
+                visit(child, name + ".")
+            else:
+                visit(child, prefix)
+
+    visit(ast.parse(path.read_text()), "")
+    return out
+
+
+def measure_size() -> dict:
+    raw = json.loads(_run(["radon", "raw", "-j", SRC]).stdout)
+    files = {p: v["sloc"] for p, v in sorted(raw.items()) if isinstance(v, dict) and v.get("sloc", 0) > FILE_SLOC_LIMIT}
+    functions: dict[str, int] = {}
+    global_statements: dict[str, int] = {}
+    for path in sorted((ROOT / SRC).rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        for name, lines in _function_lengths(path).items():
+            if lines > FUNCTION_LINES_LIMIT:
+                functions[f"{rel}::{name}"] = lines
+        n = sum(isinstance(node, ast.Global) for node in ast.walk(ast.parse(path.read_text())))
+        if n:
+            global_statements[rel] = n
+    return {
+        "file_sloc_limit": FILE_SLOC_LIMIT,
+        "files_sloc_gt_limit": files,
+        "function_lines_limit": FUNCTION_LINES_LIMIT,
+        "functions_lines_gt_limit": functions,
+        "global_statements": global_statements,
+    }
+
+
 # ── comparisons ─────────────────────────────────────────────────────────────
 
 
@@ -149,6 +200,25 @@ def check_complexity(base: dict, now: dict) -> list[str]:
     return out
 
 
+def check_size(base: dict, now: dict) -> list[str]:
+    out = []
+    bf = base["files_sloc_gt_limit"]
+    for path, sloc in now["files_sloc_gt_limit"].items():
+        if path not in bf:
+            out.append(f"size: new file with {sloc} SLOC > {FILE_SLOC_LIMIT}: {path} (split it)")
+        elif sloc > bf[path]:
+            out.append(f"size: {path} grew to {sloc} SLOC > baseline {bf[path]}")
+    bfn = base["functions_lines_gt_limit"]
+    for key, lines in now["functions_lines_gt_limit"].items():
+        if key not in bfn:
+            out.append(f"size: new function with {lines} lines > {FUNCTION_LINES_LIMIT}: {key}")
+        elif lines > bfn[key]:
+            out.append(f"size: {key} grew to {lines} lines > baseline {bfn[key]}")
+    for path, n in now["global_statements"].items():
+        out.append(f"state: {n} `global` statement(s) in {path} — keep state on alt_agi.runtime / a holder")
+    return out
+
+
 def check_mypy(base: dict, now: dict) -> list[str]:
     if now["total"] > base["total"]:
         grew = {c: n for c, n in now["by_code"].items() if n > base["by_code"].get(c, 0)}
@@ -158,11 +228,26 @@ def check_mypy(base: dict, now: dict) -> list[str]:
     return []
 
 
+def import_exceptions(path: Path | None = None) -> list[str]:
+    """Contracts in .importlinter that carry ``ignore_imports`` (exceptions are not allowed)."""
+    cfg = configparser.ConfigParser()
+    cfg.read(path or ROOT / ".importlinter")
+    return [
+        section
+        for section in cfg.sections()
+        if section.startswith("importlinter:contract:") and cfg.get(section, "ignore_imports", fallback="").strip()
+    ]
+
+
 def check_imports() -> list[str]:
+    out = [
+        f"import-linter: {c} has ignore_imports — exceptions are not allowed; fix the import"
+        for c in import_exceptions()
+    ]
     proc = _run(["lint-imports", "--no-cache"])
     if proc.returncode != 0:
-        return ["import-linter contracts broken:\n" + proc.stdout[-4000:]]
-    return []
+        out.append("import-linter contracts broken:\n" + proc.stdout[-4000:])
+    return out
 
 
 GATES = {
@@ -170,6 +255,7 @@ GATES = {
     "format": ("format_baseline.json", measure_format, check_format),
     "complexity": ("complexity_baseline.json", measure_complexity, check_complexity),
     "mypy": ("mypy_baseline.json", measure_mypy, check_mypy),
+    "size": ("size_baseline.json", measure_size, check_size),
 }
 
 
@@ -198,7 +284,9 @@ def main() -> int:
             continue
         problems = check(_load(fname), now)
         failures += problems
-        summary = now.get("total", now.get("would_reformat", len(now.get("functions_cc_ge_threshold", {}))))
+        summary = now.get("total", now.get("would_reformat"))
+        if summary is None:
+            summary = len(now.get("functions_cc_ge_threshold", now.get("functions_lines_gt_limit", {})))
         print(f"[{gate}] {'FAIL' if problems else 'ok'} ({summary})")
     for f in failures:
         print("  - " + f, file=sys.stderr)

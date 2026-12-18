@@ -83,9 +83,6 @@ def test_production_accepts_fully_configured_agent_tier(monkeypatch):
     ({"AGENT_PRINCIPALS": "someone-else"}, "no ALT_AGI_AGENT_PRINCIPALS principal"),
     ({"AGENT_SCHEDULE": ""}, "AGENT_SCHEDULE is empty"),
     ({"AGENT_SCHEDULE": "session-debrief@10:00"}, "before the 16:00 ET close"),
-    ({"AGENT_DAILY_TOKEN_BUDGET": 100_000, "AGENT_MAX_TOKENS_PER_RUN": 500_000},
-     "exceeds ALT_AGI_AGENT_DAILY_TOKEN_BUDGET"),
-    ({"AGENT_DAILY_TOKEN_BUDGET": -1}, "must be >= 0"),
 ])
 def test_production_refuses_incomplete_agent_tier(monkeypatch, over, match):
     _prod(monkeypatch, **over)

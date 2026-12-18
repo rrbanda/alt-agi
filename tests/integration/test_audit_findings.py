@@ -145,7 +145,7 @@ async def test_skip_replay_endpoint_stamps_runner(client, db):
 
 
 async def test_planted_row_does_not_block_post_close_import(db):
-    from alt_agi.agent_tier import post_close_import as pci
+    from alt_agi.services import post_close_import as pci
     await _insert(db, "planted-ex", "EXECUTIONS", "intruder", session_id="be-sess-9")
     await _insert(db, "planted-pub", "EXECUTIONS", "orb-worker", session_id="be-sess-9",
                   source_type="PUBLIC_OBSERVATION")

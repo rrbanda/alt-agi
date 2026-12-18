@@ -79,8 +79,6 @@ environment is `ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT` and is checked against the r
 | One in-flight copilot run per principal | — | 409 `COPILOT_IN_FLIGHT` |
 | One active agent run process-wide (as always) | — | 409 `AGENT_BUSY` |
 | Accepted requests per principal | `RATE_LIMIT_COPILOT` (`10/hour`) | 429 `RATE_LIMITED` + `Retry-After` |
-| Daily token budget | `AGENT_DAILY_TOKEN_BUDGET` | 429 `AGENT_BUDGET_EXHAUSTED` |
-| Per-run token cap | `AGENT_MAX_TOKENS_PER_RUN` | flagged `runtime.over_token_cap` (as for every run) |
 | Run wall clock | `COPILOT_RUN_TIMEOUT_SECONDS` (600, ≤ `AGENT_RUN_TIMEOUT_SECONDS`) | run stopped, status `timeout` |
 | Runnable experiments per run | `COPILOT_MAX_PROPOSALS` (3) | 409 `EXPERIMENT_RUN_LIMIT` from `create_experiment` |
 | Agent queue | `EXPERIMENT_MAX_QUEUED` (3) | 409 `EXPERIMENT_QUEUE_FULL` from `create_experiment` |

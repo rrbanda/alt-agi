@@ -1,0 +1,43 @@
+{
+  "file_sloc_limit": 600,
+  "files_sloc_gt_limit": {
+    "alt_agi/adapters/yahoo_finance.py": 652,
+    "alt_agi/contracts/core.py": 784,
+    "alt_agi/pipeline/runner.py": 824,
+    "alt_agi/storage/experiment_loop.py": 900
+  },
+  "function_lines_limit": 80,
+  "functions_lines_gt_limit": {
+    "alt_agi/adapters/tradingview_screener.py::_run_scan_sync": 177,
+    "alt_agi/adapters/yahoo_finance.py::_fetch_bars_sync": 139,
+    "alt_agi/adapters/yahoo_finance.py::_fetch_earnings_sync": 105,
+    "alt_agi/adapters/yahoo_finance.py::_fetch_intraday_sync": 92,
+    "alt_agi/analytics/market.py::distribution_day_count": 87,
+    "alt_agi/analytics/market.py::follow_through_day": 101,
+    "alt_agi/analytics/performance.py::garch_vol_forecast": 100,
+    "alt_agi/api/session.py::session_history": 100,
+    "alt_agi/api/session.py::session_stream": 115,
+    "alt_agi/api/session.py::session_today": 161,
+    "alt_agi/extractors/evaluation.py::build_report": 135,
+    "alt_agi/extractors/extractor.py::Extractor.run": 99,
+    "alt_agi/extractors/pipeline_hook.py::annotate_catalysts": 92,
+    "alt_agi/ops/freshness.py::evaluate": 93,
+    "alt_agi/pipeline/event_risk.py::build_eligibility": 153,
+    "alt_agi/pipeline/event_risk.py::build_event_calendar": 157,
+    "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 358,
+    "alt_agi/pipeline/runner.py::_run_premarket_scan_if_needed": 93,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.create": 117,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.create._do": 97,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.record_forward_result": 103,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.record_forward_result._do": 85,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.record_result": 162,
+    "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.record_result._do": 123,
+    "alt_agi/storage/migrate_sqlite.py::migrate": 218,
+    "alt_agi/storage/ops_alerts.py::OpsAlertRepo.upsert": 168,
+    "alt_agi/storage/ops_alerts.py::OpsAlertRepo.upsert._do": 147,
+    "alt_agi/storage/repos/purge.py::PurgeRepo.purge_agent_audit": 105,
+    "alt_agi/storage/repos/purge.py::PurgeRepo.purge_expired_intelligence": 81,
+    "alt_agi/storage/repos/purge.py::PurgeRepo.purge_old_snapshots": 90
+  },
+  "global_statements": {}
+}
