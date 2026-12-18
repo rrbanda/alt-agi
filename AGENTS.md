@@ -112,7 +112,7 @@ alt_agi/
 │   ├── service.py        # start_run (one active run), harness submit, verification, AGENT_SCHEDULE scheduler,
 │   │                     # bounded retries, orphan/shutdown handling, budgets, AGENT_SKILLS allowlist
 │   ├── skill_outputs.py  # SKILL_SPECS: expected analysis_kind / typed outputs, scope (account|public), no-op rules
-│   ├── evidence.py       # grounding: render_evidence(), check_write(), run scope, number checks, claim environments
+│   ├── evidence/         # grounding (package: entries, run_scope, exposure, claims, grounding, checks): render_evidence(), check_write(), run scope, number checks, claim environments
 │   ├── refs.py           # compute by reference ({ref, path} | {given}) against the evidence ledger
 │   ├── safe_calc.py      # AST-whitelist arithmetic for the `calc` tool (no eval/exec)
 │   ├── experiment_no_op.py # strategy-optimization no-op justification (queue full / no catalog / duplicate)
@@ -409,7 +409,7 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
 4. Operational typed outputs only from deterministic producers (403).
 5. Agent principals never write snapshots or extractor runs (403).
 6. Only agent principals may cite agent run ids.
-7. **Evidence grounding + run scope** (`agent_tier/evidence.py`): evidence is cited only by the
+7. **Evidence grounding + run scope** (`agent_tier/evidence/`): evidence is cited only by the
    server-minted ids of the run's own ledger; unknown / other-run ids, claims with empty
    `grounded_in`, `evidence[]` that differs from the server rendering, `reviewed_record_ids` that exist
    nowhere, experiments without supporting evidence / invalidation conditions / thesis challenge, and
@@ -417,7 +417,7 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
    `analysis_kind` / typed output (`SKILL_SPECS`), `session_date`, `strategy_id`, and environment = the
    run's account environment, or `public` only for public-scope skills whose cited evidence is all
    public. Every number in a summary / claim must appear in the evidence that item cites (rounded to the
-   written precision; formats and exclusions are listed in the `evidence.py` docstring; `calc` results
+   written precision; formats and exclusions are listed in the `agent_tier/evidence` package docstring; `calc` results
    with agent-`given` inputs credit nothing); ExecutionAnalysis numbers must equal a cited
    `get_execution_analytics` output.
 

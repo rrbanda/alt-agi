@@ -20,7 +20,7 @@
 6. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
    active run) as producer_run_id — another principal cannot borrow the agent's run.
 7. Evidence grounding (``grounding_errors``): agent-principal writes cite evidence only
-   by the server-minted ids of their run's evidence ledger (agent_tier/evidence.py).
+   by the server-minted ids of their run's evidence ledger (agent_tier/evidence/).
    Unknown ids, ids from another run, claims (observations / disagreements /
    hypotheses) with empty grounded_in, evidence entries that differ from the ledger
    rendering, and reviewed_record_ids that exist in neither intelligence nor snapshots

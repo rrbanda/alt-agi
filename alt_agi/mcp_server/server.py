@@ -12,7 +12,7 @@ Why typed MCP tools instead of terminal + httpx:
   * evidence is not the model's to write: during an active run every read tool call is
     recorded in the run's evidence ledger under a server-minted id (``evidence_id`` in
     the tool result). Publish tools cite those ids only; the stored record's
-    ``evidence[]`` is rendered by the server from the ledger (agent_tier/evidence.py).
+    ``evidence[]`` is rendered by the server from the ledger (agent_tier/evidence/).
 
 Transport: streamable HTTP, mounted in the alt-agi process at ``/mcp`` (stateless, JSON
 responses). Hermes connects to ``url``-based MCP servers over Streamable HTTP by

@@ -1,7 +1,7 @@
 """What each agent skill is expected to produce, and the scope it runs in.
 
 Used by the MCP publish tools (server-side stamping), the REST grounding check
-(api/provenance.py rule 7 → agent_tier/evidence.py) and run verification
+(api/provenance.py rule 7 → agent_tier/evidence/) and run verification
 (agent_tier/service.py):
 
 * ``kinds`` — the AdvisoryAnalysis ``analysis_kind`` values the skill may publish;

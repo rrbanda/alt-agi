@@ -17,7 +17,7 @@ verification when re-checked):
   ``{"symbol": S, "tier": T}`` or a ``{S: T}`` map) — otherwise leave it out ("not
   recorded");
 * every number in ``entry_reason`` / ``skip_reason`` / ``explanation`` appears in the
-  evidence the item cites (agent_tier/evidence.py number rules), and every ticker or id
+  evidence the item cites (agent_tier/evidence/ number rules), and every ticker or id
   those texts name appears in that evidence;
 * explanations are account data: never on a ``public`` / PUBLIC_OBSERVATION record.
 

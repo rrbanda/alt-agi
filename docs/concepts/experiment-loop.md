@@ -401,7 +401,7 @@ thresholds, windows, digests, fidelity gaps, readiness, PR / reversal state) plu
 `<!-- alt-agi-proof-card: <id> sha256:… -->` marker; status reasons, runner notes / errors and
 non-runnable (unvalidated) variants are never rendered, and blockers whose detail could carry
 proposer strings render a fixed explanation. The hypothesis is shown only when the proposing
-agent run read no non-public evidence (`agent_tier/evidence.py::run_exposure`), fenced, labelled
+agent run read no non-public evidence (`agent_tier/evidence/exposure.py::run_exposure`), fenced, labelled
 unverified and `neutralise()`d (`@` mentions, `<!--`). Fail closed: no run id, an unknown run,
 or a run that read account data → "Agent rationale withheld (…); full text:
 GET /v1/experiments/{id}/proof (authenticated)".

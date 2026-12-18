@@ -25,7 +25,7 @@ Provenance flow
       skill's relevant list reads for the run's date returned zero rows, re-checked
       here) and published nothing; ``outcome`` = ``published`` | ``no_op``;
    d. every record the run produced passes the REST checks again against the run's
-      evidence ledger (agent_tier/evidence.py): claims cite this run's evidence ids,
+      evidence ledger (agent_tier/evidence/): claims cite this run's evidence ids,
       evidence[] matches the ledger, numbers in summaries / statements appear in the
       cited evidence, ExecutionAnalysis numbers equal the cited analytics output, and
       skill / session_date / strategy / environment match the run.
