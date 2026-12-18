@@ -88,13 +88,15 @@ select = ["E9", "F63", "F7", "F82"]
 "alt_agi" = ["py.typed"]
 
 [tool.mypy]
-# Ratchet mode (scripts/quality_gate.py): the error count must not exceed
-# quality/mypy_baseline.json. Target (plan S7): 0 errors, strict for domain/storage.
+# Settings used by the ratchet gate (scripts/quality_gate.py): the error count must not
+# exceed quality/mypy_baseline.json (0 since Phase 1). Next (plan S7): check_untyped_defs
+# (9 errors today, all aggregate fetchone() rows) and strict mode for domain/storage.
 python_version = "3.11"
 packages = ["alt_agi"]
 ignore_missing_imports = true
 check_untyped_defs = false
-warn_unused_ignores = false
+warn_unused_ignores = true
+warn_redundant_casts = true
 
 [tool.coverage.run]
 source = ["alt_agi"]
