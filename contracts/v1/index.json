@@ -1,9 +1,10 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "advisory_analysis": "c084e9d9e3fd7623",
+    "advisory_analysis": "c42d23efc7995d99",
     "candidate_ranking": "bd6b70ac96c03b4d",
     "catalyst_assessment": "6ec2bbf149148b4f",
+    "copilot_answer": "965943e62e3fa8ed",
     "eligibility_assessment": "6becaac09c2dab76",
     "event_calendar": "c19363d9e9037df5",
     "execution_analysis": "83bb6155ef56d522",

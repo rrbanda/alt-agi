@@ -79,6 +79,8 @@ async def list_agent_runs(
                                                 session_date=session_date, limit=limit,
                                                 environments=principal_environments(_auth),
                                                 environment=environment)
+    from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+    items = [redact_run(r, _auth) for r in items]
     active = service.current_run()
     return {"items": items, "count": len(items),
             "active_run_id": active.run_id if active else None,
@@ -91,7 +93,8 @@ async def get_agent_run(run_id: str, _auth=Depends(require_token)) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail=f"agent run {run_id!r} not found")
     enforce_environment(_auth, run_environment(row))
-    return row
+    from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+    return redact_run(row, _auth)
 
 
 @router.post("/runs", status_code=202)

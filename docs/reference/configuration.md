@@ -70,6 +70,7 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `str` | `60/minute` | `POST /v1/analytics/performance` (GARCH fit). |
 | `ALT_AGI_RATE_LIMIT_MCP` | `str` | `300/minute` | Requests to `/mcp` (agent tool calls), per principal. |
 | `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `str` | `300/minute` | `/v1/ops/alerts*` (webhook, worker, list), per principal. |
+| `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run — protects the token budget). |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 
@@ -200,6 +201,18 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_EXPERIMENT_FORWARD_MIN_DAYS` | `int` | `60` | Forward verdicts act (REVERSAL_PROPOSED / FORWARD_CONFIRMED) only after this many trading days; informational before. | |
 | `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` | `int` | `200` | Forward trade minimum per arm (full window). | |
 | `ALT_AGI_EXPERIMENT_FORWARD_MIN_OOS_TRADES` | `int` | `50` | Forward trade minimum per arm out-of-sample. | |
+
+### Strategy Copilot
+
+On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copilot](../concepts/strategy-copilot.md)). Needs the agent tier (`ALT_AGI_AGENT_URL`); the daily token budget, the per-run token cap flag and the single active agent run apply as for any run.
+
+| Variable | Type | Default | Description | Production |
+|---|---|---|---|---|
+| `ALT_AGI_COPILOT_PRINCIPALS` | `str` | `alt-ui` | Comma list of human / UI principals (write scope) that may submit requests; admin-scoped principals may too. Agent principals, deterministic producers and role principals are always refused (and refused at startup if listed). | The UI's token name. |
+| `ALT_AGI_COPILOT_BLACKOUT_ET` | `str` | `16:00-17:30` | `HH:MM-HH:MM` ET window on NYSE trading days in which new requests get 409 `COPILOT_SCHEDULE_WINDOW` (+ `Retry-After`) so the post-close agent cycle keeps the agent slot. Starts at the close on early-close days; never ends before the last `AGENT_SCHEDULE` slot + 30 min. Empty disables. | |
+| `ALT_AGI_COPILOT_MAX_TEXT_CHARS` | `int` | `2000` | Longer request text → 422 `COPILOT_TEXT_TOO_LONG` (1–10000). | |
+| `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | `float` | `600` | Wall clock per copilot run (capped by `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS`); on expiry the run is stopped. | |
+| `ALT_AGI_COPILOT_MAX_PROPOSALS` | `int` | `3` | Runnable experiments one copilot run may create (1–3; replaces `EXPERIMENT_MAX_PER_RUN` for that run; the `EXPERIMENT_MAX_QUEUED` queue cap still applies). | |
 
 ---
 

@@ -52,6 +52,9 @@ VALUE_START_META_KEY = "agent_value_start_date"
 
 # An experiment's producing run: the lifecycle copy, else the spec's (legacy rows).
 _EXP_RUN_SQL = "COALESCE(l.producer_run_id, json_extract_string(e.spec, '$.producer_run_id'))"
+# The producing run's skill (strategy-copilot = a human asked; anything else = autonomous).
+_EXP_SKILL_SQL = f"(SELECT r.skill FROM agent_runs r WHERE r.run_id = {_EXP_RUN_SQL})"
+COPILOT_SKILL = "strategy-copilot"
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -385,7 +388,7 @@ async def value_verdict(now: datetime | None = None, *,
             f"WHERE f.created_at >= ?{f_where}", [start_dt, *f_params]).fetchall()
         exps = c.execute(
             f"SELECT e.experiment_id, COALESCE(l.status, json_extract_string(e.spec, '$.status')), "
-            f"{_EXP_RUN_SQL} FROM experiments e "
+            f"{_EXP_RUN_SQL}, {_EXP_SKILL_SQL} FROM experiments e "
             "LEFT JOIN experiment_lifecycle l ON l.experiment_id = e.experiment_id "
             f"WHERE e.recorded_at >= ? AND {_EXP_RUN_SQL} LIKE 'agr\\_%' ESCAPE '\\'",
             [start_dt]).fetchall()
@@ -450,9 +453,11 @@ async def value_verdict(now: datetime | None = None, *,
 
     # Lifecycle status (the spec's status is the proposal-time value, never updated).
     exp_status: dict[str, int] = {}
-    for _e, st, _rid in exps:
+    by_origin = {"copilot": 0, "autonomous": 0}
+    for _e, st, _rid, exp_skill in exps:
         st = str(st or "UNKNOWN")
         exp_status[st] = exp_status.get(st, 0) + 1
+        by_origin["copilot" if exp_skill == COPILOT_SKILL else "autonomous"] += 1
     # Only experiments proposed by agent runs within the window count toward agent value.
     outcomes = await experiment_outcomes(db, since=start_dt, agent_only=True, run_ids=visible)
     confirmed = f_overall["defects"]["confirmed"]
@@ -462,7 +467,8 @@ async def value_verdict(now: datetime | None = None, *,
     forward_confirmed = outcomes.get("experiments_forward_confirmed") or 0
     reverted = outcomes.get("experiments_reverted") or 0
     value_points = max(0, confirmed + improved + forward_confirmed - reverted)
-    overall["experiments"] = {"proposed": len(exps), "by_status": exp_status, **outcomes}
+    overall["experiments"] = {"proposed": len(exps), "by_status": exp_status, "by_origin": by_origin,
+                              **outcomes}
     overall["confirmed_defects"] = confirmed
     overall["value_points"] = value_points
     overall["tokens_per_confirmed_defect"] = round(overall["tokens"] / confirmed) if confirmed else None

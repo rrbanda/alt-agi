@@ -65,6 +65,7 @@ nav:
     - Typed Outputs: concepts/typed-outputs.md
     - Agent Value Measurement: concepts/agent-value.md
     - Experiment Loop: concepts/experiment-loop.md
+    - Strategy Copilot: concepts/strategy-copilot.md
   - Guides:
     - Overview: guides/index.md
     - Strategy Integration: guides/strategy-integration.md

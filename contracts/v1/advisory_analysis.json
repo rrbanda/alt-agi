@@ -10,7 +10,8 @@
         "PORTFOLIO_ANALYSIS",
         "RESEARCH",
         "STRATEGY_PROPOSAL",
-        "PIPELINE_AUDIT"
+        "PIPELINE_AUDIT",
+        "COPILOT_ANSWER"
       ],
       "title": "AdvisoryKind",
       "type": "string"
@@ -65,6 +66,149 @@
         "outcome"
       ],
       "title": "AuditCheck",
+      "type": "object"
+    },
+    "CopilotAnswer": {
+      "additionalProperties": false,
+      "description": "The Strategy Copilot's plain-language answer to one request (``POST /v1/copilot/requests``).\n\nPublished as AdvisoryAnalysis ``analysis_kind=COPILOT_ANSWER`` (``copilot_answer``) by the\n``strategy-copilot`` skill. Checked server-side on write and again at run verification\n(agent_tier/copilot.py): ``request_id`` is the run's; every proposal is an experiment this\nrun created, runnable and in scope, with matching parameters, and every runnable\nexperiment the run created is listed; at most one answer per run; ``grounded_in`` cites\nthis run's ledger including a ``get_experiment_catalog`` read; numbers in ``answer_text``,\n``rationale`` and ``reason`` are grounded (cited evidence, proposal parameters, or numbers\nquoted in a ``request_fragment``). Verdicts are never the copilot's: they come from the\ndeterministic experiment loop (proof card).",
+      "properties": {
+        "answer_text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Answer Text",
+          "type": "string"
+        },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "not_possible": {
+          "items": {
+            "$ref": "#/$defs/CopilotNotPossible"
+          },
+          "maxItems": 10,
+          "title": "Not Possible",
+          "type": "array"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/CopilotProposal"
+          },
+          "maxItems": 3,
+          "title": "Proposals",
+          "type": "array"
+        },
+        "request_id": {
+          "pattern": "^cop_[0-9a-f]{32}$",
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "answer_text",
+        "grounded_in"
+      ],
+      "title": "CopilotAnswer",
+      "type": "object"
+    },
+    "CopilotNotPossible": {
+      "additionalProperties": false,
+      "description": "A part of the request that did not become an experiment, and why.\n``request_fragment`` quotes the user's request (server-checked: a verbatim substring,\ncase and whitespace aside).",
+      "properties": {
+        "reason": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "reason_code": {
+          "enum": [
+            "NOT_IN_CATALOG",
+            "OUT_OF_BOUNDS",
+            "NOT_BACKTESTABLE",
+            "FIDELITY_BLOCKED",
+            "DUPLICATE",
+            "AMBIGUOUS",
+            "OTHER"
+          ],
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "request_fragment": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Request Fragment",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_fragment",
+        "reason_code",
+        "reason"
+      ],
+      "title": "CopilotNotPossible",
+      "type": "object"
+    },
+    "CopilotProposal": {
+      "additionalProperties": false,
+      "description": "One experiment the copilot run created for the request. Server-side (agent writes):\nthe experiment must exist, have been created by THIS run (producer_run_id) through an\nagent principal, be runnable at creation (a validated catalog variant) and in the run's\nstrategy; ``parameters`` must equal the experiment's stored variant overrides.",
+      "properties": {
+        "experiment_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Experiment Id",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxProperties": 3,
+          "minProperties": 1,
+          "title": "Parameters",
+          "type": "object"
+        },
+        "rationale": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "experiment_id",
+        "parameters",
+        "rationale"
+      ],
+      "title": "CopilotProposal",
       "type": "object"
     },
     "Defect": {
@@ -388,6 +532,17 @@
       "maxItems": 60,
       "title": "Checks",
       "type": "array"
+    },
+    "copilot_answer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CopilotAnswer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "defects": {
       "items": {

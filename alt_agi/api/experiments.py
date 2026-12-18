@@ -270,6 +270,16 @@ async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str
     return lifecycle
 
 
+def _max_per_run(producer_run_id: Any) -> int:
+    """Runnable experiments one agent run may create: EXPERIMENT_MAX_PER_RUN, or
+    COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3)."""
+    from alt_agi.agent_tier.service import COPILOT_SKILL, current_run  # noqa: PLC0415
+    run = current_run()
+    if run is not None and run.skill == COPILOT_SKILL and run.run_id == (producer_run_id or "").strip():
+        return settings.COPILOT_MAX_PROPOSALS
+    return settings.EXPERIMENT_MAX_PER_RUN
+
+
 @router.post("", status_code=201)
 async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
     experiment_id = body.get("experiment_id")
@@ -304,7 +314,7 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
     try:
         out = await _loop().create(
             spec=spec, lifecycle=lifecycle, enforce_agent_limits=is_agent_principal(producer),
-            max_queued=settings.EXPERIMENT_MAX_QUEUED, max_per_run=settings.EXPERIMENT_MAX_PER_RUN)
+            max_queued=settings.EXPERIMENT_MAX_QUEUED, max_per_run=_max_per_run(body.get("producer_run_id")))
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except QueueFull as exc:

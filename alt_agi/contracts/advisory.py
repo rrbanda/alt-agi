@@ -28,6 +28,9 @@ class AdvisoryKind(str, Enum):
     STRATEGY_PROPOSAL = "STRATEGY_PROPOSAL"
     # Nightly audit of the day's deterministic records (skills/pipeline-audit).
     PIPELINE_AUDIT = "PIPELINE_AUDIT"
+    # Strategy Copilot: the answer to one on-demand natural-language request
+    # (skills/strategy-copilot; carries ``copilot_answer``).
+    COPILOT_ANSWER = "COPILOT_ANSWER"
 
 
 DefectSeverity = Literal["blocker", "high", "medium", "low"]
@@ -162,6 +165,69 @@ class ExplanationCoverage(BaseModel):
     missing_symbols: list[str] = Field(default_factory=list, max_length=200)
 
 
+# ── Strategy Copilot ─────────────────────────────────────────────────────────
+
+# Why part of a copilot request could not become an experiment (fixed enum).
+CopilotReasonCode = Literal["NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE", "FIDELITY_BLOCKED",
+                            "DUPLICATE", "AMBIGUOUS", "OTHER"]
+COPILOT_REASON_CODES: tuple[str, ...] = ("NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
+                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "OTHER")
+COPILOT_MAX_PROPOSALS = 3
+COPILOT_REQUEST_ID_PATTERN = r"^cop_[0-9a-f]{32}$"
+CopilotParamValue = bool | int | float | str | list[str] | None
+
+
+class CopilotProposal(BaseModel):
+    """One experiment the copilot run created for the request. Server-side (agent writes):
+    the experiment must exist, have been created by THIS run (producer_run_id) through an
+    agent principal, be runnable at creation (a validated catalog variant) and in the run's
+    strategy; ``parameters`` must equal the experiment's stored variant overrides."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    experiment_id: str = Field(min_length=1, max_length=200)
+    parameters: dict[str, CopilotParamValue] = Field(min_length=1, max_length=3)
+    rationale: str = Field(min_length=1, max_length=2000)
+
+
+class CopilotNotPossible(BaseModel):
+    """A part of the request that did not become an experiment, and why.
+    ``request_fragment`` quotes the user's request (server-checked: a verbatim substring,
+    case and whitespace aside)."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    request_fragment: str = Field(min_length=1, max_length=500)
+    reason_code: CopilotReasonCode
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class CopilotAnswer(BaseModel):
+    """The Strategy Copilot's plain-language answer to one request (``POST /v1/copilot/requests``).
+
+    Published as AdvisoryAnalysis ``analysis_kind=COPILOT_ANSWER`` (``copilot_answer``) by the
+    ``strategy-copilot`` skill. Checked server-side on write and again at run verification
+    (agent_tier/copilot.py): ``request_id`` is the run's; every proposal is an experiment this
+    run created, runnable and in scope, with matching parameters, and every runnable
+    experiment the run created is listed; at most one answer per run; ``grounded_in`` cites
+    this run's ledger including a ``get_experiment_catalog`` read; numbers in ``answer_text``,
+    ``rationale`` and ``reason`` are grounded (cited evidence, proposal parameters, or numbers
+    quoted in a ``request_fragment``). Verdicts are never the copilot's: they come from the
+    deterministic experiment loop (proof card)."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    request_id: str = Field(pattern=COPILOT_REQUEST_ID_PATTERN)
+    answer_text: str = Field(min_length=1, max_length=4000)
+    proposals: list[CopilotProposal] = Field(default_factory=list, max_length=COPILOT_MAX_PROPOSALS)
+    not_possible: list[CopilotNotPossible] = Field(default_factory=list, max_length=10)
+    grounded_in: list[str] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _unique_experiments(self):
+        ids = [p.experiment_id for p in self.proposals]
+        if len(ids) != len(set(ids)):
+            raise ValueError("proposals list an experiment_id more than once")
+        return self
+
+
 class AdvisoryAnalysis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -183,6 +249,21 @@ class AdvisoryAnalysis(BaseModel):
     # server-computed coverage against the cited TRADE_OUTCOME.
     trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60)
     explanation_coverage: ExplanationCoverage | None = None
+    # COPILOT_ANSWER only (required there): the Strategy Copilot's answer.
+    copilot_answer: CopilotAnswer | None = None
+
+    @model_validator(mode="after")
+    def _copilot_shape(self):
+        if self.analysis_kind == AdvisoryKind.COPILOT_ANSWER:
+            if self.copilot_answer is None:
+                raise ValueError("a COPILOT_ANSWER analysis needs copilot_answer")
+            if self.observations or self.hypotheses or self.disagreements or self.open_questions:
+                # nothing a copilot answer says becomes an agent finding / escalated issue
+                raise ValueError("a COPILOT_ANSWER carries only copilot_answer (no observations, "
+                                 "hypotheses, disagreements or open_questions)")
+        elif self.copilot_answer is not None:
+            raise ValueError("copilot_answer is only allowed on a COPILOT_ANSWER analysis")
+        return self
 
     @model_validator(mode="after")
     def _explanations_shape(self):

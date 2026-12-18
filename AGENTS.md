@@ -58,7 +58,8 @@ alt_agi/
 │   ├── provenance.py     # write-side provenance rules (deterministic producers, agent principals, grounding)
 │   ├── audit.py          # AdminAuditMiddleware + GET /v1/audit/admin (append-only admin_audit_log)
 │   ├── bodylimit.py      # 413 above MAX_REQUEST_BODY_BYTES (2 MB) / MAX_LARGE_REQUEST_BODY_BYTES (32 MB)
-│   ├── ratelimit.py      # per-principal limits: /v1/market-data/*, POST /v1/analytics/performance, /mcp, /v1/ops/alerts*
+│   ├── ratelimit.py      # per-principal limits: /v1/market-data/*, POST /v1/analytics/performance, /mcp, /v1/ops/alerts*,
+│   │                     #   POST /v1/copilot/requests
 │   ├── health.py         # GET /health (unauthenticated) and /health/trading-ready (deep readiness check)
 │   ├── snapshots.py      # POST/GET /v1/snapshots, /{id}; trusted_candidate_producers filter
 │   ├── intelligence.py   # POST/GET /v1/intelligence, /{id}, /history, /export, /skill-coverage, /generating; /v1/premarket-scan
@@ -68,6 +69,7 @@ alt_agi/
 │   ├── event_risk.py     # GET /v1/market-data/{event-calendar,eligibility}
 │   ├── experiments.py    # /v1/experiments + the experiment loop (catalog, claim, runner-*, promotions, reversals, proof)
 │   ├── agent_runs.py     # GET /v1/agent/runs[/{id}], /v1/agent/status, POST /v1/agent/runs (admin)
+│   ├── copilot.py        # Strategy Copilot: POST /v1/copilot/requests, GET /v1/copilot/requests/{id}
 │   ├── agent_value.py    # /v1/agent/findings[...], escalations + issue callbacks, /v1/agent/value
 │   ├── extractors.py     # /v1/extractors/{runs,tasks} — LLM extractor provenance
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
@@ -93,6 +95,7 @@ alt_agi/
 │   ├── refs.py           # compute by reference ({ref, path} | {given}) against the evidence ledger
 │   ├── safe_calc.py      # AST-whitelist arithmetic for the `calc` tool (no eval/exec)
 │   ├── experiment_no_op.py # strategy-optimization no-op justification (queue full / no catalog / duplicate)
+│   ├── copilot.py        # Strategy Copilot: request sanitising / run args, COPILOT_ANSWER checks
 │   ├── post_close_import.py # post-close EXECUTIONS/PERFORMANCE import from alt-backend for the debrief
 │   ├── escalation.py     # findings → GitHub issue title/body/labels (public-only, redaction, daily caps)
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
@@ -135,8 +138,8 @@ alt_agi/
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     └── purge.py          # retention purge (manual + daily scheduled)
 
-contracts/v1/              # 23 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
-skills/                    # 9 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
+contracts/v1/              # 25 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
+skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
 scripts/file_agent_issues.py  # HOST-side issue filer (gh CLI) for auto-escalated findings
 scripts/smoke_test.sh, scripts/clean-start.sh
@@ -186,6 +189,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS` | `60/minute` | `POST /v1/analytics/performance` |
 | `ALT_AGI_RATE_LIMIT_MCP` | `300/minute` | `/mcp` |
 | `ALT_AGI_RATE_LIMIT_OPS_ALERTS` | `300/minute` | `/v1/ops/alerts*` |
+| `ALT_AGI_RATE_LIMIT_COPILOT` | `10/hour` | accepted `POST /v1/copilot/requests` (each starts an agent run) |
 | **Data providers** | | |
 | `ALT_AGI_BACKEND_BASE_URL` / `ALT_AGI_BACKEND_READ_TOKEN` | `""` / `""` | alt-backend export API; unset → import 503, no auto/post-close import |
 | `ALT_AGI_MARKETAUX_API_TOKEN` | `""` | unprefixed `MARKETAUX_API_TOKEN` also accepted |
@@ -261,12 +265,19 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS` / `_DUPLICATE_NO_OP_WINDOW_DAYS` | `2` / `7` | |
 | `ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS` / `_FORWARD_CONFIRMED_EVERY_DAYS` / `_FORWARD_MIN_DAYS` | `20` / `60` / `60` | |
 | `ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES` / `_FORWARD_MIN_OOS_TRADES` | `200` / `50` | |
+| **Strategy Copilot** (`docs/concepts/strategy-copilot.md`) | | |
+| `ALT_AGI_COPILOT_PRINCIPALS` | `alt-ui` | human / UI principals (write) that may submit requests; admin principals may too; never agent / role / deterministic |
+| `ALT_AGI_COPILOT_BLACKOUT_ET` | `16:00-17:30` | trading days: no new request (409 `COPILOT_SCHEDULE_WINDOW` + Retry-After); from the close on early-close days; ends ≥ last `AGENT_SCHEDULE` slot + 30 min; empty disables |
+| `ALT_AGI_COPILOT_MAX_TEXT_CHARS` | `2000` | 422 above (1–10000) |
+| `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | `600` | per copilot run, capped by `AGENT_RUN_TIMEOUT_SECONDS` |
+| `ALT_AGI_COPILOT_MAX_PROPOSALS` | `3` | runnable experiments per copilot run (1–3; replaces `EXPERIMENT_MAX_PER_RUN` for it) |
 
 **Startup refusals in `production`** (`main.py::_validate_startup_config`): no token; a known
 default/placeholder token (`KNOWN_DEFAULT_TOKENS`); CORS `*`; `PIPELINE_ENABLED=true` with a pipeline
 token that does not authenticate to a write-scoped `DETERMINISTIC_PRODUCERS` principal; role principals
 (runner, promoter, issue filer, monitoring) overlapping agent principals / deterministic producers /
-CANDIDATES producers, or not holding exactly `["write"]`; worker-alert principals that are agent or role
+CANDIDATES producers, or not holding exactly `["write"]`; `COPILOT_PRINCIPALS` overlapping agent / role
+principals or deterministic producers; worker-alert principals that are agent or role
 principals; and, while `agent_required`: missing `AGENT_URL`, missing or placeholder `AGENT_API_KEY`, MCP
 disabled, empty/invalid `AGENT_SCHEDULE`, negative or inconsistent token budgets, no write-scoped agent
 principal, an agent principal with admin scope, `AGENT_SCHEDULE_ENVIRONMENT` not paper/live or outside the
@@ -289,6 +300,10 @@ constant time against every configured digest. `required_scope(method, path)`:
   `POST /v1/agent/runs`, `/v1/quarantine/*`, `/v1/import/*`, `POST /v1/agent/findings/{id}/review`,
   `POST /v1/experiments/{id}/promotion`; GET `/v1/audit/*` and `/v1/db/backups`. Every admin request
   (allowed or denied) is written to `admin_audit_log`.
+- **write + copilot check** — `POST /v1/copilot/requests`: a `COPILOT_PRINCIPALS` name or an admin
+  principal; agent principals and deterministic producers → 403 `COPILOT_FORBIDDEN` (role principals
+  are confined away: 403 `ROLE_PRINCIPAL_FORBIDDEN`). `GET /v1/copilot/requests/{id}` (read): the
+  requester, a `COPILOT_PRINCIPALS` name or admin; never an agent principal.
 - **write** — every other mutating request. `POST /v1/agent/findings/{id}/issue-filed|issue-state` are
   write at the policy layer plus an endpoint check (issue-filer principal or admin, never an agent;
   audited explicitly). The runner/promoter endpoints are write plus named-principal checks in
@@ -460,6 +475,7 @@ session-debrief waits for it until that cutoff and receives `args.inputs.status`
 | `execution-analysis` | EXECUTION_ANALYSIS or ExecutionAnalysis | account | on demand |
 | `portfolio-analysis` | PORTFOLIO_ANALYSIS | account | on demand |
 | `quantitative-research` | RESEARCH | account | on demand |
+| `strategy-copilot` | COPILOT_ANSWER (`copilot_answer`) + 0–3 catalog experiments | account | `POST /v1/copilot/requests` only (not schedulable, not via `POST /v1/agent/runs`) |
 
 **MCP tools** (`mcp_server/server.py::TOOL_NAMES`, 20): read — `get_session_summary`,
 `list_intelligence` (`known_at` passthrough), `get_intelligence`, `list_snapshots`, `get_snapshot`,
@@ -469,7 +485,9 @@ evidence refs — numbers come from stored data), `list_experiments`, `get_exper
 (AST-whitelisted arithmetic); write — `publish_advisory_analysis`, `publish_session_debrief`,
 `publish_execution_analysis` (numbers copied server-side from `analytics_evidence_id`),
 `create_experiment` (requires invalidation conditions + thesis challenge), `publish_experiment_result`,
-`report_no_op`; read — `get_intelligence_gate_value` (see "Intelligence-gate value check"). Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
+`report_no_op`; read — `get_intelligence_gate_value` (see "Intelligence-gate value check").
+`publish_advisory_analysis` also takes `copilot_answer` for `analysis_kind=COPILOT_ANSWER` (Strategy
+Copilot; no separate tool). Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
 strategy and environment from the run. No raw SQL, no generic HTTP, no operational typed outputs.
 Read results are compact by default (`include_full`, `include_payload`, `include_ohlcv` to expand).
 
@@ -516,7 +534,8 @@ host-side `scripts/file_agent_issues.py` (gh CLI, `issue-filer` principal) creat
 
 **Value report** (`GET /v1/agent/value?window_days=30`, `agent_tier/value.py`): runs, verified rates,
 outcomes, tokens (total / per run / per verified run), findings of verified runs, agent-proposed
-experiments, an `assessment` sentence, and the autonomous `verdict` built only on automatic signals —
+experiments (verdict `overall.experiments.by_origin`: `copilot` vs `autonomous`; copilot-origin ones count
+like any `agr_…` experiment), an `assessment` sentence, and the autonomous `verdict` built only on automatic signals —
 defects confirmed/rejected by their auto-filed issue's closure, experiment verdicts of `agr_…`-proposed
 experiments, +1 per forward-confirmed and −1 per reverted promotion; admin reviews are reported as
 `admin_reviewed` and never count. Window from `AGENT_VALUE_START_DATE` or the first verified scheduled run
@@ -581,6 +600,31 @@ Full spec: `docs/concepts/experiment-loop.md` (contract v1.7). Summary:
   marker comment, and the hypothesis only when the proposing run read no non-public evidence
   (`run_exposure`; no run / unknown run / account reads → withheld), fenced and `neutralise()`d.
 
+### Strategy Copilot — natural-language experiment requests
+
+Full spec: `docs/concepts/strategy-copilot.md`. `POST /v1/copilot/requests {"text"}` (write + a
+`COPILOT_PRINCIPALS` name or admin) sanitises the text (control chars dropped, backticks / angle brackets
+replaced), mints `cop_<hex>` and starts a `strategy-copilot` run through `service.start_run` (trigger
+`copilot`, `requested_by` = principal, the copilot timeout) with the text in
+`args.untrusted_user_request {label, text}` — data, never instructions (`GET /v1/agent/runs[/{id}]` show it as
+`[redacted: copilot request]` to anyone but the requester, copilot principals and admins); the run has the standard MCP
+allowlist only and `create_experiment`'s catalog validation stays the hard boundary. Guardrails: the post-close cycle window `COPILOT_BLACKOUT_ET` (409
+`COPILOT_SCHEDULE_WINDOW` + Retry-After, trading days, early-close aware), text ≤
+`COPILOT_MAX_TEXT_CHARS` (422), one in-flight copilot run per principal (409 `COPILOT_IN_FLIGHT`, re-checked
+under the run lock), `RATE_LIMIT_COPILOT` per principal (429), the daily token budget (429), the single
+active agent run (409), `COPILOT_MAX_PROPOSALS` runnable experiments per run. The agent ends with
+`publish_advisory_analysis(analysis_kind=COPILOT_ANSWER, copilot_answer={answer_text, proposals[≤3]
+{experiment_id, parameters, rationale}, not_possible[] {request_fragment, reason_code, reason},
+grounded_in})` (`contracts/advisory.py::CopilotAnswer`; reason codes NOT_IN_CATALOG | OUT_OF_BOUNDS |
+NOT_BACKTESTABLE | FIDELITY_BLOCKED | DUPLICATE | AMBIGUOUS | OTHER). `agent_tier/copilot.py` checks on write
+and at verification: request_id = the run's; grounded_in cites this run's catalog read; each proposal is an
+existing experiment created by this run via an agent principal, runnable at creation, in the run's strategy,
+with parameters = its stored overrides; every runnable experiment of the run is listed; one answer per run;
+fragments quote the request; numbers in answer_text / rationale / reason are grounded (cited evidence,
+proposal values, quoted fragments). A COPILOT_ANSWER carries no claims (no findings / issues). `GET
+/v1/copilot/requests/{id}` (requester, copilot principals, admin) returns the status and, once verified, the
+answer with `proof_card_url` per proposal. No table: the request is the `agent_runs` row (`args.request_id`).
+
 ### Intelligence-gate value check — does the AI gate help?
 
 `GET /v1/analytics/intelligence-gate` / MCP `get_intelligence_gate_value` (`analytics/intel_gate_value.py`,
@@ -608,7 +652,7 @@ ranking tiers.
 |---|---|---|
 | `PIPELINE_ENABLED=false` (default) | no deterministic records | consumers fail open |
 | `PIPELINE_ENABLED=true` | deterministic pipeline (decision of record) | 08:00–09:28 premarket jobs, 09:35–10:00 import + chain, 5-min halt re-checks to the close |
-| `AGENT_URL` set (required in production) | + agent tier, off the order path | 16:15–16:40 schedule; on demand via `POST /v1/agent/runs` |
+| `AGENT_URL` set (required in production) | + agent tier, off the order path | 16:15–16:40 schedule; on demand via `POST /v1/agent/runs` and `POST /v1/copilot/requests` |
 | always (non-`:memory:` DB) | backup 16:30, purge 16:45, freshness monitor every 60 s | |
 
 ---
@@ -689,7 +733,7 @@ CandidateRanking (RankingEntry, `tier`), PremktScanResult (PremktCandidate), Eve
 (SymbolEligibility, CorporateAction), PerformanceEvaluation, ExecutionAnalysis (ExecutionOrderMetrics),
 TradeSignal, PositionSizeRecommendation, PortfolioContext, Strategy/ExecutionProfileRecommendation,
 ExperimentSpecification (ThesisChallenge), ExperimentResult, IntelligenceConsumptionEvent,
-TradeOutcomeFeedback; AdvisoryAnalysis (`advisory.py`); experiment-loop contracts (`experiments.py`).
+TradeOutcomeFeedback; AdvisoryAnalysis (`advisory.py`; COPILOT_ANSWER carries `CopilotAnswer`); experiment-loop contracts (`experiments.py`).
 
 **Snapshot payloads:** CandidatesPayload, UniversePayload, PortfolioPayload, ExecutionsPayload,
 PerformancePayload (+ entry models). `SnapshotType` (11): SESSION, MARKET, CANDIDATES, PORTFOLIO,
@@ -807,8 +851,10 @@ POST   /v1/experiments/{id}/promotion-pr | promotion-status | reversal-pr | reve
 POST   /v1/experiments/{id}/promotion            admin REJECTED override only (audited)
 POST   /v1/extractors/runs                       write (not agents)
 GET    /v1/extractors/runs | /runs/{id} | /tasks read
-GET    /v1/agent/runs | /{run_id}                read
-POST   /v1/agent/runs                            admin {"skill","args"} → 202; 409 busy, 429 over budget, 422 bad env
+GET    /v1/agent/runs | /{run_id}                read  (copilot request text redacted unless requester / COPILOT_PRINCIPALS / admin)
+POST   /v1/agent/runs                            admin {"skill","args"} → 202; 409 busy, 429 over budget, 422 bad env / strategy-copilot
+POST   /v1/copilot/requests                      write + COPILOT_PRINCIPALS or admin; {"text"} → 202 {request_id, run_id, status}; 409 in flight / busy / schedule window, 422 length, 429 rate / budget
+GET    /v1/copilot/requests/{id}                 read  requester, COPILOT_PRINCIPALS or admin: status + CopilotAnswer (verified runs) with proof-card links
 GET    /v1/agent/status                          read  ?refresh=true re-probes the gateway
 GET    /v1/agent/findings | /{id}                read
 GET    /v1/agent/findings/escalations            read  issue-filer or admin
@@ -917,7 +963,7 @@ Local / compose: `podman compose -f compose.dev.yaml up -d` (fresh stack; `--pro
 
 ```bash
 uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval -q
-# 1426 passed: 678 unit, 114 contract, 580 integration, 42 workflows, 12 eval
+# 1556 passed: 718 unit, 126 contract, 658 integration, 42 workflows, 12 eval
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

@@ -464,3 +464,26 @@ python -m alt_agi.contracts.export_schemas
 - [Strategy Integration](../guides/strategy-integration.md) — build a strategy that consumes typed outputs correctly
 - [Skill Development](../guides/skill-development.md) — write a custom skill that produces a new typed output type
 - [Intelligence API](../reference/api/intelligence.md) — query intelligence by `typed_output_type` parameter
+
+---
+
+## AdvisoryAnalysis — Strategy Copilot answer (`COPILOT_ANSWER`)
+
+A `COPILOT_ANSWER` AdvisoryAnalysis (skill `strategy-copilot`) carries only `copilot_answer`
+(`CopilotAnswer`, schema `contracts/v1/copilot_answer.json`) — no observations, hypotheses,
+disagreements or open questions, so it never becomes an agent finding:
+
+```json
+{"request_id": "cop_<32 hex>", "answer_text": "<plain English for a non-quant>",
+ "proposals": [{"experiment_id": "<created by this run>", "parameters": {"<catalog param>": "<value>"},
+                "rationale": "<why this tests the idea>"}],
+ "not_possible": [{"request_fragment": "<verbatim quote of the request>",
+                   "reason_code": "NOT_IN_CATALOG|OUT_OF_BOUNDS|NOT_BACKTESTABLE|FIDELITY_BLOCKED|DUPLICATE|AMBIGUOUS|OTHER",
+                   "reason": "<plain reason>"}],
+ "grounded_in": ["ev_..."]}
+```
+
+alt-agi validates it on write and at run verification (`agent_tier/copilot.py`): the run's
+request id; proposals are runnable experiments this run created (parameters = stored
+overrides), and all of them are listed; one answer per run; fragments quote the request; the
+catalog read is cited; numbers are grounded. See [Strategy Copilot](strategy-copilot.md).
