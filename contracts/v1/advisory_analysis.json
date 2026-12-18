@@ -141,6 +141,58 @@
       "title": "Defect",
       "type": "object"
     },
+    "ExplanationCoverage": {
+      "additionalProperties": false,
+      "description": "Server-computed (never agent-written) coverage of ``trade_explanations`` against the\nTRADE_OUTCOME the debrief cites: ``complete`` = every closed trade is explained,\n``incomplete`` = some are not (``missing_symbols``), ``not_assessed`` = no\nTRADE_OUTCOME was cited (none published, or not read).",
+      "properties": {
+        "explained": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Explained",
+          "type": "integer"
+        },
+        "missing_symbols": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Missing Symbols",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "not_assessed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "trade_outcome_snapshot_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trade Outcome Snapshot Id"
+        },
+        "trades": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Trades",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ExplanationCoverage",
+      "type": "object"
+    },
     "Hypothesis": {
       "additionalProperties": false,
       "properties": {
@@ -215,6 +267,106 @@
       ],
       "title": "Observation",
       "type": "object"
+    },
+    "TradeExplanation": {
+      "additionalProperties": false,
+      "description": "\"Explain my day\": one plain-English, evidence-grounded explanation of a trade the\nsession took (``entered``) or a notable signal it did not take (``skipped``).\n\nSESSION_DEBRIEF only. Account data (paper/live) \u2014 never published as public data.\nServer-side (agent_tier/trade_explanations.py, agent writes): an entered trade must be\nin the session's TRADE_OUTCOME the item cites, ``exit_reason`` must equal its\n``close_reason`` and ``pnl`` its ``gross_pnl`` (to the cent); the symbol, any ticker\nand every number in the text must appear in the cited evidence; a ``tier`` must be\nrecorded for that symbol in the cited evidence. Unknown reasons are written as\n\"reason not recorded\", never guessed.",
+      "properties": {
+        "action": {
+          "enum": [
+            "entered",
+            "skipped"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "entry_reason": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Entry Reason",
+          "type": "string"
+        },
+        "exit_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "stopped",
+                "eod",
+                "emergency",
+                "target_hit",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exit Reason"
+        },
+        "explanation": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Explanation",
+          "type": "string"
+        },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pnl"
+        },
+        "skip_reason": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Skip Reason",
+          "type": "string"
+        },
+        "symbol": {
+          "pattern": "^[A-Z][A-Z0-9.]{0,9}$",
+          "title": "Symbol",
+          "type": "string"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "approved",
+                "doubtful",
+                "unranked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
+        }
+      },
+      "required": [
+        "symbol",
+        "action",
+        "explanation"
+      ],
+      "title": "TradeExplanation",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -252,6 +404,17 @@
       "maxItems": 20,
       "title": "Disagreements",
       "type": "array"
+    },
+    "explanation_coverage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExplanationCoverage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "hypotheses": {
       "items": {
@@ -296,6 +459,14 @@
       ],
       "default": null,
       "title": "Session Date"
+    },
+    "trade_explanations": {
+      "items": {
+        "$ref": "#/$defs/TradeExplanation"
+      },
+      "maxItems": 60,
+      "title": "Trade Explanations",
+      "type": "array"
     }
   },
   "required": [

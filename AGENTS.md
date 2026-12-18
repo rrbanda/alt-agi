@@ -451,7 +451,7 @@ session-debrief waits for it until that cutoff and receives `args.inputs.status`
 
 | Skill | Expected output | Scope | Trigger |
 |---|---|---|---|
-| `session-debrief` | AdvisoryAnalysis SESSION_DEBRIEF | account | 16:15 |
+| `session-debrief` | AdvisoryAnalysis SESSION_DEBRIEF (+ `trade_explanations`, explain my day) | account | 16:15 |
 | `regime-review` | REGIME_REVIEW | public | 16:20 |
 | `catalyst-review` | CATALYST_REVIEW | public | 16:25 |
 | `pipeline-audit` | PIPELINE_AUDIT (`checks[]`, `defects[]` with severity blocker\|high\|medium\|low) | public | 16:30 |
@@ -479,6 +479,21 @@ with a server-minted id `ev_<run>_<n>_<nonce>`, tool + args, the exact payload s
 sha256, source, `as_of`, `known_at`, derived-from ids. Publish tools take ids only; stored `evidence[]`
 is rendered by the server. Numeric inputs are `{"ref": "ev_…", "path": "payload.x[-20:]"}` resolved
 server-side, or explicit `{"given": …}` literals flagged in every output (`agent_tier/refs.py`).
+
+**Explain my day** (`contracts/advisory.py::TradeExplanation`, `agent_tier/trade_explanations.py`).
+A SESSION_DEBRIEF may carry `trade_explanations[]` (SESSION_DEBRIEF only): `symbol`, `action`
+(entered|skipped), `entry_reason` / `skip_reason`, `exit_reason` (TRADE_OUTCOME close_reason:
+stopped|eod|emergency|target_hit|unknown), `pnl`, `tier` (approved|doubtful|unranked, optional),
+plain-English `explanation`, `grounded_in`. Hard checks on every agent write and again at run
+verification: cited evidence from this run; the symbol and any ticker/id in the text appear in that
+evidence; numbers per the usual rules; an entered trade cites the latest in-scope TRADE_OUTCOME read
+(run's session date / environment / strategy), is one of its `closed_trades`, `exit_reason ==
+close_reason`, `|pnl − gross_pnl| ≤ 0.005`; a `tier` must be recorded for that symbol in the cited
+evidence; never on a public record. `explanation_coverage` (complete | incomplete + missing_symbols |
+not_assessed) is computed server-side, stamped by `publish_session_debrief` and re-checked (an agent
+cannot forge it); incomplete is a flag, not a rejection. Read: `GET /v1/session/{date}/explanations`
+(verified runs only; `trade_outcome.stale` when a newer TRADE_OUTCOME exists). Explanations are not
+extracted into `agent_findings`, so they can never reach an escalated issue.
 
 **Findings → escalation → issue filer.** Each AdvisoryAnalysis publish extracts disagreements,
 hypotheses, PIPELINE_AUDIT defects (kind `defect`, details severity/record_ids/check/expected/observed/
@@ -778,6 +793,7 @@ GET    /v1/ops/alerts                            read  ?status=firing|resolved|a
 GET    /v1/pipeline/status | /runs               read
 POST   /v1/pipeline/trigger                      admin
 GET    /v1/session/{today,stream,events/stats,history,dates}  read  dashboard (incl. `alerts` block) + SSE (environment-filtered; `ops_alert` events)
+GET    /v1/session/{date}/explanations           read  explain my day: latest verified debrief's trade_explanations + coverage (?strategy_id, environment=paper|live; token environments enforced)
 POST   /v1/experiments                           write
 GET    /v1/experiments | /{id}                   read  ?status=
 POST   /v1/experiments/{id}/results              write

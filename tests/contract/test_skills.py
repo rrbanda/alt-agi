@@ -203,3 +203,41 @@ def test_research_slot_is_scheduled_with_experiment_no_op_rule():
     assert "strategy-optimization" in [e.skill for e in parse_schedule()]
     spec = spec_for("strategy-optimization")
     assert spec.experiments and spec.no_op_rule == "experiment_queue"
+
+
+# ── explain my day (session-debrief trade_explanations) ─────────────────────
+
+def test_session_debrief_documents_trade_explanations():
+    content = (SKILLS_DIR / "session-debrief" / "SKILL.md").read_text()
+    lowered = content.lower()
+    assert "`trade_explanations`" in content and "explain my day" in lowered
+    assert "reason not recorded" in content and "never guess a reason" in lowered
+    for field in ("`exit_reason`", "`pnl`", "`tier`", "`entry_reason`", "`skip_reason`", "`grounded_in`",
+                  "`explanation_coverage`", "`missing_symbols`"):
+        assert field in content, field
+    assert "close_reason" in content and "gross_pnl" in content and "TRADE_OUTCOME" in content
+    # explanations are built before the single publish call
+    assert lowered.index("explain my day") < content.rindex("publish_session_debrief")
+
+
+def test_publish_session_debrief_schema_carries_trade_explanations():
+    import asyncio
+
+    from alt_agi.mcp_server.server import TOOL_NAMES, mcp
+    tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    schema = tools["publish_session_debrief"].inputSchema
+    assert "trade_explanations" in schema["properties"]
+    item = json_ref(schema, schema["properties"]["trade_explanations"]["items"])
+    assert {"symbol", "action", "entry_reason", "skip_reason", "exit_reason", "pnl", "tier", "explanation",
+            "grounded_in"} <= set(item["properties"])
+    assert "explanation_coverage" not in schema["properties"]        # server-computed, never agent input
+    # no new tool: explanations ride on the existing debrief publish
+    assert not [t for t in TOOL_NAMES if "explanation" in t]
+
+
+def json_ref(schema: dict, node: dict) -> dict:
+    ref = node.get("$ref")
+    if not ref:
+        return node
+    name = ref.rsplit("/", 1)[-1]
+    return schema.get("$defs", {}).get(name) or schema.get("definitions", {}).get(name)
