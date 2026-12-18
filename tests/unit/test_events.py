@@ -9,13 +9,13 @@ from alt_agi import events
 @pytest.fixture(autouse=True)
 def clear_bus():
     """Reset event bus state between tests."""
-    events._subscribers.clear()
-    events._EVENT_HISTORY.clear()
+    events.bus().subscribers.clear()
+    events.bus().history.clear()
     # Reset counter for reproducibility — not possible to reset itertools.count,
     # but history_since uses relative IDs so it's fine.
     yield
-    events._subscribers.clear()
-    events._EVENT_HISTORY.clear()
+    events.bus().subscribers.clear()
+    events.bus().history.clear()
 
 
 @pytest.mark.asyncio
@@ -129,11 +129,11 @@ async def test_spawn_keeps_reference_until_done():
         return 42
 
     task = events.spawn(_work())
-    assert task in events._background_tasks
+    assert task in events.bus().background_tasks
     gate.set()
     assert await task == 42
     await asyncio.sleep(0)
-    assert task not in events._background_tasks
+    assert task not in events.bus().background_tasks
 
 
 async def _open_stream(**kwargs):
@@ -150,7 +150,7 @@ async def test_stream_terminates_with_resync_when_dropped():
     """A dropped slow consumer used to heartbeat forever with no events."""
     it = await _open_stream()
     assert (await it.__anext__()).startswith("retry:")
-    (q, _, _), = list(events._subscribers)
+    (q, _, _), = list(events.bus().subscribers)
     for _ in range(events._QUEUE_SIZE + 1):
         events.publish_nowait("heartbeat", {}, strategy_id="S1")
     assert q.dropped is True

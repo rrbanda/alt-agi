@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -18,24 +18,36 @@ from alt_agi.analytics.risk import kelly_position_size
 from alt_agi.contracts.errors import ServiceUnavailable, ValidationFailed
 from alt_agi.storage.duckdb_database import DuckDatabase, get_duck
 from alt_agi.storage.ops_store import OpsRepo
+from alt_agi.runtime import get_runtime
 
 logger = logging.getLogger("alt_agi.api.risk")
 
-_cache_lock = asyncio.Lock()
-_cache: dict[str, Any] = {"db": None, "state": None}
+
+@dataclass
+class HaltStateCache:
+    """Read-through cache of the persisted kill-switch state (on ``AppRuntime``)."""
+
+    db: Any = None
+    state: dict[str, Any] | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def _cache() -> HaltStateCache:
+    return get_runtime().slot(HaltStateCache)
 
 
 def cached_state() -> dict[str, Any] | None:
     """The last loaded kill-switch state (metrics collector; no I/O)."""
-    return _cache.get("state")
+    return _cache().state
 
 
 async def load_halt_state(db: DuckDatabase | None = None, *, force: bool = False) -> dict[str, Any]:
     db = db or get_duck()
-    async with _cache_lock:
-        if force or _cache["db"] is not db or _cache["state"] is None:
+    cache = _cache()
+    async with cache.lock:
+        if force or cache.db is not db or cache.state is None:
             state = await OpsRepo(db).get_halt_state()
-            _cache.update(db=db, state=state)
+            cache.db, cache.state = db, state
             if not state["trading_allowed"]:
                 logger.warning(
                     "risk: trading HALTED (persisted) reason=%r set_by=%s halted_at=%s",
@@ -43,7 +55,7 @@ async def load_halt_state(db: DuckDatabase | None = None, *, force: bool = False
                     state["set_by"],
                     state["halted_at"],
                 )
-        return dict(_cache["state"])
+        return dict(cache.state)
 
 
 async def risk_status() -> dict[str, Any]:
@@ -74,9 +86,10 @@ class HaltCommand:
 
 async def apply_halt(cmd: HaltCommand) -> dict[str, Any]:
     db = get_duck()
-    async with _cache_lock:
+    cache = _cache()
+    async with cache.lock:
         state = await OpsRepo(db).set_halt(halt=cmd.halt, reason=cmd.reason, actor=cmd.actor, request_id=cmd.request_id)
-        _cache.update(db=db, state=state)
+        cache.db, cache.state = db, state
     logger.warning("risk: trading %s by=%s reason=%r", "HALTED" if cmd.halt else "REINSTATED", cmd.actor, cmd.reason)
     return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"], "set_by": state["set_by"]}
 

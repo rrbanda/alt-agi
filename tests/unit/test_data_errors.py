@@ -11,6 +11,7 @@ import pytest
 
 from alt_agi.adapters import data_errors as de
 from alt_agi.adapters import marketaux as mx
+from alt_agi.adapters import sec_edgar as sec_edgar_mod
 from alt_agi.adapters.sec_edgar import SecEdgarAdapter
 
 
@@ -114,7 +115,7 @@ def test_edgar_fetch_failure_is_not_an_empty_filing_list():
 
 def test_edgar_cik_lookup_failure_differs_from_not_found():
     edgar = SecEdgarAdapter()
-    SecEdgarAdapter._cik_cache.clear()
+    sec_edgar_mod.edgar_state().cik_cache.clear()
 
     async def down(url, params=None):
         raise httpx.ConnectError("refused")

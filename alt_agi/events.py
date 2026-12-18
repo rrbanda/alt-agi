@@ -18,13 +18,14 @@ import asyncio
 import itertools
 import logging
 from collections import deque
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime, UTC
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from alt_agi.runtime import get_runtime
 
-_EVENT_HISTORY: deque[dict[str, Any]] = deque(maxlen=50)
-_event_counter = itertools.count(1)
+logger = logging.getLogger(__name__)
 
 
 class SubscriberQueue(asyncio.Queue):
@@ -35,8 +36,22 @@ class SubscriberQueue(asyncio.Queue):
         self.dropped = False
 
 
-_subscribers: set[tuple[asyncio.Queue, str | None, frozenset[str] | None]] = set()
-_background_tasks: set[asyncio.Task] = set()
+@dataclass
+class EventBusState:
+    """Subscribers, replay ring buffer, event ids and background tasks of this process
+    (on ``alt_agi.runtime.AppRuntime``)."""
+
+    history: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=50))
+    counter: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+    subscribers: set[tuple[asyncio.Queue, str | None, frozenset[str] | None]] = field(default_factory=set)
+    background_tasks: set[asyncio.Task] = field(default_factory=set)
+
+
+def bus() -> EventBusState:
+    """This process's event-bus state."""
+    return get_runtime().slot(EventBusState)
+
+
 _MAX_SUBSCRIBERS = 100
 _QUEUE_SIZE = 100
 
@@ -69,7 +84,8 @@ def _make_event(
     data: dict[str, Any],
     strategy_id: str | None = None,
 ) -> dict[str, Any]:
-    event_id = next(_event_counter)
+    st = bus()
+    event_id = next(st.counter)
     event = {
         "id": event_id,
         "type": event_type,
@@ -77,7 +93,7 @@ def _make_event(
         "ts": _now_iso(),
         "data": data,
     }
-    _EVENT_HISTORY.append(event)
+    st.history.append(event)
     return event
 
 
@@ -109,8 +125,9 @@ def publish_nowait(
 
     event = _make_event(event_type, data, strategy_id)
     dead: set = set()
+    subscribers = bus().subscribers
 
-    for sub in list(_subscribers):
+    for sub in list(subscribers):
         q, fsid, fetypes = sub
         if not _matches(event, fsid, fetypes):
             continue
@@ -122,7 +139,7 @@ def publish_nowait(
                 q.dropped = True
             logger.warning("SSE subscriber queue full — dropping slow subscriber")
 
-    _subscribers.difference_update(dead)
+    subscribers.difference_update(dead)
     return event
 
 
@@ -138,10 +155,11 @@ async def publish(
 def spawn(coro: Any) -> asyncio.Task:
     """Create a background task and hold a strong reference until it completes."""
     task = asyncio.get_running_loop().create_task(coro)
-    _background_tasks.add(task)
+    tasks = bus().background_tasks
+    tasks.add(task)
 
     def _done(t: asyncio.Task) -> None:
-        _background_tasks.discard(t)
+        tasks.discard(t)
         if not t.cancelled() and t.exception() is not None:
             logger.warning("background task failed: %s", t.exception())
 
@@ -154,19 +172,21 @@ def subscribe(
     event_types: list[str] | None = None,
 ) -> asyncio.Queue | None:
     """Register a new SSE subscriber. Returns None if at connection limit."""
-    if len(_subscribers) >= _MAX_SUBSCRIBERS:
+    subscribers = bus().subscribers
+    if len(subscribers) >= _MAX_SUBSCRIBERS:
         logger.warning("SSE subscriber limit (%d) reached", _MAX_SUBSCRIBERS)
         return None
     q = SubscriberQueue(maxsize=_QUEUE_SIZE)
     etypes = frozenset(event_types) if event_types else None
-    _subscribers.add((q, strategy_id, etypes))
+    subscribers.add((q, strategy_id, etypes))
     return q
 
 
 def unsubscribe(q: asyncio.Queue) -> None:
     """Remove a subscriber."""
-    to_remove = {sub for sub in _subscribers if sub[0] is q}
-    _subscribers.difference_update(to_remove)
+    subscribers = bus().subscribers
+    to_remove = {sub for sub in subscribers if sub[0] is q}
+    subscribers.difference_update(to_remove)
 
 
 def history_since(
@@ -177,8 +197,12 @@ def history_since(
     """Return buffered events since last_event_id for reconnect replay."""
     if last_event_id is None:
         return []
-    return [e for e in _EVENT_HISTORY if e["id"] > last_event_id and _matches(e, strategy_id, event_types)]
+    return [e for e in bus().history if e["id"] > last_event_id and _matches(e, strategy_id, event_types)]
 
 
 def subscriber_count() -> int:
-    return len(_subscribers)
+    return len(bus().subscribers)
+
+
+def history_size() -> int:
+    return len(bus().history)

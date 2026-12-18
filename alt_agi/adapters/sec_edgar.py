@@ -14,6 +14,7 @@ import asyncio
 import logging
 import threading
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -24,26 +25,38 @@ from alt_agi.adapters.data_errors import (
     error_from_exception,
 )
 from alt_agi.config import settings
+from alt_agi.runtime import get_runtime
 
 logger = logging.getLogger(__name__)
 
 _EDGAR_BASE = "https://efts.sec.gov"
 _COMPANY_BASE = "https://data.sec.gov"
 _MIN_REQUEST_GAP = 0.11  # SEC requests courtesy throttle ≥100ms
-_last_request_time: float = 0.0
-_next_request_slot: float = 0.0
-_throttle_lock = threading.Lock()
 CIK_CACHE_TTL_SECONDS = 24 * 3600.0
 _TICKERS_LOADED_KEY = "\x00company_tickers_loaded"
 
 
+@dataclass
+class EdgarClientState:
+    """Process-wide SEC EDGAR courtesy throttle + CIK cache (on ``AppRuntime``)."""
+
+    next_request_slot: float = 0.0  # time.monotonic() of the next free request slot
+    throttle_lock: threading.Lock = field(default_factory=threading.Lock)
+    # CIK lookup cache: symbol → (CIK, monotonic time cached); expires after CIK_CACHE_TTL_SECONDS
+    cik_cache: dict[str, Any] = field(default_factory=dict)
+
+
+def edgar_state() -> EdgarClientState:
+    return get_runtime().slot(EdgarClientState)
+
+
 def _reserve_request_slot() -> float:
     """Reserve the next request slot; returns the seconds to wait before sending."""
-    global _next_request_slot
-    with _throttle_lock:
+    st = edgar_state()
+    with st.throttle_lock:
         now = time.monotonic()
-        slot = max(now, _next_request_slot)
-        _next_request_slot = slot + _MIN_REQUEST_GAP
+        slot = max(now, st.next_request_slot)
+        st.next_request_slot = slot + _MIN_REQUEST_GAP
         return slot - now
 
 
@@ -69,11 +82,12 @@ def _user_agent() -> str:
 class SecEdgarAdapter:
     """Read-only SEC EDGAR filing retrieval."""
 
-    # CIK lookup cache: symbol → (CIK, monotonic time cached); expires after CIK_CACHE_TTL_SECONDS
-    _cik_cache: dict[str, tuple[str, float]] = {}
+    @property
+    def _cik_cache(self) -> dict[str, Any]:
+        """The process-wide CIK cache (``edgar_state().cik_cache``)."""
+        return edgar_state().cik_cache
 
     async def _get(self, url: str, params: dict | None = None) -> Any:
-        global _last_request_time
         # Courtesy throttle: each request reserves the next free slot under a lock, so
         # concurrent requests (coroutines or threads) are spaced ≥ _MIN_REQUEST_GAP apart.
         wait = _reserve_request_slot()
@@ -86,7 +100,6 @@ class SecEdgarAdapter:
         }
         async with httpx.AsyncClient(timeout=settings.HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
             resp = await client.get(url, headers=headers, params=params or {})
-        _last_request_time = time.monotonic()
 
         if resp.status_code == 429:
             raise ProviderRateLimited("EDGAR rate-limited — retry later")

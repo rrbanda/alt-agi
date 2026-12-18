@@ -190,7 +190,7 @@ async def test_stream_connection_limit(monkeypatch):
 async def test_stream_dropped_subscriber_gets_resync():
     it = await _stream(event_types="pipeline_complete")
     assert await it.__anext__() == "retry: 3000\n\n"
-    (q, _sid, etypes), = list(event_bus._subscribers)
+    (q, _sid, etypes), = list(event_bus.bus().subscribers)
     assert etypes == frozenset({"pipeline_complete"})
     q.dropped = True
     msg = await asyncio.wait_for(it.__anext__(), 2)

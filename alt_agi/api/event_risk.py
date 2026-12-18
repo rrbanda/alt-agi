@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime, UTC
 
 from fastapi import APIRouter, Depends, Query
@@ -22,6 +23,7 @@ from alt_agi.contracts.errors import RateLimited, ValidationFailed
 from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.market_calendar import previous_trading_day, session_date_et
+from alt_agi.runtime import get_runtime
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import IntelligenceRepo
 
@@ -165,14 +167,22 @@ async def eligibility(
     }
 
 
-# Per-principal symbol budget for the catalyst veto: principal -> [(monotonic ts, symbols)].
-_veto_usage: dict[str, list[tuple[float, int]]] = {}
-_veto_usage_lock = threading.Lock()
+@dataclass
+class VetoBudget:
+    """Per-principal symbol budget for the catalyst veto: principal -> [(monotonic ts, symbols)]."""
+
+    usage: dict[str, list[tuple[float, int]]] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _veto_budget() -> VetoBudget:
+    return get_runtime().slot(VetoBudget)
 
 
 def _reset_veto_budget() -> None:
-    with _veto_usage_lock:
-        _veto_usage.clear()
+    vb = _veto_budget()
+    with vb.lock:
+        vb.usage.clear()
 
 
 def _charge_veto_budget(principal: str, n_symbols: int, now: float | None = None) -> float | None:
@@ -183,11 +193,12 @@ def _charge_veto_budget(principal: str, n_symbols: int, now: float | None = None
     window = float(settings.CATALYST_VETO_BUDGET_WINDOW_SECONDS)
     budget = settings.CATALYST_VETO_SYMBOL_BUDGET
     t = time.monotonic() if now is None else now
-    with _veto_usage_lock:
-        used = [(ts, n) for ts, n in _veto_usage.get(principal, []) if t - ts < window]
+    vb = _veto_budget()
+    with vb.lock:
+        used = [(ts, n) for ts, n in vb.usage.get(principal, []) if t - ts < window]
         total = sum(n for _, n in used)
         if total + n_symbols > budget:
-            _veto_usage[principal] = used
+            vb.usage[principal] = used
             freed, retry = total + n_symbols - budget, window
             for ts, n in used:
                 freed -= n
@@ -196,7 +207,7 @@ def _charge_veto_budget(principal: str, n_symbols: int, now: float | None = None
                     break
             return max(retry, 1.0)
         used.append((t, n_symbols))
-        _veto_usage[principal] = used
+        vb.usage[principal] = used
         return None
 
 

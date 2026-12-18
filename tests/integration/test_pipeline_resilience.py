@@ -26,6 +26,7 @@ from alt_agi.market_calendar import ET  # noqa: E402
 from alt_agi.ops.freshness import evaluate  # noqa: E402
 from alt_agi.pipeline import runner as runner_mod  # noqa: E402
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner  # noqa: E402
+from alt_agi.pipeline.skills.halts import halt_lifts  # noqa: E402
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck  # noqa: E402
 from tests.fixtures.event_payloads import RETRIEVED, fixture_providers  # noqa: E402
 from tests.unit.test_decision_layer import _regime_get  # noqa: E402
@@ -375,8 +376,7 @@ async def test_halt_refresh_never_delays_the_poll(monkeypatch):
 
 
 def test_halt_lift_is_debounced_new_halt_is_not(client):
-    from alt_agi.pipeline import deterministic as det  # noqa: PLC0415
-    det._PENDING_HALT_LIFTS.clear()
+    halt_lifts().pending.clear()
     _post_scan(client, f"premarket-scan-{ELIG_SESSION}", ROWS)
     runner = _elig_runner(client)
     first_id = runner.run_eligibility(providers=fixture_providers())["intelligence_id"]
@@ -397,7 +397,7 @@ def test_halt_lift_is_debounced_new_halt_is_not(client):
     r4 = runner.run_eligibility_halt_refresh(providers=lifted)
     assert r4["created"] is True and r4["halt_changes"] == {"MGN": ["HALTED", "NOT_HALTED"]}
     assert status("MGN")["halt_status"] == "NOT_HALTED" and status("MGN")["eligible"] is True
-    assert det._PENDING_HALT_LIFTS[ELIG_SESSION] == {}
+    assert halt_lifts().pending[ELIG_SESSION] == {}
 
     # A new halt publishes immediately; a lift pending at the same time is carried forward HALTED
     new_halt = {"symbol": "JBL", "market": "NYSE", "reason_code": "LUDP",
@@ -414,7 +414,7 @@ def test_halt_lift_is_debounced_new_halt_is_not(client):
     assert status("MGN")["halt_status"] == "HALTED"                  # lift still pending (1 slot)
     body = _current_elig(client)["eligibility"]
     assert body["ineligible_count"] == sum(1 for s in body["symbols"] if not s["eligible"])
-    det._PENDING_HALT_LIFTS.clear()
+    halt_lifts().pending.clear()
 
 
 # ── 4. session ranking freshness ──────────────────────────────────────────────

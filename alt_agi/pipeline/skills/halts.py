@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from alt_agi.pipeline.skills.common import logger
 from alt_agi.pipeline.skills.eligibility import NO_SCAN
+from alt_agi.runtime import get_runtime
 
 if TYPE_CHECKING:
     from alt_agi.pipeline.deterministic import DeterministicSkillRunner
@@ -26,7 +27,7 @@ class HaltLiftTracker:
     """Per-session count of consecutive re-checks in which a HALTED symbol was seen lifted.
 
     ``pending`` is ``{session_date: {symbol: slots seen}}``; only the current session is
-    kept. (Process-wide today — one instance below; Phase 5 moves it onto app state.)"""
+    kept. One instance per process, on ``alt_agi.runtime.AppRuntime`` (``halt_lifts()``)."""
 
     def __init__(self) -> None:
         self.pending: dict[str, dict[str, int]] = {}
@@ -37,7 +38,9 @@ class HaltLiftTracker:
         return self.pending.setdefault(session_date, {})
 
 
-HALT_LIFTS = HaltLiftTracker()
+def halt_lifts() -> HaltLiftTracker:
+    """This process's halt-lift debounce state."""
+    return get_runtime().slot(HaltLiftTracker)
 
 
 @dataclass
@@ -126,7 +129,7 @@ def _recheck(rt: DeterministicSkillRunner, h: HaltRecheck) -> dict[str, Any]:
     from alt_agi.pipeline.event_risk import build_eligibility  # noqa: PLC0415
 
     now = rt.now()
-    pending = HALT_LIFTS.for_session(rt._session_date)
+    pending = halt_lifts().for_session(rt._session_date)
     prev_typed = h.existing.get("typed_output") or {}
     prev_entries = {e.get("symbol"): e for e in prev_typed.get("symbols") or [] if e.get("symbol")}
     changed = halt_changes(prev_entries, h.halts.get("halts", []), now, pending).changed

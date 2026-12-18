@@ -527,7 +527,7 @@ async def events_stats(_auth=Depends(require_token)) -> dict:
     return {
         "active_subscribers": event_bus.subscriber_count(),
         "max_subscribers": 100,
-        "history_size": len(event_bus._EVENT_HISTORY),
+        "history_size": event_bus.history_size(),
         "history_max": 50,
     }
 

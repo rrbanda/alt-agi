@@ -230,4 +230,4 @@ def test_failure_counters_reset_at_session_boundary(monkeypatch):
     assert REGISTRY.get_sample_value("altagi_pipeline_job_consecutive_failures",
                                      {"task": "snapshot_chain"}) == 0
     assert runner_mod.state().poll_failures == {}
-    assert observability._job_failures["snapshot_chain"] == 0
+    assert observability.job_health().failures["snapshot_chain"] == 0

@@ -28,12 +28,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, time as dtime, timedelta, UTC
 from typing import Any
 from collections.abc import Iterable
 
 from prometheus_client import REGISTRY, Counter, Gauge
 from prometheus_client.core import GaugeMetricFamily
+
+from alt_agi.runtime import get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -244,15 +247,28 @@ OPS_ALERTS_FIRING = _get_or_create(
     "Firing ops alerts stored in alt-agi (Alertmanager + worker; Watchdog excluded), by severity",
     ("severity",),
 )
-_monitoring_heartbeat_unix: list[float | None] = [None]
+
+
+@dataclass
+class JobHealthState:
+    """Consecutive-failure counts per background job and the Watchdog heartbeat — the
+    process state behind the job / heartbeat gauges (on ``alt_agi.runtime.AppRuntime``)."""
+
+    failures: dict[str, int] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    monitoring_heartbeat_unix: float | None = None
+
+
+def job_health() -> JobHealthState:
+    return get_runtime().slot(JobHealthState)
 
 
 def set_monitoring_heartbeat(ts: float | None) -> None:
-    _monitoring_heartbeat_unix[0] = ts
+    job_health().monitoring_heartbeat_unix = ts
 
 
 def _monitoring_heartbeat_age() -> float:
-    ts = _monitoring_heartbeat_unix[0]
+    ts = job_health().monitoring_heartbeat_unix
     return -1.0 if ts is None else max(time.time() - ts, 0.0)
 
 
@@ -262,9 +278,6 @@ MONITORING_HEARTBEAT_AGE = _get_or_create(
     "Seconds since the last Alertmanager Watchdog notification (-1 = never received)",
 )
 MONITORING_HEARTBEAT_AGE.set_function(_monitoring_heartbeat_age)
-
-_job_lock = threading.Lock()
-_job_failures: dict[str, int] = {}
 
 
 def inc_metric(metric, amount: float = 1, **labels: str) -> None:
@@ -283,24 +296,27 @@ def record_provider_call(provider: str, *, ok: bool) -> None:
 
 
 def mark_job_success(job: str) -> None:
-    with _job_lock:
-        _job_failures[job] = 0
+    jh = job_health()
+    with jh.lock:
+        jh.failures[job] = 0
     JOB_LAST_SUCCESS.labels(task=job).set(time.time())
     JOB_CONSECUTIVE_FAILURES.labels(task=job).set(0)
 
 
 def mark_job_failure(job: str) -> None:
-    with _job_lock:
-        _job_failures[job] = _job_failures.get(job, 0) + 1
-        n = _job_failures[job]
+    jh = job_health()
+    with jh.lock:
+        jh.failures[job] = jh.failures.get(job, 0) + 1
+        n = jh.failures[job]
     JOB_CONSECUTIVE_FAILURES.labels(task=job).set(n)
 
 
 def reset_job_failures(job: str) -> None:
     """Zero a job's consecutive-failure count (session boundary) without faking a success."""
-    with _job_lock:
-        had = job in _job_failures
-        _job_failures[job] = 0
+    jh = job_health()
+    with jh.lock:
+        had = job in jh.failures
+        jh.failures[job] = 0
     if had:
         JOB_CONSECUTIVE_FAILURES.labels(task=job).set(0)
 

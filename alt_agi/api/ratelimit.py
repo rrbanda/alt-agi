@@ -25,9 +25,9 @@ from fastapi import Request
 
 from alt_agi.api.auth import resolve_principal
 from alt_agi.config import settings
-from alt_agi.services.ratelimit import _limiter, _parsed, _storage, enforce, hit, peek, reset
+from alt_agi.services.ratelimit import _parsed, enforce, hit, peek, reset
 
-__all__ = ["_limiter", "_parsed", "_storage", "hit", "peek", "reset"]
+__all__ = ["_parsed", "hit", "peek", "reset"]
 
 _HEAVY_ANALYTICS_PATHS = frozenset({"/v1/analytics/performance"})
 
