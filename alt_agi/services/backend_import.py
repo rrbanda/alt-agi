@@ -1,22 +1,33 @@
 """Backend import use cases — contacts only explicitly configured backend locations.
 
-``import_from_backend`` (POST /v1/import/backend) verifies the exporter is a production
-deployment (fail closed) and stores what it returns through ``store_backend_snapshots``,
-the canonical snapshot validation path shared with the post-close import
-(agent_tier/post_close_import.py).
+One implementation, three thin callers — every snapshot imported from alt-backend is
+validated and stored by ``store_backend_snapshots``:
+
+* ``import_from_backend`` — POST /v1/import/backend (admin): verifies the exporter is a
+  production deployment (fail closed) first.
+* ``import_session_candidates`` — the pipeline's CANDIDATES auto-import at the OR freeze
+  (pipeline/runner.py), stamped with the pipeline principal.
+* the post-close EXECUTIONS / PERFORMANCE / DECISION / SIGNALS import
+  (agent_tier/post_close_import.py), which calls ``store_backend_snapshots`` directly.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any
 
 from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError
 from alt_agi.config import settings
 from alt_agi.contracts.errors import DomainError, ServiceUnavailable, ValidationFailed
 from alt_agi.services import provenance
-from alt_agi.services.snapshots import snapshot_repo, snapshot_row, validate_snapshot
+from alt_agi.services.snapshots import pipeline_import_row, snapshot_repo, snapshot_row, validate_snapshot
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError
+
+logger = logging.getLogger(__name__)
+
+RowBuilder = Callable[[dict[str, Any], str], dict[str, Any]]
 
 
 async def _verify_production_backend(adapter: BackendAdapter) -> None:
@@ -72,10 +83,18 @@ async def import_from_backend(body: dict[str, Any], principal: Any) -> dict[str,
     return await store_backend_snapshots(snapshots, produced_by=getattr(principal, "name", None))
 
 
-async def _store_one(repo: Any, snap: dict[str, Any], producer: str) -> tuple[str | None, list[str] | None]:
-    """(insert result or None, rejection errors or None) for one valid snapshot."""
+def backend_row(snap: dict[str, Any], producer: str) -> dict[str, Any]:
+    """Repository row for a validated backend snapshot (admin and post-close imports)."""
     row = snapshot_row(snap, default_source_ref="backend", default_quality="PARTIAL")
     row["produced_by"] = producer
+    return row
+
+
+async def _store_one(
+    repo: Any, snap: dict[str, Any], producer: str, row_builder: RowBuilder
+) -> tuple[str | None, list[str] | None]:
+    """(insert result or None, rejection errors or None) for one valid snapshot."""
+    row = row_builder(snap, producer)
     try:
         return await repo.insert(row), None
     except ConflictError:
@@ -84,11 +103,14 @@ async def _store_one(repo: Any, snap: dict[str, Any], producer: str) -> tuple[st
         return None, [str(exc)]
 
 
-async def store_backend_snapshots(snapshots: list[dict[str, Any]], *, produced_by: str | None = None) -> dict[str, Any]:
+async def store_backend_snapshots(
+    snapshots: list[dict[str, Any]], *, produced_by: str | None = None, row_builder: RowBuilder | None = None
+) -> dict[str, Any]:
     """Validate and store backend snapshots through the canonical snapshot path.
 
     ``produced_by`` is the authenticated principal (admin import); in-process callers
     leave it None and the rows are stamped with the pipeline principal's name.
+    ``row_builder(snap, producer)`` builds the repository row (default ``backend_row``).
     Returns {"imported", "skipped", "rejected", "total", "snapshot_ids"}.
     """
     producer = produced_by or provenance.pipeline_principal_name()
@@ -105,7 +127,7 @@ async def store_backend_snapshots(snapshots: list[dict[str, Any]], *, produced_b
         errors: list[str] | None = validate_snapshot(snap)
         result = None
         if not errors:
-            result, errors = await _store_one(repo, snap, producer)
+            result, errors = await _store_one(repo, snap, producer, row_builder or backend_row)
         if errors:
             rejected.append({"snapshot_id": snap_id, "errors": errors})
         else:
@@ -121,3 +143,19 @@ async def store_backend_snapshots(snapshots: list[dict[str, Any]], *, produced_b
         "total": len(snapshots),
         "snapshot_ids": stored_ids,
     }
+
+
+async def import_session_candidates(session_date: str) -> int:
+    """The pipeline's CANDIDATES auto-import for ``session_date``: fetch from alt-backend
+    and store through ``store_backend_snapshots`` as the pipeline principal. Rows are built
+    by ``pipeline_import_row`` (byte-for-byte the historical auto-import row, so canonical
+    digests do not change). Returns the number of snapshots newly created; raises when the
+    backend cannot be reached (the caller retries on its next poll)."""
+    snapshots = await BackendAdapter().import_snapshots(snapshot_type="CANDIDATES", session_date=session_date)
+    if not snapshots:
+        logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", session_date)
+        return 0
+    result = await store_backend_snapshots(snapshots, row_builder=pipeline_import_row)
+    for rejected in result["rejected"]:
+        logger.warning("pipeline: auto-import snapshot %s rejected: %s", rejected["snapshot_id"], rejected["errors"])
+    return int(result["imported"])

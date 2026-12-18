@@ -134,6 +134,7 @@ Besides HTTP/process metrics, alt-agi exports trading-intelligence health on `/m
 | `altagi_pipeline_enabled` | | 1 while the pipeline loop runs |
 | `altagi_pipeline_consecutive_errors` | | snapshot skill-chain runs failed since the last complete run |
 | `altagi_pipeline_last_success_timestamp_seconds` | | last complete snapshot skill chain |
+| `altagi_pipeline_transport_mismatches_total` | `method`, `route` | `ALT_AGI_PIPELINE_TRANSPORT=both` only: pipeline calls whose in-process result differed from the authoritative HTTP result (must stay 0 before switching to `inprocess`) |
 | `altagi_pipeline_job_last_success_timestamp_seconds` / `altagi_pipeline_job_consecutive_failures` | `task` | premarket tasks: `premarket_scan`, `premarket_regime` (a non-COMPLETE regime counts as a failure; retried every 2 min until 09:28), `event_calendar`, `eligibility`, `eligibility_halt_refresh` (5-min regular-session halt re-check), `snapshot_chain` |
 | `altagi_provider_requests_total` | `provider`, `outcome` | upstream calls (`fed_calendar`, `fed_fomc_page`, `bls_schedule`, `bea_schedule`, `census_calendar`, `nasdaq_earnings`, `nasdaq_splits`, `nasdaq_halts`, `yfinance_events`) |
 | `altagi_db_table_rows` / `altagi_db_row_threshold` | `table` | DuckDB row counts vs `ALT_AGI_DB_ALERT_ROW_THRESHOLD` |

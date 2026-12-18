@@ -94,8 +94,14 @@ alt_agi/
 ├── pipeline/
 │   ├── runner.py         # background loop (PIPELINE_ENABLED): time-windowed jobs, CANDIDATES polling, circuit
 │   │                     # breaker, dedicated executor; deterministic only — never calls the agent harness
-│   ├── deterministic.py  # DeterministicSkillRunner: market-regime, premarket-scan, catalyst-research,
-│   │                     # opportunity-ranking, event-calendar, eligibility (+ intraday halt refresh)
+│   ├── deterministic.py  # DeterministicSkillRunner facade (same public methods): scope, clock (now/_now_utc),
+│   │                     # transport (_get/_post), circuit breaker; re-exports the skills' helpers
+│   ├── skills/           # one module per skill, fetch → compute (pure) → publish: regime, catalyst
+│   │                     # (+ catalyst_classify), ranking (+ ranking_features), premarket, event_calendar,
+│   │                     # eligibility, halts (HaltLiftTracker); common = ids, supersession, publish helpers
+│   ├── transport.py      # ALT_AGI_PIPELINE_TRANSPORT: HttpTransport, ShadowTransport (both), api_get (runner reads)
+│   ├── inprocess.py      # InProcessTransport: the pipeline's REST calls served by the services as the pipeline
+│   │                     # principal (same auth/scope/rate-limit/validation/serialisation), thread → app loop bridge
 │   └── event_risk.py     # build_event_calendar(), build_eligibility() — injectable providers
 ├── agent_tier/
 │   ├── service.py        # start_run (one active run), harness submit, verification, AGENT_SCHEDULE scheduler,
@@ -237,6 +243,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | circuit breaker per CANDIDATES chain |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | |
 | `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | dedicated thread pool |
+| `ALT_AGI_PIPELINE_TRANSPORT` | `http` | how the pipeline calls alt-agi's own use cases: `http` (REST over `API_URL`), `inprocess` (services called directly as the pipeline principal, same rules), `both` (HTTP authoritative + in-process shadow comparison, `altagi_pipeline_transport_mismatches_total`) |
 | `ALT_AGI_PIPELINE_ENVIRONMENTS` | `paper` | comma list of paper\|live polled for CANDIDATES (must fit the pipeline token's environments) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | optional Nemotron Decision classifier; keyword fallback |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | |
@@ -425,7 +432,7 @@ and runs, in order, each job whose ET window is open (state is per process; fail
 
 | Job | ET window | Output (skill → typed output) |
 |---|---|---|
-| CANDIDATES auto-import | 09:35–10:00, once per day (needs `BACKEND_BASE_URL`) | CANDIDATES snapshots via the canonical snapshot path |
+| CANDIDATES auto-import | 09:35–10:00, once per day (needs `BACKEND_BASE_URL`) | CANDIDATES snapshots via `services.backend_import` (the one import implementation, shared with `POST /v1/import/backend` and the post-close import) |
 | Premarket scan | 08:00–09:28; late re-scan slot from 09:15 | `premarket-scan` → `PremktScanResult` (`premarket-scan-{date}`, late re-scan supersedes `-r<ts>`) |
 | Premarket regime | 08:00–09:28, retried every 120 s while not COMPLETE | `market-regime` → `MarketRegimeAssessment` (`market-regime-{date}`) |
 | Event calendar | 08:00–09:28; early slot waits for the scan until 08:45; 09:15+ slot supersedes only if the late scan added symbols | `event-calendar` → `EventCalendar` |
@@ -433,8 +440,10 @@ and runs, in order, each job whose ET window is open (state is per process; fail
 | Intraday halt re-check | every 5 min, 09:30 → close (early-close aware); background task, own thread, 240 s timeout | supersedes eligibility only when a symbol's `halt_status` changes (lifts debounced over 2 checks) |
 | CANDIDATES chain | per trusted CANDIDATES snapshot without a ranking for its content digest; circuit breaker `PIPELINE_MAX_RUNTIME_SECONDS` | `market-regime` open refresh (`market-regime-{date}-open`, supersedes premarket), `catalyst-research` → `CatalystAssessment`, `opportunity-ranking` → `CandidateRanking` (`tier: approved\|doubtful`) |
 
-All are published through the REST API with the pipeline token (`model_id=deterministic`,
-`producer_run_id=pipeline-runner-{date}`). Market-wide types are stamped `strategy_id="__market__"`.
+All are published through alt-agi's own intelligence use case as the pipeline principal — over
+REST with the pipeline token (`ALT_AGI_PIPELINE_TRANSPORT=http`, default) or in-process with the
+same rules (`inprocess`; `both` = HTTP authoritative + in-process shadow comparison) —
+(`model_id=deterministic`, `producer_run_id=pipeline-runner-{date}`). Market-wide types are stamped `strategy_id="__market__"`.
 If regime or catalysts fail, the ranking still publishes with `REGIME_UNAVAILABLE` /
 `CATALYST_UNAVAILABLE` limitations and `metrics.degraded_inputs`, and the run is `degraded`. Fixed ids
 re-run after expiry are re-published as `<id>-r<unix_ts>` superseding the old record. Features use

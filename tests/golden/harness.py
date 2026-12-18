@@ -286,12 +286,16 @@ def stored_record(client: TestClient, db, intelligence_id: str) -> dict[str, Any
     return {"record": resp.json(), "content_digest": row[0], "produced_by": row[1]}
 
 
-def run_session(client: TestClient, db) -> dict[str, Any]:
-    """Replay the session timeline; returns {step: runner result} in order."""
+def run_session(client: TestClient, db, make=None) -> dict[str, Any]:
+    """Replay the session timeline; returns {step: runner result} in order.
+
+    ``make(client, ctx, market)`` builds each runner (default ``make_runner``; the
+    transport dual-run test passes its own)."""
+    make_runner_ = make or make_runner
     market = FakeMarketData()
     out: dict[str, Any] = {}
     with providers_patched():
-        pub = make_runner(client, public_ctx(), market)
+        pub = make_runner_(client, public_ctx(), market)
         with frozen(et(8, 5)):
             out["premarket_regime"] = pub.run_market_regime()
         with frozen(et(8, 10)):
@@ -311,8 +315,8 @@ def run_session(client: TestClient, db) -> dict[str, Any]:
             assert resp.status_code in (200, 201), resp.text
         snap = client.get(f"/v1/snapshots/candidates-{SESSION}-golden", headers=H(PIPE_TOK)).json()
         chain_ctx = {**worker_ctx(), "installation_id": "pipeline-runner-01"}
-        public_chain = make_runner(client, {**chain_ctx, "source_type": "PUBLIC_OBSERVATION"}, market)
-        paper_chain = make_runner(client, chain_ctx, market)
+        public_chain = make_runner_(client, {**chain_ctx, "source_type": "PUBLIC_OBSERVATION"}, market)
+        paper_chain = make_runner_(client, chain_ctx, market)
         symbols = [c["symbol"] for c in snap["payload"]["candidates"] if c.get("static_eligible", True)]
         with frozen(et(9, 36)):
             regime = public_chain.run_market_regime()
