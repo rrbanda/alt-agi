@@ -57,12 +57,24 @@ def _token(ctx: Context) -> str:
     return auth
 
 
+_NO_APP_IN_SCOPE = "internal: no alt-agi app in the MCP request scope"
+
+
+def _rest_app(ctx: Context) -> Any:
+    """The ASGI app serving this /mcp request (alt-agi's FastAPI app — /mcp is one of its
+    routes, so Starlette put it in the request scope). Tools call its REST routes in-process."""
+    request = getattr(ctx.request_context, "request", None)
+    app = request.scope.get("app") if request is not None else None
+    if app is None:
+        raise ToolError(_NO_APP_IN_SCOPE)
+    return app
+
+
 async def _call_raw(
     ctx: Context, method: str, path: str, *, params: dict | None = None, body: dict | None = None
 ) -> tuple[int, Any]:
     """(HTTP status, JSON body) of an in-process REST call with the caller's token."""
-    from alt_agi.main import app  # noqa: PLC0415 — in-process; avoids an import cycle
-
+    app = _rest_app(ctx)
     headers = {"X-Request-ID": f"mcp-{uuid.uuid4().hex[:12]}"}
     auth = _token(ctx)
     if auth:

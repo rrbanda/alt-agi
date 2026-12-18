@@ -190,8 +190,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.mcp_server.core -> alt_agi.main
 
 [importlinter:contract:scheduler-above-jobs]
 name = scheduler (job table) sits above the modules whose jobs it runs; only main imports it
