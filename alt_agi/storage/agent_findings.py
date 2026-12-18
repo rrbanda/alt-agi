@@ -23,6 +23,8 @@ Findings are the value record and are not purged with the agent-run audit trail.
 
 from __future__ import annotations
 
+import builtins
+
 import hashlib
 import json
 import re
@@ -389,10 +391,11 @@ class AgentFindingsRepo:
         limit: int = 100,
         environments: set[str] | frozenset[str] | None = None,
         environment: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """``environments`` (a token's allowed list): only findings from those account
         environments or ``public``; ``environment``: one environment exactly."""
-        where, params = [], []
+        where: list[str] = []
+        params: list[Any] = []
         if environments is not None:
             allowed = sorted(set(environments) | {"public"})
             where.append(f"environment IN ({', '.join('?' for _ in allowed)})")
@@ -464,7 +467,7 @@ class AgentFindingsRepo:
         environments: set[str] | frozenset[str] | None = None,
         escalate_environments: set[str] | frozenset[str] | None = None,
         limit: int | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Open ``defect`` findings of the given severities from a VERIFIED run (the first
         or the latest occurrence) with no issue filed yet. Findings are already unique per
         dedupe key (kind, strategy, skill, normalized statement), so a restated defect is
@@ -514,7 +517,7 @@ class AgentFindingsRepo:
 
         return [_row(r) for r in await self._db.run_async(_do)]
 
-    async def issues_filed_between(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    async def issues_filed_between(self, start: datetime, end: datetime) -> builtins.list[dict[str, Any]]:
         """Findings (with their details) whose issue was recorded in [start, end) — the
         escalations already spent against today's cap."""
         cols = ", ".join(f"f.{c}" for c in _COLS)
@@ -545,7 +548,7 @@ class AgentFindingsRepo:
 
     async def record_issue(
         self, finding_id: str, *, issue_url: str, issue_number: int, filed_by: str
-    ) -> tuple[dict[str, Any], bool]:
+    ) -> tuple[dict[str, Any] | None, bool]:
         """Store the filed issue (idempotent: an existing row is returned unchanged,
         created=False) and move an open finding to ``escalated`` — both in one transaction."""
 

@@ -62,7 +62,7 @@ def principal_environments(principal: Any) -> frozenset[str] | None:
 def run_environment(row: dict[str, Any]) -> str:
     from alt_agi.config import settings  # noqa: PLC0415
 
-    args = row.get("args") if isinstance(row.get("args"), dict) else {}
+    args = args_raw if isinstance(args_raw := row.get("args"), dict) else {}
     return str(args.get("environment") or settings.AGENT_SCHEDULE_ENVIRONMENT or "paper")
 
 

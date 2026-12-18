@@ -10,9 +10,11 @@ Key behaviors:
 
 from __future__ import annotations
 
+import builtins
+
 import json
 from datetime import datetime, UTC
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -394,7 +396,7 @@ class SnapshotRepo:
         offset: int = 0,
         produced_by_in: set[str] | None = None,
         legacy_before: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List snapshots with environment isolation.
 
         produced_by_in: only snapshots whose produced_by is in the set, or (legacy) NULL
@@ -439,7 +441,7 @@ class SnapshotRepo:
         rows = await self._db.run_async(_do)
         return [self._make_snap_response(r) for r in rows]
 
-    async def verify_ids_exist(self, ids: list[str]) -> list[str]:
+    async def verify_ids_exist(self, ids: builtins.list[str]) -> builtins.list[str]:
         if not ids:
             return []
 
@@ -456,7 +458,7 @@ class SnapshotRepo:
 
         return await self._db.run_async(_do)
 
-    async def get_source_types(self, ids: list[str]) -> dict[str, str]:
+    async def get_source_types(self, ids: builtins.list[str]) -> dict[str, str]:
         if not ids:
             return {}
 
@@ -667,7 +669,7 @@ class IntelligenceRepo:
         known_at: datetime | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List intelligence records with environment isolation (see isolation_clause).
 
         strategy_id also matches market-wide public records (strategy_clause).
@@ -741,7 +743,7 @@ class IntelligenceRepo:
         exclude_fixtures: bool = True,
         known_at: datetime | None = None,
         limit: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Historical query — ignores expiry and supersession, honours environment isolation.
 
         known_at: only rows recorded at/before known_at, isolated by the source_type
@@ -831,7 +833,7 @@ class IntelligenceRepo:
         skill_name: str,
         days: int = 90,
         environment: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Return one typed_output row per session_date for dashboard charting.
 
         Picks the latest non-superseded COMPLETE record per session_date.
@@ -887,7 +889,7 @@ class IntelligenceRepo:
         strategy_id: str,
         environment: str | None,
         limit: int = 30,
-    ) -> list[str]:
+    ) -> builtins.list[str]:
         """Distinct session dates (desc) with >=1 COMPLETE operational record.
 
         Computed in SQL so the answer does not depend on how many records a
@@ -1192,7 +1194,9 @@ class PurgeRepo:
             cats = {name: pred + keep for name, pred in cats.items()}
 
         def _count(pred: str, params: list[Any]) -> int:
-            return self._db._db.execute(f"SELECT COUNT(*) FROM intelligence WHERE {pred}", params).fetchone()[0]
+            return cast(
+                tuple, self._db._db.execute(f"SELECT COUNT(*) FROM intelligence WHERE {pred}", params).fetchone()
+            )[0]
 
         def _do():
             counts = {name: (_count(cats[name], [cut]) if cut is not None else 0) for name, cut in cutoffs.items()}
@@ -1274,7 +1278,7 @@ class PurgeRepo:
         guard = f"NOT {cited}" + (f" AND NOT ({actual})" if protect_actual else "")
 
         def _count(sql: str, params: list[Any]) -> int:
-            return int(self._db._db.execute(sql, params).fetchone()[0])
+            return int(cast(tuple, self._db._db.execute(sql, params).fetchone())[0])
 
         def _do():
             elig, p = self._eligible_predicate(cats, cutoffs)
@@ -1364,7 +1368,7 @@ class PurgeRepo:
         )
 
         def _count(sql: str, params: list[Any]) -> int:
-            return int(self._db._db.execute(sql, params).fetchone()[0])
+            return int(cast(tuple, self._db._db.execute(sql, params).fetchone())[0])
 
         def _do():
             if disabled:

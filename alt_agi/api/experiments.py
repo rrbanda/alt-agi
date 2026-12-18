@@ -32,7 +32,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import date, datetime, timedelta, UTC
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -289,6 +289,7 @@ async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str
     }
     plan = None
     if normalized is not None:
+        catalog = cast(dict[str, Any], catalog)  # normalized is None whenever catalog is None
         window = catalog["data_window"]
         plan = build_evaluation_plan(
             catalog_version=catalog["catalog_version"],
@@ -307,7 +308,7 @@ async def _lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str
             phase="primary",
             status_reasons=[],
             variant=normalized,
-            variant_digest=variant_digest(normalized, catalog),
+            variant_digest=variant_digest(normalized, cast(dict[str, Any], catalog)),
             catalog_version=normalized["catalog_version"],
             evaluation_plan=EvaluationPlan.model_validate(plan).model_dump(mode="json"),
         )
@@ -581,11 +582,13 @@ def _evaluate_posted(
     if coverage:
         raise HTTPException(status_code=422, detail={"errors": coverage})
     sensitivity = None
+    corner_evals: dict[str, dict[str, Any]] | None
+    mode_verdicts: dict[str, Any] | None
     if corner_arms is not None:
         corner_evals = {name: evaluate_arms(a, thresholds) for name, a in corner_arms.items()}
         mode_verdicts = {name: e["verdict"] for name, e in corner_evals.items()}
         combined = combine_mode_verdicts(mode_verdicts)
-        ref = reference_corner(posted.modes, posted.arms)
+        ref = reference_corner(cast(dict[str, Any], posted.modes), posted.arms)
         evaluation = dict(corner_evals[ref], verdict=combined, mode_verdicts=mode_verdicts)
         if len(set(mode_verdicts.values())) > 1:
             sensitivity = corner_sensitivity_label(mode_verdicts)

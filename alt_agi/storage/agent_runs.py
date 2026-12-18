@@ -7,6 +7,8 @@ existing, active run, and updated once with the captured result.
 
 from __future__ import annotations
 
+import builtins
+
 import json
 from datetime import datetime, UTC
 from typing import Any
@@ -233,12 +235,13 @@ class AgentRunRepo:
         limit: int = 50,
         environments: frozenset[str] | set[str] | None = None,
         environment: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """``environments`` (a token's allowed list) / ``environment`` filter on the run's
         account environment (args.environment, default AGENT_SCHEDULE_ENVIRONMENT)."""
         from alt_agi.agent_tier.value import run_environment_sql  # noqa: PLC0415
 
-        where, params = [], []
+        where: list[str] = []
+        params: list[Any] = []
         for col, val in (("skill", skill), ("status", status), ("session_date", session_date)):
             if val:
                 where.append(f"{col}=?")
@@ -285,7 +288,7 @@ class AgentRunRepo:
         row = await self._db.run_async(_do)
         return _row_to_dict(row) if row else None
 
-    async def usage_since(self, since: datetime) -> list[dict[str, Any]]:
+    async def usage_since(self, since: datetime) -> builtins.list[dict[str, Any]]:
         """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
 
         def _do():
@@ -303,7 +306,7 @@ class AgentRunRepo:
             out.append({"run_id": run_id, "status": status, "usage": usage or {}})
         return out
 
-    async def attempts_for(self, *, skill: str, trigger: str, session_date: str) -> list[dict[str, Any]]:
+    async def attempts_for(self, *, skill: str, trigger: str, session_date: str) -> builtins.list[dict[str, Any]]:
         """Every attempt for (skill, trigger, session_date), oldest first."""
 
         def _do():
@@ -322,7 +325,7 @@ class AgentRunRepo:
         rows = await self.attempts_for(skill=skill, trigger=trigger, session_date=session_date)
         return any(r["status"] in ACTIVE_STATUSES or not is_retryable_attempt(r) for r in rows)
 
-    async def mark_orphans(self) -> list[dict[str, Any]]:
+    async def mark_orphans(self) -> builtins.list[dict[str, Any]]:
         """At startup: runs left queued/running by a previous process can never finish.
 
         Returns [{run_id, harness_run_id}] so the caller can ask the gateway to stop the
@@ -342,7 +345,7 @@ class AgentRunRepo:
 
         return await self._db.run_async(_do)
 
-    async def recent_unconfirmed(self, since: datetime, limit: int = 5) -> list[dict[str, Any]]:
+    async def recent_unconfirmed(self, since: datetime, limit: int = 5) -> builtins.list[dict[str, Any]]:
         """Recent finished runs with a harness run id that did not complete normally — the
         gateway may still be running them (stop failed, crash). Newest first."""
 
@@ -356,7 +359,7 @@ class AgentRunRepo:
 
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
-    async def produced_records(self, run_id: str) -> list[str]:
+    async def produced_records(self, run_id: str) -> builtins.list[str]:
         """IDs of intelligence records, experiments and experiment results stamped with run_id."""
 
         def _do():

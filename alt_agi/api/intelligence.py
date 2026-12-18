@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, EvidenceEntry, IntelligenceRecord
@@ -175,7 +175,7 @@ async def generating_records(_auth=Depends(require_token)) -> dict:
     return {"generating": entries, "count": len(entries)}
 
 
-_TYPED_OUTPUT_VALIDATORS: dict[str, type] = {}
+_TYPED_OUTPUT_VALIDATORS: dict[str, type[BaseModel]] = {}
 
 
 def _build_validators() -> None:
@@ -315,7 +315,7 @@ def _validate_record(body: dict[str, Any]) -> list[str]:
         "SYNTHETIC_FIXTURE",
         "QUARANTINED_FIXTURE",
     }
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     ctx_source_type = ctx.get("source_type") or ""
     ctx_env = ctx.get("environment") or ""
     if not ctx_source_type:
@@ -543,7 +543,7 @@ async def create_intelligence(
                 f"(reserved for: {sorted(deterministic_producers)})"
             ),
         )
-    _typed = body.get("typed_output") if isinstance(body.get("typed_output"), dict) else {}
+    _typed = typed_raw if isinstance(typed_raw := body.get("typed_output"), dict) else {}
     prov_errors = await provenance_errors(
         producer=producer,
         model_id=claimed_model,

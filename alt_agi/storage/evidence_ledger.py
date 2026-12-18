@@ -24,7 +24,7 @@ import hashlib
 import json
 import secrets
 from datetime import datetime, UTC
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -162,6 +162,7 @@ class EvidenceLedgerRepo:
                 "FROM agent_evidence WHERE run_id=?",
                 [run_id],
             ).fetchone()
+            row = cast(tuple, row)  # aggregate query: always exactly one row
             seq = int(row[0]) + 1
             kept = size <= max_entry and seq <= max_entries and int(row[1]) + size <= max_run_bytes
             evidence_id = mint_evidence_id(run_id, seq)

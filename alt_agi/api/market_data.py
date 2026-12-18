@@ -11,6 +11,7 @@ shareable across paper, live, and test environments.
 from __future__ import annotations
 
 from datetime import date
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query
 
@@ -335,7 +336,7 @@ async def earnings_calendar(
                 )
             )
         else:
-            output.append(finalize(res))
+            output.append(finalize(cast(dict[str, Any], res)))
 
     return finalize(
         {

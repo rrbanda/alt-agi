@@ -22,7 +22,7 @@ from alt_agi.storage.duckdb_database import get_duck
 
 router = APIRouter(prefix="/v1/quarantine", tags=["quarantine"])
 
-_KNOWN_PRODUCTION_INSTALLATIONS = set()  # populated from config
+_KNOWN_PRODUCTION_INSTALLATIONS: set[str] = set()  # populated from config
 
 
 def _now_utc() -> datetime:

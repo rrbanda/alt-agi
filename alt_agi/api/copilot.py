@@ -105,7 +105,7 @@ def _may_read(principal: Principal, row: dict[str, Any]) -> bool:
 
 
 def is_copilot_answer(row: dict[str, Any]) -> bool:
-    typed = row.get("typed_output") if isinstance(row.get("typed_output"), dict) else {}
+    typed = typed_raw if isinstance(typed_raw := row.get("typed_output"), dict) else {}
     return row.get("typed_output_type") == "AdvisoryAnalysis" and typed.get("analysis_kind") == copilot.COPILOT_KIND
 
 
@@ -123,7 +123,7 @@ async def copilot_answer_readable(principal: Any, row: dict[str, Any]) -> bool:
         run = await AgentRunRepo(get_duck()).get(str(row["producer_run_id"]))
     if not _may_read(principal, run or {}):
         return False
-    args = (run or {}).get("args") if isinstance((run or {}).get("args"), dict) else {}
+    args = args_raw if isinstance(args_raw := (run or {}).get("args"), dict) else {}
     env = args.get("environment") or (row.get("context") or {}).get("environment")
     return principal.can_access_environment(str(env)) if env else True
 
@@ -294,7 +294,7 @@ async def get_copilot_request(request_id: str, principal: Principal = Depends(re
         raise HTTPException(status_code=404, detail=f"copilot request {request_id!r} not found")
     if not _may_read(principal, row):
         raise _forbidden(principal, "only the requester, ALT_AGI_COPILOT_PRINCIPALS or admin may read copilot requests")
-    args = row.get("args") if isinstance(row.get("args"), dict) else {}
+    args = args_raw if isinstance(args_raw := row.get("args"), dict) else {}
     enforce_environment(principal, str(args.get("environment") or settings.AGENT_SCHEDULE_ENVIRONMENT))
     status = _status(row)
     answer = await _answer(row["run_id"]) if status == "answered" else None

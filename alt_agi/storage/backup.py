@@ -23,7 +23,7 @@ import re
 import shutil
 from datetime import datetime, time as dtime, timedelta, UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -55,7 +55,7 @@ def _table_counts(conn: duckdb.DuckDBPyConnection) -> dict[str, int]:
             "WHERE table_schema = 'main' AND table_type = 'BASE TABLE' ORDER BY table_name"
         ).fetchall()
     ]
-    return {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+    return {t: cast(tuple, conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone())[0] for t in tables}
 
 
 def list_backups(backup_dir: str | Path) -> list[dict[str, Any]]:

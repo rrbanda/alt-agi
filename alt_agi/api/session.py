@@ -622,7 +622,7 @@ async def session_explanations(
     runs = AgentRunRepo(db)
     unverified = 0
     for rec in rows:  # newest first
-        typed = rec.get("typed_output") if isinstance(rec.get("typed_output"), dict) else {}
+        typed = typed_raw if isinstance(typed_raw := rec.get("typed_output"), dict) else {}
         ctx = rec.get("context") or {}
         if (
             typed.get("analysis_kind") != "SESSION_DEBRIEF"

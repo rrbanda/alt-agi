@@ -13,10 +13,12 @@ All methods run on the DuckDB writer thread via ``DuckDatabase.run_async``.
 
 from __future__ import annotations
 
+import builtins
+
 import json
 import uuid
 from datetime import datetime, timedelta, UTC
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -265,7 +267,7 @@ class OpsAlertRepo:
                     ).fetchone()
                     out.append(
                         {
-                            "alert": _row(row),
+                            "alert": _row(cast(tuple, row)),
                             "changed": changed,
                             "duplicate": duplicate,
                             "ignored": ignored,
@@ -370,11 +372,11 @@ class OpsAlertRepo:
         self,
         *,
         status: str = "firing",
-        severities: list[str] | None = None,
+        severities: builtins.list[str] | None = None,
         since: datetime | None = None,
         limit: int = 100,
         environments: frozenset[str] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         where, params = self._filters(status, severities, since, environments)
         sql = (
             f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts {where} "
@@ -399,8 +401,8 @@ class OpsAlertRepo:
 
     @staticmethod
     def _filters(
-        status: str, severities: list[str] | None, since: datetime | None, environments: frozenset[str] | None
-    ) -> tuple[str, list[Any]]:
+        status: str, severities: builtins.list[str] | None, since: datetime | None, environments: frozenset[str] | None
+    ) -> tuple[str, builtins.list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
         if status in ("firing", "resolved"):
@@ -437,12 +439,26 @@ class OpsAlertRepo:
         def _do() -> dict[str, Any]:
             conn = self._db._db
             n_ev = (
-                int(conn.execute("SELECT count(*) FROM ops_alert_events WHERE received_at < ?", [ev_cut]).fetchone()[0])
+                int(
+                    cast(
+                        tuple,
+                        conn.execute(
+                            "SELECT count(*) FROM ops_alert_events WHERE received_at < ?", [ev_cut]
+                        ).fetchone(),
+                    )[0]
+                )
                 if ev_cut
                 else 0
             )
             n_res = (
-                int(conn.execute(f"SELECT count(*) FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut]).fetchone()[0])
+                int(
+                    cast(
+                        tuple,
+                        conn.execute(
+                            f"SELECT count(*) FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut]
+                        ).fetchone(),
+                    )[0]
+                )
                 if res_cut
                 else 0
             )

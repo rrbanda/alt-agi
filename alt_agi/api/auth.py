@@ -145,7 +145,7 @@ def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
     if raw_tokens.strip():
         try:
             data = json.loads(raw_tokens)
-        except ValueError as exc:
+        except json.JSONDecodeError as exc:
             raise TokenConfigError(f"ALT_AGI_API_TOKENS is not valid JSON: {exc.msg}") from None
         if not isinstance(data, list):
             raise TokenConfigError("ALT_AGI_API_TOKENS must be a JSON list")

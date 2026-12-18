@@ -147,7 +147,7 @@ def resolve_session_date(body: dict[str, Any]) -> tuple[str | None, bool]:
     inferred date is stored in the ``session_date`` column but is not client-supplied
     context, so it is excluded from the canonical digest (replays stay idempotent).
     """
-    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     if ctx.get("session_date"):
         return ctx.get("session_date"), False
     if body.get("snapshot_type") not in SESSION_DATE_INFERRED_TYPES:
@@ -200,7 +200,7 @@ async def create_snapshot(
 ) -> dict:
     forbid_agent_principal(_auth, "snapshots (observations)")
     errors = _validate_snapshot(body)
-    _ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    _ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     enforce_record_access(_auth, _ctx.get("source_type"), _ctx.get("environment"))
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})

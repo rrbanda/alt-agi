@@ -17,6 +17,8 @@ multi-step changes are one transaction.
 
 from __future__ import annotations
 
+import builtins
+
 import hashlib
 import json
 import uuid
@@ -586,8 +588,8 @@ class ExperimentLoopRepo:
         return _row(r, include_claim=include_claim) if r else None
 
     async def list(
-        self, *, statuses: list[str] | None = None, limit: int = 50, offset: int = 0
-    ) -> list[dict[str, Any]]:
+        self, *, statuses: builtins.list[str] | None = None, limit: int = 50, offset: int = 0
+    ) -> builtins.list[dict[str, Any]]:
         def _do():
             sql, params = _SELECT, []
             if statuses:
@@ -607,7 +609,7 @@ class ExperimentLoopRepo:
         ttl: timedelta,
         max_attempts: int,
         forward: dict[str, Any] | None = None,
-        phases: list[str] | None = None,
+        phases: builtins.list[str] | None = None,
     ) -> dict[str, Any] | None:
         """Expire stale claims, then hand out (1) the oldest-promoted experiment whose FORWARD
         window is due (v1.7, only when ``forward`` config is given), else (2) the oldest
@@ -986,8 +988,8 @@ class ExperimentLoopRepo:
         phase: str,
         result: dict[str, Any],
         verdict: str,
-        provisional_gaps: list[str] | None = None,
-        replication_blockers: list[str] | None = None,
+        provisional_gaps: builtins.list[str] | None = None,
+        replication_blockers: builtins.list[str] | None = None,
         mode_verdicts: dict[str, str] | None = None,
         plan_pins: dict[str, Any] | None = None,
         sensitivity: str | None = None,
@@ -1325,7 +1327,7 @@ class ExperimentLoopRepo:
 
         return await self._transition(experiment_id, fn)
 
-    async def results(self, result_ids: list[str]) -> dict[str, dict[str, Any]]:
+    async def results(self, result_ids: builtins.list[str | None]) -> dict[str, dict[str, Any]]:
         ids = [i for i in result_ids if i]
         if not ids:
             return {}
