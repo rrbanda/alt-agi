@@ -128,3 +128,24 @@ async def eligibility(
                                         scan_intelligence_id=(scan or {}).get("intelligence_id")))
     return {"available": halts_ok, "published": False, "session_date": sd, "eligibility": typed,
             "limitations": limitations, "source_type": "PUBLIC_OBSERVATION"}
+
+
+@router.get("/catalyst-vetoes")
+async def catalyst_vetoes(
+    symbols: str = Query(..., max_length=400, description="Comma-separated symbols (at most 30)"),
+    session_date: str | None = Query(None, description="YYYY-MM-DD ET (default: today)"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Intraday catalyst veto for the ORB worker's remaining candidates: SEC filings
+    accepted since the previous session's close that make a long breakout a bad bet
+    (priced / registered offering, PIPE, delisting, non-reliance, bankruptcy, late
+    filing). Deterministic, public data, cached 90 s per symbol. Skip-only for the
+    worker. A symbol that could not be checked is UNAVAILABLE and is not vetoed."""
+    sd = _session(session_date)
+    syms = _symbols(symbols)
+    if not syms:
+        raise HTTPException(status_code=422, detail="symbols is required")
+    from alt_agi.pipeline.catalyst_veto import MAX_SYMBOLS, check_symbols  # noqa: PLC0415
+    if len(set(syms)) > MAX_SYMBOLS:
+        raise HTTPException(status_code=422, detail=f"at most {MAX_SYMBOLS} symbols")
+    return await check_symbols(date.fromisoformat(sd), syms)

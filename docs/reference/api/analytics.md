@@ -305,6 +305,7 @@ fixed. A positive value means the lever helped.
 | `model_haircut` | alt-agi | size | ×0.85 with the deterministic fallback model and the book ≥60% deployed |
 | `risk_budget_cap` | rule | size | never above the risk budget (reference only) |
 | `eligibility_exclusion` | alt-agi | skip | pre-freeze exclusion; `NOT_MEASURABLE` (excluded symbols have no outcome) |
+| `catalyst_veto` | alt-agi | skip | intraday SEC-filing veto (`GET /v1/market-data/catalyst-vetoes`); `NOT_MEASURABLE` |
 
 The verdict follows the same rules as the intelligence-gate check: `COLLECTING` until there are
 `min_sessions` (20) complete sessions and `min_applied_trades` (10). After that, `HELPS` or
@@ -317,3 +318,28 @@ Query parameters: `environment` (default `paper`; enforced against the token), `
 The worker can switch levers off without a deploy: `ALT_AGI_LEVERS_ENABLED=false` turns off all
 alt-agi levers, and `ALT_AGI_LEVERS_DISABLED=<id,...>` turns off individual levers (alt-backend
 `kube/configmap.yaml`). A switched-off lever shows `observed_mode: off`.
+
+---
+
+## `GET /v1/market-data/catalyst-vetoes`
+
+**Intraday catalyst veto** (lever `catalyst_veto`). Deterministic, uses public SEC EDGAR data,
+read scope. The ORB worker calls it every 60 s after the freeze with the candidates it has not
+entered yet. A symbol is vetoed (skip-only) when the issuer's filings accepted since the previous
+session's close include:
+
+| Reason | Filing |
+|---|---|
+| `OFFERING_PRICED` | 424B1 / 424B4 / 424B5. Not 424B2/424B3 (bank note supplements, resale paperwork); ignored for SIC 6000–6299 financials |
+| `OFFERING_REGISTERED` | S-1 / F-1 (not amendments, not S-3 shelves) |
+| `UNREGISTERED_EQUITY_SALE` | 8-K item 3.02 |
+| `DELISTING` | 8-K item 3.01, Form 25 / 25-NSE |
+| `NON_RELIANCE` | 8-K item 4.02 |
+| `BANKRUPTCY` | 8-K item 1.03 |
+| `LATE_FILING` | NT 10-K / NT 10-Q / NT 20-F |
+
+Query: `symbols` (required, comma-separated, at most 30), `session_date` (default: today ET).
+Each symbol gets a status: `CHECKED`, `NOT_FOUND` (no EDGAR registrant, e.g. most ETFs) or
+`UNAVAILABLE` (the lookup failed; the symbol is **not** vetoed, so the check fails open). Results
+are cached 90 s per symbol. EDGAR acceptance times are read as US/Eastern wall-clock time, so a
+filing made during the session is never missed.
