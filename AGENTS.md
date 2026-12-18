@@ -173,6 +173,8 @@ alt_agi/
 │   ├── evidence_ledger.py    # agent_evidence (per-run evidence ledger)
 │   ├── agent_findings.py     # agent_findings + agent_finding_issues
 │   ├── experiment_loop.py    # experiment_catalogs + experiment_lifecycle
+│   ├── experiment_forward.py # v1.7 forward-window claims (ForwardClaims mixin of ExperimentLoopRepo)
+│   ├── experiment_loop_support.py # lifecycle JSON codecs + ExperimentRules (plan rules injected by services)
 │   ├── experiments_eval.py   # experiment_outcome_counts(db) — value-report hook
 │   ├── ops_alerts.py         # ops_alerts, ops_alert_events, ops_monitoring_heartbeat
 │   ├── backup.py             # EXPORT DATABASE backups, offline restore, daily schedule

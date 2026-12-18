@@ -19,32 +19,29 @@ from __future__ import annotations
 
 import builtins
 
-import hashlib
-import json
 import uuid
-from datetime import date, datetime, timedelta, UTC
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 
-from alt_agi.analytics.experiment_eval import (
-    baseline_changes,
-    changed_params,
-    restamp_variant,
-    split_window,
-    trading_days,
-    variant_digest,
-)
 from alt_agi.contracts.experiments import (
     FORWARD_STATUSES,
     POST_PROMOTION_STATUSES,
     effective_fidelity,
     param_fidelity,
 )
-from alt_agi.market_calendar import ET, next_trading_day, previous_trading_day, session_close_et
 from alt_agi.storage.digests import experiment_digest, experiment_result_digest
 from alt_agi.storage.duckdb_database import DuckDatabase
 from alt_agi.contracts.errors import Conflict
 from alt_agi.storage.duckdb_repositories import ConflictError
+from alt_agi.storage.experiment_forward import (  # forward helpers re-exported
+    NO_REGIME_SESSIONS,  # noqa: F401
+    ForwardClaims,
+    forward_baseline_problem,  # noqa: F401
+    initial_forward_state,
+    last_completed_session,  # noqa: F401
+)
+from alt_agi.storage.experiment_loop_support import ExperimentRules, _dump, _iso, _j, _sha
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
 FINAL_STATUSES = ("PROMOTED", "REJECTED")
@@ -65,38 +62,6 @@ _FORWARD_COLUMNS = (
     ("reversal_pr_url", "VARCHAR"),
     ("reverted_at", "TIMESTAMPTZ"),
 )
-
-
-def initial_forward_state(overrides: dict[str, Any], catalog: dict[str, Any] | None) -> dict[str, Any]:
-    """Forward state at the merge: ``new_values`` = the overrides; ``old_values`` = the
-    catalog ``current`` of each overridden parameter — only parameters the catalog actually
-    lists (a missing one leaves the baseline unknown; the forward claim then refuses)."""
-    params = {p["name"]: p for p in (catalog or {}).get("params") or []}
-    return {
-        "old_values": {n: params[n].get("current") for n in sorted(overrides) if n in params},
-        "new_values": dict(overrides),
-        "checked_through": None,
-        "attempts": 0,
-        "history": [],
-        "reversal_prs": [],
-    }
-
-
-def forward_baseline_problem(fstate: dict[str, Any], new_values: dict[str, Any]) -> str | None:
-    """None when the forward baseline (old values) covers every promoted parameter."""
-    old = fstate.get("old_values")
-    if not new_values:
-        return "forward baseline unknown: no promoted values recorded"
-    if not isinstance(old, dict):
-        return "forward baseline unknown: old values were not captured at promotion"
-    missing = sorted(set(new_values) - set(old))
-    if missing:
-        return f"forward baseline unknown: no old value for {missing}"
-    return None
-
-
-# Runner error code for a playbook window with no regime session (backtest/experiment_runner)
-NO_REGIME_SESSIONS = "NO_REGIME_SESSIONS"
 
 
 class QueueFull(Exception):
@@ -122,36 +87,6 @@ class LifecycleError(Conflict):
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def last_completed_session(now: datetime) -> date:
-    """The latest NYSE trading day whose regular session has closed at ``now``."""
-    today = now.astimezone(ET).date()
-    close = session_close_et(today)
-    if close is not None and now >= close:
-        return today
-    return previous_trading_day(today)
-
-
-def _j(value: Any) -> Any:
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except ValueError:
-            return value
-    return value
-
-
-def _dump(value: Any) -> str | None:
-    return None if value is None else json.dumps(value, default=str, sort_keys=True)
-
-
-def _iso(value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else value
-
-
-def _sha(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
 _LC_COLS = [
@@ -220,9 +155,19 @@ def _row(r: tuple, *, include_claim: bool = False) -> dict[str, Any]:
     return d
 
 
-class ExperimentLoopRepo:
-    def __init__(self, db: DuckDatabase) -> None:
+_NO_RULES = "ExperimentLoopRepo was built without ExperimentRules (services.experiments.loop() injects them)"
+
+
+class ExperimentLoopRepo(ForwardClaims):
+    def __init__(self, db: DuckDatabase, rules: ExperimentRules | None = None) -> None:
         self._db = db
+        self._rules_or_none = rules
+
+    @property
+    def _rules(self) -> ExperimentRules:
+        if self._rules_or_none is None:
+            raise RuntimeError(_NO_RULES)
+        return self._rules_or_none
 
     # ── catalog ──────────────────────────────────────────────────────────────
 
@@ -322,13 +267,13 @@ class ExperimentLoopRepo:
         for exp_id, old_version, variant, plan, phase in rows:
             variant, plan = _j(variant) or {}, _j(plan) or {}
             old_cat = self._catalog_by_version_sync(db, old_version)
-            normalized, reasons = restamp_variant(variant, plan, old_cat, new_cat)
+            normalized, reasons = self._rules.restamp_variant(variant, plan, old_cat, new_cat)
             if normalized is not None and phase == "replication":
                 # The replication must re-run the primary's baseline (v1.3 §2).
-                changed = baseline_changes(variant, old_cat, new_cat)
+                changed = self._rules.baseline_changes(variant, old_cat, new_cat)
                 if changed:
                     normalized, reasons = None, [f"baseline changed ({', '.join(changed)})"]
-            digest = variant_digest(normalized, new_cat) if normalized else None
+            digest = self._rules.variant_digest(normalized, new_cat) if normalized else None
             if digest:
                 # S608: composed from fixed internal SQL fragments; every value is bound.
                 dup = db.execute(
@@ -554,7 +499,7 @@ class ExperimentLoopRepo:
                     ).fetchone()
                     if r is not None:
                         plan = _j(r[1]) or {}
-                        overrides = changed_params(_j(r[2]))
+                        overrides = self._rules.changed_params(_j(r[2]))
                         plan["fidelity"] = effective_fidelity(latest["catalog"])  # engine at claim time
                         pf = param_fidelity(latest["catalog"])
                         plan["param_fidelity"] = {n: pf.get(n, False) for n in sorted(overrides)}
@@ -575,148 +520,6 @@ class ExperimentLoopRepo:
 
         exp_id = await self._db.run_async(_do)
         return await self.get(exp_id, include_claim=True) if exp_id else None
-
-    # ── v1.7 forward confirmation ────────────────────────────────────────────
-
-    @staticmethod
-    def _claim_forward_sync(
-        db, latest: dict[str, Any], principal: str, now: datetime, ttl: timedelta, cfg: dict[str, Any]
-    ) -> str | None:
-        """Claim the first due MONITORING / FORWARD_CONFIRMED experiment (oldest promoted).
-
-        Due: at least ``every_days`` (``confirmed_every_days`` once FORWARD_CONFIRMED) NYSE
-        trading days completed since the last checked forward window end (or since the
-        promotion). Window = every trading day after the ET date of ``promoted_at`` up to the
-        last completed session; split like the plan (in-sample / out-of-sample) so the result
-        has the usual shape. Baseline = the old values, variant = the promoted values, run with
-        the CURRENT catalog / engine."""
-        last = last_completed_session(now)
-        rows = db.execute(
-            "SELECT experiment_id, status, promoted_at, forward_state, variant, evaluation_plan "
-            "FROM experiment_lifecycle WHERE status IN ('MONITORING','FORWARD_CONFIRMED') "
-            "AND promoted_at IS NOT NULL AND claim_id IS NULL ORDER BY promoted_at, experiment_id"
-        ).fetchall()
-        catalog = latest["catalog"]
-        params = {p["name"]: p for p in catalog.get("params") or []}
-        for exp_id, status, promoted_at, fstate, variant, plan in rows:
-            fstate, variant, plan = _j(fstate) or {}, _j(variant) or {}, _j(plan) or {}
-            start = next_trading_day(promoted_at.astimezone(ET).date())
-            if start > last:
-                continue
-            every = cfg["confirmed_every_days"] if status == "FORWARD_CONFIRMED" else cfg["every_days"]
-            checked = fstate.get("checked_through")
-            since = date.fromisoformat(checked) if checked else start - timedelta(days=1)
-            new_days = trading_days(since + timedelta(days=1), last)
-            if len(new_days) < max(2, int(every)):
-                continue
-            new_values = dict(fstate.get("new_values") or changed_params(variant))
-            playbook = variant.get("playbook") if isinstance(variant.get("playbook"), dict) else None
-            problem = forward_baseline_problem(fstate, new_values)
-            if problem:
-                # Never default the baseline to {}: the current preset already holds the promoted
-                # value, so baseline == variant would produce a false FORWARD_CONFIRMED.
-                if fstate.get("baseline_unknown") != problem:
-                    fstate.update(baseline_unknown=problem, last_error=problem)
-                    db.execute(
-                        "UPDATE experiment_lifecycle SET forward_state=?, status_reasons=?, updated_at=? "
-                        "WHERE experiment_id=?",
-                        [
-                            _dump(fstate),
-                            _dump(
-                                [
-                                    problem + " — not forward-claimed; record the old values "
-                                    "(operator) to resume monitoring"
-                                ]
-                            ),
-                            now,
-                            exp_id,
-                        ],
-                    )
-                continue
-            missing = sorted(n for n in new_values if n not in params)
-            if missing:
-                # Cannot run against this catalog: skip this cycle, keep the reason visible.
-                fstate.update(
-                    checked_through=last.isoformat(),
-                    last_error=f"forward window {start}..{last} skipped: {missing} not in catalog "
-                    f"{latest['catalog_version']!r}",
-                )
-                db.execute(
-                    "UPDATE experiment_lifecycle SET forward_state=?, updated_at=? WHERE experiment_id=?",
-                    [_dump(fstate), now, exp_id],
-                )
-                continue
-            window = split_window(trading_days(start, last), float(plan.get("split_fraction") or 0.7))
-            if window is None:
-                continue
-            thresholds = {
-                **(plan.get("thresholds") or {}),
-                "min_trades": int(cfg["min_trades"]),
-                "min_oos_trades": int(cfg["min_oos_trades"]),
-            }
-            pf = param_fidelity(catalog)
-            fstate["claim"] = {
-                "window": {k: v.isoformat() if isinstance(v, date) else v for k, v in window.items()},
-                "catalog_version": latest["catalog_version"],
-                "engine_ref": catalog.get("engine_ref"),
-                "fidelity": effective_fidelity(catalog),
-                "param_fidelity": {n: pf.get(n, False) for n in sorted(new_values)},
-                "required_corners": catalog.get("required_corners"),
-                "thresholds": thresholds,
-                "min_days": int(cfg["min_days"]),
-                # a playbook's forward run: baseline = production, variant = the playbook
-                "baseline_overrides": {} if playbook else dict(fstate.get("old_values") or {}),
-                "variant_overrides": {} if playbook else new_values,
-                "playbook": playbook,
-                "catalog_current": {n: params[n].get("current") for n in sorted(new_values)},
-            }
-            claim_id = f"clm_{uuid.uuid4().hex}"
-            db.execute(
-                "UPDATE experiment_lifecycle SET phase='forward', claim_id=?, claimed_by=?, claimed_at=?, "
-                "claim_expires_at=?, forward_state=?, updated_at=? WHERE experiment_id=?",
-                [claim_id, principal, now, now + ttl, _dump(fstate), now, exp_id],
-            )
-            return exp_id
-        return None
-
-    @staticmethod
-    def _forward_fail_sync(db, exp_id: str, error: str, now: datetime, max_attempts: int) -> str:
-        """A forward claim failed / expired: the experiment keeps its status; after
-        ``max_attempts`` the window is skipped (checked_through = its end) until the next cycle."""
-        r = db.execute(
-            "SELECT status, forward_state FROM experiment_lifecycle WHERE experiment_id=?", [exp_id]
-        ).fetchone()
-        fstate = _j(r[1]) or {}
-        claim = fstate.pop("claim", None) or {}
-        if error.startswith(NO_REGIME_SESSIONS) or f": {NO_REGIME_SESSIONS}" in error[:200]:
-            # A regime playbook's forward window held no regime session: nothing to measure
-            # yet. Not a failure — mark the window checked, consume no attempt.
-            fstate["checked_through"] = (claim.get("window") or {}).get("end") or fstate.get("checked_through")
-            fstate["attempts"] = 0
-            fstate["last_error"] = None
-            fstate["last_note"] = error[:500]
-            db.execute(
-                "UPDATE experiment_lifecycle SET forward_state=?, claim_id=NULL, claimed_by=NULL, "
-                "claimed_at=NULL, claim_expires_at=NULL, updated_at=? WHERE experiment_id=?",
-                [_dump(fstate), now, exp_id],
-            )
-            return r[0]
-        attempts = int(fstate.get("attempts") or 0) + 1
-        fstate["last_error"] = error[:1000]
-        if attempts >= max_attempts:
-            fstate["checked_through"] = (claim.get("window") or {}).get("end") or fstate.get("checked_through")
-            fstate["attempts"] = 0
-            fstate["last_error"] = (
-                f"forward attempts exhausted ({attempts}/{max_attempts}), window skipped: " + error[:900]
-            )
-        else:
-            fstate["attempts"] = attempts
-        db.execute(
-            "UPDATE experiment_lifecycle SET forward_state=?, claim_id=NULL, claimed_by=NULL, "
-            "claimed_at=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE experiment_id=?",
-            [_dump(fstate), error[:4000], now, exp_id],
-        )
-        return r[0]
 
     async def record_forward_result(
         self,
@@ -1149,7 +952,7 @@ class ExperimentLoopRepo:
                     [principal, now, f"PR closed: {pr_url}", now, experiment_id],
                 )
                 return {"created": True, "status": "REJECTED", "promoted": False}
-            overrides = changed_params(cur["variant"])
+            overrides = self._rules.changed_params(cur["variant"])
             catalog = self._catalog_by_version_sync(db, cur["catalog_version"]) or {}
             fstate = initial_forward_state(overrides, catalog)
             db.execute(

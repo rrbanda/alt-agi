@@ -52,8 +52,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.storage.experiment_loop -> alt_agi.analytics.experiment_eval
 
 [importlinter:contract:analytics-pure]
 name = analytics is pure math (no storage / api / pipeline / agent_tier / mcp_server / adapters)
