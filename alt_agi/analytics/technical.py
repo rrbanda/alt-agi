@@ -12,6 +12,7 @@ Sources reused from TradingView-MCP project (MIT license):
 All calculations use Python Decimal for consistency with alt-backend price arithmetic.
 Units and rounding rules are documented per function.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal, localcontext
@@ -23,6 +24,7 @@ def _d(x: float | int | str | Decimal) -> Decimal:
 
 
 # ── ATR (Wilder) ──────────────────────────────────────────────────────────────
+
 
 def atr(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> list[Decimal]:
     """Wilder ATR. Returns list of len(closes) with None-equivalent (NaN) for warmup.
@@ -36,7 +38,7 @@ def atr(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> 
     if len(highs) != n or len(lows) != n:
         raise ValueError("highs/lows/closes must have equal length")
     if n < period + 1:
-        raise ValueError(f"ATR({period}) requires >= {period+1} bars, got {n}")
+        raise ValueError(f"ATR({period}) requires >= {period + 1} bars, got {n}")
 
     result: list[Decimal] = [Decimal("NaN")] * n
     with localcontext() as ctx:
@@ -61,6 +63,7 @@ def atr(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> 
 
 # ── EMA ───────────────────────────────────────────────────────────────────────
 
+
 def ema(values: Sequence, period: int) -> list[Decimal]:
     """Exponential moving average. NaN for warmup bars.
 
@@ -82,6 +85,7 @@ def ema(values: Sequence, period: int) -> list[Decimal]:
 
 # ── RSI ───────────────────────────────────────────────────────────────────────
 
+
 def rsi(closes: Sequence, period: int = 14) -> list[Decimal]:
     """Wilder RSI. Range [0, 100]. NaN for warmup bars.
 
@@ -89,7 +93,7 @@ def rsi(closes: Sequence, period: int = 14) -> list[Decimal]:
     """
     n = len(closes)
     if n < period + 1:
-        raise ValueError(f"RSI({period}) requires >= {period+1} values, got {n}")
+        raise ValueError(f"RSI({period}) requires >= {period + 1} values, got {n}")
     result: list[Decimal] = [Decimal("NaN")] * n
     with localcontext() as ctx:
         ctx.prec = 60
@@ -123,6 +127,7 @@ def rsi(closes: Sequence, period: int = 14) -> list[Decimal]:
 
 # ── MACD ──────────────────────────────────────────────────────────────────────
 
+
 def macd(
     closes: Sequence,
     fast: int = 12,
@@ -149,7 +154,7 @@ def macd(
     signal_line: list[Decimal] = [Decimal("NaN")] * n
     histogram: list[Decimal] = [Decimal("NaN")] * n
     valid_indices = [i for i, v in enumerate(macd_line) if not v.is_nan()]
-    for idx, sig in zip(valid_indices[signal_period - 1:], signal_vals[signal_period - 1:]):
+    for idx, sig in zip(valid_indices[signal_period - 1 :], signal_vals[signal_period - 1 :]):
         if not sig.is_nan():
             signal_line[idx] = sig
             histogram[idx] = macd_line[idx] - sig
@@ -158,6 +163,7 @@ def macd(
 
 
 # ── Bollinger Bands ───────────────────────────────────────────────────────────
+
 
 def bollinger_bands(
     closes: Sequence,
@@ -187,6 +193,7 @@ def bollinger_bands(
 
 
 # ── ADX (Wilder) ──────────────────────────────────────────────────────────────
+
 
 def adx(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> list[Decimal]:
     """Wilder's Average Directional Index (trend strength, 0-100).
@@ -226,14 +233,14 @@ def adx(highs: Sequence, lows: Sequence, closes: Sequence, period: int = 14) -> 
             pdi, mdi = 100 * sp / st, 100 * sm / st
             return Decimal(0) if pdi + mdi == 0 else 100 * abs(pdi - mdi) / (pdi + mdi)
 
-        dxs.append(_dx(s_tr, s_p, s_m))          # DX at bar index `period`
+        dxs.append(_dx(s_tr, s_p, s_m))  # DX at bar index `period`
         for j in range(period, len(tr)):
             s_tr = s_tr - s_tr / p + tr[j]
             s_p = s_p - s_p / p + pdm[j]
             s_m = s_m - s_m / p + mdm[j]
-            dxs.append(_dx(s_tr, s_p, s_m))      # DX at bar index j+1
+            dxs.append(_dx(s_tr, s_p, s_m))  # DX at bar index j+1
 
-        first = 2 * period - 1                   # bar index where ADX is first defined
+        first = 2 * period - 1  # bar index where ADX is first defined
         adx_val = sum(dxs[:period]) / p
         result[first] = adx_val
         for k in range(period, len(dxs)):

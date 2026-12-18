@@ -17,6 +17,7 @@ data error, never stored.
 Use: none. No decision reads these odds (not eligibility, ranking or the worker); they
 are logged until enough history exists to evaluate them offline as an experiment.
 """
+
 from __future__ import annotations
 
 import json
@@ -62,8 +63,9 @@ def parse_config(raw: str | list | None) -> tuple[list[dict[str, str]], list[str
             problems.append(f"POLYMARKET_CONFIG_INVALID: entry {i} date {day!r}")
             continue
         if et not in SUPPORTED_EVENT_TYPES:
-            problems.append(f"POLYMARKET_CONFIG_INVALID: entry {i} event_type {et!r} "
-                            f"(supported: {sorted(SUPPORTED_EVENT_TYPES)})")
+            problems.append(
+                f"POLYMARKET_CONFIG_INVALID: entry {i} event_type {et!r} (supported: {sorted(SUPPORTED_EVENT_TYPES)})"
+            )
             continue
         if not isinstance(slug, str) or not _SLUG.match(slug):
             problems.append(f"POLYMARKET_CONFIG_INVALID: entry {i} slug {slug!r}")
@@ -126,8 +128,9 @@ def _fetch_slug(slug: str) -> FetchResult:
     return fetch("polymarket", GAMMA_MARKETS_URL, params={"slug": slug})
 
 
-def odds_for_session(session_date: str, configured: list[dict[str, str]],
-                     fetcher: Callable[[str], FetchResult] = _fetch_slug) -> dict[str, Any]:
+def odds_for_session(
+    session_date: str, configured: list[dict[str, str]], fetcher: Callable[[str], FetchResult] = _fetch_slug
+) -> dict[str, Any]:
     """Odds snapshots for the configured markets of ``session_date`` (never raises)."""
     out: dict[str, Any] = {"odds": [], "sources": [], "limitations": [], "data_errors": []}
     for entry in (e for e in configured if e["date"] == session_date):
@@ -141,31 +144,38 @@ def odds_for_session(session_date: str, configured: list[dict[str, str]],
         if not res.ok:
             err = res.data_error("polymarket", absence=_ABSENCE)
         elif len(res.text) > MAX_RESPONSE_CHARS:
-            err = data_error("polymarket", "invalid", f"answer for {slug} exceeds {MAX_RESPONSE_CHARS} chars",
-                             absence=_ABSENCE)
+            err = data_error(
+                "polymarket", "invalid", f"answer for {slug} exceeds {MAX_RESPONSE_CHARS} chars", absence=_ABSENCE
+            )
         else:
             try:
                 market, problem = parse_market(res.json(), slug)
             except ValueError:
                 market, problem = None, "answer is not JSON"
             if market is None:
-                err = data_error("polymarket", "invalid", f"market {slug} dropped: {problem}",
-                                 absence=_ABSENCE)
+                err = data_error("polymarket", "invalid", f"market {slug} dropped: {problem}", absence=_ABSENCE)
         if err is not None:
             out["data_errors"].append(err)
             out["limitations"].append(err["message"])
-            out["sources"].append({"name": name, "url": url, "available": False,
-                                   "retrieved_at": retrieved, "error": err["kind"]})
+            out["sources"].append(
+                {"name": name, "url": url, "available": False, "retrieved_at": retrieved, "error": err["kind"]}
+            )
             continue
-        out["sources"].append({"name": name, "url": url, "available": True,
-                               "retrieved_at": retrieved, "error": None})
-        out["odds"].append({
-            "event_type": entry["event_type"], **market, "source": SOURCE, "source_url": url,
-            "retrieved_at": retrieved, "log_only": True,
-        })
+        out["sources"].append({"name": name, "url": url, "available": True, "retrieved_at": retrieved, "error": None})
+        out["odds"].append(
+            {
+                "event_type": entry["event_type"],
+                **market,
+                "source": SOURCE,
+                "source_url": url,
+                "retrieved_at": retrieved,
+                "log_only": True,
+            }
+        )
     return out
 
 
 def configured_markets() -> tuple[list[dict[str, str]], list[str]]:
     from alt_agi.config import settings  # noqa: PLC0415
+
     return parse_config(getattr(settings, "POLYMARKET_MARKETS", ""))

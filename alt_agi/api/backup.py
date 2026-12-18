@@ -5,6 +5,7 @@ GET  /v1/db/backups  — list existing backups (newest first)
 
 Restore is an offline operation — see docs/deployment/backup-restore.md.
 """
+
 from __future__ import annotations
 
 import logging
@@ -40,5 +41,9 @@ async def backup_now(_principal=Depends(require_scope("admin"))) -> dict:
 @router.get("/backups")
 async def backups(_principal=Depends(require_scope("admin"))) -> dict:
     items = list_backups(settings.BACKUP_DIR)
-    return {"backup_dir": settings.BACKUP_DIR, "retention_count": settings.BACKUP_RETENTION_COUNT,
-            "items": items, "count": len(items)}
+    return {
+        "backup_dir": settings.BACKUP_DIR,
+        "retention_count": settings.BACKUP_RETENTION_COUNT,
+        "items": items,
+        "count": len(items),
+    }

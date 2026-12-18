@@ -4,6 +4,7 @@ All monetary inputs must be Decimal.
 Unknown/unavailable costs must remain None — never coerced to zero.
 Undefined ratios remain None with a documented reason.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal

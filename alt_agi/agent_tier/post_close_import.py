@@ -42,6 +42,7 @@ zero orders) from "inputs missing".
 State is in memory (per process) plus the snapshot store itself (the dedupe check);
 after a restart the import re-checks the store and does not duplicate snapshots.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -60,11 +61,11 @@ logger = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 IMPORT_DELAY = timedelta(minutes=10)
-MAX_ATTEMPTS = 8            # failed attempts (waits for SESSION_COMPLETE do not count)
+MAX_ATTEMPTS = 8  # failed attempts (waits for SESSION_COMPLETE do not count)
 RETRY_SECONDS = 90.0
-GIVE_UP_AFTER = timedelta(minutes=45)   # wall-clock cutoff after the (early-close aware) close
+GIVE_UP_AFTER = timedelta(minutes=45)  # wall-clock cutoff after the (early-close aware) close
 IMPORT_TYPES = ("EXECUTIONS", "PERFORMANCE")
-DECISION_MAX_ATTEMPTS = 3   # best-effort DECISION import tries per session (never gates completeness)
+DECISION_MAX_ATTEMPTS = 3  # best-effort DECISION import tries per session (never gates completeness)
 
 # session_date -> {"status", "attempts", "last_attempt_mono", "detail", "snapshot_ids", "session_id"}
 _state: dict[str, dict[str, Any]] = {}
@@ -86,12 +87,19 @@ def give_up_at(session_date: str) -> datetime | None:
 
 
 def _initial(session_date: str) -> dict[str, Any]:
-    return _state.setdefault(session_date, {"status": "pending", "attempts": 0, "waits": 0,
-                                            "last_attempt_mono": None,
-                                            "detail": "post-close import not attempted yet",
-                                            "snapshot_ids": {}, "session_id": None,
-                                            "decision": {"status": "pending", "attempts": 0,
-                                                         "snapshot_id": None, "detail": None}})
+    return _state.setdefault(
+        session_date,
+        {
+            "status": "pending",
+            "attempts": 0,
+            "waits": 0,
+            "last_attempt_mono": None,
+            "detail": "post-close import not attempted yet",
+            "snapshot_ids": {},
+            "session_id": None,
+            "decision": {"status": "pending", "attempts": 0, "snapshot_id": None, "detail": None},
+        },
+    )
 
 
 def _past_cutoff(session_date: str, now_et: datetime | None) -> bool:
@@ -103,9 +111,11 @@ def _past_cutoff(session_date: str, now_et: datetime | None) -> bool:
 def inputs_status(session_date: str, now_et: datetime | None = None) -> dict[str, Any]:
     """Debrief input status for ``args.inputs``."""
     if not settings.BACKEND_BASE_URL:
-        return {"status": "not_configured",
-                "detail": "ALT_AGI_BACKEND_BASE_URL is not set — EXECUTIONS/PERFORMANCE are not imported "
-                          "post-close; only snapshots pushed by the backend are available"}
+        return {
+            "status": "not_configured",
+            "detail": "ALT_AGI_BACKEND_BASE_URL is not set — EXECUTIONS/PERFORMANCE are not imported "
+            "post-close; only snapshots pushed by the backend are available",
+        }
     st = _initial(session_date)
     status, detail = st["status"], st["detail"]
     if status != "complete":
@@ -115,8 +125,14 @@ def inputs_status(session_date: str, now_et: datetime | None = None) -> dict[str
             status = "incomplete"
             cutoff = give_up_at(session_date)
             detail = f"gave up at the {cutoff.strftime('%H:%M')} ET cutoff — last: {detail}"
-    return {"status": status, "detail": detail, "attempts": st["attempts"], "waits": st.get("waits", 0),
-            "snapshot_ids": dict(st["snapshot_ids"]), "backend_session_id": st["session_id"]}
+    return {
+        "status": status,
+        "detail": detail,
+        "attempts": st["attempts"],
+        "waits": st.get("waits", 0),
+        "snapshot_ids": dict(st["snapshot_ids"]),
+        "backend_session_id": st["session_id"],
+    }
 
 
 def settled(session_date: str, now_et: datetime | None = None) -> bool:
@@ -130,13 +146,17 @@ async def _existing(snapshot_type: str, session_id: str) -> str | None:
     """The stored snapshot of this type for the backend session — account-sourced and from a
     trusted producer only, so a row planted by another write token cannot block the import."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+
     db = get_duck()
     t_sql, t_params = trusted_evidence_sql(snapshot_type)
 
     def _do():
         return db._db.execute(
             f"SELECT snapshot_id FROM snapshots WHERE snapshot_type=? AND session_id=?{t_sql} "
-            "ORDER BY recorded_at DESC LIMIT 1", [snapshot_type, session_id, *t_params]).fetchone()
+            "ORDER BY recorded_at DESC LIMIT 1",
+            [snapshot_type, session_id, *t_params],
+        ).fetchone()
+
     row = await db.run_async(_do)
     return row[0] if row else None
 
@@ -145,6 +165,7 @@ async def _trade_outcome_for(session_date: str) -> str | None:
     """The latest operational TRADE_OUTCOME (pushed by the worker) for the session date —
     account-sourced rows only (never a fixture / replay row)."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
+
     db = get_duck()
     t_sql, t_params = trusted_evidence_sql("TRADE_OUTCOME")
 
@@ -152,7 +173,10 @@ async def _trade_outcome_for(session_date: str) -> str | None:
         return db._db.execute(
             "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "
             "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ?"
-            f"{t_sql} ORDER BY recorded_at DESC LIMIT 1", [session_date, *t_params]).fetchone()
+            f"{t_sql} ORDER BY recorded_at DESC LIMIT 1",
+            [session_date, *t_params],
+        ).fetchone()
+
     row = await db.run_async(_do)
     return row[0] if row else None
 
@@ -163,6 +187,7 @@ async def _executions_had_fills(snapshot_id: str | None) -> bool:
     if not snapshot_id:
         return True
     from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+
     snap = await SnapshotRepo(get_duck()).get_by_id(snapshot_id)
     payload = (snap or {}).get("payload")
     orders = payload.get("orders") if isinstance(payload, dict) else None
@@ -198,7 +223,7 @@ async def maybe_import(now_et: datetime | None = None, *, adapter=None) -> dict[
     st.pop("_waiting", None)
     try:
         await _attempt(session_date, st, adapter)
-    except Exception as exc:   # never let the import break the agent loop
+    except Exception as exc:  # never let the import break the agent loop
         st["status"], st["detail"] = "pending", f"import attempt failed: {type(exc).__name__}: {str(exc)[:300]}"
     if st.pop("_waiting", False):
         # The backend has not finished the session yet: a wait, not a failed attempt.
@@ -208,32 +233,45 @@ async def maybe_import(now_et: datetime | None = None, *, adapter=None) -> dict[
     if st["status"] != "complete" and st["attempts"] < MAX_ATTEMPTS:
         st["attempts"] += 1
     level = logging.INFO if st["status"] == "complete" else logging.WARNING
-    logger.log(level, "agent_tier: post-close import %s attempt %d: %s — %s", session_date,
-               st["attempts"], st["status"], st["detail"])
+    logger.log(
+        level,
+        "agent_tier: post-close import %s attempt %d: %s — %s",
+        session_date,
+        st["attempts"],
+        st["status"],
+        st["detail"],
+    )
     return inputs_status(session_date, now_et)
 
 
 async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
     from alt_agi.adapters.backend import BackendAdapter  # noqa: PLC0415
     from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
+
     adapter = adapter or BackendAdapter()
     cap = await adapter.capabilities()
     if not cap.get("is_production_deployment", False):
-        st["status"], st["detail"] = "pending", (
-            "backend exporter is not a production deployment (PROVENANCE_REJECTED) — refusing to import")
-        st["attempts"] = MAX_ATTEMPTS   # retrying cannot fix provenance
+        st["status"], st["detail"] = (
+            "pending",
+            ("backend exporter is not a production deployment (PROVENANCE_REJECTED) — refusing to import"),
+        )
+        st["attempts"] = MAX_ATTEMPTS  # retrying cannot fix provenance
         return
     current = await adapter.current_session()
     payload = current.get("payload") if isinstance(current, dict) else None
     payload = payload if isinstance(payload, dict) else {}
     if payload.get("session_date") != session_date:
-        st["status"], st["detail"] = "pending", (
-            f"backend current session is {payload.get('session_date')!r}, not {session_date}")
+        st["status"], st["detail"] = (
+            "pending",
+            (f"backend current session is {payload.get('session_date')!r}, not {session_date}"),
+        )
         st["_waiting"] = True
         return
     if payload.get("phase") != "SESSION_COMPLETE":
-        st["status"], st["detail"] = "pending", (
-            f"backend session phase is {payload.get('phase')!r}; waiting for SESSION_COMPLETE")
+        st["status"], st["detail"] = (
+            "pending",
+            (f"backend session phase is {payload.get('phase')!r}; waiting for SESSION_COMPLETE"),
+        )
         st["_waiting"] = True
         return
     session_id = str(payload.get("session_id") or "")
@@ -255,32 +293,41 @@ async def _attempt(session_date: str, st: dict[str, Any], adapter) -> None:
         else:
             problems.append(f"{snapshot_type}: {result['rejected'] or 'backend returned nothing'}")
     trade_outcome = await _trade_outcome_for(session_date)
-    no_trades = trade_outcome is None and not problems and not await _executions_had_fills(
-        st["snapshot_ids"].get("EXECUTIONS"))
+    no_trades = (
+        trade_outcome is None and not problems and not await _executions_had_fills(st["snapshot_ids"].get("EXECUTIONS"))
+    )
     if problems:
         st["status"], st["detail"] = "pending", "; ".join(str(p)[:300] for p in problems)
     elif no_trades:
         # The worker publishes TRADE_OUTCOME only when positions closed; nothing filled today
         # means nothing to wait for.
-        st["status"], st["detail"] = "complete", (
-            f"imported/found {sorted(st['snapshot_ids'])} for backend session {session_id} "
-            "(no fills — no TRADE_OUTCOME expected)")
+        st["status"], st["detail"] = (
+            "complete",
+            (
+                f"imported/found {sorted(st['snapshot_ids'])} for backend session {session_id} "
+                "(no fills — no TRADE_OUTCOME expected)"
+            ),
+        )
     elif trade_outcome is None:
         # The worker pushes TRADE_OUTCOME itself (orb_eod, ~close+5 min), independently of
         # this import; the debrief's per-trade explanations need it. Wait for it (not a
         # failed attempt) until the give-up cutoff, then the debrief runs without it.
-        st["status"], st["detail"] = "pending", (
-            f"EXECUTIONS/PERFORMANCE stored; waiting for the worker's TRADE_OUTCOME for {session_date}")
+        st["status"], st["detail"] = (
+            "pending",
+            (f"EXECUTIONS/PERFORMANCE stored; waiting for the worker's TRADE_OUTCOME for {session_date}"),
+        )
         st["_waiting"] = True
     else:
-        st["trade_outcome_id"] = trade_outcome   # snapshot_ids stays the imported types
-        st["status"], st["detail"] = "complete", (
-            f"imported/found {sorted(st['snapshot_ids'])} for backend session {session_id}")
-    try:   # best effort: never changes the EXECUTIONS / PERFORMANCE result above
+        st["trade_outcome_id"] = trade_outcome  # snapshot_ids stays the imported types
+        st["status"], st["detail"] = (
+            "complete",
+            (f"imported/found {sorted(st['snapshot_ids'])} for backend session {session_id}"),
+        )
+    try:  # best effort: never changes the EXECUTIONS / PERFORMANCE result above
         await import_decisions(st, adapter)
     except Exception as exc:
         logger.warning("agent_tier: DECISION import failed: %s: %s", type(exc).__name__, str(exc)[:300])
-    try:   # best effort, same rules: refusal reasons + blocked-entry lever effects
+    try:  # best effort, same rules: refusal reasons + blocked-entry lever effects
         await import_signals(st, adapter)
     except Exception as exc:
         logger.warning("agent_tier: SIGNALS import failed: %s: %s", type(exc).__name__, str(exc)[:300])
@@ -298,6 +345,7 @@ async def import_signals(st: dict[str, Any], adapter) -> str:
     status. Bounded by DECISION_MAX_ATTEMPTS; retried with the DECISION retry."""
     from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
     from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+
     s = st.setdefault("signals", {"status": "pending", "attempts": 0, "snapshot_id": None, "detail": None})
     if s.get("status") in ("stored", "exists") or s.get("attempts", 0) >= DECISION_MAX_ATTEMPTS:
         return s["status"]
@@ -325,8 +373,12 @@ async def import_signals(st: dict[str, Any], adapter) -> str:
                     outcome, detail, s["snapshot_id"] = "exists", f"already stored: {snap_id}", snap_id
                 else:
                     ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
-                    body = {**snap, "snapshot_id": snap_id, "content_digest": snap_id.rsplit("-", 1)[-1],
-                            "context": {**ctx, "session_id": ctx.get("session_id") or session_id}}
+                    body = {
+                        **snap,
+                        "snapshot_id": snap_id,
+                        "content_digest": snap_id.rsplit("-", 1)[-1],
+                        "context": {**ctx, "session_id": ctx.get("session_id") or session_id},
+                    }
                     result = await store_backend_snapshots([body])
                     errors = [str(e) for r in result["rejected"] for e in r.get("errors", [])]
                     if result["snapshot_ids"] or (errors and all("Conflicting content" in e for e in errors)):
@@ -355,8 +407,11 @@ async def _retry_decisions(st: dict[str, Any], adapter) -> None:
         return
 
     def _retryable(x: dict[str, Any]) -> bool:
-        return (x.get("status", "pending") in ("pending", "error", "unavailable", "empty")
-                and x.get("attempts", 0) < DECISION_MAX_ATTEMPTS)
+        return (
+            x.get("status", "pending") in ("pending", "error", "unavailable", "empty")
+            and x.get("attempts", 0) < DECISION_MAX_ATTEMPTS
+        )
+
     d = st.get("decision") or {}
     if not (_retryable(d) or _retryable(st.get("signals") or {})):
         return
@@ -365,18 +420,19 @@ async def _retry_decisions(st: dict[str, Any], adapter) -> None:
         return
     try:
         from alt_agi.adapters.backend import BackendAdapter  # noqa: PLC0415
+
         adapter = adapter or BackendAdapter()
         await import_decisions(st, adapter)
         await import_signals(st, adapter)
-    except Exception as exc:   # never let the best-effort import break the agent loop
-        logger.warning("agent_tier: DECISION/SIGNALS import retry failed: %s: %s", type(exc).__name__,
-                       str(exc)[:300])
+    except Exception as exc:  # never let the best-effort import break the agent loop
+        logger.warning("agent_tier: DECISION/SIGNALS import retry failed: %s: %s", type(exc).__name__, str(exc)[:300])
 
 
 async def import_decisions(st: dict[str, Any], adapter) -> str:
     """Best-effort DECISION import for ``st["session_id"]``. Never raises; never changes
     ``st["status"]`` / ``st["snapshot_ids"]``. Returns the outcome label."""
     from alt_agi.observability import BACKEND_DECISION_IMPORTS, inc_metric  # noqa: PLC0415
+
     d = st.setdefault("decision", {"status": "pending", "attempts": 0, "snapshot_id": None, "detail": None})
     # "empty" is NOT terminal: attribution rows may still be written, so it is retried
     # (bounded by DECISION_MAX_ATTEMPTS / the cutoff) like an unavailable export
@@ -399,8 +455,14 @@ async def import_decisions(st: dict[str, Any], adapter) -> str:
     d["status"], d["detail"] = outcome, detail
     inc_metric(BACKEND_DECISION_IMPORTS, outcome=outcome)
     if outcome in ("error", "unavailable"):
-        logger.warning("agent_tier: best-effort DECISION import for session %s (attempt %d) %s: %s — "
-                       "EXECUTIONS/PERFORMANCE import unaffected", session_id, d["attempts"], outcome, detail)
+        logger.warning(
+            "agent_tier: best-effort DECISION import for session %s (attempt %d) %s: %s — "
+            "EXECUTIONS/PERFORMANCE import unaffected",
+            session_id,
+            d["attempts"],
+            outcome,
+            detail,
+        )
     else:
         logger.info("agent_tier: DECISION import for session %s: %s (%s)", session_id, outcome, detail)
     return outcome
@@ -409,6 +471,7 @@ async def import_decisions(st: dict[str, Any], adapter) -> str:
 async def _fetch_and_store_decisions(session_id: str, adapter, d: dict[str, Any]) -> tuple[str, str]:
     from alt_agi.api.imports import store_backend_snapshots  # noqa: PLC0415
     from alt_agi.storage.duckdb_repositories import SnapshotRepo  # noqa: PLC0415
+
     snap = await adapter.get_decisions(session_id)
     if not isinstance(snap, dict) or snap.get("snapshot_type") != "DECISION" or not snap.get("snapshot_id"):
         quality = snap.get("quality") if isinstance(snap, dict) else None
@@ -423,14 +486,18 @@ async def _fetch_and_store_decisions(session_id: str, adapter, d: dict[str, Any]
         d["snapshot_id"] = snap_id
         return "exists", f"already stored: {snap_id}"
     ctx = snap.get("context") if isinstance(snap.get("context"), dict) else {}
-    body = {**snap, "snapshot_id": snap_id, "content_digest": snap_id.rsplit("-", 1)[-1],
-            "context": {**ctx, "session_id": ctx.get("session_id") or session_id}}
+    body = {
+        **snap,
+        "snapshot_id": snap_id,
+        "content_digest": snap_id.rsplit("-", 1)[-1],
+        "context": {**ctx, "session_id": ctx.get("session_id") or session_id},
+    }
     result = await store_backend_snapshots([body])
     if result["snapshot_ids"]:
         d["snapshot_id"] = snap_id
         return ("stored" if result["imported"] else "exists"), f"{snap_id} ({len(decisions)} decisions)"
     errors = [str(e) for r in result["rejected"] for e in r.get("errors", [])]
     if errors and all("Conflicting content" in e for e in errors):
-        d["snapshot_id"] = snap_id   # same id = same decisions (the id hashes them)
+        d["snapshot_id"] = snap_id  # same id = same decisions (the id hashes them)
         return "exists", f"already stored: {snap_id}"
     return "error", f"rejected: {errors or result}"

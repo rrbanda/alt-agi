@@ -8,6 +8,7 @@
 ``record`` returns True only when the row is durably stored; the extractor treats
 an unrecorded output as unusable (no provenance → no feature).
 """
+
 from __future__ import annotations
 
 import logging
@@ -42,8 +43,9 @@ class MemoryRecorder:
 
 
 class HttpRunRecorder:
-    def __init__(self, base_url: str, token: str, timeout: float = 5.0,
-                 transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self, base_url: str, token: str, timeout: float = 5.0, transport: httpx.BaseTransport | None = None
+    ) -> None:
         self._url = base_url.rstrip("/") + "/v1/extractors/runs"
         self._headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         self._timeout = timeout
@@ -57,8 +59,9 @@ class HttpRunRecorder:
             logger.warning("extractor: run %s not recorded: %s", row.get("run_id"), type(exc).__name__)
             return False
         if resp.status_code not in (200, 201):
-            logger.warning("extractor: run %s not recorded: HTTP %d %s",
-                           row.get("run_id"), resp.status_code, resp.text[:200])
+            logger.warning(
+                "extractor: run %s not recorded: HTTP %d %s", row.get("run_id"), resp.status_code, resp.text[:200]
+            )
             return False
         return True
 
@@ -72,6 +75,7 @@ class DuckConnRecorder:
 
     def record(self, row: dict[str, Any]) -> bool:
         from alt_agi.extractors.store import insert_run_sync  # noqa: PLC0415
+
         with self._lock:
             insert_run_sync(self._conn, row)
         return True

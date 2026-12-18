@@ -5,6 +5,7 @@ Not just counts — actual content comparison.
 
 Usage: python -m alt_agi.storage.verify_migration --sqlite /tmp/alt-agi-live.db --duckdb /tmp/alt-agi-data/intelligence.duckdb
 """
+
 from __future__ import annotations
 
 import argparse

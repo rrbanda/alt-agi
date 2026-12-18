@@ -7,6 +7,7 @@ credentials, rate limiting, or caching themselves.
 All endpoints return source_type=PUBLIC_OBSERVATION — no account scope,
 shareable across paper, live, and test environments.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -50,7 +51,7 @@ async def daily_bars(
     before: date | None = Query(
         None,
         description="Only bars dated strictly before this ET session date (YYYY-MM-DD): "
-                    "prior-session features for that session, never its own partial bar.",
+        "prior-session features for that session, never its own partial bar.",
     ),
     _auth=Depends(require_token),
 ) -> dict:
@@ -67,12 +68,9 @@ async def daily_bars(
     """
     # Normalize VIX → ^VIX transparently so callers can use either form
     from alt_agi.adapters.yahoo_finance import _TICKER_MAP  # noqa: PLC0415
-    symbol_list = [
-        _TICKER_MAP.get(s.strip().upper(), s.strip().upper())
-        for s in symbols.split(",") if s.strip()
-    ]
-    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days, before=before),
-                    nested_key="symbols")
+
+    symbol_list = [_TICKER_MAP.get(s.strip().upper(), s.strip().upper()) for s in symbols.split(",") if s.strip()]
+    return finalize(await _yahoo.daily_bars(symbols=symbol_list, days=days, before=before), nested_key="symbols")
 
 
 @router.get("/regime-inputs")
@@ -86,7 +84,7 @@ async def regime_inputs(
     before: date | None = Query(
         None,
         description="Only bars dated strictly before this ET session date (YYYY-MM-DD); "
-                    "spy_latest_close is then that session's previous close.",
+        "spy_latest_close is then that session's previous close.",
     ),
     _auth=Depends(require_token),
 ) -> dict:
@@ -132,19 +130,28 @@ async def sec_filings(
     cik, cik_error = await _edgar.lookup_cik(symbol)
     if cik_error:
         # The lookup failed: that says nothing about whether the company files.
-        return with_errors({
-            "available": False, "symbol": symbol, "cik": None, "filings": [],
-            "limitations": [], "source_type": "PUBLIC_OBSERVATION",
-        }, [cik_error])
+        return with_errors(
+            {
+                "available": False,
+                "symbol": symbol,
+                "cik": None,
+                "filings": [],
+                "limitations": [],
+                "source_type": "PUBLIC_OBSERVATION",
+            },
+            [cik_error],
+        )
     if not cik:
-        return finalize({
-            "available": False,
-            "symbol": symbol,
-            "cik": None,
-            "filings": [],
-            "limitations": [f"CIK_NOT_FOUND: SEC EDGAR has no CIK for {symbol!r}"],
-            "source_type": "PUBLIC_OBSERVATION",
-        })
+        return finalize(
+            {
+                "available": False,
+                "symbol": symbol,
+                "cik": None,
+                "filings": [],
+                "limitations": [f"CIK_NOT_FOUND: SEC EDGAR has no CIK for {symbol!r}"],
+                "source_type": "PUBLIC_OBSERVATION",
+            }
+        )
     filings, fetch_error = await _edgar.fetch_filings(cik, forms=form_list, max_results=max_results)
     resp = {
         "available": fetch_error is None,
@@ -208,7 +215,8 @@ async def gap_scanner(
     min_volume: int = Query(500000, ge=0, description="Minimum 10-day average daily volume"),
     limit: int = Query(50, ge=1, le=200, description="Max results to return"),
     phase: str = Query(
-        "auto", pattern="^(auto|premarket|regular)$",
+        "auto",
+        pattern="^(auto|premarket|regular)$",
         description="auto = premarket before 09:30 ET (gap = premarket_change), regular after (gap = open gap)",
     ),
     min_premarket_volume: int = Query(10000, ge=0, description="Premarket phase only: minimum premarket share volume"),
@@ -226,15 +234,17 @@ async def gap_scanner(
     Example:
         GET /v1/market-data/gap-scanner?min_gap_pct=3&min_rvol=2&limit=20
     """
-    return finalize(await _tv_screener.gap_scanner(
-        min_gap_pct=min_gap_pct,
-        min_rvol=min_rvol,
-        min_price=min_price,
-        min_volume=min_volume,
-        limit=limit,
-        phase=None if phase == "auto" else phase,  # type: ignore[arg-type]
-        min_premarket_volume=min_premarket_volume,
-    ))
+    return finalize(
+        await _tv_screener.gap_scanner(
+            min_gap_pct=min_gap_pct,
+            min_rvol=min_rvol,
+            min_price=min_price,
+            min_volume=min_volume,
+            limit=limit,
+            phase=None if phase == "auto" else phase,  # type: ignore[arg-type]
+            min_premarket_volume=min_premarket_volume,
+        )
+    )
 
 
 @router.get("/sector-uptrend")
@@ -254,6 +264,7 @@ async def sector_uptrend(_auth=Depends(require_token)) -> dict:
            "sectors":{"XLK":"CONFIRMED_UPTREND","XLF":"CONFIRMED_UPTREND","XLU":"NO_UPTREND",...}}
     """
     from alt_agi.analytics.market import sector_uptrend_participation  # noqa: PLC0415
+
     sector_data_resp = await _yahoo.sector_uptrend_data()
     result = sector_uptrend_participation(sector_data_resp.get("sectors", {}))
     result["source_type"] = "PUBLIC_OBSERVATION"
@@ -282,8 +293,7 @@ async def intraday_bars(
     """
     if interval not in _VALID_INTERVALS:
         raise HTTPException(
-            status_code=422,
-            detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}"
+            status_code=422, detail=f"Invalid interval {interval!r}. Must be one of: {sorted(_VALID_INTERVALS)}"
         )
     return finalize(await _yahoo.intraday_bars(symbol.strip().upper(), interval=interval, days=days))
 
@@ -302,6 +312,7 @@ async def earnings_calendar(
         GET /v1/market-data/earnings-calendar?symbols=NVDA,AMD,AAPL
     """
     import asyncio as _asyncio  # noqa: PLC0415
+
     symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     if not symbol_list:
         raise HTTPException(status_code=422, detail="At least one symbol required")
@@ -312,19 +323,28 @@ async def earnings_calendar(
     output: list[dict] = []
     for sym, res in zip(symbol_list, results):
         if isinstance(res, Exception):
-            output.append(with_errors({
-                "available": False, "symbol": sym,
-                "limitations": [f"FETCH_ERROR: {res}"],
-                "source_type": "PUBLIC_OBSERVATION",
-            }, [error_from_exception("yahoo-finance", res, absence="scheduled earnings", symbol=sym)]))
+            output.append(
+                with_errors(
+                    {
+                        "available": False,
+                        "symbol": sym,
+                        "limitations": [f"FETCH_ERROR: {res}"],
+                        "source_type": "PUBLIC_OBSERVATION",
+                    },
+                    [error_from_exception("yahoo-finance", res, absence="scheduled earnings", symbol=sym)],
+                )
+            )
         else:
             output.append(finalize(res))
 
-    return finalize({
-        "results": output,
-        "symbol_count": len(output),
-        "source_type": "PUBLIC_OBSERVATION",
-    }, nested_key="results")
+    return finalize(
+        {
+            "results": output,
+            "symbol_count": len(output),
+            "source_type": "PUBLIC_OBSERVATION",
+        },
+        nested_key="results",
+    )
 
 
 @router.get("/economic-calendar")
@@ -353,15 +373,20 @@ async def economic_calendar(
     today = now_et().date()
     cutoff = today + _td(days=days)
     events = sorted(
-        {(e["event_type"], e["scheduled_at"]): e for r in results for e in r.get("events", [])
-         if today.isoformat() <= e.get("date", "") <= cutoff.isoformat()}.values(),
+        {
+            (e["event_type"], e["scheduled_at"]): e
+            for r in results
+            for e in r.get("events", [])
+            if today.isoformat() <= e.get("date", "") <= cutoff.isoformat()
+        }.values(),
         key=lambda e: e["scheduled_at"],
     )
     return {
         "events": events,
         "fomc_meetings": [
             {"date": e["date"], "type": "FOMC_MEETING", "time_et": e.get("time_et")}
-            for e in events if e["event_type"] == "FOMC_DECISION"
+            for e in events
+            if e["event_type"] == "FOMC_DECISION"
         ],
         "sources": [src for r in results for src in r.get("sources", [])],
         "limitations": [err for r in results for err in r.get("errors", [])],

@@ -4,6 +4,7 @@ All records carry source_type=SYNTHETIC_FIXTURE.
 Must never be used in operational intelligence retrieval.
 Required for independent development and behavioral testing.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +12,10 @@ import json
 from datetime import datetime, timezone, timedelta
 
 from alt_agi.contracts.core import (
-    DataQuality, SourceType, StrategyContext, SnapshotType,
+    DataQuality,
+    SourceType,
+    StrategyContext,
+    SnapshotType,
 )
 
 

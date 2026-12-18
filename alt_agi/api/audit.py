@@ -8,6 +8,7 @@ Audit-write failures are logged and never change the response.
 
 GET /v1/audit/admin — read the audit log (admin scope).
 """
+
 from __future__ import annotations
 
 import logging

@@ -23,6 +23,7 @@ trading days; see ``nyse_early_closes`` / ``session_close_et`` at the bottom.
 UTC date. Between 19:00/20:00 ET and midnight ET the UTC date is already the next
 day, which previously caused the pipeline and dashboards to look up the wrong day.
 """
+
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
@@ -33,10 +34,12 @@ ET = ZoneInfo("America/New_York")
 SESSION_DATE_FMT = "%Y-%m-%d"
 
 # Unscheduled full-day closures announced by NYSE.
-SPECIAL_CLOSURES: frozenset[date] = frozenset({
-    date(2018, 12, 5),   # National Day of Mourning — President George H.W. Bush
-    date(2025, 1, 9),    # National Day of Mourning — President Jimmy Carter
-})
+SPECIAL_CLOSURES: frozenset[date] = frozenset(
+    {
+        date(2018, 12, 5),  # National Day of Mourning — President George H.W. Bush
+        date(2025, 1, 9),  # National Day of Mourning — President Jimmy Carter
+    }
+)
 
 
 def easter_sunday(year: int) -> date:
@@ -89,16 +92,16 @@ def nyse_holidays(year: int) -> frozenset[date]:
     # Saturday Jan 1: not observed (no Dec 31 closure in the prior year either).
 
     if year >= 1998:
-        days.add(_nth_weekday(year, 1, 0, 3))          # MLK Day
-    days.add(_nth_weekday(year, 2, 0, 3))              # Washington's Birthday
+        days.add(_nth_weekday(year, 1, 0, 3))  # MLK Day
+    days.add(_nth_weekday(year, 2, 0, 3))  # Washington's Birthday
     days.add(easter_sunday(year) - timedelta(days=2))  # Good Friday
-    days.add(_last_weekday(year, 5, 0))                # Memorial Day
+    days.add(_last_weekday(year, 5, 0))  # Memorial Day
     if year >= 2022:
-        days.add(_observed(date(year, 6, 19)))         # Juneteenth
-    days.add(_observed(date(year, 7, 4)))              # Independence Day
-    days.add(_nth_weekday(year, 9, 0, 1))              # Labor Day
-    days.add(_nth_weekday(year, 11, 3, 4))             # Thanksgiving
-    days.add(_observed(date(year, 12, 25)))            # Christmas
+        days.add(_observed(date(year, 6, 19)))  # Juneteenth
+    days.add(_observed(date(year, 7, 4)))  # Independence Day
+    days.add(_nth_weekday(year, 9, 0, 1))  # Labor Day
+    days.add(_nth_weekday(year, 11, 3, 4))  # Thanksgiving
+    days.add(_observed(date(year, 12, 25)))  # Christmas
 
     days.update(d for d in SPECIAL_CLOSURES if d.year == year)
     return frozenset(d for d in days if d.year == year)

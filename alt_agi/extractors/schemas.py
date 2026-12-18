@@ -7,6 +7,7 @@ input set are rejected.
 Output models use ``extra="forbid"`` so a reply carrying unexpected keys (a common
 symptom of a model following injected instructions) fails validation.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -48,8 +49,9 @@ class DilutionInstrument(str, Enum):
 
 class Credibility(str, Enum):
     """Source credibility tier: primary regulatory source > newswire/major outlet > unknown."""
-    PRIMARY = "primary"      # SEC EDGAR
-    NEWSWIRE = "newswire"    # press-release wires and established financial outlets
+
+    PRIMARY = "primary"  # SEC EDGAR
+    NEWSWIRE = "newswire"  # press-release wires and established financial outlets
     UNKNOWN = "unknown"
 
 
@@ -58,6 +60,7 @@ ItemKind = Literal["sec_filing", "news"]
 
 class InputItem(BaseModel):
     """One untrusted, point-in-time text item presented to the model."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     item_id: str = Field(min_length=1, max_length=64)
@@ -69,7 +72,7 @@ class InputItem(BaseModel):
     # published_at is after the decision time.
     published_at: datetime | None = None
     form: str | None = None
-    items: list[str] = Field(default_factory=list)   # 8-K item numbers, e.g. ["2.02", "9.01"]
+    items: list[str] = Field(default_factory=list)  # 8-K item numbers, e.g. ["2.02", "9.01"]
     title: str = ""
     text: str = ""
     # Set by sanitize(): the text contained instruction-like content that was redacted.

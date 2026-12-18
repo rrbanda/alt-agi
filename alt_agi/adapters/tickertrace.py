@@ -7,6 +7,7 @@ concurrent with ORB candidate momentum.
 
 Cached 5 minutes to avoid upstream pressure.
 """
+
 from __future__ import annotations
 
 import logging
@@ -58,21 +59,40 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
             except ValueError as parse_exc:
                 logger.warning("TickerTrace %s returned non-JSON: %s", path, parse_exc)
                 # a malformed answer is a provider fault: cached only for the backoff window
-                return _failure(cache_key, now, with_errors(
-                    {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]},
-                    [error_from_exception("tickertrace", parse_exc, absence="institutional flows")]))
+                return _failure(
+                    cache_key,
+                    now,
+                    with_errors(
+                        {"available": False, "limitations": [f"TICKERTRACE_NON_JSON: {parse_exc}"]},
+                        [error_from_exception("tickertrace", parse_exc, absence="institutional flows")],
+                    ),
+                )
     except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
         logger.debug("TickerTrace %s failed: %s", path, exc)
-        return _failure(cache_key, now, with_errors({
-            "available": False,
-            "limitations": [f"TICKERTRACE_UNAVAILABLE: {type(exc).__name__}: {exc}"],
-        }, [error_from_exception("tickertrace", exc, absence="institutional flows")]))
+        return _failure(
+            cache_key,
+            now,
+            with_errors(
+                {
+                    "available": False,
+                    "limitations": [f"TICKERTRACE_UNAVAILABLE: {type(exc).__name__}: {exc}"],
+                },
+                [error_from_exception("tickertrace", exc, absence="institutional flows")],
+            ),
+        )
     except Exception as exc:
         logger.debug("TickerTrace %s error: %s", path, exc)
-        return _failure(cache_key, now, with_errors({
-            "available": False,
-            "limitations": [f"TICKERTRACE_ERROR: {exc}"],
-        }, [error_from_exception("tickertrace", exc, absence="institutional flows")]))
+        return _failure(
+            cache_key,
+            now,
+            with_errors(
+                {
+                    "available": False,
+                    "limitations": [f"TICKERTRACE_ERROR: {exc}"],
+                },
+                [error_from_exception("tickertrace", exc, absence="institutional flows")],
+            ),
+        )
 
     result = {
         "available": True,
@@ -98,9 +118,7 @@ class TickerTraceAdapter:
         """Daily ETF flow for a specific stock — buying/selling funds, weight changes."""
         return await _get(f"/api/v1/stock/{ticker.strip().upper()}")
 
-    async def institutional_flow(
-        self, period: Period = "daily", limit: int = 25
-    ) -> dict[str, Any]:
+    async def institutional_flow(self, period: Period = "daily", limit: int = 25) -> dict[str, Any]:
         """Top institutional moves across all 71 funds for the given period."""
         return await _get("/api/v1/institutional", {"period": period, "limit": limit})
 
@@ -120,10 +138,7 @@ class TickerTraceAdapter:
         # If symbols requested, filter client-side from response
         if result.get("available") and symbols and isinstance(result.get("data"), list):
             upper_syms = {s.upper() for s in symbols}
-            result["data"] = [
-                item for item in result["data"]
-                if str(item.get("ticker", "")).upper() in upper_syms
-            ]
+            result["data"] = [item for item in result["data"] if str(item.get("ticker", "")).upper() in upper_syms]
         return result
 
     async def signals(self, category: Category | None = None) -> dict[str, Any]:
@@ -134,9 +149,7 @@ class TickerTraceAdapter:
         """Sector-level institutional flow aggregated across all funds."""
         return await _get("/api/v1/sectors", {"category": category})
 
-    async def layering_patterns(
-        self, window_days: int = 7, min_funds: int = 3, limit: int = 20
-    ) -> dict[str, Any]:
+    async def layering_patterns(self, window_days: int = 7, min_funds: int = 3, limit: int = 20) -> dict[str, Any]:
         """Symbols being accumulated by multiple funds over a window (layering signal)."""
         return await _get(
             "/api/v1/layering-patterns",

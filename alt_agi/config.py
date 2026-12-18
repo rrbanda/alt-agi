@@ -6,19 +6,21 @@ from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Tokens that have appeared in checked-in compose files / docs. Production refuses them.
-KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset({
-    "altagi-dev-token",
-    "altagi-dev-hermes-token",
-    "altagi-dev-hermes-gateway-key",
-    "changeme",
-    "change-me",
-    "placeholder-set-agent-api-key",
-    "your-alt-agi-token",
-    "<your-alt-agi-token>",
-    "test",
-    "token",
-    "secret",
-})
+KNOWN_DEFAULT_TOKENS: frozenset[str] = frozenset(
+    {
+        "altagi-dev-token",
+        "altagi-dev-hermes-token",
+        "altagi-dev-hermes-gateway-key",
+        "changeme",
+        "change-me",
+        "placeholder-set-agent-api-key",
+        "your-alt-agi-token",
+        "<your-alt-agi-token>",
+        "test",
+        "token",
+        "secret",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -63,7 +65,7 @@ class Settings(BaseSettings):
     # JSON list of FIXED markets: [{"event_type": "FOMC_DECISION"|"CPI", "date": "YYYY-MM-DD",
     # "slug": "<gamma market slug>"}]. Empty (default) = disabled; no free-text search.
     POLYMARKET_MARKETS: str = ""
-    YAHOO_TIMEOUT_SECONDS: float = 10.0       # per-request timeout for yfinance history() calls
+    YAHOO_TIMEOUT_SECONDS: float = 10.0  # per-request timeout for yfinance history() calls
 
     # /metrics exposure: false (default) = requires a read-scope token; true = unauthenticated
     # (only for a scraper on a trusted network — the port is bound to 127.0.0.1 in kube).
@@ -75,14 +77,14 @@ class Settings(BaseSettings):
     # Rate limits protect UPSTREAM providers (Yahoo/SEC ban abusive IPs), not alt-agi itself.
     # Per authenticated principal, moving window, "limits" syntax (e.g. "300/minute").
     RATE_LIMIT_ENABLED: bool = True
-    RATE_LIMIT_MARKET_DATA: str = "300/minute"       # /v1/market-data/* (cached 5 min upstream)
-    RATE_LIMIT_HEAVY_ANALYTICS: str = "60/minute"    # POST /v1/analytics/performance (GARCH)
+    RATE_LIMIT_MARKET_DATA: str = "300/minute"  # /v1/market-data/* (cached 5 min upstream)
+    RATE_LIMIT_HEAVY_ANALYTICS: str = "60/minute"  # POST /v1/analytics/performance (GARCH)
 
     # Backups — DuckDB EXPORT DATABASE into timestamped dirs on the data volume.
     BACKUP_DIR: str = "/data/backups"
     BACKUP_RETENTION_COUNT: int = 7
     BACKUP_SCHEDULE_ENABLED: bool = True
-    BACKUP_SCHEDULE_TIME_ET: str = "16:30"      # daily, after the 16:00 ET close (trading days)
+    BACKUP_SCHEDULE_TIME_ET: str = "16:30"  # daily, after the 16:00 ET close (trading days)
     # Automatic retention purge (POST /v1/db/purge dry_run=false with the configured
     # *_RETENTION_DAYS) once per NYSE trading day, after the scheduled backup.
     PURGE_SCHEDULE_ENABLED: bool = True
@@ -98,11 +100,11 @@ class Settings(BaseSettings):
     MAX_LARGE_REQUEST_BODY_BYTES: int = Field(default=32 * 1024 * 1024, ge=1024)
 
     # Data retention windows (days). Set to 0 to disable category from automatic purge.
-    INTEL_RETENTION_DAYS: int = 90       # operational intelligence eligible for purge after this
-    SNAPSHOT_RETENTION_DAYS: int = 90    # operational snapshots eligible for purge after this
-    FIXTURE_RETENTION_DAYS: int = 7      # SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE purge window
-    AGENT_AUDIT_RETENTION_DAYS: int = 90 # finished agent_runs (+ their agent_evidence) and extractor_runs
-    DB_ALERT_ROW_THRESHOLD: int = 100000 # log WARNING when any single table exceeds this count
+    INTEL_RETENTION_DAYS: int = 90  # operational intelligence eligible for purge after this
+    SNAPSHOT_RETENTION_DAYS: int = 90  # operational snapshots eligible for purge after this
+    FIXTURE_RETENTION_DAYS: int = 7  # SYNTHETIC_FIXTURE / QUARANTINED_FIXTURE purge window
+    AGENT_AUDIT_RETENTION_DAYS: int = 90  # finished agent_runs (+ their agent_evidence) and extractor_runs
+    DB_ALERT_ROW_THRESHOLD: int = 100000  # log WARNING when any single table exceeds this count
 
     # Ops alerts (POST /v1/ops/alerts/{webhook,worker}, GET /v1/ops/alerts).
     # MONITORING_PRINCIPALS: role principals (Alertmanager / Prometheus) confined to
@@ -110,7 +112,7 @@ class Settings(BaseSettings):
     # WORKER_ALERT_PRINCIPALS: the only principals that may POST /v1/ops/alerts/worker.
     MONITORING_PRINCIPALS: str = "monitoring"
     WORKER_ALERT_PRINCIPALS: str = "orb-worker"
-    ALERT_EVENT_RETENTION_DAYS: int = 30     # ops_alert_events rows (every notification); 0 = keep
+    ALERT_EVENT_RETENTION_DAYS: int = 30  # ops_alert_events rows (every notification); 0 = keep
     ALERT_RESOLVED_RETENTION_DAYS: int = 30  # resolved ops_alerts rows; 0 = keep
     WORKER_ALERT_TTL_MINUTES: int = Field(default=60, ge=1)  # worker alert auto-resolves unless repeated
     MONITORING_HEARTBEAT_STALE_SECONDS: int = Field(default=600, ge=1)  # Watchdog heartbeat stale after
@@ -119,11 +121,11 @@ class Settings(BaseSettings):
     ALERTMANAGER_REPEAT_INTERVAL_SECONDS: int = Field(default=4 * 3600, ge=60)
 
     # Autonomous pre-session pipeline
-    PIPELINE_ENABLED: bool = False             # must explicitly opt in
-    PIPELINE_POLL_INTERVAL_SECONDS: int = 30   # how often to check for unprocessed snapshots
-    PIPELINE_MAX_RUNTIME_SECONDS: int = 90     # circuit breaker — abort if skill chain exceeds this
+    PIPELINE_ENABLED: bool = False  # must explicitly opt in
+    PIPELINE_POLL_INTERVAL_SECONDS: int = 30  # how often to check for unprocessed snapshots
+    PIPELINE_MAX_RUNTIME_SECONDS: int = 90  # circuit breaker — abort if skill chain exceeds this
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
-    PIPELINE_NEMOTRON_URL: str = ""            # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
+    PIPELINE_NEMOTRON_URL: str = ""  # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
     PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = 0.75  # minimum confidence to act on Decision result
     # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
     # occupy the default executor used by API request handlers.
@@ -159,19 +161,19 @@ class Settings(BaseSettings):
     # LLM extractors (alt_agi/extractors) — schema-constrained classification of
     # point-in-time text (8-K items, headlines) recorded as SHADOW features on catalyst
     # items. Never changes deterministic status/boost. See docs/concepts/extractors.md.
-    EXTRACTOR_ENABLED: bool = False            # must explicitly opt in
-    EXTRACTOR_PROVIDER: str = "openai"         # "openai" (any OpenAI-compatible endpoint) | "nemotron"
-    EXTRACTOR_URL: str = ""                    # base URL, e.g. https://api.example.com/v1
-    EXTRACTOR_API_KEY: str = ""                # bearer token for the endpoint (never logged/recorded)
-    EXTRACTOR_MODEL: str = ""                  # pinned model id/version, e.g. "gpt-4.1-2025-04-14"
-    EXTRACTOR_TIMEOUT: float = 8.0             # hard per-call wall-clock timeout (seconds)
+    EXTRACTOR_ENABLED: bool = False  # must explicitly opt in
+    EXTRACTOR_PROVIDER: str = "openai"  # "openai" (any OpenAI-compatible endpoint) | "nemotron"
+    EXTRACTOR_URL: str = ""  # base URL, e.g. https://api.example.com/v1
+    EXTRACTOR_API_KEY: str = ""  # bearer token for the endpoint (never logged/recorded)
+    EXTRACTOR_MODEL: str = ""  # pinned model id/version, e.g. "gpt-4.1-2025-04-14"
+    EXTRACTOR_TIMEOUT: float = 8.0  # hard per-call wall-clock timeout (seconds)
     EXTRACTOR_RESPONSE_FORMAT: str = "json_schema"  # json_schema | json_object | none
-    EXTRACTOR_SEED: int | None = 7             # fixed seed where the provider supports it
+    EXTRACTOR_SEED: int | None = 7  # fixed seed where the provider supports it
     EXTRACTOR_MAX_TOKENS: int = 600
-    EXTRACTOR_BUDGET_SECONDS: float = 20.0     # total wall-clock per catalyst-research run
+    EXTRACTOR_BUDGET_SECONDS: float = 20.0  # total wall-clock per catalyst-research run
     EXTRACTOR_MAX_CONCURRENCY: int = 4
     EXTRACTOR_PIPELINE_TASKS: str = "catalyst_classification,dilution_detection"
-    EXTRACTOR_CACHE_TTL_SECONDS: int = 43200   # reuse a valid result for identical inputs (12h)
+    EXTRACTOR_CACHE_TTL_SECONDS: int = 43200  # reuse a valid result for identical inputs (12h)
 
     # Agent tier — OFF the order path. The agent (reference: Hermes API server) runs the
     # post-session debrief and on-demand research/analysis skills. It reaches alt-agi only
@@ -183,19 +185,21 @@ class Settings(BaseSettings):
     # run without AGENT_URL, AGENT_API_KEY, MCP and a write-scoped agent principal.
     # Non-production only warns. See ``agent_required``.
     AGENT_REQUIRED: bool | None = None
-    AGENT_URL: str = ""                       # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
-    AGENT_API_KEY: str = ""                   # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
+    AGENT_URL: str = ""  # ALT_AGI_AGENT_URL — agent gateway base URL (enables the tier)
+    AGENT_API_KEY: str = ""  # ALT_AGI_AGENT_API_KEY — bearer for the gateway (Hermes API_SERVER_KEY)
     # Provider model the gateway should use for runs. Empty (default) = the agent
     # profile's own configured model; Hermes does NOT treat this as an alias.
     AGENT_MODEL: str = ""
-    AGENT_RUNS_PATH: str = "/v1/runs"         # async runs path (POST runs, GET runs/{id}/events)
+    AGENT_RUNS_PATH: str = "/v1/runs"  # async runs path (POST runs, GET runs/{id}/events)
     AGENT_RUN_TIMEOUT_SECONDS: float = 900.0  # total wall-clock budget per run; on expiry the run is stopped
     # Post-close schedule: comma list of ``skill@HH:MM`` (US/Eastern). Each entry runs once
     # per NYSE trading day at/after its time, sequentially (one active run), deduped via
     # agent_runs. Times must be at or after the 16:00 ET close (off the order path).
     # Empty = no scheduled runs (refused in production while the tier is required).
-    AGENT_SCHEDULE: str = ("session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,"
-                           "pipeline-audit@16:30,strategy-optimization@16:40")
+    AGENT_SCHEDULE: str = (
+        "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,"
+        "pipeline-audit@16:30,strategy-optimization@16:40"
+    )
     # Scope passed to scheduled runs (old names ALT_AGI_AGENT_DEBRIEF_* still accepted).
     AGENT_SCHEDULE_STRATEGY_ID: str = Field(
         default="ALT-ORB-01",
@@ -228,9 +232,9 @@ class Settings(BaseSettings):
     # Evidence ledger bounds (agent_evidence, per run). Past any cap a read is still
     # returned to the agent but recorded digest-only (payload_kept=false): it can be
     # cited, not referenced by path.
-    EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144          # kept payload per entry (256 KB)
-    EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000          # entries per run that keep their payload
-    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 10_000_000   # total kept payload per run (10 MB)
+    EVIDENCE_MAX_PAYLOAD_BYTES: int = 262_144  # kept payload per entry (256 KB)
+    EVIDENCE_MAX_ENTRIES_PER_RUN: int = 2_000  # entries per run that keep their payload
+    EVIDENCE_MAX_RUN_PAYLOAD_BYTES: int = 10_000_000  # total kept payload per run (10 MB)
     # Automatic escalation of agent findings (no human in the loop). A PIPELINE_AUDIT
     # defect of one of these severities from a verified run becomes eligible for a GitHub
     # issue (GET /v1/agent/findings/escalations). Empty disables escalation. alt-agi holds
@@ -349,8 +353,16 @@ class Settings(BaseSettings):
         try:
             a = [int(x) for x in start.strip().split(":")]
             b = [int(x) for x in end.strip().split(":")]
-            ok = sep and len(a) == 2 and len(b) == 2 and 0 <= a[0] < 24 and 0 <= b[0] < 24 \
-                and 0 <= a[1] < 60 and 0 <= b[1] < 60 and (a[0], a[1]) < (b[0], b[1])
+            ok = (
+                sep
+                and len(a) == 2
+                and len(b) == 2
+                and 0 <= a[0] < 24
+                and 0 <= b[0] < 24
+                and 0 <= a[1] < 60
+                and 0 <= b[1] < 60
+                and (a[0], a[1]) < (b[0], b[1])
+            )
         except ValueError:
             ok = False
         if not ok:
@@ -378,8 +390,9 @@ class Settings(BaseSettings):
 
     @property
     def auto_escalate_environments(self) -> frozenset[str]:
-        return frozenset(e.strip().lower() for e in (self.AGENT_AUTO_ESCALATE_ENVIRONMENTS or "").split(",")
-                         if e.strip())
+        return frozenset(
+            e.strip().lower() for e in (self.AGENT_AUTO_ESCALATE_ENVIRONMENTS or "").split(",") if e.strip()
+        )
 
     @property
     def issue_filer_principals(self) -> frozenset[str]:
@@ -408,8 +421,9 @@ class Settings(BaseSettings):
         envs = [e.strip().lower() for e in self.PIPELINE_ENVIRONMENTS.split(",") if e.strip()]
         bad = [e for e in envs if e not in ("paper", "live")]
         if bad or not envs:
-            raise ValueError(f"ALT_AGI_PIPELINE_ENVIRONMENTS must be a comma list of paper|live, "
-                             f"got {self.PIPELINE_ENVIRONMENTS!r}")
+            raise ValueError(
+                f"ALT_AGI_PIPELINE_ENVIRONMENTS must be a comma list of paper|live, got {self.PIPELINE_ENVIRONMENTS!r}"
+            )
         return tuple(dict.fromkeys(envs))
 
     @property

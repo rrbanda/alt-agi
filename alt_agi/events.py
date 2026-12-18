@@ -11,6 +11,7 @@ Design:
   keeps strong references to genuine background tasks until they finish.
 - No external broker needed — single-process DuckDB model matches single-process event bus.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 _EVENT_HISTORY: deque[dict[str, Any]] = deque(maxlen=50)
 _event_counter = itertools.count(1)
 
+
 class SubscriberQueue(asyncio.Queue):
     """Per-subscriber queue. ``dropped`` is set when the bus evicts it as too slow."""
 
@@ -38,22 +40,24 @@ _background_tasks: set[asyncio.Task] = set()
 _MAX_SUBSCRIBERS = 100
 _QUEUE_SIZE = 100
 
-_EVENT_TYPES = frozenset({
-    "intelligence_published",
-    "intelligence_superseded",
-    "pipeline_started",
-    "pipeline_step_started",
-    "pipeline_step_complete",
-    "pipeline_complete",
-    "pipeline_error",
-    "generation_started",
-    "generation_complete",
-    "agent_run_started",
-    "agent_run_finished",
-    "agent_run_skipped",
-    "ops_alert",
-    "heartbeat",
-})
+_EVENT_TYPES = frozenset(
+    {
+        "intelligence_published",
+        "intelligence_superseded",
+        "pipeline_started",
+        "pipeline_step_started",
+        "pipeline_step_complete",
+        "pipeline_complete",
+        "pipeline_error",
+        "generation_started",
+        "generation_complete",
+        "agent_run_started",
+        "agent_run_finished",
+        "agent_run_skipped",
+        "ops_alert",
+        "heartbeat",
+    }
+)
 
 
 def _now_iso() -> str:
@@ -173,10 +177,7 @@ def history_since(
     """Return buffered events since last_event_id for reconnect replay."""
     if last_event_id is None:
         return []
-    return [
-        e for e in _EVENT_HISTORY
-        if e["id"] > last_event_id and _matches(e, strategy_id, event_types)
-    ]
+    return [e for e in _EVENT_HISTORY if e["id"] > last_event_id and _matches(e, strategy_id, event_types)]
 
 
 def subscriber_count() -> int:

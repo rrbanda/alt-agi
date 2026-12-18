@@ -1,6 +1,6 @@
 {
   "by_code": {
-    "arg-type": 33,
+    "arg-type": 34,
     "assignment": 10,
     "attr-defined": 14,
     "call-overload": 1,
@@ -10,7 +10,7 @@
     "no-redef": 1,
     "operator": 20,
     "return-value": 3,
-    "union-attr": 97,
+    "union-attr": 96,
     "valid-type": 19,
     "var-annotated": 5
   },

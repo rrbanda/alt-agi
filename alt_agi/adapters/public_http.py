@@ -11,6 +11,7 @@ Nothing here raises to callers on network errors: ``fetch`` returns a
 ``FetchResult`` with ``ok=False`` and a short error string that adapters turn
 into ``limitations`` entries.
 """
+
 from __future__ import annotations
 
 import threading
@@ -28,6 +29,7 @@ DEFAULT_USER_AGENT = "alt-agi/0.2 (trading-intelligence service; public calendar
 
 def _timeout_default() -> float:
     from alt_agi.config import settings  # noqa: PLC0415
+
     return min(float(settings.HTTP_TIMEOUT_SECONDS), 10.0)
 
 
@@ -51,11 +53,17 @@ class FetchResult:
         if self.ok:
             return None
         from alt_agi.adapters.data_errors import data_error  # noqa: PLC0415
-        return data_error(provider, self.error_kind or "unavailable",  # type: ignore[arg-type]
-                          self.error or "request failed", absence=absence)
+
+        return data_error(
+            provider,
+            self.error_kind or "unavailable",  # type: ignore[arg-type]
+            self.error or "request failed",
+            absence=absence,
+        )
 
     def json(self) -> Any:
         import json  # noqa: PLC0415
+
         return json.loads(self.text.lstrip("﻿"))
 
 
@@ -72,20 +80,26 @@ def fetch(
     retrieved_at = now_utc()
     try:
         resp = httpx.get(
-            url, params=params, headers=hdrs,
+            url,
+            params=params,
+            headers=hdrs,
             timeout=timeout if timeout is not None else _timeout_default(),
             follow_redirects=True,
         )
     except Exception as exc:  # network error, timeout, DNS
         observability.record_provider_call(provider, ok=False)
         kind = "timeout" if isinstance(exc, httpx.TimeoutException) else "unavailable"
-        return FetchResult(False, url, retrieved_at, error=f"{type(exc).__name__}: {str(exc)[:120]}",
-                           error_kind=kind)
+        return FetchResult(False, url, retrieved_at, error=f"{type(exc).__name__}: {str(exc)[:120]}", error_kind=kind)
     if resp.status_code != 200:
         observability.record_provider_call(provider, ok=False)
-        return FetchResult(False, url, retrieved_at, status_code=resp.status_code,
-                           error=f"HTTP {resp.status_code}",
-                           error_kind="rate_limited" if resp.status_code == 429 else "unavailable")
+        return FetchResult(
+            False,
+            url,
+            retrieved_at,
+            status_code=resp.status_code,
+            error=f"HTTP {resp.status_code}",
+            error_kind="rate_limited" if resp.status_code == 429 else "unavailable",
+        )
     observability.record_provider_call(provider, ok=True)
     return FetchResult(True, url, retrieved_at, status_code=200, text=resp.text)
 

@@ -19,6 +19,7 @@ Responses keep their existing shape and add ``data_errors: [...]`` and
 ``limitations``. Consumers (the pipeline, agents) must treat a response with data
 errors as UNAVAILABLE — a limitation — never as signal.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -51,9 +52,17 @@ class ProviderInvalidData(ValueError):
     """Raised by adapters when a provider's response fails validation."""
 
 
-def data_error(provider: str, kind: DataErrorKind, message: str, *, retryable: bool | None = None,
-               absence: str = "events, news, filings or movers", symbol: str | None = None,
-               reason: str | None = None, retry_after_seconds: float | None = None) -> dict[str, Any]:
+def data_error(
+    provider: str,
+    kind: DataErrorKind,
+    message: str,
+    *,
+    retryable: bool | None = None,
+    absence: str = "events, news, filings or movers",
+    symbol: str | None = None,
+    reason: str | None = None,
+    retry_after_seconds: float | None = None,
+) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"unknown data error kind {kind!r}")
     if retryable is None:
@@ -62,8 +71,10 @@ def data_error(provider: str, kind: DataErrorKind, message: str, *, retryable: b
         "provider": provider,
         "kind": kind,
         "retryable": retryable,
-        "message": (f"{provider} {kind}: {message[:300]}. This is a data-availability problem, "
-                    f"NOT a fact about the market: it does not mean there were no {absence}."),
+        "message": (
+            f"{provider} {kind}: {message[:300]}. This is a data-availability problem, "
+            f"NOT a fact about the market: it does not mean there were no {absence}."
+        ),
     }
     if symbol:
         out["symbol"] = symbol
@@ -107,7 +118,7 @@ def classify_exception(exc: BaseException) -> DataErrorKind:
     if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
         return "timeout"
     if isinstance(exc, ProviderRateLimited) or "ratelimit" in type(exc).__name__.lower():
-        return "rate_limited"   # incl. yfinance YFRateLimitError
+        return "rate_limited"  # incl. yfinance YFRateLimitError
     if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code == 429:
         return "rate_limited"
     if isinstance(exc, (ProviderInvalidData, json.JSONDecodeError, KeyError, TypeError)):
@@ -131,8 +142,9 @@ def failure_backoff(resp: dict[str, Any]) -> float | None:
         return None
     limited = [e for e in errors if e.get("kind") == "rate_limited"]
     if limited:
-        hints = [float(e["retry_after_seconds"]) for e in limited
-                 if isinstance(e.get("retry_after_seconds"), (int, float))]
+        hints = [
+            float(e["retry_after_seconds"]) for e in limited if isinstance(e.get("retry_after_seconds"), (int, float))
+        ]
         return min(max(hints), MAX_RETRY_AFTER_SECONDS) if hints else RATE_LIMITED_BACKOFF_SECONDS
     return RETRYABLE_BACKOFF_SECONDS
 

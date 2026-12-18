@@ -28,6 +28,7 @@ is the counterfactual. With it enabled the traded size is the gated size.
 Effects are reported as ``gate_effect = pnl_with_gate − pnl_without_gate`` (positive =
 the gate helped), whichever arm was actually traded.
 """
+
 from __future__ import annotations
 
 import json
@@ -45,28 +46,28 @@ METHOD_VERSION = "intel-gate-value-v1"
 
 DEFINITIONS: dict[str, str] = {
     "trade": "one closed, filled position from a TRADE_OUTCOME snapshot (latest snapshot per "
-             "environment and session; a symbol traded twice in a session is summed)",
+    "environment and session; a symbol traded twice in a session is summed)",
     "tier": "the intelligence tier of the trade's symbol for that session: from the DECISION "
-            "attribution record when stored (tier_source=decision), else from alt-agi's "
-            "deterministic CandidateRanking for that session (tier_source=ranking; a symbol "
-            "absent from a stored ranking is 'unranked'), else 'unknown'",
+    "attribution record when stored (tier_source=decision), else from alt-agi's "
+    "deterministic CandidateRanking for that session (tier_source=ranking; a symbol "
+    "absent from a stored ranking is 'unranked'), else 'unknown'",
     "per_share_pnl": "gross_pnl / quantity of the realized trade",
     "qty_with_gate / qty_without_gate": "approved / unranked: both equal the traded quantity (the "
-            "gate never changes their size). doubtful: g = shadow_quantity / baseline_quantity "
-            "(recorded; the published 0.5 when floor(baseline × 0.5) == shadow_quantity) or 0.5 (rule_derived, only "
-            "with allow_rule_derived); observe-only sizing: "
-            "without = traded qty, with = floor(traded qty × g); applied sizing: with = traded qty, "
-            "without = floor(traded qty / g)",
+    "gate never changes their size). doubtful: g = shadow_quantity / baseline_quantity "
+    "(recorded; the published 0.5 when floor(baseline × 0.5) == shadow_quantity) or 0.5 (rule_derived, only "
+    "with allow_rule_derived); observe-only sizing: "
+    "without = traded qty, with = floor(traded qty × g); applied sizing: with = traded qty, "
+    "without = floor(traded qty / g)",
     "pnl_with_gate / pnl_without_gate": "per_share_pnl × qty_with_gate / qty_without_gate",
     "gate_effect": "pnl_with_gate − pnl_without_gate (positive = the gate improved P&L)",
     "evaluable trade": "a trade whose tier is known and whose counterfactual quantity is known",
     "gated trade": "an evaluable trade the gate classified (tier approved or doubtful)",
     "session effect": "sum of gate_effect over the session's evaluable trades",
     "complete session": "a session in which every trade is evaluable; only complete sessions (and their "
-                        "gated trades) count toward the verdict thresholds and the bootstrap",
+    "gated trades) count toward the verdict thresholds and the bootstrap",
     "significance": "percentile bootstrap of the mean session effect (resampling sessions with "
-                    "replacement, seeded PRNG); HELPS when the whole interval is > 0, HURTS when "
-                    "it is < 0",
+    "replacement, seeded PRNG); HELPS when the whole interval is > 0, HURTS when "
+    "it is < 0",
 }
 
 CAVEATS: list[str] = [
@@ -87,6 +88,7 @@ CAVEATS: list[str] = [
 
 
 # ── configuration ─────────────────────────────────────────────────────────────
+
 
 @dataclass(frozen=True)
 class GateValueConfig:
@@ -109,6 +111,7 @@ class GateValueConfig:
 
 
 # ── normalisation ─────────────────────────────────────────────────────────────
+
 
 def _dec(v: Any) -> Decimal | None:
     if v is None or isinstance(v, bool):
@@ -215,7 +218,8 @@ def normalize_decisions(snapshots: Iterable[dict[str, Any]]) -> dict[tuple[str, 
                 "shadow_quantity": _int(d.get("shadow_quantity")),
                 "actual_quantity": _int(d.get("actual_quantity")),
                 "doubtful_sizing_applied": d.get("doubtful_sizing_applied")
-                if isinstance(d.get("doubtful_sizing_applied"), bool) else None,
+                if isinstance(d.get("doubtful_sizing_applied"), bool)
+                else None,
                 "snapshot_id": str(snap.get("snapshot_id") or ""),
             }
             _apply_doubtful_lever(rec, d.get("lever_effects"))
@@ -266,6 +270,7 @@ def normalize_ranking_tiers(records: Iterable[dict[str, Any]]) -> dict[tuple[str
 
 # ── per-trade join ────────────────────────────────────────────────────────────
 
+
 def _money(x: Decimal | None) -> float | None:
     return None if x is None else float(x.quantize(Decimal("0.01")))
 
@@ -302,8 +307,10 @@ def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfi
             g, cf_source = rule, "rule_derived"
         else:
             cf_source = "missing"
-            note = ("doubtful trade without a recorded shadow_quantity/baseline_quantity "
-                    "(no DECISION record, gate not active, or pre-attribution data)")
+            note = (
+                "doubtful trade without a recorded shadow_quantity/baseline_quantity "
+                "(no DECISION record, gate not active, or pre-attribution data)"
+            )
         if g is not None:
             applied = cfg.doubtful_sizing_applied
             if dec is not None and dec["doubtful_sizing_applied"] is not None:
@@ -331,8 +338,15 @@ def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfi
         "qty_with_gate": q_with,
         "qty_without_gate": q_without,
         "counterfactual_source": cf_source,
-        "traded_arm": (None if not evaluable else "same" if cf_source == "not_applicable"
-                       else "with_gate" if applied else "without_gate"),
+        "traded_arm": (
+            None
+            if not evaluable
+            else "same"
+            if cf_source == "not_applicable"
+            else "with_gate"
+            if applied
+            else "without_gate"
+        ),
         "pnl_with_gate": _money(pnl_with),
         "pnl_without_gate": _money(pnl_without),
         "gate_effect": _money(effect),
@@ -347,13 +361,20 @@ def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfi
 
 # ── statistics ────────────────────────────────────────────────────────────────
 
-def bootstrap_mean_ci(values: list[float], *, resamples: int, confidence: float,
-                      seed: int) -> dict[str, Any]:
+
+def bootstrap_mean_ci(values: list[float], *, resamples: int, confidence: float, seed: int) -> dict[str, Any]:
     """Percentile bootstrap CI of the mean. Deterministic for a given seed and input order."""
     n = len(values)
-    out: dict[str, Any] = {"method": "percentile bootstrap of the mean session effect",
-                           "n": n, "resamples": resamples, "confidence": confidence, "seed": seed,
-                           "mean": None, "ci_low": None, "ci_high": None}
+    out: dict[str, Any] = {
+        "method": "percentile bootstrap of the mean session effect",
+        "n": n,
+        "resamples": resamples,
+        "confidence": confidence,
+        "seed": seed,
+        "mean": None,
+        "ci_low": None,
+        "ci_high": None,
+    }
     if n == 0:
         return out
     out["mean"] = round(sum(values) / n, 4)
@@ -412,20 +433,36 @@ def _session_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (env, sd), rs in sorted(by.items()):
         ev = [r for r in rs if r["evaluable"]]
         eff = sum((r["_effect"] for r in ev), Decimal("0")) if ev else None
-        out.append({"environment": env, "session_date": sd, "n_trades": len(rs),
-                    "n_evaluable_trades": len(ev), "complete": len(ev) == len(rs),
-                    "n_gated_trades": sum(1 for r in ev if r["tier"] in GATED_TIERS),
-                    "actual_pnl": _money(sum((r["_pnl"] for r in rs), Decimal("0"))),
-                    "gate_effect": _money(eff), "_effect": eff})
+        out.append(
+            {
+                "environment": env,
+                "session_date": sd,
+                "n_trades": len(rs),
+                "n_evaluable_trades": len(ev),
+                "complete": len(ev) == len(rs),
+                "n_gated_trades": sum(1 for r in ev if r["tier"] in GATED_TIERS),
+                "actual_pnl": _money(sum((r["_pnl"] for r in rs), Decimal("0"))),
+                "gate_effect": _money(eff),
+                "_effect": eff,
+            }
+        )
     return out
 
 
 # ── report ────────────────────────────────────────────────────────────────────
 
-def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iterable[dict[str, Any]],
-             ranking_records: Iterable[dict[str, Any]], cfg: GateValueConfig | None = None, *,
-             environment: str | None = "paper", strategy_id: str | None = None,
-             start: str | None = None, end: str | None = None) -> dict[str, Any]:
+
+def evaluate(
+    trade_snapshots: Iterable[dict[str, Any]],
+    decision_snapshots: Iterable[dict[str, Any]],
+    ranking_records: Iterable[dict[str, Any]],
+    cfg: GateValueConfig | None = None,
+    *,
+    environment: str | None = "paper",
+    strategy_id: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
     """Full report (the ``IntelligenceGateValue`` contract) from stored rows. Pure."""
     cfg = cfg or GateValueConfig()
 
@@ -452,21 +489,29 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
     eval_sessions = [s for s in sessions if s["complete"]]
     effects = [float(s["_effect"]) for s in eval_sessions]
     totals = _effect_totals(rows)
-    boot = bootstrap_mean_ci(effects, resamples=cfg.bootstrap_resamples,
-                             confidence=cfg.confidence, seed=cfg.seed)
+    boot = bootstrap_mean_ci(effects, resamples=cfg.bootstrap_resamples, confidence=cfg.confidence, seed=cfg.seed)
 
     n_sessions, n_gated = len(eval_sessions), sum(s["n_gated_trades"] for s in eval_sessions)
     complete_keys = {(s["environment"], s["session_date"]) for s in eval_sessions}
-    n_doubtful = sum(1 for r in rows if r["evaluable"] and r["tier"] == "doubtful"
-                     and (r["environment"], r["session_date"]) in complete_keys)
+    n_doubtful = sum(
+        1
+        for r in rows
+        if r["evaluable"] and r["tier"] == "doubtful" and (r["environment"], r["session_date"]) in complete_keys
+    )
     n_nonzero = sum(1 for e in effects if e != 0)
-    if (n_sessions < cfg.min_sessions or n_gated < cfg.min_gated_trades
-            or n_doubtful < cfg.min_doubtful_trades or n_nonzero < cfg.min_nonzero_sessions):
+    if (
+        n_sessions < cfg.min_sessions
+        or n_gated < cfg.min_gated_trades
+        or n_doubtful < cfg.min_doubtful_trades
+        or n_nonzero < cfg.min_nonzero_sessions
+    ):
         verdict = "COLLECTING"
-        reason = (f"{n_sessions} evaluable session(s) (need {cfg.min_sessions}), {n_gated} gated "
-                  f"trade(s) (need {cfg.min_gated_trades}), {n_doubtful} doubtful trade(s) (need "
-                  f"{cfg.min_doubtful_trades}) and {n_nonzero} session(s) where the gate changed P&L "
-                  f"(need {cfg.min_nonzero_sessions}) — not enough data to judge the gate")
+        reason = (
+            f"{n_sessions} evaluable session(s) (need {cfg.min_sessions}), {n_gated} gated "
+            f"trade(s) (need {cfg.min_gated_trades}), {n_doubtful} doubtful trade(s) (need "
+            f"{cfg.min_doubtful_trades}) and {n_nonzero} session(s) where the gate changed P&L "
+            f"(need {cfg.min_nonzero_sessions}) — not enough data to judge the gate"
+        )
     elif all(e == 0 for e in effects):
         verdict = "NO_DETECTABLE_EFFECT"
         reason = "the gate never changed a traded size in the window (no evaluable doubtful trades)"
@@ -475,66 +520,95 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
         reason = "fewer than 2 complete sessions — no confidence interval can be formed"
     elif boot["ci_low"] is not None and boot["ci_low"] > 0:
         verdict = "HELPS"
-        reason = (f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
-                  f"[{boot['ci_low']}, {boot['ci_high']}] entirely above 0")
+        reason = (
+            f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
+            f"[{boot['ci_low']}, {boot['ci_high']}] entirely above 0"
+        )
     elif boot["ci_high"] is not None and boot["ci_high"] < 0:
         verdict = "HURTS"
-        reason = (f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
-                  f"[{boot['ci_low']}, {boot['ci_high']}] entirely below 0")
+        reason = (
+            f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
+            f"[{boot['ci_low']}, {boot['ci_high']}] entirely below 0"
+        )
     else:
         verdict = "NO_DETECTABLE_EFFECT"
-        reason = (f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
-                  f"[{boot['ci_low']}, {boot['ci_high']}] includes 0")
+        reason = (
+            f"mean session gate effect {boot['mean']} with {int(cfg.confidence * 100)}% CI "
+            f"[{boot['ci_low']}, {boot['ci_high']}] includes 0"
+        )
 
     by_env: dict[str, Any] = {}
     for env in sorted({r["environment"] for r in rows}):
         sel = [r for r in rows if r["environment"] == env]
-        by_env[env] = {"per_tier": _tier_stats(sel), "gate_effect": _effect_totals(sel),
-                       "n_sessions": len({r["session_date"] for r in sel})}
+        by_env[env] = {
+            "per_tier": _tier_stats(sel),
+            "gate_effect": _effect_totals(sel),
+            "n_sessions": len({r["session_date"] for r in sel}),
+        }
 
     n_dec_trades = sum(1 for r in rows if r["tier_source"] == "decision")
     n_rank_trades = sum(1 for r in rows if r["tier_source"] == "ranking")
     trade_keys = {(r["environment"], r["session_date"], r["symbol"]) for r in rows}
     missing: list[str] = []
     if not decisions:
-        missing.append("No DECISION (decision-attribution) snapshots are stored for the window: the "
-                       "recorded counterfactual (shadow_quantity = the worker's doubtful_counterfactual_qty) "
-                       "and baseline_quantity are unavailable. The post-close import fetches them best-effort "
-                       "from alt-backend /intelligence-export/decisions (altagi_backend_decision_imports).")
+        missing.append(
+            "No DECISION (decision-attribution) snapshots are stored for the window: the "
+            "recorded counterfactual (shadow_quantity = the worker's doubtful_counterfactual_qty) "
+            "and baseline_quantity are unavailable. The post-close import fetches them best-effort "
+            "from alt-backend /intelligence-export/decisions (altagi_backend_decision_imports)."
+        )
     if totals["counterfactual_sources"].get("missing"):
-        missing.append(f"{totals['counterfactual_sources']['missing']} trade(s) have no knowable "
-                       "counterfactual size (see trades[].note) and are excluded from the gate effect.")
-    missing.append("Gate-rejected symbols (doubtful size below the minimum quantity) are not recorded "
-                   "anywhere alt-agi can read, so the number of trades the gate prevented is unknown.")
-    missing.append("The other alt-agi levers (regime, predicted-return, model haircut) are not part of "
-                   "this check — see GET /v1/levers.")
+        missing.append(
+            f"{totals['counterfactual_sources']['missing']} trade(s) have no knowable "
+            "counterfactual size (see trades[].note) and are excluded from the gate effect."
+        )
+    missing.append(
+        "Gate-rejected symbols (doubtful size below the minimum quantity) are not recorded "
+        "anywhere alt-agi can read, so the number of trades the gate prevented is unknown."
+    )
+    missing.append(
+        "The other alt-agi levers (regime, predicted-return, model haircut) are not part of "
+        "this check — see GET /v1/levers."
+    )
     caveats = list(CAVEATS)
     if totals["counterfactual_sources"].get("rule_derived"):
         caveats.append(
             "Some doubtful counterfactuals are rule_derived: the published ×0.5 rule applied to the traded "
             f"quantity, assuming {'applied' if cfg.doubtful_sizing_applied else 'observe-only'} doubtful sizing "
             "(ALT_AGI_DOUBTFUL_SIZING_ENABLED="
-            f"{'true' if cfg.doubtful_sizing_applied else 'false'}) — not a recorded value.")
+            f"{'true' if cfg.doubtful_sizing_applied else 'false'}) — not a recorded value."
+        )
 
     session_dates = sorted({r["session_date"] for r in rows})
     return {
         "method_version": METHOD_VERSION,
         "environment": environment,
         "strategy_id": strategy_id,
-        "window": {"start": start, "end": end,
-                   "first_session": session_dates[0] if session_dates else None,
-                   "last_session": session_dates[-1] if session_dates else None},
-        "config": {"min_sessions": cfg.min_sessions, "min_gated_trades": cfg.min_gated_trades,
-                   "min_doubtful_trades": cfg.min_doubtful_trades,
-                   "min_nonzero_sessions": cfg.min_nonzero_sessions,
-                   "bootstrap_resamples": cfg.bootstrap_resamples, "confidence": cfg.confidence,
-                   "seed": cfg.seed, "doubtful_factor": float(cfg.doubtful_factor),
-                   "allow_rule_derived": cfg.allow_rule_derived,
-                   "doubtful_sizing_applied": cfg.doubtful_sizing_applied},
+        "window": {
+            "start": start,
+            "end": end,
+            "first_session": session_dates[0] if session_dates else None,
+            "last_session": session_dates[-1] if session_dates else None,
+        },
+        "config": {
+            "min_sessions": cfg.min_sessions,
+            "min_gated_trades": cfg.min_gated_trades,
+            "min_doubtful_trades": cfg.min_doubtful_trades,
+            "min_nonzero_sessions": cfg.min_nonzero_sessions,
+            "bootstrap_resamples": cfg.bootstrap_resamples,
+            "confidence": cfg.confidence,
+            "seed": cfg.seed,
+            "doubtful_factor": float(cfg.doubtful_factor),
+            "allow_rule_derived": cfg.allow_rule_derived,
+            "doubtful_sizing_applied": cfg.doubtful_sizing_applied,
+        },
         "verdict": {
-            "verdict": verdict, "reason": reason,
-            "evaluable_sessions": n_sessions, "gated_trades": n_gated,
-            "doubtful_trades": n_doubtful, "nonzero_sessions": n_nonzero,
+            "verdict": verdict,
+            "reason": reason,
+            "evaluable_sessions": n_sessions,
+            "gated_trades": n_gated,
+            "doubtful_trades": n_doubtful,
+            "nonzero_sessions": n_nonzero,
             "sessions_helped": sum(1 for e in effects if e > 0),
             "sessions_hurt": sum(1 for e in effects if e < 0),
             "sessions_neutral": sum(1 for e in effects if e == 0),
@@ -565,6 +639,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
 
 # ── storage loader ────────────────────────────────────────────────────────────
 
+
 @dataclass
 class GateInputs:
     trade_snapshots: list[dict[str, Any]] = field(default_factory=list)
@@ -572,8 +647,9 @@ class GateInputs:
     ranking_records: list[dict[str, Any]] = field(default_factory=list)
 
 
-async def load_inputs(db, *, environment: str | None, strategy_id: str | None,
-                      start: str | None = None, end: str | None = None) -> GateInputs:
+async def load_inputs(
+    db, *, environment: str | None, strategy_id: str | None, start: str | None = None, end: str | None = None
+) -> GateInputs:
     """Read the three inputs under ``isolation_clause(environment)`` (fail closed: no
     environment → PUBLIC_OBSERVATION only, which carries no account-scoped trades)."""
     from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
@@ -607,27 +683,60 @@ async def load_inputs(db, *, environment: str | None, strategy_id: str | None,
                 f"""SELECT snapshot_id, environment, source_type, session_date, recorded_at, payload
                     FROM snapshots WHERE snapshot_type=? AND {iso_sql}{trusted[stype][0]}{w_sql}
                     ORDER BY recorded_at, snapshot_id""",
-                [stype, *iso_params, *trusted[stype][1], *w_params]).fetchall()
-            snaps[stype] = [{"snapshot_id": r[0], "environment": r[1], "source_type": r[2],
-                             "session_date": r[3], "recorded_at": str(r[4]), "payload": r[5]}
-                            for r in rows]
+                [stype, *iso_params, *trusted[stype][1], *w_params],
+            ).fetchall()
+            snaps[stype] = [
+                {
+                    "snapshot_id": r[0],
+                    "environment": r[1],
+                    "source_type": r[2],
+                    "session_date": r[3],
+                    "recorded_at": str(r[4]),
+                    "payload": r[5],
+                }
+                for r in rows
+            ]
         rows = conn.execute(
             f"""SELECT intelligence_id, environment, source_type, session_date, recorded_at, typed_output
                 FROM intelligence
                 WHERE typed_output_type='CandidateRanking' AND model_id='deterministic'
                   AND status='COMPLETE' AND {iso_sql}{r_sql}
                 ORDER BY recorded_at, intelligence_id""",
-            [*iso_params, *r_params]).fetchall()
-        ranks = [{"intelligence_id": r[0], "environment": r[1], "source_type": r[2],
-                  "session_date": r[3], "recorded_at": str(r[4]), "typed_output": r[5]} for r in rows]
+            [*iso_params, *r_params],
+        ).fetchall()
+        ranks = [
+            {
+                "intelligence_id": r[0],
+                "environment": r[1],
+                "source_type": r[2],
+                "session_date": r[3],
+                "recorded_at": str(r[4]),
+                "typed_output": r[5],
+            }
+            for r in rows
+        ]
         return GateInputs(snaps["TRADE_OUTCOME"], snaps["DECISION"], ranks)
 
     return await db.run_async(_do)
 
 
-async def intelligence_gate_value(db, *, environment: str | None = "paper",
-                                  strategy_id: str | None = "ALT-ORB-01", start: str | None = None,
-                                  end: str | None = None, cfg: GateValueConfig | None = None) -> dict[str, Any]:
+async def intelligence_gate_value(
+    db,
+    *,
+    environment: str | None = "paper",
+    strategy_id: str | None = "ALT-ORB-01",
+    start: str | None = None,
+    end: str | None = None,
+    cfg: GateValueConfig | None = None,
+) -> dict[str, Any]:
     inputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    return evaluate(inputs.trade_snapshots, inputs.decision_snapshots, inputs.ranking_records, cfg,
-                    environment=environment, strategy_id=strategy_id, start=start, end=end)
+    return evaluate(
+        inputs.trade_snapshots,
+        inputs.decision_snapshots,
+        inputs.ranking_records,
+        cfg,
+        environment=environment,
+        strategy_id=strategy_id,
+        start=start,
+        end=end,
+    )

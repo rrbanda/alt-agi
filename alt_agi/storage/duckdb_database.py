@@ -9,6 +9,7 @@ Design:
 - Schema version tracked in metadata.schema_version; ordered, idempotent
   migrations (``MIGRATIONS``) upgrade an existing file in place at connect.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -139,7 +140,10 @@ def backfill_digests(conn: duckdb.DuckDBPyConnection) -> None:
     rows without going through the repositories.
     """
     from alt_agi.storage.digests import (  # noqa: PLC0415
-        experiment_digest, experiment_result_digest, intelligence_digest, resolve_snapshot_digests,
+        experiment_digest,
+        experiment_result_digest,
+        intelligence_digest,
+        resolve_snapshot_digests,
     )
 
     cur = conn.execute("SELECT * FROM intelligence WHERE content_digest IS NULL")
@@ -206,9 +210,7 @@ def _migration_4_market_wide_and_pit(conn: duckdb.DuckDBPyConnection) -> None:
        typed_output_type, recorded_at) for strategy-scoped point-in-time listings.
     """
     _restamp_market_wide(conn, ("MarketRegimeAssessment", "PremktScanResult"))
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)"
-    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_quarantine_type_id ON quarantine_log (record_type, record_id)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_intel_strategy_type_recorded "
         "ON intelligence (strategy_id, typed_output_type, recorded_at)"
@@ -244,10 +246,14 @@ def _migration_8_market_wide_event_risk(conn: duckdb.DuckDBPyConnection) -> None
     pipeline already wrote them as __market__, so this normally touches nothing)."""
     _restamp_market_wide(conn, ("EventCalendar", "EligibilityAssessment"))
 
+
 def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
     """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
     from alt_agi.extractors.store import migration_6_extractor_runs  # noqa: PLC0415
+
     migration_6_extractor_runs(conn)
+
+
 def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
     """agent_runs — one row per agent-tier run (post-close debrief / on-demand skill).
 
@@ -284,12 +290,14 @@ def _migration_7_agent_runs(conn: duckdb.DuckDBPyConnection) -> None:
 def _migration_9_agent_evidence(conn: duckdb.DuckDBPyConnection) -> None:
     """agent_evidence — per-run evidence ledger (DDL owned by storage/evidence_ledger.py)."""
     from alt_agi.storage.evidence_ledger import migration_9_agent_evidence  # noqa: PLC0415
+
     migration_9_agent_evidence(conn)
 
 
 def _migration_10_agent_findings(conn: duckdb.DuckDBPyConnection) -> None:
     """agent_findings — reviewable agent findings (DDL owned by storage/agent_findings.py)."""
     from alt_agi.storage.agent_findings import migration_10_agent_findings  # noqa: PLC0415
+
     migration_10_agent_findings(conn)
 
 
@@ -312,15 +320,20 @@ def _migration_11_snapshot_session_date(conn: duckdb.DuckDBPyConnection) -> None
     idempotent. Idempotent (NULLs only).
     """
     types = sorted(SESSION_DATE_INFERRED_TYPES)
-    conn.execute(r"""
+    conn.execute(
+        r"""
         UPDATE snapshots
            SET session_date = json_extract_string(payload, '$.session_date')
          WHERE session_date IS NULL
-           AND snapshot_type IN (""" + ", ".join("?" for _ in types) + r""")
+           AND snapshot_type IN ("""
+        + ", ".join("?" for _ in types)
+        + r""")
            AND regexp_full_match(coalesce(json_extract_string(payload, '$.session_date'), ''),
                                  '\d{4}-\d{2}-\d{2}')
            AND try_cast(json_extract_string(payload, '$.session_date') AS DATE) IS NOT NULL
-    """, types)
+    """,
+        types,
+    )
     # Agent-run outcome (published | no_op) — a run may legitimately end with "nothing to
     # review" when the relevant reads returned zero rows (agent_tier/service.py).
     conn.execute("ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS outcome VARCHAR")
@@ -333,12 +346,14 @@ def _migration_12_agent_findings_rebuild(conn: duckdb.DuckDBPyConnection) -> Non
     production; production is schema 8). Rebuilt, not altered in place — see
     storage/agent_findings.migration_12_rebuild_agent_findings."""
     from alt_agi.storage.agent_findings import migration_12_rebuild_agent_findings  # noqa: PLC0415
+
     migration_12_rebuild_agent_findings(conn)
 
 
 def _migration_13_agent_finding_issues(conn: duckdb.DuckDBPyConnection) -> None:
     """agent_finding_issues — GitHub issue per escalated finding (DDL in storage/agent_findings.py)."""
     from alt_agi.storage.agent_findings import migration_13_agent_finding_issues  # noqa: PLC0415
+
     migration_13_agent_finding_issues(conn)
 
 
@@ -346,12 +361,14 @@ def _migration_experiment_loop(conn: duckdb.DuckDBPyConnection) -> None:
     """experiment_catalogs + experiment_lifecycle (DDL owned by storage/experiment_loop.py).
     Self-contained and idempotent: renumbering it on a rebase only changes its MIGRATIONS entry."""
     from alt_agi.storage.experiment_loop import migration_experiment_loop  # noqa: PLC0415
+
     migration_experiment_loop(conn)
 
 
 def _migration_ambiguity_mode_verdicts(conn: duckdb.DuckDBPyConnection) -> None:
     """experiment_lifecycle.mode_verdicts / replication_mode_verdicts (v1.5 ambiguity robustness)."""
     from alt_agi.storage.experiment_loop import migration_ambiguity_mode_verdicts  # noqa: PLC0415
+
     migration_ambiguity_mode_verdicts(conn)
 
 
@@ -359,6 +376,7 @@ def _migration_forward_confirmation(conn: duckdb.DuckDBPyConnection) -> None:
     """experiment_lifecycle corner sensitivity (v1.6) + forward confirmation columns (v1.7);
     PROMOTED → MONITORING (DDL owned by storage/experiment_loop.py)."""
     from alt_agi.storage.experiment_loop import migration_forward_confirmation  # noqa: PLC0415
+
     migration_forward_confirmation(conn)
 
 
@@ -370,13 +388,16 @@ def _migration_17_snapshot_produced_by(conn: duckdb.DuckDBPyConnection) -> None:
     wrote each snapshot. Existing rows stay NULL (legacy); the instant the column appeared
     is kept in metadata so a NULL row recorded later is never treated as legacy."""
     conn.execute("ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS produced_by VARCHAR")
-    conn.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?)",
-                 [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(timezone.utc).isoformat()])
+    conn.execute(
+        "INSERT OR IGNORE INTO metadata VALUES (?, ?)",
+        [SNAPSHOT_PRODUCED_BY_SINCE_KEY, datetime.now(timezone.utc).isoformat()],
+    )
 
 
 def _migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
     """ops_alerts / ops_alert_events / ops_monitoring_heartbeat (DDL in storage/ops_alerts.py)."""
     from alt_agi.storage.ops_alerts import migration_18_ops_alerts  # noqa: PLC0415
+
     migration_18_ops_alerts(conn)
 
 
@@ -385,27 +406,45 @@ def _migration_18_ops_alerts(conn: duckdb.DuckDBPyConnection) -> None:
 MIGRATIONS: list[tuple[int, str, Callable[[duckdb.DuckDBPyConnection], None]]] = [
     (2, "content digest columns for idempotency/conflict detection", _migration_2_content_digests),
     (3, "intelligence.produced_by — server-assigned record provenance", _migration_3_produced_by),
-    (4, "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
-     _migration_4_market_wide_and_pit),
+    (
+        4,
+        "market-wide public records strategy-neutral (__market__) + point-in-time indexes",
+        _migration_4_market_wide_and_pit,
+    ),
     # 5 intentionally unused (the eligibility/alerting work needed no schema change).
     (6, "extractor_runs — LLM extractor provenance", _migration_6_extractor_runs),
     (7, "agent_runs — agent-tier run ledger (provenance, verification)", _migration_7_agent_runs),
     (8, "EventCalendar / EligibilityAssessment market-wide (__market__)", _migration_8_market_wide_event_risk),
     (9, "agent_evidence — per-run evidence ledger (server-minted evidence ids)", _migration_9_agent_evidence),
     (10, "agent_findings — reviewable agent findings (value measurement)", _migration_10_agent_findings),
-    (11, "snapshots.session_date from payload (TRADE_OUTCOME/EXECUTIONS/PERFORMANCE); agent_runs.outcome",
-     _migration_11_snapshot_session_date),
-    (12, "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
-     _migration_12_agent_findings_rebuild),
-    (13, "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
-     _migration_13_agent_finding_issues),
+    (
+        11,
+        "snapshots.session_date from payload (TRADE_OUTCOME/EXECUTIONS/PERFORMANCE); agent_runs.outcome",
+        _migration_11_snapshot_session_date,
+    ),
+    (
+        12,
+        "agent_findings rebuilt: environment (from the producing run) + (kind, strategy, skill, hash) key",
+        _migration_12_agent_findings_rebuild,
+    ),
+    (
+        13,
+        "agent_finding_issues — GitHub issue filed for an auto-escalated finding + synced state",
+        _migration_13_agent_finding_issues,
+    ),
     (14, "experiment loop — parameter catalogs + experiment lifecycle", _migration_experiment_loop),
     (15, "experiment_lifecycle per-ambiguity-mode verdicts (v1.5)", _migration_ambiguity_mode_verdicts),
-    (16, "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
-     _migration_forward_confirmation),
+    (
+        16,
+        "experiment_lifecycle corner sensitivity (v1.6) + forward confirmation / reversal (v1.7)",
+        _migration_forward_confirmation,
+    ),
     (17, "snapshots.produced_by — server-assigned snapshot provenance", _migration_17_snapshot_produced_by),
-    (18, "ops alerts — Alertmanager/worker alert state, notification log, monitoring heartbeat",
-     _migration_18_ops_alerts),
+    (
+        18,
+        "ops alerts — Alertmanager/worker alert state, notification log, monitoring heartbeat",
+        _migration_18_ops_alerts,
+    ),
 ]
 
 BASE_SCHEMA_VERSION = 1
@@ -435,9 +474,7 @@ def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
     failing migration is rolled back and the version is not bumped).
     """
     _exec_script(conn, _SCHEMA)
-    conn.execute(
-        "INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", [str(BASE_SCHEMA_VERSION)]
-    )
+    conn.execute("INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", [str(BASE_SCHEMA_VERSION)])
     current = read_schema_version(conn) or BASE_SCHEMA_VERSION
     if current > LATEST_SCHEMA_VERSION:
         raise RuntimeError(
@@ -451,9 +488,7 @@ def apply_schema(conn: duckdb.DuckDBPyConnection) -> int:
         conn.execute("BEGIN")
         try:
             fn(conn)
-            conn.execute(
-                "UPDATE metadata SET value=? WHERE key='schema_version'", [str(version)]
-            )
+            conn.execute("UPDATE metadata SET value=? WHERE key='schema_version'", [str(version)])
             conn.execute(
                 "INSERT OR REPLACE INTO metadata VALUES (?, ?)",
                 [f"migration_{version}_applied_at", datetime.now(timezone.utc).isoformat()],
@@ -490,6 +525,7 @@ class DuckDatabase:
         # Security/ops tables (kill switch, audit trails) live in storage/ops_store.py,
         # independent of the intelligence schema above.
         from alt_agi.storage.ops_store import init_ops_schema  # noqa: PLC0415
+
         assert self._conn is not None
         init_ops_schema(self._conn)
 
@@ -553,9 +589,7 @@ class DuckDatabase:
 
     async def ready(self) -> bool:
         try:
-            return await self.run_async(
-                lambda: self._db.execute("SELECT 1").fetchone() is not None
-            )
+            return await self.run_async(lambda: self._db.execute("SELECT 1").fetchone() is not None)
         except Exception:
             return False
 
@@ -567,14 +601,17 @@ class DuckDatabase:
         def _do():
             row = self._db.execute("SELECT value FROM metadata WHERE key=?", [key]).fetchone()
             return row[0] if row else None
+
         return await self.run_async(_do)
 
     # ── Maintenance ───────────────────────────────────────────────────────────
 
     async def checkpoint(self) -> None:
         """Force DuckDB to flush and write a clean checkpoint file."""
+
         def _do():
             self._db.execute("CHECKPOINT")
+
         await self.run_async(_do)
         logger.info("duckdb checkpoint completed path=%s", self._path)
 
@@ -613,9 +650,18 @@ class DuckDatabase:
 # Tables covered by /v1/db/stats, the row-threshold alert and the altagi_db_table_rows
 # gauge (metadata is reported by table_stats but never alerted on).
 MONITORED_TABLES = (
-    "snapshots", "intelligence", "experiments", "experiment_results", "quarantine_log",
-    "extractor_runs", "agent_runs", "agent_evidence", "agent_findings", "agent_finding_issues",
-    "ops_alerts", "ops_alert_events",
+    "snapshots",
+    "intelligence",
+    "experiments",
+    "experiment_results",
+    "quarantine_log",
+    "extractor_runs",
+    "agent_runs",
+    "agent_evidence",
+    "agent_findings",
+    "agent_finding_issues",
+    "ops_alerts",
+    "ops_alert_events",
 )
 
 _duck: DuckDatabase | None = None
@@ -677,10 +723,7 @@ def complete_generation(
 def get_generation_registry() -> list[dict]:
     """Return active (non-stale) generation entries, purging expired ones."""
     now = _time.monotonic()
-    stale = [
-        k for k, v in _GENERATION_REGISTRY.items()
-        if now - v["started_monotonic"] > _GENERATION_TTL_SECONDS
-    ]
+    stale = [k for k, v in _GENERATION_REGISTRY.items() if now - v["started_monotonic"] > _GENERATION_TTL_SECONDS]
     for k in stale:
         _GENERATION_REGISTRY.pop(k, None)
     return list(_GENERATION_REGISTRY.values())

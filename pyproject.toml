@@ -75,6 +75,8 @@ dev = [
 
 [tool.ruff]
 target-version = "py311"
+# Same as quality/ruff-expanded.toml so a plain `ruff format` matches the ratchet gate.
+line-length = 120
 extend-exclude = ["vendor"]
 
 [tool.ruff.lint]

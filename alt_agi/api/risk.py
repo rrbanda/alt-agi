@@ -12,6 +12,7 @@ across restarts. The actor is always the authenticated principal — any
 ``set_by`` in the request body is ignored. If the persisted state cannot be read,
 ``/status`` returns 503, which strategy engines must treat as a halt.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -45,7 +46,9 @@ async def load_halt_state(db: DuckDatabase | None = None, *, force: bool = False
             if not state["trading_allowed"]:
                 logger.warning(
                     "risk: trading HALTED (persisted) reason=%r set_by=%s halted_at=%s",
-                    state["halt_reason"], state["set_by"], state["halted_at"],
+                    state["halt_reason"],
+                    state["set_by"],
+                    state["halted_at"],
                 )
         return dict(_cache["state"])
 
@@ -54,12 +57,17 @@ async def _apply(halt: bool, reason: str | None, principal: Principal, request: 
     db = get_duck()
     async with _cache_lock:
         state = await OpsRepo(db).set_halt(
-            halt=halt, reason=reason, actor=principal.name,
+            halt=halt,
+            reason=reason,
+            actor=principal.name,
             request_id=getattr(request.state, "request_id", None),
         )
         _cache.update(db=db, state=state)
     logger.warning(
-        "risk: trading %s by=%s reason=%r", "HALTED" if halt else "REINSTATED", principal.name, reason,
+        "risk: trading %s by=%s reason=%r",
+        "HALTED" if halt else "REINSTATED",
+        principal.name,
+        reason,
     )
     return state
 
@@ -99,8 +107,7 @@ async def set_halt(
     if reason is not None:
         reason = str(reason)[:500]
     state = await _apply(halt, reason, principal, request)
-    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"],
-            "set_by": state["set_by"]}
+    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"], "set_by": state["set_by"]}
 
 
 @router.post("/reinstate")
@@ -110,8 +117,7 @@ async def reinstate(
 ) -> dict:
     """Clear the trading halt (admin scope; persisted; audited)."""
     state = await _apply(False, None, principal, request)
-    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"],
-            "set_by": state["set_by"]}
+    return {"trading_allowed": state["trading_allowed"], "updated_at": state["updated_at"], "set_by": state["set_by"]}
 
 
 @router.get("/halt-events")

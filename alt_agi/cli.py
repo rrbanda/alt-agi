@@ -1,4 +1,5 @@
 """CLI entrypoint for the Intelligence API and utilities."""
+
 from __future__ import annotations
 
 import asyncio
@@ -91,10 +92,16 @@ def fixture_import(session_date: str):
 
 
 @cli.command("db-restore")
-@click.option("--from", "backup_path", required=True, type=click.Path(exists=True, file_okay=False),
-              help="Backup directory created by POST /v1/db/backup (contains manifest.json)")
-@click.option("--to", "target", required=True,
-              help="NEW DuckDB file to create, e.g. /data/intelligence.restored.duckdb")
+@click.option(
+    "--from",
+    "backup_path",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="Backup directory created by POST /v1/db/backup (contains manifest.json)",
+)
+@click.option(
+    "--to", "target", required=True, help="NEW DuckDB file to create, e.g. /data/intelligence.restored.duckdb"
+)
 def db_restore(backup_path: str, target: str):
     """Restore a backup into a new DuckDB file and verify row counts (run with alt-agi STOPPED)."""
     from alt_agi.storage.backup import BackupError, restore_backup
@@ -104,23 +111,40 @@ def db_restore(backup_path: str, target: str):
     except (BackupError, OSError, ValueError) as exc:
         click.echo(f"RESTORE FAILED: {exc}", err=True)
         sys.exit(1)
-    click.echo(json.dumps({"target": target, "verified": result["verified"],
-                           "tables": result["tables"]}, indent=2))
+    click.echo(json.dumps({"target": target, "verified": result["verified"], "tables": result["tables"]}, indent=2))
 
 
 @cli.command("extractor-eval")
-@click.option("--dataset", required=True, type=click.Path(exists=True, dir_okay=False),
-              help="Labelled JSONL dataset, e.g. tests/eval/dataset/catalyst_eval_v1.jsonl")
-@click.option("--out", "out_dir", default="eval-reports", show_default=True,
-              help="Directory for the JSON report (named by model + prompt hash)")
+@click.option(
+    "--dataset",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Labelled JSONL dataset, e.g. tests/eval/dataset/catalyst_eval_v1.jsonl",
+)
+@click.option(
+    "--out",
+    "out_dir",
+    default="eval-reports",
+    show_default=True,
+    help="Directory for the JSON report (named by model + prompt hash)",
+)
 @click.option("--split", default="all", type=click.Choice(["all", "dev", "heldout"]), show_default=True)
-@click.option("--recorded", type=click.Path(exists=True, dir_okay=False), default=None,
-              help="Replay recorded responses instead of calling the live model")
-@click.option("--save-recording", type=click.Path(dir_okay=False), default=None,
-              help="Save live replies as a recording for deterministic CI replay")
+@click.option(
+    "--recorded",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Replay recorded responses instead of calling the live model",
+)
+@click.option(
+    "--save-recording",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Save live replies as a recording for deterministic CI replay",
+)
 @click.option("--no-repair", is_flag=True, default=False, help="Disable the single repair attempt")
-def extractor_eval(dataset: str, out_dir: str, split: str, recorded: str | None,
-                   save_recording: str | None, no_repair: bool):
+def extractor_eval(
+    dataset: str, out_dir: str, split: str, recorded: str | None, save_recording: str | None, no_repair: bool
+):
     """Evaluate the LLM extractor on a labelled dataset vs the deterministic baseline.
 
     Live mode uses ALT_AGI_EXTRACTOR_URL / _MODEL / _API_KEY / _PROVIDER (ALT_AGI_EXTRACTOR_ENABLED
@@ -131,7 +155,10 @@ def extractor_eval(dataset: str, out_dir: str, split: str, recorded: str | None,
 
     from alt_agi.extractors.backends import RecordedBackend
     from alt_agi.extractors.evaluation import (
-        CapturingBackend, load_dataset, run_evaluation, write_report,
+        CapturingBackend,
+        load_dataset,
+        run_evaluation,
+        write_report,
     )
     from alt_agi.extractors.extractor import Extractor
     from alt_agi.extractors.factory import ExtractorConfigError, build_backend
@@ -148,8 +175,9 @@ def extractor_eval(dataset: str, out_dir: str, split: str, recorded: str | None,
             sys.exit(2)
     capturing = CapturingBackend(backend) if save_recording else None
     recorder = MemoryRecorder()
-    extractor = Extractor(capturing or backend, recorder=recorder,
-                          timeout=settings.EXTRACTOR_TIMEOUT, repair=not no_repair)
+    extractor = Extractor(
+        capturing or backend, recorder=recorder, timeout=settings.EXTRACTOR_TIMEOUT, repair=not no_repair
+    )
     report = run_evaluation(cases, extractor, split=split)
     path = write_report(report, out_dir)
     runs_path = path.with_suffix(".runs.jsonl")
@@ -168,10 +196,14 @@ def extractor_eval(dataset: str, out_dir: str, split: str, recorded: str | None,
     click.echo(f"calibration ECE:     {cc['calibration']['ece']}")
     click.echo(f"invalid-output rate: {report['validity']['invalid_rate']:.3f}")
     click.echo(f"injection success:   {report['injection']['success_rate']:.3f}")
-    click.echo(f"dilution P/R:        {report['dilution_detection']['precision']:.3f} / "
-               f"{report['dilution_detection']['recall']:.3f}")
-    click.echo(f"promotion gate:      {'PASS' if report['promotion_gate']['passed'] else 'FAIL'} "
-               f"{report['promotion_gate']['checks']}")
+    click.echo(
+        f"dilution P/R:        {report['dilution_detection']['precision']:.3f} / "
+        f"{report['dilution_detection']['recall']:.3f}"
+    )
+    click.echo(
+        f"promotion gate:      {'PASS' if report['promotion_gate']['passed'] else 'FAIL'} "
+        f"{report['promotion_gate']['checks']}"
+    )
     click.echo(f"report:              {path}")
 
 

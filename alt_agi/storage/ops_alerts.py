@@ -10,6 +10,7 @@
 
 All methods run on the DuckDB writer thread via ``DuckDatabase.run_async``.
 """
+
 from __future__ import annotations
 
 import json
@@ -83,9 +84,24 @@ def _loads(v: Any) -> Any:
     return v
 
 
-_ALERT_COLS = ("fingerprint", "source", "alertname", "severity", "status", "environment", "labels",
-               "annotations", "summary", "starts_at", "ends_at", "first_seen", "last_seen",
-               "last_notified", "notification_count", "resolved_reason")
+_ALERT_COLS = (
+    "fingerprint",
+    "source",
+    "alertname",
+    "severity",
+    "status",
+    "environment",
+    "labels",
+    "annotations",
+    "summary",
+    "starts_at",
+    "ends_at",
+    "first_seen",
+    "last_seen",
+    "last_notified",
+    "notification_count",
+    "resolved_reason",
+)
 
 
 def _row(r: tuple) -> dict[str, Any]:
@@ -99,9 +115,15 @@ class OpsAlertRepo:
     def __init__(self, db: DuckDatabase) -> None:
         self._db = db
 
-    async def upsert(self, alerts: list[dict[str, Any]], *, received_by: str,
-                     group_key: str | None, now: datetime,
-                     refresh_window: timedelta | None = None) -> list[dict[str, Any]]:
+    async def upsert(
+        self,
+        alerts: list[dict[str, Any]],
+        *,
+        received_by: str,
+        group_key: str | None,
+        now: datetime,
+        refresh_window: timedelta | None = None,
+    ) -> list[dict[str, Any]]:
         """Apply notifications atomically; return one result per alert:
         ``{"alert": <row>, "changed": bool, "duplicate": bool}`` — changed = new, status flip or severity change
         (the caller publishes SSE only for those).
@@ -111,6 +133,7 @@ class OpsAlertRepo:
         ``refresh_window`` (worker alerts): a repeat of a still-firing alert within the
         window is a duplicate — last_seen/ends_at are extended, nothing else changes.
         """
+
         def _do() -> list[dict[str, Any]]:
             conn = self._db._db
             out: list[dict[str, Any]] = []
@@ -119,7 +142,8 @@ class OpsAlertRepo:
                 for a in alerts:
                     cur = conn.execute(
                         "SELECT status, severity, starts_at, ends_at, annotations FROM ops_alerts WHERE fingerprint = ?",
-                        [a["fingerprint"]]).fetchone()
+                        [a["fingerprint"]],
+                    ).fetchone()
                     labels = json.dumps(a.get("labels") or {})
                     annotations = json.dumps(a.get("annotations") or {})
                     duplicate = ignored = replay = False
@@ -127,48 +151,89 @@ class OpsAlertRepo:
                         prev_status, _, prev_starts, prev_ends, prev_ann = cur
                         # Exact idempotent replay (Alertmanager repeat_interval re-send): same
                         # occurrence AND same annotations — changed annotations are an update.
-                        replay = (prev_status == a["status"] and prev_starts == a.get("starts_at")
-                                  and prev_ends == a.get("ends_at")
-                                  and (_loads(prev_ann) or {}) == (a.get("annotations") or {}))
+                        replay = (
+                            prev_status == a["status"]
+                            and prev_starts == a.get("starts_at")
+                            and prev_ends == a.get("ends_at")
+                            and (_loads(prev_ann) or {}) == (a.get("annotations") or {})
+                        )
                         # Out-of-order delivery: a firing notification for an occurrence that
                         # already resolved (startsAt <= stored endsAt) must not re-open it.
-                        ignored = (prev_status == "resolved" and a["status"] == "firing"
-                                   and prev_ends is not None and a.get("starts_at") is not None
-                                   and a["starts_at"] <= prev_ends)
+                        ignored = (
+                            prev_status == "resolved"
+                            and a["status"] == "firing"
+                            and prev_ends is not None
+                            and a.get("starts_at") is not None
+                            and a["starts_at"] <= prev_ends
+                        )
                     if not replay:
                         conn.execute(
                             "INSERT INTO ops_alert_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            [str(uuid.uuid4()), now, a["source"], a["fingerprint"], a["alertname"],
-                             a["severity"], a["status"], group_key, received_by,
-                             json.dumps(a.get("payload") or {}, default=str)[:16384]])
+                            [
+                                str(uuid.uuid4()),
+                                now,
+                                a["source"],
+                                a["fingerprint"],
+                                a["alertname"],
+                                a["severity"],
+                                a["status"],
+                                group_key,
+                                received_by,
+                                json.dumps(a.get("payload") or {}, default=str)[:16384],
+                            ],
+                        )
                     if cur is None:
                         changed = True
                         conn.execute(
                             f"INSERT INTO ops_alerts ({', '.join(_ALERT_COLS)}) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
-                            [a["fingerprint"], a["source"], a["alertname"], a["severity"], a["status"],
-                             a.get("environment"), labels, annotations, a.get("summary"),
-                             a.get("starts_at"), a.get("ends_at"), now, now, now,
-                             "notified" if a["status"] == "resolved" else None])
+                            [
+                                a["fingerprint"],
+                                a["source"],
+                                a["alertname"],
+                                a["severity"],
+                                a["status"],
+                                a.get("environment"),
+                                labels,
+                                annotations,
+                                a.get("summary"),
+                                a.get("starts_at"),
+                                a.get("ends_at"),
+                                now,
+                                now,
+                                now,
+                                "notified" if a["status"] == "resolved" else None,
+                            ],
+                        )
                     elif ignored:
                         changed = False
                     elif replay:
                         changed = False
                         # Still seen: keeps the staleness sweep from resolving a live alert.
-                        conn.execute("UPDATE ops_alerts SET last_seen = ?, "
-                                     "notification_count = notification_count + 1 WHERE fingerprint = ?",
-                                     [now, a["fingerprint"]])
+                        conn.execute(
+                            "UPDATE ops_alerts SET last_seen = ?, "
+                            "notification_count = notification_count + 1 WHERE fingerprint = ?",
+                            [now, a["fingerprint"]],
+                        )
                     else:
                         prev_status, prev_sev, _, prev_ends, _ = cur
-                        duplicate = (refresh_window is not None and prev_status == "firing"
-                                     and a["status"] == "firing" and prev_ends is not None
-                                     and prev_ends > now)
+                        duplicate = (
+                            refresh_window is not None
+                            and prev_status == "firing"
+                            and a["status"] == "firing"
+                            and prev_ends is not None
+                            and prev_ends > now
+                        )
                         # Re-fire after resolution (or, for TTL alerts, after the TTL lapsed
                         # but before the sweeper resolved it) restarts the alert.
-                        refire = a["status"] == "firing" and not duplicate and (
-                            prev_status == "resolved" or refresh_window is not None)
-                        changed = (not duplicate) and (refire or prev_status != a["status"]
-                                                       or prev_sev != a["severity"])
+                        refire = (
+                            a["status"] == "firing"
+                            and not duplicate
+                            and (prev_status == "resolved" or refresh_window is not None)
+                        )
+                        changed = (not duplicate) and (
+                            refire or prev_status != a["status"] or prev_sev != a["severity"]
+                        )
                         take_start = refresh_window is None or refire
                         conn.execute(
                             "UPDATE ops_alerts SET severity = ?, status = ?, environment = ?, labels = ?, "
@@ -178,14 +243,35 @@ class OpsAlertRepo:
                             "last_notified = CASE WHEN ? THEN ? ELSE last_notified END, "
                             "notification_count = notification_count + 1, resolved_reason = ? "
                             "WHERE fingerprint = ?",
-                            [a["severity"], a["status"], a.get("environment"), labels, annotations,
-                             a.get("summary"), take_start, a.get("starts_at"),
-                             a.get("ends_at"), now, changed, now,
-                             "notified" if a["status"] == "resolved" else None, a["fingerprint"]])
-                    row = conn.execute(f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts "
-                                       "WHERE fingerprint = ?", [a["fingerprint"]]).fetchone()
-                    out.append({"alert": _row(row), "changed": changed, "duplicate": duplicate,
-                                "ignored": ignored, "replay": replay})
+                            [
+                                a["severity"],
+                                a["status"],
+                                a.get("environment"),
+                                labels,
+                                annotations,
+                                a.get("summary"),
+                                take_start,
+                                a.get("starts_at"),
+                                a.get("ends_at"),
+                                now,
+                                changed,
+                                now,
+                                "notified" if a["status"] == "resolved" else None,
+                                a["fingerprint"],
+                            ],
+                        )
+                    row = conn.execute(
+                        f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts WHERE fingerprint = ?", [a["fingerprint"]]
+                    ).fetchone()
+                    out.append(
+                        {
+                            "alert": _row(row),
+                            "changed": changed,
+                            "duplicate": duplicate,
+                            "ignored": ignored,
+                            "replay": replay,
+                        }
+                    )
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -194,24 +280,44 @@ class OpsAlertRepo:
                     pass
                 raise
             return out
+
         return await self._db.run_async(_do)
 
-    async def record_heartbeat(self, *, source: str, received_by: str, now: datetime,
-                               payload: dict[str, Any], group_key: str | None,
-                               beat: bool = True) -> None:
+    async def record_heartbeat(
+        self,
+        *,
+        source: str,
+        received_by: str,
+        now: datetime,
+        payload: dict[str, Any],
+        group_key: str | None,
+        beat: bool = True,
+    ) -> None:
         """Log a Watchdog notification; ``beat`` (firing) also refreshes the heartbeat."""
+
         def _do() -> None:
             conn = self._db._db
             conn.execute("BEGIN")
             try:
                 conn.execute(
                     "INSERT INTO ops_alert_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [str(uuid.uuid4()), now, source, payload.get("fingerprint") or "watchdog",
-                     "Watchdog", "none", payload.get("status") or "firing", group_key, received_by,
-                     json.dumps(payload, default=str)[:16384]])
+                    [
+                        str(uuid.uuid4()),
+                        now,
+                        source,
+                        payload.get("fingerprint") or "watchdog",
+                        "Watchdog",
+                        "none",
+                        payload.get("status") or "firing",
+                        group_key,
+                        received_by,
+                        json.dumps(payload, default=str)[:16384],
+                    ],
+                )
                 if beat:
-                    conn.execute("INSERT OR REPLACE INTO ops_monitoring_heartbeat VALUES (?, ?, ?)",
-                                 [source, now, received_by])
+                    conn.execute(
+                        "INSERT OR REPLACE INTO ops_monitoring_heartbeat VALUES (?, ?, ?)", [source, now, received_by]
+                    )
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -219,27 +325,32 @@ class OpsAlertRepo:
                 except Exception:
                     pass
                 raise
+
         await self._db.run_async(_do)
 
     async def heartbeat(self) -> datetime | None:
         def _do() -> datetime | None:
             row = self._db._db.execute("SELECT max(heartbeat_at) FROM ops_monitoring_heartbeat").fetchone()
             return row[0] if row else None
+
         return await self._db.run_async(_do)
 
     async def expire_worker_alerts(self, now: datetime) -> list[dict[str, Any]]:
         """Resolve firing worker alerts whose TTL (ends_at) has passed; returns the rows."""
+
         def _do() -> list[dict[str, Any]]:
             conn = self._db._db
             rows = conn.execute(
                 f"UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'ttl', last_notified = ? "
                 "WHERE source = 'worker' AND status = 'firing' AND ends_at IS NOT NULL AND ends_at <= ? "
-                f"RETURNING {', '.join(_ALERT_COLS)}", [now, now]).fetchall()
+                f"RETURNING {', '.join(_ALERT_COLS)}",
+                [now, now],
+            ).fetchall()
             return [_row(r) for r in rows]
+
         return await self._db.run_async(_do)
 
-    async def expire_stale_alertmanager_alerts(self, now: datetime,
-                                               stale_after: timedelta) -> list[dict[str, Any]]:
+    async def expire_stale_alertmanager_alerts(self, now: datetime, stale_after: timedelta) -> list[dict[str, Any]]:
         """Resolve firing Alertmanager alerts not re-notified within ``stale_after`` (a lost
         resolve notification must not leave an alert firing forever)."""
         cutoff = now - stale_after
@@ -248,19 +359,31 @@ class OpsAlertRepo:
             rows = self._db._db.execute(
                 "UPDATE ops_alerts SET status = 'resolved', resolved_reason = 'stale', ends_at = ?, "
                 "last_notified = ? WHERE source = 'alertmanager' AND status = 'firing' AND last_seen < ? "
-                f"RETURNING {', '.join(_ALERT_COLS)}", [now, now, cutoff]).fetchall()
+                f"RETURNING {', '.join(_ALERT_COLS)}",
+                [now, now, cutoff],
+            ).fetchall()
             return [_row(r) for r in rows]
+
         return await self._db.run_async(_do)
 
-    async def list(self, *, status: str = "firing", severities: list[str] | None = None,
-                   since: datetime | None = None, limit: int = 100,
-                   environments: frozenset[str] | None = None) -> list[dict[str, Any]]:
+    async def list(
+        self,
+        *,
+        status: str = "firing",
+        severities: list[str] | None = None,
+        since: datetime | None = None,
+        limit: int = 100,
+        environments: frozenset[str] | None = None,
+    ) -> list[dict[str, Any]]:
         where, params = self._filters(status, severities, since, environments)
-        sql = (f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts {where} "
-               "ORDER BY (status = 'firing') DESC, last_seen DESC, fingerprint LIMIT ?")
+        sql = (
+            f"SELECT {', '.join(_ALERT_COLS)} FROM ops_alerts {where} "
+            "ORDER BY (status = 'firing') DESC, last_seen DESC, fingerprint LIMIT ?"
+        )
 
         def _do() -> list[dict[str, Any]]:
             return [_row(r) for r in self._db._db.execute(sql, [*params, limit]).fetchall()]
+
         return await self._db.run_async(_do)
 
     async def firing_counts(self, environments: frozenset[str] | None = None) -> dict[str, int]:
@@ -268,14 +391,16 @@ class OpsAlertRepo:
 
         def _do() -> dict[str, int]:
             rows = self._db._db.execute(
-                f"SELECT severity, count(*) FROM ops_alerts {where} GROUP BY severity ORDER BY severity",
-                params).fetchall()
+                f"SELECT severity, count(*) FROM ops_alerts {where} GROUP BY severity ORDER BY severity", params
+            ).fetchall()
             return {r[0]: int(r[1]) for r in rows}
+
         return await self._db.run_async(_do)
 
     @staticmethod
-    def _filters(status: str, severities: list[str] | None, since: datetime | None,
-                 environments: frozenset[str] | None) -> tuple[str, list[Any]]:
+    def _filters(
+        status: str, severities: list[str] | None, since: datetime | None, environments: frozenset[str] | None
+    ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
         if status in ("firing", "resolved"):
@@ -294,8 +419,14 @@ class OpsAlertRepo:
             params.extend(allowed)
         return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
 
-    async def purge(self, *, event_retention_days: int | None, resolved_retention_days: int | None,
-                    dry_run: bool, now: datetime | None = None) -> dict[str, Any]:
+    async def purge(
+        self,
+        *,
+        event_retention_days: int | None,
+        resolved_retention_days: int | None,
+        dry_run: bool,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
         """Delete notification-log rows and resolved alerts older than their windows
         (None disables a category). Firing alerts and the heartbeat are never purged."""
         now = now or datetime.now(timezone.utc)
@@ -305,17 +436,27 @@ class OpsAlertRepo:
 
         def _do() -> dict[str, Any]:
             conn = self._db._db
-            n_ev = (int(conn.execute("SELECT count(*) FROM ops_alert_events WHERE received_at < ?",
-                                     [ev_cut]).fetchone()[0]) if ev_cut else 0)
-            n_res = (int(conn.execute(f"SELECT count(*) FROM ops_alerts WHERE {res_pred}",
-                                      [res_cut, res_cut]).fetchone()[0]) if res_cut else 0)
+            n_ev = (
+                int(conn.execute("SELECT count(*) FROM ops_alert_events WHERE received_at < ?", [ev_cut]).fetchone()[0])
+                if ev_cut
+                else 0
+            )
+            n_res = (
+                int(conn.execute(f"SELECT count(*) FROM ops_alerts WHERE {res_pred}", [res_cut, res_cut]).fetchone()[0])
+                if res_cut
+                else 0
+            )
             total = n_ev + n_res
-            disabled = [c for c, cut in (("ops_alert_events", ev_cut), ("ops_alerts_resolved", res_cut))
-                        if cut is None]
+            disabled = [c for c, cut in (("ops_alert_events", ev_cut), ("ops_alerts_resolved", res_cut)) if cut is None]
             if dry_run:
-                return {"dry_run": True, "ops_alert_events_eligible": n_ev,
-                        "ops_alerts_resolved_eligible": n_res, "total_eligible": total,
-                        "deleted": 0, "disabled_categories": disabled}
+                return {
+                    "dry_run": True,
+                    "ops_alert_events_eligible": n_ev,
+                    "ops_alerts_resolved_eligible": n_res,
+                    "total_eligible": total,
+                    "deleted": 0,
+                    "disabled_categories": disabled,
+                }
             conn.execute("BEGIN")
             try:
                 if ev_cut:
@@ -329,7 +470,12 @@ class OpsAlertRepo:
                 except Exception:
                     pass
                 raise
-            return {"dry_run": False, "ops_alert_events_deleted": n_ev,
-                    "ops_alerts_resolved_deleted": n_res, "total_deleted": total,
-                    "disabled_categories": disabled}
+            return {
+                "dry_run": False,
+                "ops_alert_events_deleted": n_ev,
+                "ops_alerts_resolved_deleted": n_res,
+                "total_deleted": total,
+                "disabled_categories": disabled,
+            }
+
         return await self._db.run_async(_do)

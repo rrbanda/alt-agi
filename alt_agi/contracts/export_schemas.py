@@ -2,6 +2,7 @@
 
 Run: python -m alt_agi.contracts.export_schemas
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -9,14 +10,25 @@ import json
 from pathlib import Path
 
 from alt_agi.contracts.core import (
-    SourceSnapshot, IntelligenceRecord, MarketRegimeAssessment,
-    CatalystAssessment, CandidateRanking, PortfolioContext,
-    StrategyProfileRecommendation, ExecutionProfileRecommendation,
-    ExperimentSpecification, ExperimentResult,
-    IntelligenceConsumptionEvent, TradeOutcomeFeedback,
-    PremktScanResult, PerformanceEvaluation,
-    TradeSignal, PositionSizeRecommendation, ExecutionAnalysis,
-    EventCalendar, EligibilityAssessment,
+    SourceSnapshot,
+    IntelligenceRecord,
+    MarketRegimeAssessment,
+    CatalystAssessment,
+    CandidateRanking,
+    PortfolioContext,
+    StrategyProfileRecommendation,
+    ExecutionProfileRecommendation,
+    ExperimentSpecification,
+    ExperimentResult,
+    IntelligenceConsumptionEvent,
+    TradeOutcomeFeedback,
+    PremktScanResult,
+    PerformanceEvaluation,
+    TradeSignal,
+    PositionSizeRecommendation,
+    ExecutionAnalysis,
+    EventCalendar,
+    EligibilityAssessment,
 )
 from alt_agi.contracts.advisory import AdvisoryAnalysis, CopilotAnswer
 from alt_agi.contracts.experiments import ExperimentCatalog, RunnerResult

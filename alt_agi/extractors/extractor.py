@@ -10,6 +10,7 @@ with ``valid=False`` and an error, so the deterministic path is unaffected.
 An outcome is only usable as a feature when ``usable`` is true: valid AND its
 provenance row was recorded.
 """
+
 from __future__ import annotations
 
 import json
@@ -191,27 +192,37 @@ class Extractor:
 
     # ── internals ─────────────────────────────────────────────────────────────
 
-    def _call(self, task: ExtractorTask, messages: list[dict[str, str]],
-              inp: ExtractionInput, meta: dict[str, Any]) -> BackendResponse:
+    def _call(
+        self, task: ExtractorTask, messages: list[dict[str, str]], inp: ExtractionInput, meta: dict[str, Any]
+    ) -> BackendResponse:
         req = BackendRequest(
-            task_name=task.name, messages=messages, json_schema=task.json_schema(),
-            schema_name=task.name, extraction_input=inp, timeout=self.timeout, metadata=meta,
+            task_name=task.name,
+            messages=messages,
+            json_schema=task.json_schema(),
+            schema_name=task.name,
+            extraction_input=inp,
+            timeout=self.timeout,
+            metadata=meta,
         )
         t0 = time.monotonic()
         fut = _CALL_POOL.submit(self.backend.complete, req)
         try:
             return fut.result(timeout=self.timeout + 0.5)
         except FutureTimeout:
-            return BackendResponse("", "", self.backend.model,
-                                   int((time.monotonic() - t0) * 1000), error="timeout")
+            return BackendResponse("", "", self.backend.model, int((time.monotonic() - t0) * 1000), error="timeout")
         except Exception as exc:
-            return BackendResponse("", "", self.backend.model,
-                                   int((time.monotonic() - t0) * 1000),
-                                   error=f"backend error: {type(exc).__name__}")
+            return BackendResponse(
+                "",
+                "",
+                self.backend.model,
+                int((time.monotonic() - t0) * 1000),
+                error=f"backend error: {type(exc).__name__}",
+            )
 
     @staticmethod
-    def _validate(task: ExtractorTask, inp: ExtractionInput,
-                  content: str) -> tuple[dict[str, Any] | None, list[str], list[str]]:
+    def _validate(
+        task: ExtractorTask, inp: ExtractionInput, content: str
+    ) -> tuple[dict[str, Any] | None, list[str], list[str]]:
         try:
             data = _parse_json(content)
         except (json.JSONDecodeError, TypeError) as exc:
@@ -225,7 +236,9 @@ class Extractor:
             return None, [], [f"schema violation: {m}" for m in msgs]
         errors = list(task.semantic_check(out))
         cit_errors, flags = validate_citations(
-            list(out.evidence_ids), list(out.suspected_injection_ids), inp.items,
+            list(out.evidence_ids),
+            list(out.suspected_injection_ids),
+            inp.items,
             require_evidence=task.requires_evidence(out),
         )
         errors.extend(cit_errors)

@@ -1,4 +1,5 @@
 """Deterministic candidate ranking — normalization, weighted scoring, feature contributions."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -42,7 +43,7 @@ def percentile_normalize(values: Sequence[float | Decimal], *, invert: bool = Fa
         j = i
         while j + 1 < n and vals[order[j + 1]] == vals[order[i]]:
             j += 1
-        avg = _d(i + j) / 2          # average 0-based rank for the tie group
+        avg = _d(i + j) / 2  # average 0-based rank for the tie group
         for k in range(i, j + 1):
             ranks[order[k]] = avg
         i = j + 1
@@ -64,14 +65,9 @@ def weighted_score(features: dict[str, Decimal], weights: dict[str, Decimal]) ->
     return score
 
 
-def feature_contributions(
-    features: dict[str, Decimal], weights: dict[str, Decimal]
-) -> dict[str, float]:
+def feature_contributions(features: dict[str, Decimal], weights: dict[str, Decimal]) -> dict[str, float]:
     """Signed contribution of each feature to the total weighted score."""
-    return {
-        name: float(features.get(name, Decimal(0)) * weight)
-        for name, weight in weights.items()
-    }
+    return {name: float(features.get(name, Decimal(0)) * weight) for name, weight in weights.items()}
 
 
 def rank_candidates(
@@ -132,14 +128,16 @@ def rank_candidates(
     abs_weights = {k: abs(v) for k, v in weights.items()}
     for i, cand in enumerate(candidates):
         score = weighted_score(normed[i], abs_weights)
-        scored.append({
-            "symbol": cand["symbol"],
-            "baseline_rank": cand.get("baseline_rank", i + 1),
-            "score": score,
-            "raw_features": {k: float(v) for k, v in raw[i].items()},
-            "normalized_features": {k: float(v) for k, v in normed[i].items()},
-            "feature_contributions": feature_contributions(normed[i], abs_weights),
-        })
+        scored.append(
+            {
+                "symbol": cand["symbol"],
+                "baseline_rank": cand.get("baseline_rank", i + 1),
+                "score": score,
+                "raw_features": {k: float(v) for k, v in raw[i].items()},
+                "normalized_features": {k: float(v) for k, v in normed[i].items()},
+                "feature_contributions": feature_contributions(normed[i], abs_weights),
+            }
+        )
 
     # Sort descending score, ties broken by baseline_rank ascending
     scored.sort(key=lambda x: (-float(x["score"]), x["baseline_rank"]))

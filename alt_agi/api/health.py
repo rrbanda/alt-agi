@@ -35,6 +35,7 @@ async def health() -> dict:
     # Agent tier: cached gateway probe only — /health never calls the gateway, and the
     # tier's state never changes alt-agi's own status.
     from alt_agi.agent_tier import gateway  # noqa: PLC0415
+
     gw = gateway.cached()
     agent_tier = {
         "required": settings.agent_required,
@@ -181,9 +182,7 @@ async def trading_ready(
             )
     else:
         checks["candidate_ranking"] = {"ok": False}
-        blockers.append(
-            "NO_CANDIDATE_RANKING_TODAY — pipeline has not produced opportunity-ranking for this session"
-        )
+        blockers.append("NO_CANDIDATE_RANKING_TODAY — pipeline has not produced opportunity-ranking for this session")
 
     # 5. Pre-market scan (informational — not a blocker, pipeline is fail-open on missing gap data)
     premarket_records = await intel_repo.list(

@@ -31,6 +31,7 @@ Response:
     }
   }
 """
+
 from __future__ import annotations
 
 import logging
@@ -49,6 +50,7 @@ _DEFAULT_TIMEOUT = 10.0
 @dataclass
 class DecisionResult:
     """Result of one Decision question."""
+
     question_id: str
     label: str
     confidence: float

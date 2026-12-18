@@ -24,6 +24,7 @@ resulting EventCalendar is point-in-time: it states what was known when.
 Parsers are pure functions over the raw payload so tests can run on recorded
 fixtures without network access.
 """
+
 from __future__ import annotations
 
 import html as _html
@@ -47,15 +48,37 @@ CENSUS_URL = "https://www.census.gov/economic-indicators/calendar-listview.html"
 _CACHE = TTLCache(ttl=12 * 3600.0, fail_ttl=900.0)
 _ABSENCE = "scheduled macro events"
 
-_MONTHS = {m: i for i, m in enumerate(
-    ["january", "february", "march", "april", "may", "june", "july", "august",
-     "september", "october", "november", "december"], start=1)}
+_MONTHS = {
+    m: i
+    for i, m in enumerate(
+        [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ],
+        start=1,
+    )
+}
 _MONTH_ABBR = {k[:3]: v for k, v in _MONTHS.items()}
 
 
 def _event(
-    event_type: str, title: str, when: datetime, importance: str,
-    source: str, source_url: str, retrieved_at: datetime,
+    event_type: str,
+    title: str,
+    when: datetime,
+    importance: str,
+    source: str,
+    source_url: str,
+    retrieved_at: datetime,
 ) -> dict[str, Any]:
     local = when.astimezone(ET)
     return {
@@ -112,8 +135,9 @@ def parse_fed_calendar_json(data: Any, retrieved_at: datetime) -> list[dict[str,
         desc = " ".join(desc.split())
         if desc and kind[0] != "FOMC_PRESS_CONFERENCE":
             title = f"{title} ({desc})"
-        events.append(_event(kind[0], title, when, kind[1], "federalreserve.gov calendar.json",
-                             FED_JSON_URL, retrieved_at))
+        events.append(
+            _event(kind[0], title, when, kind[1], "federalreserve.gov calendar.json", FED_JSON_URL, retrieved_at)
+        )
     return events
 
 
@@ -123,11 +147,12 @@ def parse_fomc_meetings_html(text: str, retrieved_at: datetime) -> list[dict[str
     headers = list(re.finditer(r"(\d{4}) FOMC Meetings", text))
     for idx, hdr in enumerate(headers):
         year = int(hdr.group(1))
-        segment = text[hdr.end(): headers[idx + 1].start() if idx + 1 < len(headers) else len(text)]
+        segment = text[hdr.end() : headers[idx + 1].start() if idx + 1 < len(headers) else len(text)]
         for m in re.finditer(
             r"fomc-meeting__month[^>]*>\s*<strong>([^<]+)</strong>.*?"
             r"fomc-meeting__date[^>]*>([^<]+)</div>",
-            segment, re.S,
+            segment,
+            re.S,
         ):
             month_label, day_label = m.group(1).strip(), m.group(2).strip()
             if "notation" in day_label.lower():
@@ -143,10 +168,17 @@ def parse_fomc_meetings_html(text: str, retrieved_at: datetime) -> list[dict[str
             except ValueError:
                 continue
             sep = " (SEP)" if "*" in day_label else ""
-            events.append(_event(
-                "FOMC_DECISION", f"FOMC Meeting {month_label} {day_label.rstrip('*')}{sep}",
-                when, "HIGH", "federalreserve.gov FOMC calendar", FED_HTML_URL, retrieved_at,
-            ))
+            events.append(
+                _event(
+                    "FOMC_DECISION",
+                    f"FOMC Meeting {month_label} {day_label.rstrip('*')}{sep}",
+                    when,
+                    "HIGH",
+                    "federalreserve.gov FOMC calendar",
+                    FED_HTML_URL,
+                    retrieved_at,
+                )
+            )
     return events
 
 
@@ -157,6 +189,7 @@ def merge_fed_events(json_events: list[dict], html_events: list[dict]) -> list[d
 
 
 # ── iCalendar (BLS, BEA) ──────────────────────────────────────────────────────
+
 
 def _ics_unescape(v: str) -> str:
     return v.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
@@ -251,47 +284,75 @@ def parse_census_calendar(text: str, retrieved_at: datetime) -> list[dict[str, A
         if name.lower() != _RETAIL_NAME:
             continue
         when = datetime.strptime(key_m.group(1), "%Y%m%d%H%M").replace(tzinfo=ET)
-        events.append(_event("RETAIL_SALES", name, when, "MEDIUM", "census.gov economic indicator calendar",
-                             CENSUS_URL, retrieved_at))
+        events.append(
+            _event(
+                "RETAIL_SALES", name, when, "MEDIUM", "census.gov economic indicator calendar", CENSUS_URL, retrieved_at
+            )
+        )
     return events
 
 
 # ── Fetchers (cached) ─────────────────────────────────────────────────────────
 
+
 def _bls_user_agent() -> str:
     from alt_agi.config import settings  # noqa: PLC0415
+
     return (getattr(settings, "BLS_USER_AGENT", "") or settings.SEC_EDGAR_USER_AGENT or "").strip()
 
 
 def _load(provider: str, url: str, parse, headers: dict | None = None) -> dict[str, Any]:
     res = fetch(provider, url, headers=headers)
     if not res.ok:
-        return {"available": False, "events": [], "retrieved_at": res.retrieved_at.isoformat(),
-                "source_url": url, "error": f"{provider.upper()}_UNAVAILABLE: {res.error}",
-                "data_errors": [res.data_error(provider, absence=_ABSENCE)]}
+        return {
+            "available": False,
+            "events": [],
+            "retrieved_at": res.retrieved_at.isoformat(),
+            "source_url": url,
+            "error": f"{provider.upper()}_UNAVAILABLE: {res.error}",
+            "data_errors": [res.data_error(provider, absence=_ABSENCE)],
+        }
     try:
         events = parse(res)
     except Exception as exc:
         logger.warning("econ-calendar: %s parse failed: %s", provider, exc)
-        return {"available": False, "events": [], "retrieved_at": res.retrieved_at.isoformat(),
-                "source_url": url, "error": f"{provider.upper()}_PARSE_ERROR: {type(exc).__name__}",
-                "data_errors": [data_error(provider, "invalid", f"unparseable schedule ({type(exc).__name__})",
-                                           absence=_ABSENCE)]}
-    return {"available": True, "events": events, "retrieved_at": res.retrieved_at.isoformat(),
-            "source_url": url, "error": None, "data_errors": []}
+        return {
+            "available": False,
+            "events": [],
+            "retrieved_at": res.retrieved_at.isoformat(),
+            "source_url": url,
+            "error": f"{provider.upper()}_PARSE_ERROR: {type(exc).__name__}",
+            "data_errors": [
+                data_error(provider, "invalid", f"unparseable schedule ({type(exc).__name__})", absence=_ABSENCE)
+            ],
+        }
+    return {
+        "available": True,
+        "events": events,
+        "retrieved_at": res.retrieved_at.isoformat(),
+        "source_url": url,
+        "error": None,
+        "data_errors": [],
+    }
 
 
 def fetch_fed() -> dict[str, Any]:
-    js = _CACHE.get_or_load("fed-json", lambda: _load(
-        "fed_calendar", FED_JSON_URL, lambda r: parse_fed_calendar_json(r.json(), r.retrieved_at)))
-    ht = _CACHE.get_or_load("fed-html", lambda: _load(
-        "fed_fomc_page", FED_HTML_URL, lambda r: parse_fomc_meetings_html(r.text, r.retrieved_at)))
+    js = _CACHE.get_or_load(
+        "fed-json",
+        lambda: _load("fed_calendar", FED_JSON_URL, lambda r: parse_fed_calendar_json(r.json(), r.retrieved_at)),
+    )
+    ht = _CACHE.get_or_load(
+        "fed-html",
+        lambda: _load("fed_fomc_page", FED_HTML_URL, lambda r: parse_fomc_meetings_html(r.text, r.retrieved_at)),
+    )
     errors = [x["error"] for x in (js, ht) if x.get("error")]
     return {
         "available": js["available"] or ht["available"],
         "events": merge_fed_events(js["events"], ht["events"]),
-        "sources": [_source_entry("federalreserve.gov calendar.json", js),
-                    _source_entry("federalreserve.gov FOMC calendar", ht)],
+        "sources": [
+            _source_entry("federalreserve.gov calendar.json", js),
+            _source_entry("federalreserve.gov FOMC calendar", ht),
+        ],
         "errors": errors,
         "data_errors": [e for x in (js, ht) for e in x.get("data_errors") or []],
     }
@@ -300,43 +361,78 @@ def fetch_fed() -> dict[str, Any]:
 def fetch_bls() -> dict[str, Any]:
     ua = _bls_user_agent()
     if not ua:
-        res = {"available": False, "events": [], "retrieved_at": now_utc().isoformat(),
-               "source_url": BLS_ICS_URL,
-               "error": "BLS_SKIPPED: set ALT_AGI_BLS_USER_AGENT (contact UA) — CPI/PPI/NFP dates unavailable",
-               "data_errors": [data_error("bls_schedule", "unavailable",
-                                          "ALT_AGI_BLS_USER_AGENT is not configured", retryable=False,
-                                          absence="CPI / PPI / employment releases",
-                                          reason="not_configured")]}
+        res = {
+            "available": False,
+            "events": [],
+            "retrieved_at": now_utc().isoformat(),
+            "source_url": BLS_ICS_URL,
+            "error": "BLS_SKIPPED: set ALT_AGI_BLS_USER_AGENT (contact UA) — CPI/PPI/NFP dates unavailable",
+            "data_errors": [
+                data_error(
+                    "bls_schedule",
+                    "unavailable",
+                    "ALT_AGI_BLS_USER_AGENT is not configured",
+                    retryable=False,
+                    absence="CPI / PPI / employment releases",
+                    reason="not_configured",
+                )
+            ],
+        }
     else:
-        res = _CACHE.get_or_load("bls", lambda: _load(
-            "bls_schedule", BLS_ICS_URL,
-            lambda r: ics_events(r.text, classify_bls, "bls.gov release schedule", BLS_ICS_URL, r.retrieved_at),
-            headers={"User-Agent": ua}))
-    return {**res, "sources": [_source_entry("bls.gov release schedule", res)],
-            "errors": [res["error"]] if res.get("error") else [],
-            "data_errors": list(res.get("data_errors") or [])}
+        res = _CACHE.get_or_load(
+            "bls",
+            lambda: _load(
+                "bls_schedule",
+                BLS_ICS_URL,
+                lambda r: ics_events(r.text, classify_bls, "bls.gov release schedule", BLS_ICS_URL, r.retrieved_at),
+                headers={"User-Agent": ua},
+            ),
+        )
+    return {
+        **res,
+        "sources": [_source_entry("bls.gov release schedule", res)],
+        "errors": [res["error"]] if res.get("error") else [],
+        "data_errors": list(res.get("data_errors") or []),
+    }
 
 
 def fetch_bea() -> dict[str, Any]:
-    res = _CACHE.get_or_load("bea", lambda: _load(
-        "bea_schedule", BEA_ICS_URL,
-        lambda r: ics_events(r.text, classify_bea, "bea.gov release schedule", BEA_ICS_URL, r.retrieved_at)))
-    return {**res, "sources": [_source_entry("bea.gov release schedule", res)],
-            "errors": [res["error"]] if res.get("error") else [],
-            "data_errors": list(res.get("data_errors") or [])}
+    res = _CACHE.get_or_load(
+        "bea",
+        lambda: _load(
+            "bea_schedule",
+            BEA_ICS_URL,
+            lambda r: ics_events(r.text, classify_bea, "bea.gov release schedule", BEA_ICS_URL, r.retrieved_at),
+        ),
+    )
+    return {
+        **res,
+        "sources": [_source_entry("bea.gov release schedule", res)],
+        "errors": [res["error"]] if res.get("error") else [],
+        "data_errors": list(res.get("data_errors") or []),
+    }
 
 
 def fetch_census() -> dict[str, Any]:
-    res = _CACHE.get_or_load("census", lambda: _load(
-        "census_calendar", CENSUS_URL, lambda r: parse_census_calendar(r.text, r.retrieved_at)))
-    return {**res, "sources": [_source_entry("census.gov economic indicator calendar", res)],
-            "errors": [res["error"]] if res.get("error") else [],
-            "data_errors": list(res.get("data_errors") or [])}
+    res = _CACHE.get_or_load(
+        "census", lambda: _load("census_calendar", CENSUS_URL, lambda r: parse_census_calendar(r.text, r.retrieved_at))
+    )
+    return {
+        **res,
+        "sources": [_source_entry("census.gov economic indicator calendar", res)],
+        "errors": [res["error"]] if res.get("error") else [],
+        "data_errors": list(res.get("data_errors") or []),
+    }
 
 
 def _source_entry(name: str, res: dict[str, Any]) -> dict[str, Any]:
-    return {"name": name, "url": res.get("source_url"), "available": bool(res.get("available")),
-            "retrieved_at": res.get("retrieved_at"), "error": res.get("error")}
+    return {
+        "name": name,
+        "url": res.get("source_url"),
+        "available": bool(res.get("available")),
+        "retrieved_at": res.get("retrieved_at"),
+        "error": res.get("error"),
+    }
 
 
 def fetch_all_macro() -> list[dict[str, Any]]:
@@ -347,11 +443,22 @@ def fetch_all_macro() -> list[dict[str, Any]]:
             out.append(fn())
         except Exception as exc:  # defensive: a parser bug must not block the calendar
             logger.warning("econ-calendar: %s failed: %s", fn.__name__, exc)
-            out.append({"available": False, "events": [], "sources": [],
-                        "errors": [f"{fn.__name__.upper()}_ERROR: {type(exc).__name__}"],
-                        "data_errors": [data_error(fn.__name__.removeprefix("fetch_"), "invalid",
-                                                   f"adapter failed ({type(exc).__name__})",
-                                                   absence=_ABSENCE)]})
+            out.append(
+                {
+                    "available": False,
+                    "events": [],
+                    "sources": [],
+                    "errors": [f"{fn.__name__.upper()}_ERROR: {type(exc).__name__}"],
+                    "data_errors": [
+                        data_error(
+                            fn.__name__.removeprefix("fetch_"),
+                            "invalid",
+                            f"adapter failed ({type(exc).__name__})",
+                            absence=_ABSENCE,
+                        )
+                    ],
+                }
+            )
     return out
 
 

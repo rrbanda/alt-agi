@@ -17,6 +17,7 @@ Publish tools may only cite these ids; the stored record's ``evidence[]`` is ren
 from this ledger, never from agent-written text. Rows reference ``agent_runs.run_id``
 (no FK constraint, so purge/backup tooling can treat the table independently).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -31,9 +32,22 @@ from alt_agi.config import settings
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 _COLS = (
-    "evidence_id", "run_id", "seq", "tool", "args", "payload", "payload_sha256",
-    "payload_bytes", "payload_kept", "source", "source_reference", "as_of", "known_at",
-    "derived_from", "inputs", "recorded_at",
+    "evidence_id",
+    "run_id",
+    "seq",
+    "tool",
+    "args",
+    "payload",
+    "payload_sha256",
+    "payload_bytes",
+    "payload_kept",
+    "source",
+    "source_reference",
+    "as_of",
+    "known_at",
+    "derived_from",
+    "inputs",
+    "recorded_at",
 )
 _JSON_COLS = ("args", "payload", "derived_from", "inputs")
 
@@ -82,14 +96,20 @@ def drop_reason(entry: dict[str, Any]) -> str | None:
         return None
     size, seq = int(entry.get("payload_bytes") or 0), int(entry.get("seq") or 0)
     if size > settings.EVIDENCE_MAX_PAYLOAD_BYTES:
-        return (f"payload ({size} bytes) exceeds the per-entry cap of "
-                f"{settings.EVIDENCE_MAX_PAYLOAD_BYTES} bytes; only its digest was kept — "
-                "re-read a narrower slice")
+        return (
+            f"payload ({size} bytes) exceeds the per-entry cap of "
+            f"{settings.EVIDENCE_MAX_PAYLOAD_BYTES} bytes; only its digest was kept — "
+            "re-read a narrower slice"
+        )
     if seq > settings.EVIDENCE_MAX_ENTRIES_PER_RUN:
-        return (f"the run reached its cap of {settings.EVIDENCE_MAX_ENTRIES_PER_RUN} evidence "
-                "entries with kept payloads; this read was recorded digest-only")
-    return (f"the run reached its cap of {settings.EVIDENCE_MAX_RUN_PAYLOAD_BYTES} bytes of kept "
-            "evidence payload; this read was recorded digest-only")
+        return (
+            f"the run reached its cap of {settings.EVIDENCE_MAX_ENTRIES_PER_RUN} evidence "
+            "entries with kept payloads; this read was recorded digest-only"
+        )
+    return (
+        f"the run reached its cap of {settings.EVIDENCE_MAX_RUN_PAYLOAD_BYTES} bytes of kept "
+        "evidence payload; this read was recorded digest-only"
+    )
 
 
 def _row(row: tuple) -> dict[str, Any]:
@@ -111,10 +131,20 @@ class EvidenceLedgerRepo:
     def __init__(self, db: DuckDatabase) -> None:
         self._db = db
 
-    async def record(self, *, run_id: str, tool: str, args: dict[str, Any], payload: Any,
-                     source: str, source_reference: str, as_of: datetime | None,
-                     known_at: datetime, derived_from: list[str] | None = None,
-                     inputs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    async def record(
+        self,
+        *,
+        run_id: str,
+        tool: str,
+        args: dict[str, Any],
+        payload: Any,
+        source: str,
+        source_reference: str,
+        as_of: datetime | None,
+        known_at: datetime,
+        derived_from: list[str] | None = None,
+        inputs: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         text = canonical_json(payload)
         digest = hashlib.sha256(text.encode()).hexdigest()
         size = len(text.encode())
@@ -129,27 +159,54 @@ class EvidenceLedgerRepo:
             row = self._db._db.execute(
                 "SELECT COALESCE(MAX(seq), 0), "
                 "COALESCE(SUM(CASE WHEN payload_kept THEN payload_bytes ELSE 0 END), 0) "
-                "FROM agent_evidence WHERE run_id=?", [run_id]
+                "FROM agent_evidence WHERE run_id=?",
+                [run_id],
             ).fetchone()
             seq = int(row[0]) + 1
-            kept = (size <= max_entry and seq <= max_entries
-                    and int(row[1]) + size <= max_run_bytes)
+            kept = size <= max_entry and seq <= max_entries and int(row[1]) + size <= max_run_bytes
             evidence_id = mint_evidence_id(run_id, seq)
             self._db._db.execute(
                 f"INSERT INTO agent_evidence ({', '.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",
-                [evidence_id, run_id, seq, tool, canonical_json(args), text if kept else None,
-                 digest, size, kept, source, source_reference[:512], as_of, known_at,
-                 json.dumps(list(derived_from or [])), json.dumps(inputs or []), now],
+                [
+                    evidence_id,
+                    run_id,
+                    seq,
+                    tool,
+                    canonical_json(args),
+                    text if kept else None,
+                    digest,
+                    size,
+                    kept,
+                    source,
+                    source_reference[:512],
+                    as_of,
+                    known_at,
+                    json.dumps(list(derived_from or [])),
+                    json.dumps(inputs or []),
+                    now,
+                ],
             )
-            out = {"evidence_id": evidence_id, "run_id": run_id, "seq": seq, "tool": tool,
-                   "args": args, "payload": payload if kept else None,
-                   "payload_sha256": digest, "payload_bytes": size, "payload_kept": kept,
-                   "source": source, "source_reference": source_reference[:512],
-                   "as_of": as_of, "known_at": known_at,
-                   "derived_from": list(derived_from or []), "inputs": inputs or [],
-                   "recorded_at": now}
+            out = {
+                "evidence_id": evidence_id,
+                "run_id": run_id,
+                "seq": seq,
+                "tool": tool,
+                "args": args,
+                "payload": payload if kept else None,
+                "payload_sha256": digest,
+                "payload_bytes": size,
+                "payload_kept": kept,
+                "source": source,
+                "source_reference": source_reference[:512],
+                "as_of": as_of,
+                "known_at": known_at,
+                "derived_from": list(derived_from or []),
+                "inputs": inputs or [],
+                "recorded_at": now,
+            }
             out["drop_reason"] = drop_reason(out)
             return out
+
         return await self._db.run_async(_do)
 
     async def max_seq(self, run_id: str) -> int:
@@ -157,6 +214,7 @@ class EvidenceLedgerRepo:
             return self._db._db.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM agent_evidence WHERE run_id=?", [run_id]
             ).fetchone()
+
         return int((await self._db.run_async(_do))[0])
 
     async def get_many(self, evidence_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -166,9 +224,9 @@ class EvidenceLedgerRepo:
 
         def _do():
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_evidence "
-                f"WHERE evidence_id IN ({','.join('?' * len(ids))})", ids
+                f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE evidence_id IN ({','.join('?' * len(ids))})", ids
             ).fetchall()
+
         return {r[0]: _row(r) for r in await self._db.run_async(_do)}
 
     async def list_for_run(self, run_id: str, *, include_payload: bool = False) -> list[dict[str, Any]]:
@@ -176,6 +234,7 @@ class EvidenceLedgerRepo:
             return self._db._db.execute(
                 f"SELECT {', '.join(_COLS)} FROM agent_evidence WHERE run_id=? ORDER BY seq", [run_id]
             ).fetchall()
+
         rows = [_row(r) for r in await self._db.run_async(_do)]
         if not include_payload:
             for r in rows:
@@ -191,11 +250,18 @@ class EvidenceLedgerRepo:
 
         def _do():
             db = self._db._db
-            found = {r[0] for r in db.execute(
-                f"SELECT intelligence_id FROM intelligence WHERE intelligence_id IN ({marks})", wanted
-            ).fetchall()}
-            found |= {r[0] for r in db.execute(
-                f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({marks})", wanted
-            ).fetchall()}
+            found = {
+                r[0]
+                for r in db.execute(
+                    f"SELECT intelligence_id FROM intelligence WHERE intelligence_id IN ({marks})", wanted
+                ).fetchall()
+            }
+            found |= {
+                r[0]
+                for r in db.execute(
+                    f"SELECT snapshot_id FROM snapshots WHERE snapshot_id IN ({marks})", wanted
+                ).fetchall()
+            }
             return found
+
         return await self._db.run_async(_do)

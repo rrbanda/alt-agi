@@ -13,6 +13,7 @@ The functions take the flat *row* shape the repositories store (context fields
 flattened to top level), so a digest can be recomputed from a stored row for
 backfills and verification.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,9 +23,16 @@ from decimal import Decimal
 from typing import Any
 
 CONTEXT_FIELDS = (
-    "installation_id", "environment", "account_ref", "strategy_id",
-    "strategy_version", "config_digest", "session_id", "session_date",
-    "data_feed", "source_type",
+    "installation_id",
+    "environment",
+    "account_ref",
+    "strategy_id",
+    "strategy_version",
+    "config_digest",
+    "session_id",
+    "session_date",
+    "data_feed",
+    "source_type",
 )
 
 _EVIDENCE_TS_FIELDS = ("observed_at", "available_at")
@@ -102,8 +110,7 @@ def intelligence_digest(row: dict[str, Any]) -> str:
         "skill_name": _s(row.get("skill_name")),
         "skill_version": _s(row.get("skill_version")),
         "model_id": _s(row.get("model_id")),
-        "context": {f: row.get(f) if f in ("session_id", "session_date") else _s(row.get(f))
-                    for f in CONTEXT_FIELDS},
+        "context": {f: row.get(f) if f in ("session_id", "session_date") else _s(row.get(f)) for f in CONTEXT_FIELDS},
         "input_snapshot_ids": _load_json(row.get("input_snapshot_ids"), []),
         "as_of": norm_ts(row.get("as_of")),
         "valid_until": norm_ts(row.get("valid_until")),
@@ -132,8 +139,7 @@ def snapshot_digest(row: dict[str, Any]) -> str:
     doc = {
         "snapshot_id": _s(row.get("snapshot_id")),
         "snapshot_type": _s(row.get("snapshot_type")),
-        "context": {f: row.get(f) if f in ("session_id", "session_date") else _s(row.get(f))
-                    for f in CONTEXT_FIELDS},
+        "context": {f: row.get(f) if f in ("session_id", "session_date") else _s(row.get(f)) for f in CONTEXT_FIELDS},
         "quality": _s(row.get("quality")),
         "observed_at": norm_ts(row.get("observed_at")),
         "available_at": norm_ts(row.get("available_at")),

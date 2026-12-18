@@ -4,6 +4,7 @@ One row per agent-tier run. Rows are created before the run is submitted to the
 gateway (status ``queued``) so every write the run makes can be checked against an
 existing, active run, and updated once with the captured result.
 """
+
 from __future__ import annotations
 
 import json
@@ -27,24 +28,46 @@ def run_tokens(usage: Any) -> int:
             return max(0, int(usage.get(key) or 0))
         except (TypeError, ValueError):
             return 0
+
     total = _n("total_tokens")
     if total:
         return total
     return (_n("input_tokens") or _n("prompt_tokens")) + (_n("output_tokens") or _n("completion_tokens"))
 
+
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = (
-    "completed", "failed", "cancelled", "interrupted", "timeout",
-    "approval_denied", "error",
-    "skipped",   # never submitted (e.g. daily token budget exhausted); reason in ``error``
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "timeout",
+    "approval_denied",
+    "error",
+    "skipped",  # never submitted (e.g. daily token budget exhausted); reason in ``error``
 )
 
 _JSON_COLS = ("args", "usage", "runtime", "tools_called", "produced_record_ids", "outcome_detail")
 _COLS = (
-    "run_id", "harness_run_id", "skill", "trigger", "args", "session_date", "status",
-    "started_at", "finished_at", "usage", "runtime", "tools_called", "skill_loaded",
-    "verified", "error", "produced_record_ids", "requested_by",
-    "outcome", "outcome_detail",          # migration 11: published | no_op (+ reason/evidence)
+    "run_id",
+    "harness_run_id",
+    "skill",
+    "trigger",
+    "args",
+    "session_date",
+    "status",
+    "started_at",
+    "finished_at",
+    "usage",
+    "runtime",
+    "tools_called",
+    "skill_loaded",
+    "verified",
+    "error",
+    "produced_record_ids",
+    "requested_by",
+    "outcome",
+    "outcome_detail",  # migration 11: published | no_op (+ reason/evidence)
 )
 
 # Error prefixes of attempts that never reached the agent (retryable, M1).
@@ -71,7 +94,8 @@ def is_retryable_attempt(row: dict[str, Any]) -> bool:
     if err.startswith(GATEWAY_LOST_PREFIX):
         return not row.get("produced_record_ids")
     return not row.get("harness_run_id") and (
-        err.startswith(SUBMIT_FAILED_PREFIX) or err.startswith(SUBMIT_HTTP_PREFIX))
+        err.startswith(SUBMIT_FAILED_PREFIX) or err.startswith(SUBMIT_HTTP_PREFIX)
+    )
 
 
 def _now() -> datetime:
@@ -97,30 +121,72 @@ class AgentRunRepo:
     def __init__(self, db: DuckDatabase) -> None:
         self._db = db
 
-    async def create(self, *, run_id: str, skill: str, trigger: str, args: dict[str, Any],
-                     session_date: str | None, requested_by: str) -> None:
+    async def create(
+        self,
+        *,
+        run_id: str,
+        skill: str,
+        trigger: str,
+        args: dict[str, Any],
+        session_date: str | None,
+        requested_by: str,
+    ) -> None:
         def _do() -> None:
             self._db._db.execute(
                 "INSERT INTO agent_runs (run_id, skill, trigger, args, session_date, status, "
                 "started_at, tools_called, produced_record_ids, requested_by) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                [run_id, skill, trigger, json.dumps(args, default=str), session_date, "queued",
-                 _now(), "[]", "[]", requested_by],
+                [
+                    run_id,
+                    skill,
+                    trigger,
+                    json.dumps(args, default=str),
+                    session_date,
+                    "queued",
+                    _now(),
+                    "[]",
+                    "[]",
+                    requested_by,
+                ],
             )
+
         await self._db.run_async(_do)
 
-    async def create_skipped(self, *, run_id: str, skill: str, trigger: str, args: dict[str, Any],
-                             session_date: str | None, requested_by: str, reason: str) -> None:
+    async def create_skipped(
+        self,
+        *,
+        run_id: str,
+        skill: str,
+        trigger: str,
+        args: dict[str, Any],
+        session_date: str | None,
+        requested_by: str,
+        reason: str,
+    ) -> None:
         """Record a run that was never submitted (status ``skipped``, reason in ``error``)."""
+
         def _do() -> None:
             now = _now()
             self._db._db.execute(
                 "INSERT INTO agent_runs (run_id, skill, trigger, args, session_date, status, "
                 "started_at, finished_at, tools_called, produced_record_ids, requested_by, error) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                [run_id, skill, trigger, json.dumps(args, default=str), session_date, "skipped",
-                 now, now, "[]", "[]", requested_by, reason],
+                [
+                    run_id,
+                    skill,
+                    trigger,
+                    json.dumps(args, default=str),
+                    session_date,
+                    "skipped",
+                    now,
+                    now,
+                    "[]",
+                    "[]",
+                    requested_by,
+                    reason,
+                ],
             )
+
         await self._db.run_async(_do)
 
     async def update(self, run_id: str, **fields: Any) -> None:
@@ -139,6 +205,7 @@ class AgentRunRepo:
 
         def _do() -> None:
             self._db._db.execute(f"UPDATE agent_runs SET {', '.join(sets)} WHERE run_id=?", params)
+
         await self._db.run_async(_do)
 
     async def finish(self, run_id: str, **fields: Any) -> None:
@@ -149,6 +216,7 @@ class AgentRunRepo:
             return self._db._db.execute(
                 f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE run_id=?", [run_id]
             ).fetchone()
+
         row = await self._db.run_async(_do)
         return _row_to_dict(row) if row else None
 
@@ -156,13 +224,20 @@ class AgentRunRepo:
         row = await self.get(run_id)
         return bool(row and row["status"] in ACTIVE_STATUSES)
 
-    async def list(self, *, skill: str | None = None, status: str | None = None,
-                   session_date: str | None = None, limit: int = 50,
-                   environments: frozenset[str] | set[str] | None = None,
-                   environment: str | None = None) -> list[dict[str, Any]]:
+    async def list(
+        self,
+        *,
+        skill: str | None = None,
+        status: str | None = None,
+        session_date: str | None = None,
+        limit: int = 50,
+        environments: frozenset[str] | set[str] | None = None,
+        environment: str | None = None,
+    ) -> list[dict[str, Any]]:
         """``environments`` (a token's allowed list) / ``environment`` filter on the run's
         account environment (args.environment, default AGENT_SCHEDULE_ENVIRONMENT)."""
         from alt_agi.agent_tier.value import run_environment_sql  # noqa: PLC0415
+
         where, params = [], []
         for col, val in (("skill", skill), ("status", status), ("session_date", session_date)):
             if val:
@@ -181,35 +256,43 @@ class AgentRunRepo:
 
         def _do():
             return self._db._db.execute(
-                f"SELECT {', '.join(_COLS)} FROM agent_runs {clause} "
-                "ORDER BY started_at DESC LIMIT ?", params
+                f"SELECT {', '.join(_COLS)} FROM agent_runs {clause} ORDER BY started_at DESC LIMIT ?", params
             ).fetchall()
+
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
     async def active_count(self, *, trigger: str, requested_by: str) -> int:
         """Queued / running runs of ``trigger`` requested by ``requested_by`` (copilot in-flight cap)."""
+
         def _do():
             return self._db._db.execute(
-                "SELECT COUNT(*) FROM agent_runs WHERE trigger=? AND requested_by=? "
-                "AND status IN ('queued','running')", [trigger, requested_by]).fetchone()[0]
+                "SELECT COUNT(*) FROM agent_runs WHERE trigger=? AND requested_by=? AND status IN ('queued','running')",
+                [trigger, requested_by],
+            ).fetchone()[0]
+
         return int(await self._db.run_async(_do))
 
     async def get_by_request(self, *, trigger: str, request_id: str) -> dict[str, Any] | None:
         """The run of ``trigger`` whose args.request_id is ``request_id`` (copilot requests)."""
+
         def _do():
             return self._db._db.execute(
                 f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE trigger=? "
                 "AND json_extract_string(args, '$.request_id')=? ORDER BY started_at DESC LIMIT 1",
-                [trigger, request_id]).fetchone()
+                [trigger, request_id],
+            ).fetchone()
+
         row = await self._db.run_async(_do)
         return _row_to_dict(row) if row else None
 
     async def usage_since(self, since: datetime) -> list[dict[str, Any]]:
         """(run_id, status, usage) of runs started at/after ``since`` — for budget accounting."""
+
         def _do():
             return self._db._db.execute(
                 "SELECT run_id, status, usage FROM agent_runs WHERE started_at >= ?", [since]
             ).fetchall()
+
         out = []
         for run_id, status, usage in await self._db.run_async(_do):
             if isinstance(usage, str):
@@ -222,10 +305,14 @@ class AgentRunRepo:
 
     async def attempts_for(self, *, skill: str, trigger: str, session_date: str) -> list[dict[str, Any]]:
         """Every attempt for (skill, trigger, session_date), oldest first."""
+
         def _do():
             return self._db._db.execute(
                 f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE skill=? AND trigger=? AND session_date=? "
-                "ORDER BY started_at", [skill, trigger, session_date]).fetchall()
+                "ORDER BY started_at",
+                [skill, trigger, session_date],
+            ).fetchall()
+
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
     async def exists_for(self, *, skill: str, trigger: str, session_date: str) -> bool:
@@ -240,6 +327,7 @@ class AgentRunRepo:
 
         Returns [{run_id, harness_run_id}] so the caller can ask the gateway to stop the
         harness runs that may still be going (best-effort)."""
+
         def _do():
             rows = self._db._db.execute(
                 "SELECT run_id, harness_run_id FROM agent_runs WHERE status IN ('queued','running')"
@@ -251,32 +339,50 @@ class AgentRunRepo:
                     [_now(), rid],
                 )
             return [{"run_id": rid, "harness_run_id": hid} for rid, hid in rows]
+
         return await self._db.run_async(_do)
 
     async def recent_unconfirmed(self, since: datetime, limit: int = 5) -> list[dict[str, Any]]:
         """Recent finished runs with a harness run id that did not complete normally — the
         gateway may still be running them (stop failed, crash). Newest first."""
+
         def _do():
             return self._db._db.execute(
                 f"SELECT {', '.join(_COLS)} FROM agent_runs WHERE harness_run_id IS NOT NULL "
                 "AND status NOT IN ('queued','running','completed','skipped') AND started_at >= ? "
-                "ORDER BY started_at DESC LIMIT ?", [since, limit]).fetchall()
+                "ORDER BY started_at DESC LIMIT ?",
+                [since, limit],
+            ).fetchall()
+
         return [_row_to_dict(r) for r in await self._db.run_async(_do)]
 
     async def produced_records(self, run_id: str) -> list[str]:
         """IDs of intelligence records, experiments and experiment results stamped with run_id."""
+
         def _do():
             db = self._db._db
-            ids = [r[0] for r in db.execute(
-                "SELECT intelligence_id FROM intelligence WHERE producer_run_id=? ORDER BY recorded_at",
-                [run_id]).fetchall()]
-            ids += [f"experiment:{r[0]}" for r in db.execute(
-                "SELECT experiment_id FROM experiments "
-                "WHERE json_extract_string(spec, '$.producer_run_id')=? ORDER BY recorded_at",
-                [run_id]).fetchall()]
-            ids += [f"experiment_result:{r[0]}" for r in db.execute(
-                "SELECT result_id FROM experiment_results "
-                "WHERE json_extract_string(result, '$.producer_run_id')=? ORDER BY recorded_at",
-                [run_id]).fetchall()]
+            ids = [
+                r[0]
+                for r in db.execute(
+                    "SELECT intelligence_id FROM intelligence WHERE producer_run_id=? ORDER BY recorded_at", [run_id]
+                ).fetchall()
+            ]
+            ids += [
+                f"experiment:{r[0]}"
+                for r in db.execute(
+                    "SELECT experiment_id FROM experiments "
+                    "WHERE json_extract_string(spec, '$.producer_run_id')=? ORDER BY recorded_at",
+                    [run_id],
+                ).fetchall()
+            ]
+            ids += [
+                f"experiment_result:{r[0]}"
+                for r in db.execute(
+                    "SELECT result_id FROM experiment_results "
+                    "WHERE json_extract_string(result, '$.producer_run_id')=? ORDER BY recorded_at",
+                    [run_id],
+                ).fetchall()
+            ]
             return ids
+
         return await self._db.run_async(_do)

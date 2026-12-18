@@ -1,4 +1,5 @@
 """Pipeline management endpoints — autonomous pre-session intelligence pipeline."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query

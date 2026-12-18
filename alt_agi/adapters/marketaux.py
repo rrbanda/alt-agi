@@ -4,6 +4,7 @@ Documentation: https://www.marketaux.com/documentation
 Free tier: 100 API requests/day, 3 results per request.
 Credentials: MARKETAUX_API_TOKEN env var (optional — returns empty if not configured).
 """
+
 from __future__ import annotations
 
 import logging
@@ -32,20 +33,28 @@ _ABSENCE = "news articles"
 
 def _failed(legacy: str, error: dict[str, Any]) -> dict[str, Any]:
     """available=False + typed data error: provider trouble is not 'no news'."""
-    return with_errors({"available": False, "stale": False, "articles": [], "limitations": [legacy]},
-                       [error])
+    return with_errors({"available": False, "stale": False, "articles": [], "limitations": [legacy]}, [error])
 
 
 def _not_configured() -> dict[str, Any]:
-    return _failed("MARKETAUX_API_TOKEN not configured — news unavailable",
-                   data_error(_PROVIDER, "unavailable", "MARKETAUX_API_TOKEN is not configured",
-                              retryable=False, absence=_ABSENCE, reason="not_configured"))
+    return _failed(
+        "MARKETAUX_API_TOKEN not configured — news unavailable",
+        data_error(
+            _PROVIDER,
+            "unavailable",
+            "MARKETAUX_API_TOKEN is not configured",
+            retryable=False,
+            absence=_ABSENCE,
+            reason="not_configured",
+        ),
+    )
 
 
 def _rate_limited() -> dict[str, Any]:
-    return _failed("MARKETAUX_RATE_LIMITED — free-tier quota exceeded",
-                   data_error(_PROVIDER, "rate_limited", "free-tier quota exceeded (HTTP 429)",
-                              absence=_ABSENCE))
+    return _failed(
+        "MARKETAUX_RATE_LIMITED — free-tier quota exceeded",
+        data_error(_PROVIDER, "rate_limited", "free-tier quota exceeded (HTTP 429)", absence=_ABSENCE),
+    )
 
 
 def _parse_articles(data: Any) -> list[dict[str, Any]]:
@@ -56,17 +65,20 @@ def _parse_articles(data: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             raise ProviderInvalidData("article entry is not an object")
         entities = item.get("entities") if isinstance(item.get("entities"), list) else []
-        articles.append({
-            "uuid": item.get("uuid"),
-            "title": item.get("title"),
-            "description": item.get("description"),
-            "published_at": item.get("published_at"),
-            "source": item.get("source"),
-            "url": item.get("url"),
-            "symbols": [e.get("symbol") for e in entities if isinstance(e, dict)],
-            "relevance_score": entities[0].get("relevance_score")
-            if entities and isinstance(entities[0], dict) else None,
-        })
+        articles.append(
+            {
+                "uuid": item.get("uuid"),
+                "title": item.get("title"),
+                "description": item.get("description"),
+                "published_at": item.get("published_at"),
+                "source": item.get("source"),
+                "url": item.get("url"),
+                "symbols": [e.get("symbol") for e in entities if isinstance(e, dict)],
+                "relevance_score": entities[0].get("relevance_score")
+                if entities and isinstance(entities[0], dict)
+                else None,
+            }
+        )
     return articles
 
 
@@ -130,8 +142,7 @@ class MarketauxAdapter:
             articles = _parse_articles(resp.json())
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             logger.debug("Marketaux timeout/network: %s", exc)
-            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}",
-                           error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
+            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}", error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
         except Exception as exc:
             logger.debug("Marketaux error: %s", exc)
             return _failed(f"MARKETAUX_ERROR: {exc}", error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
@@ -188,8 +199,7 @@ class MarketauxAdapter:
             articles = _parse_articles(resp.json())
         except Exception as exc:
             logger.debug("Marketaux sync error: %s", exc)
-            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}",
-                           error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
+            return _failed(f"MARKETAUX_UNAVAILABLE: {exc}", error_from_exception(_PROVIDER, exc, absence=_ABSENCE))
 
         result = {"available": True, "stale": False, "articles": articles, "limitations": []}
         _CACHE[cache_key] = (time.monotonic(), result)

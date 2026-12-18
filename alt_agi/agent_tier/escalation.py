@@ -37,13 +37,18 @@ data/known times, payload sha256) and the run ledger. The defect's statement, ex
 observed and fix area are the agent's words — quoted, labelled as such, with @-mentions
 neutralised — and their numbers were checked against the cited evidence by the server.
 """
+
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from alt_agi.agent_tier.evidence import (
-    RECORD_READ_TOOLS, entry_is_public, evidence_closure, ledger, run_exposure,
+    RECORD_READ_TOOLS,
+    entry_is_public,
+    evidence_closure,
+    ledger,
+    run_exposure,
 )
 from alt_agi.market_calendar import ET
 from alt_agi.storage.agent_findings import normalize_statement
@@ -76,8 +81,9 @@ def record_check_keys(finding: dict[str, Any]) -> set[tuple[str, str]]:
     return {(r, check) for r in d.get("record_ids") or [] if isinstance(r, str)}
 
 
-def select_escalations(candidates: list[dict[str, Any]], filed_today: list[dict[str, Any]], *,
-                       max_per_day: int, limit: int) -> tuple[list[dict[str, Any]], dict[str, int]]:
+def select_escalations(
+    candidates: list[dict[str, Any]], filed_today: list[dict[str, Any]], *, max_per_day: int, limit: int
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Apply the hard caps to ``candidates`` (already ordered severity-first, then age).
 
     Returns the findings that may be filed now and counters: ``filed_today``,
@@ -101,8 +107,12 @@ def select_escalations(candidates: list[dict[str, Any]], filed_today: list[dict[
             break
         used |= keys
         out.append(f)
-    return out, {"filed_today": len(filed_today), "remaining_today": remaining,
-                 "held_by_daily_cap": held_daily, "held_by_record_cap": held_record}
+    return out, {
+        "filed_today": len(filed_today),
+        "remaining_today": remaining,
+        "held_by_daily_cap": held_daily,
+        "held_by_record_cap": held_record,
+    }
 
 
 def neutralise(text: Any) -> str:
@@ -141,8 +151,11 @@ def title_for(finding: dict[str, Any]) -> str:
 
 async def _record_is_public(intelligence_id: str) -> bool:
     db = get_duck()
-    row = await db.run_async(lambda: db._db.execute(
-        "SELECT source_type FROM intelligence WHERE intelligence_id=?", [intelligence_id]).fetchone())
+    row = await db.run_async(
+        lambda: db._db.execute(
+            "SELECT source_type FROM intelligence WHERE intelligence_id=?", [intelligence_id]
+        ).fetchone()
+    )
     return bool(row) and row[0] == "PUBLIC_OBSERVATION"
 
 
@@ -152,9 +165,13 @@ async def _record_category(record_ids: list[str]) -> str:
         return "deterministic records"
     db = get_duck()
     marks = ",".join("?" for _ in record_ids)
-    rows = await db.run_async(lambda: db._db.execute(
-        f"SELECT DISTINCT skill_name FROM intelligence WHERE intelligence_id IN ({marks}) "
-        "AND source_type='PUBLIC_OBSERVATION' ORDER BY skill_name", record_ids).fetchall())
+    rows = await db.run_async(
+        lambda: db._db.execute(
+            f"SELECT DISTINCT skill_name FROM intelligence WHERE intelligence_id IN ({marks}) "
+            "AND source_type='PUBLIC_OBSERVATION' ORDER BY skill_name",
+            record_ids,
+        ).fetchall()
+    )
     names = [r[0] for r in rows if r[0]]
     return ", ".join(names) if names else "deterministic records"
 
@@ -174,8 +191,9 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
         # and records (defence in depth — its environment already required that).
         entries = await evidence_closure(grounded)
         public_ids = {g for g in grounded if g in entries and entry_is_public(entries[g], entries)}
-        public_reads = {entries[g].get("source_reference") for g in public_ids
-                        if entries[g].get("tool") in RECORD_READ_TOOLS}
+        public_reads = {
+            entries[g].get("source_reference") for g in public_ids if entries[g].get("tool") in RECORD_READ_TOOLS
+        }
         withheld = {g for g in grounded if g not in public_ids} | {r for r in record_ids if r not in public_reads}
         if intelligence_id and not await _record_is_public(intelligence_id):
             intelligence_id = None
@@ -228,13 +246,17 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
         if d.get("fix_area"):
             lines += ["", "**Suggested fix area (agent)**", _quote(d.get("fix_area"), 300)]
     lines += ["", "### Affected records"]
-    lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in shown_records] \
-        or ["- (none listed)"]
+    lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in shown_records] or [
+        "- (none listed)"
+    ]
     if any(r in withheld for r in record_ids):
         lines.append("- (non-public records withheld)")
-    lines += ["", "### Evidence (rendered from alt-agi's evidence ledger)",
-              "| evidence id | tool | source | reference | data as of | known at | payload sha256 |",
-              "|---|---|---|---|---|---|---|"]
+    lines += [
+        "",
+        "### Evidence (rendered from alt-agi's evidence ledger)",
+        "| evidence id | tool | source | reference | data as of | known at | payload sha256 |",
+        "|---|---|---|---|---|---|---|",
+    ]
     for g in grounded:
         if g in withheld:
             lines.append("| (withheld) | — | — | non-public evidence withheld | — | — | — |")
@@ -243,20 +265,34 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
         if e is None:
             lines.append(f"| `{_cell(g)}` | — | — | evidence purged or unknown | — | — | — |")
             continue
-        lines.append(f"| `{_cell(g)}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
-                     f"{_cell(e.get('source_reference'))} | {_cell(e.get('as_of'))} | {_cell(e.get('known_at'))} | "
-                     f"`{_cell(e.get('payload_sha256'), 16)}` |")
-    lines += ["", "### Provenance",
-              f"- Finding: `{fid}` — `GET /v1/agent/findings/{fid}` (occurrences: {finding.get('occurrences') or 1})",
-              f"- Agent run: `{run_id}` — `GET /v1/agent/runs/{run_id}` (verified: "
-              f"{bool(run and run.get('verified'))})",
-              f"- Advisory record: `{intelligence_id}`" if intelligence_id
-              else "- Advisory record: (non-public record withheld)",
-              "", "---",
-              "Filed automatically by alt-agi auto-escalation (advisory; off the order path). "
-              "Closing this issue as **completed** confirms the defect in alt-agi's value report; "
-              "closing as **not planned** or **duplicate** rejects it."]
-    return {"finding_id": fid, "severity": d.get("severity"), "title": title, "redacted": redact,
-            "body": "\n".join(lines), "labels": labels_for(d.get("severity")), "marker": marker(fid),
-            "environment": finding.get("environment"), "run_id": run_id,
-            "record_ids": shown_records}
+        lines.append(
+            f"| `{_cell(g)}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
+            f"{_cell(e.get('source_reference'))} | {_cell(e.get('as_of'))} | {_cell(e.get('known_at'))} | "
+            f"`{_cell(e.get('payload_sha256'), 16)}` |"
+        )
+    lines += [
+        "",
+        "### Provenance",
+        f"- Finding: `{fid}` — `GET /v1/agent/findings/{fid}` (occurrences: {finding.get('occurrences') or 1})",
+        f"- Agent run: `{run_id}` — `GET /v1/agent/runs/{run_id}` (verified: {bool(run and run.get('verified'))})",
+        f"- Advisory record: `{intelligence_id}`"
+        if intelligence_id
+        else "- Advisory record: (non-public record withheld)",
+        "",
+        "---",
+        "Filed automatically by alt-agi auto-escalation (advisory; off the order path). "
+        "Closing this issue as **completed** confirms the defect in alt-agi's value report; "
+        "closing as **not planned** or **duplicate** rejects it.",
+    ]
+    return {
+        "finding_id": fid,
+        "severity": d.get("severity"),
+        "title": title,
+        "redacted": redact,
+        "body": "\n".join(lines),
+        "labels": labels_for(d.get("severity")),
+        "marker": marker(fid),
+        "environment": finding.get("environment"),
+        "run_id": run_id,
+        "record_ids": shown_records,
+    }

@@ -1,4 +1,5 @@
 """Quantitative research utilities — experiment validation, comparison, limitations."""
+
 from __future__ import annotations
 
 from datetime import date
@@ -6,18 +7,14 @@ from decimal import Decimal
 from typing import Any, Sequence
 
 
-def validate_evaluation_period(
-    start: date, end: date, min_sessions: int = 20
-) -> list[str]:
+def validate_evaluation_period(start: date, end: date, min_sessions: int = 20) -> list[str]:
     """Return list of limitation strings for the evaluation period."""
     issues = []
     if end <= start:
         issues.append("Evaluation period end must be after start.")
     days = (end - start).days
     if days < min_sessions:
-        issues.append(
-            f"Evaluation period ({days} days) is below minimum ({min_sessions} sessions)."
-        )
+        issues.append(f"Evaluation period ({days} days) is below minimum ({min_sessions} sessions).")
     return issues
 
 
@@ -29,9 +26,7 @@ def validate_point_in_time(
     issues = []
     for sig, avail in zip(signal_dates, data_available_dates):
         if avail > sig:
-            issues.append(
-                f"Point-in-time violation: signal date {sig} used data available {avail}."
-            )
+            issues.append(f"Point-in-time violation: signal date {sig} used data available {avail}.")
     return issues
 
 
@@ -116,7 +111,6 @@ def assess_limitations(
         )
     if not out_of_sample:
         lims.append(
-            "IN_SAMPLE_ONLY: no held-out validation set. Results may overfit "
-            "to the specific evaluation period."
+            "IN_SAMPLE_ONLY: no held-out validation set. Results may overfit to the specific evaluation period."
         )
     return lims

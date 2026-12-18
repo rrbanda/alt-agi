@@ -8,6 +8,7 @@ passing experiment ends as an open alt-backend PR.
 
 See docs/concepts/experiment-loop.md for the lifecycle.
 """
+
 from __future__ import annotations
 
 import copy
@@ -26,33 +27,33 @@ _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 class ExperimentStatus(str, Enum):
     """Server-owned lifecycle state (never accepted from a client)."""
-    QUEUED = "QUEUED"                    # waiting for the runner (phase primary | replication)
-    NOT_RUNNABLE = "NOT_RUNNABLE"        # free-text / invalid variant / no catalog / stale catalog
-    RUNNING = "RUNNING"                  # claimed by the runner (phase primary | replication)
-    EVALUATED = "EVALUATED"              # terminal for a non-IMPROVED primary verdict
-    PROMOTABLE = "PROMOTABLE"            # primary AND replication IMPROVED
-    NOT_REPLICATED = "NOT_REPLICATED"    # primary IMPROVED, replication not (or impossible)
-    FAILED = "FAILED"                    # attempts exhausted
-    PR_OPENED = "PR_OPENED"              # promoter opened the alt-backend PR (never merged by automation)
-    PROMOTED = "PROMOTED"                # legacy (pre-v1.7): a merged PR now enters MONITORING
-    REJECTED = "REJECTED"                # PR closed unmerged, or admin override
+
+    QUEUED = "QUEUED"  # waiting for the runner (phase primary | replication)
+    NOT_RUNNABLE = "NOT_RUNNABLE"  # free-text / invalid variant / no catalog / stale catalog
+    RUNNING = "RUNNING"  # claimed by the runner (phase primary | replication)
+    EVALUATED = "EVALUATED"  # terminal for a non-IMPROVED primary verdict
+    PROMOTABLE = "PROMOTABLE"  # primary AND replication IMPROVED
+    NOT_REPLICATED = "NOT_REPLICATED"  # primary IMPROVED, replication not (or impossible)
+    FAILED = "FAILED"  # attempts exhausted
+    PR_OPENED = "PR_OPENED"  # promoter opened the alt-backend PR (never merged by automation)
+    PROMOTED = "PROMOTED"  # legacy (pre-v1.7): a merged PR now enters MONITORING
+    REJECTED = "REJECTED"  # PR closed unmerged, or admin override
     # v1.7 forward confirmation (after the promotion PR was merged; ``promoted_at`` stamped)
-    MONITORING = "MONITORING"                    # deployed; FORWARD claims every N trading days
-    FORWARD_CONFIRMED = "FORWARD_CONFIRMED"      # forward IMPROVED / NO_EFFECT (Δ >= 0); still monitored
-    REVERSAL_PROPOSED = "REVERSAL_PROPOSED"      # forward WORSE at every corner → revert PR wanted
-    REVERSAL_PR_OPENED = "REVERSAL_PR_OPENED"    # promoter opened the revert PR (never merged by automation)
-    REVERTED = "REVERTED"                        # the revert PR was merged
+    MONITORING = "MONITORING"  # deployed; FORWARD claims every N trading days
+    FORWARD_CONFIRMED = "FORWARD_CONFIRMED"  # forward IMPROVED / NO_EFFECT (Δ >= 0); still monitored
+    REVERSAL_PROPOSED = "REVERSAL_PROPOSED"  # forward WORSE at every corner → revert PR wanted
+    REVERSAL_PR_OPENED = "REVERSAL_PR_OPENED"  # promoter opened the revert PR (never merged by automation)
+    REVERTED = "REVERTED"  # the revert PR was merged
 
 
-POST_PROMOTION_STATUSES = ("MONITORING", "FORWARD_CONFIRMED", "REVERSAL_PROPOSED", "REVERSAL_PR_OPENED",
-                           "REVERTED")
-FORWARD_STATUSES = ("MONITORING", "FORWARD_CONFIRMED")      # eligible for FORWARD claims
+POST_PROMOTION_STATUSES = ("MONITORING", "FORWARD_CONFIRMED", "REVERSAL_PROPOSED", "REVERSAL_PR_OPENED", "REVERTED")
+FORWARD_STATUSES = ("MONITORING", "FORWARD_CONFIRMED")  # eligible for FORWARD claims
 
 
 class ExperimentPhase(str, Enum):
     PRIMARY = "primary"
     REPLICATION = "replication"
-    FORWARD = "forward"            # v1.7: post-promotion forward window (old value vs new value)
+    FORWARD = "forward"  # v1.7: post-promotion forward window (old value vs new value)
 
 
 class ExperimentVerdict(str, Enum):
@@ -70,8 +71,7 @@ def time_range_error(value: Any) -> str | None:
     """None when ``value`` is null or ["HH:MM","HH:MM"] with start < end."""
     if value is None:
         return None
-    if (not isinstance(value, (list, tuple)) or len(value) != 2
-            or not all(is_hhmm(v) for v in value)):
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or not all(is_hhmm(v) for v in value):
         return 'must be null or ["HH:MM","HH:MM"]'
     if value[0] >= value[1]:
         return "start must be before end"
@@ -115,13 +115,14 @@ def is_valid_engine_digest(value: Any) -> bool:
 
 # ── Parameter catalog (published by the runner) ──────────────────────────────
 
+
 class CatalogParam(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     type: ParamType
     current: Any = None
-    min: float | str | None = None       # numbers for float/int; "HH:MM" for time_range|null
+    min: float | str | None = None  # numbers for float/int; "HH:MM" for time_range|null
     max: float | str | None = None
     choices: list[str] | None = Field(default=None, max_length=50)
     # time_range|null only: the longest allowed range in minutes (required with min/max).
@@ -159,8 +160,7 @@ class CatalogParam(BaseModel):
             if err:
                 raise ValueError(f"{self.name}: current {err}")
             if self.min is None or self.max is None or self.max_minutes is None:
-                raise ValueError(f"{self.name}: time_range|null must publish min, max (HH:MM) and "
-                                 "max_minutes")
+                raise ValueError(f"{self.name}: time_range|null must publish min, max (HH:MM) and max_minutes")
             for bound in (self.min, self.max):
                 if not is_hhmm(bound):
                     raise ValueError(f"{self.name}: min/max must be HH:MM for time_range|null")
@@ -193,6 +193,7 @@ class DataWindow(BaseModel):
 class FidelityGap(BaseModel):
     """v1.6: one remaining engine-vs-live difference the engine cannot bracket, and the
     catalog parameters whose experiments it makes provisional (``"all"`` = every one)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str = Field(min_length=1, max_length=100)
@@ -216,8 +217,7 @@ def _legacy_gaps(gaps: Any, status: Any) -> Any:
     out = []
     for i, g in enumerate(gaps):
         if isinstance(g, str):
-            out.append({"id": f"gap-{i + 1}", "description": g,
-                        "affects": "all" if status != "matched" else []})
+            out.append({"id": f"gap-{i + 1}", "description": g, "affects": "all" if status != "matched" else []})
         else:
             out.append(g)
     return out
@@ -228,6 +228,7 @@ class CatalogFidelity(BaseModel):
     per-gap ``affects``). An experiment is provisional iff a gap affects "all" or an
     overridden parameter has ``fidelity_ok=false``. Legacy string gaps are accepted
     (→ affects "all" under partial). Absent fidelity → partial / "all" (fail closed)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     status: Literal["matched", "partial"]
@@ -252,10 +253,16 @@ class CatalogFidelity(BaseModel):
         return self
 
 
-UNDECLARED_FIDELITY = {"status": "partial",
-                       "gaps": [{"id": "undeclared",
-                                 "description": "fidelity not declared by the runner catalog (treated as partial)",
-                                 "affects": "all"}]}
+UNDECLARED_FIDELITY = {
+    "status": "partial",
+    "gaps": [
+        {
+            "id": "undeclared",
+            "description": "fidelity not declared by the runner catalog (treated as partial)",
+            "affects": "all",
+        }
+    ],
+}
 
 
 def normalize_fidelity(fid: Any) -> dict[str, Any]:
@@ -297,8 +304,7 @@ def param_fidelity(catalog: dict[str, Any] | None) -> dict[str, bool]:
     return out
 
 
-def fidelity_provisional_reasons(fidelity: Any, param_ok: dict[str, bool] | None,
-                                 overridden: Any) -> list[str]:
+def fidelity_provisional_reasons(fidelity: Any, param_ok: dict[str, bool] | None, overridden: Any) -> list[str]:
     """v1.6 rule: provisional iff a gap affects "all" or an overridden parameter has
     fidelity_ok=false. Returns the reasons ([] = fidelity does not block). ``param_ok``
     missing for a name (plans stamped before v1.6) → derived from the gaps."""
@@ -311,8 +317,7 @@ def fidelity_provisional_reasons(fidelity: Any, param_ok: dict[str, bool] | None
             ok = not _all and name not in names
         if ok or reasons and _all:
             continue
-        hits = [g["description"] for g in fid["gaps"] if isinstance(g.get("affects"), list)
-                and name in g["affects"]]
+        hits = [g["description"] for g in fid["gaps"] if isinstance(g.get("affects"), list) and name in g["affects"]]
         reasons.append(f"{name}: fidelity_ok=false" + (f" ({'; '.join(hits)})" if hits else ""))
     return reasons
 
@@ -328,6 +333,7 @@ class CatalogPlaybook(BaseModel):
     """Regime playbooks the runner can evaluate: ``variant.playbook = {"when", "set"}`` changes
     1–``max_set`` of ``params`` only on sessions where the condition holds. Both arms are
     measured on those sessions only (``measured_on``)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     conditions: list[CatalogPlaybookCondition] = Field(min_length=1, max_length=10)
@@ -340,6 +346,7 @@ class CatalogPlaybook(BaseModel):
 class ExperimentCatalog(BaseModel):
     """PUT /v1/experiments/catalog body. ``catalog_version`` is the runner's sha256 of
     the params; alt-agi rejects (409) the same version with different params."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     catalog_version: str = Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
@@ -387,10 +394,12 @@ class ExperimentCatalog(BaseModel):
 
 # ── Variant + pre-registered evaluation plan (part of ExperimentSpecification) ─
 
+
 class ExperimentVariant(BaseModel):
     """1–3 overrides of catalog parameters applied to ``base_preset``. Semantic checks
     (names, types, bounds, choices, != current) run against the current catalog at
     create time; a failing variant is stored NOT_RUNNABLE with reasons."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     base_preset: str = Field(default="production", min_length=1, max_length=64)
@@ -428,6 +437,7 @@ class EvaluationThresholds(BaseModel):
 class EvaluationPlan(BaseModel):
     """Server-stamped at creation, immutable. The verdict uses these thresholds, never
     the configuration current at evaluation time."""
+
     model_config = ConfigDict(frozen=True)
 
     plan_version: int = 1
@@ -459,9 +469,11 @@ class EvaluationPlan(BaseModel):
 
 # ── Runner result (per-arm metrics) + verdict ─────────────────────────────────
 
+
 class DailyR(BaseModel):
     """One trading day of one arm/segment: the sum of the day's trade R values and the
     trade count (zero-trade days are included with sum_r 0, n 0)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     date: Date
@@ -476,13 +488,14 @@ class DailyR(BaseModel):
 
 
 _SUM_REL_TOL, _SUM_ABS_TOL = 1e-6, 1e-6
-MAX_DAILY_ROWS = 6000          # ~23 years of NYSE sessions
+MAX_DAILY_ROWS = 6000  # ~23 years of NYSE sessions
 
 
 class ArmPeriodSummary(BaseModel):
     """Metrics of one arm over one period, computed from the trades' R values.
     ``std_r`` is the sample standard deviation (ddof=1); ``max_drawdown`` is a negative
     fraction (0 = no drawdown). Stored form (results keep a digest of the daily series)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     n_trades: int = Field(ge=0)
@@ -500,6 +513,7 @@ class ArmPeriodMetrics(ArmPeriodSummary):
     """Posted form: the summary plus ``daily``, which covers EVERY trading day of the
     segment in date order; its n / sum_r must add up to n_trades / mean_r × n_trades
     (1e-6 relative)."""
+
     daily: list[DailyR] = Field(min_length=1, max_length=MAX_DAILY_ROWS)
 
     @model_validator(mode="after")
@@ -512,8 +526,7 @@ class ArmPeriodMetrics(ArmPeriodSummary):
             raise ValueError(f"daily n adds up to {n}, not n_trades {self.n_trades}")
         total = math.fsum(d.sum_r for d in self.daily)
         if not math.isclose(total, self.mean_r * self.n_trades, rel_tol=_SUM_REL_TOL, abs_tol=_SUM_ABS_TOL):
-            raise ValueError(f"daily sum_r adds up to {total}, not mean_r × n_trades "
-                             f"({self.mean_r * self.n_trades})")
+            raise ValueError(f"daily sum_r adds up to {total}, not mean_r × n_trades ({self.mean_r * self.n_trades})")
         return self
 
 
@@ -527,8 +540,10 @@ class ArmMetrics(BaseModel):
     @model_validator(mode="after")
     def _partition(self) -> "ArmMetrics":
         if self.in_sample.n_trades + self.out_of_sample.n_trades != self.full.n_trades:
-            raise ValueError("full.n_trades must equal in_sample.n_trades + out_of_sample.n_trades "
-                             "(the split partitions the window by trading day)")
+            raise ValueError(
+                "full.n_trades must equal in_sample.n_trades + out_of_sample.n_trades "
+                "(the split partitions the window by trading day)"
+            )
         if list(self.full.daily) != [*self.in_sample.daily, *self.out_of_sample.daily]:
             raise ValueError("full.daily must equal in_sample.daily followed by out_of_sample.daily")
         return self
@@ -547,6 +562,7 @@ class ArmSummary(BaseModel):
 
 class StoredBacktestArms(BaseModel):
     """Per-arm metrics as stored on an ExperimentResult (daily series → ``daily_digest``)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     baseline: ArmSummary
@@ -565,13 +581,16 @@ class BacktestArms(BaseModel):
             b = [d.date for d in getattr(self.baseline, seg).daily]
             v = [d.date for d in getattr(self.variant, seg).daily]
             if b != v:
-                raise ValueError(f"{seg}: baseline and variant daily date lists differ (both arms must "
-                                 "cover the same trading days — the paired test is per day)")
+                raise ValueError(
+                    f"{seg}: baseline and variant daily date lists differ (both arms must "
+                    "cover the same trading days — the paired test is per day)"
+                )
         return self
 
 
 class WelchTest(BaseModel):
     """Informational only (per-trade Welch; not the verdict's test)."""
+
     model_config = ConfigDict(frozen=True)
 
     t: float | None
@@ -581,6 +600,7 @@ class WelchTest(BaseModel):
 
 class PairedTest(BaseModel):
     """The verdict's test: paired t on per-day (variant.sum_r − baseline.sum_r), full window."""
+
     model_config = ConfigDict(frozen=True)
 
     t: float | None
@@ -592,6 +612,7 @@ class PairedTest(BaseModel):
 
 class ExperimentEvaluation(BaseModel):
     """Computed by alt-agi from the runner's metrics (a runner verdict is never trusted)."""
+
     model_config = ConfigDict(frozen=True)
 
     verdict: ExperimentVerdict
@@ -647,6 +668,7 @@ def reference_corner(modes: dict[str, Any], arms: Any) -> str:
 
 class LiveTrades(BaseModel):
     """v1.7 optional live cross-check for a forward window (informational only)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     count: int = Field(ge=0)
@@ -656,6 +678,7 @@ class LiveTrades(BaseModel):
 
 class RunnerResult(BaseModel):
     """POST /v1/experiments/{id}/runner-result body."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     claim_id: str = Field(min_length=1, max_length=100)
@@ -689,15 +712,19 @@ class RunnerResult(BaseModel):
         if self.modes is None:
             return self
         if not (MIN_CORNERS <= len(self.modes) <= MAX_CORNERS):
-            raise ValueError(f"modes needs {MIN_CORNERS}..{MAX_CORNERS} corners (got {len(self.modes)}) — "
-                             "a verdict must hold at >= 2 bracket corners")
+            raise ValueError(
+                f"modes needs {MIN_CORNERS}..{MAX_CORNERS} corners (got {len(self.modes)}) — "
+                "a verdict must hold at >= 2 bracket corners"
+            )
         bad = [n for n in self.modes if not _CORNER_NAME.match(n)]
         if bad:
             raise ValueError(f"invalid corner names {bad[:3]}")
         if "conservative" in self.modes:
             if self.arms != self.modes["conservative"]:
-                raise ValueError("arms must equal modes.conservative (top-level arms is the conservative "
-                                 "reading, kept for back-compat)")
+                raise ValueError(
+                    "arms must equal modes.conservative (top-level arms is the conservative "
+                    "reading, kept for back-compat)"
+                )
         elif not any(a == self.arms for a in self.modes.values()):
             raise ValueError("arms must equal one of the posted corners (back-compat)")
         return self
@@ -728,6 +755,7 @@ class PromotionStatusUpdate(BaseModel):
 
 class AdminPromotionDecision(BaseModel):
     """Admin override: REJECTED only (PROMOTED comes only from a merged PR)."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     decision: Literal["REJECTED"]

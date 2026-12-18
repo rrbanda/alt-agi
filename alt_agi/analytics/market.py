@@ -1,4 +1,5 @@
 """Market analytics — returns, volatility, relative strength, gaps, breadth, FTD, distribution days."""
+
 from __future__ import annotations
 
 from decimal import Decimal, localcontext
@@ -14,6 +15,7 @@ def log_return(prev: Decimal, curr: Decimal) -> Decimal:
     if prev <= 0 or curr <= 0:
         raise ValueError("prices must be positive for log return")
     import math
+
     with localcontext() as ctx:
         ctx.prec = 60
         return Decimal(str(math.log(float(curr / prev))))
@@ -56,8 +58,8 @@ def relative_strength(symbol_returns: Sequence[Decimal], benchmark_returns: Sequ
         sym_cum = Decimal(1)
         bench_cum = Decimal(1)
         for s, b in zip(symbol_returns, benchmark_returns):
-            sym_cum *= (1 + _d(s))
-            bench_cum *= (1 + _d(b))
+            sym_cum *= 1 + _d(s)
+            bench_cum *= 1 + _d(b)
         if bench_cum == 0:
             return Decimal("NaN")
         return sym_cum / bench_cum - 1
@@ -147,9 +149,12 @@ def follow_through_day(
     """
     n = len(closes)
     empty = {
-        "status": "INSUFFICIENT_DATA", "rally_day": 0,
-        "ftd_date_index": None, "price_change_pct": None,
-        "volume_expansion_pct": None, "recent_low_index": None,
+        "status": "INSUFFICIENT_DATA",
+        "rally_day": 0,
+        "ftd_date_index": None,
+        "price_change_pct": None,
+        "volume_expansion_pct": None,
+        "recent_low_index": None,
     }
     if n < 10 or not (len(highs) == len(lows) == len(volumes) == n):
         return empty
@@ -191,10 +196,7 @@ def follow_through_day(
         if ftd_day_min <= rally_day <= ftd_day_max and c[i - 1] > 0:
             change = (c[i] - c[i - 1]) / c[i - 1]
             if change >= min_price_change and volumes[i] > volumes[i - 1]:
-                vol_exp = (
-                    (Decimal(volumes[i]) / Decimal(volumes[i - 1]) - 1) * 100
-                    if volumes[i - 1] > 0 else None
-                )
+                vol_exp = (Decimal(volumes[i]) / Decimal(volumes[i - 1]) - 1) * 100 if volumes[i - 1] > 0 else None
                 ftd = {
                     "rally_day": rally_day,
                     "ftd_date_index": i,
@@ -208,8 +210,11 @@ def follow_through_day(
     if in_correction:
         return {
             "status": "RALLY_ATTEMPT" if rally_day > 0 else "UNDER_CORRECTION",
-            "rally_day": rally_day, "ftd_date_index": None, "price_change_pct": None,
-            "volume_expansion_pct": None, "recent_low_index": low_idx,
+            "rally_day": rally_day,
+            "ftd_date_index": None,
+            "price_change_pct": None,
+            "volume_expansion_pct": None,
+            "recent_low_index": low_idx,
         }
     return {**empty, "status": "NO_CORRECTION"}
 
@@ -241,8 +246,11 @@ def distribution_day_count(
     n = len(closes)
     if n < 2 or not (len(highs) == len(lows) == len(volumes) == n):
         return {
-            "distribution_days": 0, "stalling_days": 0,
-            "total_days_analyzed": 0, "verdict": "INSUFFICIENT_DATA", "score": 0,
+            "distribution_days": 0,
+            "stalling_days": 0,
+            "total_days_analyzed": 0,
+            "verdict": "INSUFFICIENT_DATA",
+            "score": 0,
         }
 
     start = max(1, n - window)
@@ -260,7 +268,7 @@ def distribution_day_count(
         # Distribution: closed down ≥0.2% on higher volume. Per IBD it expires once
         # the index later closes ≥5% above that day's close.
         if price_change <= -min_price_down and higher_vol:
-            later_max = max((_d(x) for x in closes[i + 1:]), default=curr_close)
+            later_max = max((_d(x) for x in closes[i + 1 :]), default=curr_close)
             if later_max < curr_close * (1 + expiry_rally_pct):
                 dist_count += 1
         # Stalling: closed up but in lower half of range on higher volume
@@ -274,7 +282,7 @@ def distribution_day_count(
     if dist_count >= 6:
         dist_score = 40
     elif dist_count == 5:
-        dist_score = 35   # ≥5 distribution days = under distribution (per docstring/IBD)
+        dist_score = 35  # ≥5 distribution days = under distribution (per docstring/IBD)
     elif dist_count == 4:
         dist_score = 20
     elif dist_count >= 2:
@@ -318,8 +326,11 @@ def sector_uptrend_participation(
     """
     if not sector_data:
         return {
-            "uptrend_pct": None, "confirmed_count": 0,
-            "total_sectors": 0, "verdict": "INSUFFICIENT_DATA", "sectors": {},
+            "uptrend_pct": None,
+            "confirmed_count": 0,
+            "total_sectors": 0,
+            "verdict": "INSUFFICIENT_DATA",
+            "sectors": {},
         }
 
     statuses: dict[str, str] = {}
@@ -348,8 +359,11 @@ def sector_uptrend_participation(
     total = len(sector_data)
     if total == 0:
         return {
-            "uptrend_pct": None, "confirmed_count": 0,
-            "total_sectors": 0, "verdict": "INSUFFICIENT_DATA", "sectors": {},
+            "uptrend_pct": None,
+            "confirmed_count": 0,
+            "total_sectors": 0,
+            "verdict": "INSUFFICIENT_DATA",
+            "sectors": {},
         }
 
     pct = _d(confirmed) / _d(total) * 100

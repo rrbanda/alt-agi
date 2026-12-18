@@ -1,4 +1,5 @@
 """Analytics endpoints — deterministic calculations, no LLM required."""
+
 from __future__ import annotations
 
 from datetime import date
@@ -56,8 +57,7 @@ async def market_analytics(body: dict[str, Any], _auth=Depends(require_token)) -
         closes = [_d(c) for c in body["bar_closes"]]
         result["intraday_trend"] = mkt.intraday_trend(opens, closes)
         result["intraday_trend"] = {
-            k: str(v) if isinstance(v, Decimal) else v
-            for k, v in result["intraday_trend"].items()
+            k: str(v) if isinstance(v, Decimal) else v for k, v in result["intraday_trend"].items()
         }
 
     # FTD + Distribution Day analysis
@@ -91,11 +91,14 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
     if not candidates:
         raise HTTPException(status_code=422, detail="candidates list required")
 
-    weight_input = body.get("weights", {
-        "relative_volume": "1.0",
-        "or_volume": "0.5",
-        "atr_inverted": "0.3",
-    })
+    weight_input = body.get(
+        "weights",
+        {
+            "relative_volume": "1.0",
+            "or_volume": "0.5",
+            "atr_inverted": "0.3",
+        },
+    )
     weights = {k: _d(v) for k, v in weight_input.items()}
 
     def _num(c: dict, key: str) -> float | None:
@@ -289,6 +292,7 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
         # GARCH is CPU-bound (~200-800ms) — run in executor to avoid blocking the event loop
         import asyncio as _asyncio  # noqa: PLC0415
         import functools as _functools  # noqa: PLC0415
+
         forecast_horizon = int(body.get("forecast_horizon", 5))
         stats["garch_forecast"] = await _asyncio.get_running_loop().run_in_executor(
             None,
@@ -298,10 +302,7 @@ async def performance_analytics(body: dict[str, Any], _auth=Depends(require_toke
     # Serialize Decimal/None — bool values must pass through unchanged
     # garch_forecast is already a dict of serializable values, skip it in the flat serialization
     garch_forecast = stats.pop("garch_forecast", None)
-    serialized = {
-        k: str(v) if isinstance(v, Decimal) else v
-        for k, v in stats.items()
-    }
+    serialized = {k: str(v) if isinstance(v, Decimal) else v for k, v in stats.items()}
     if garch_forecast is not None:
         serialized["garch_forecast"] = garch_forecast
     return serialized
@@ -330,7 +331,10 @@ async def timeseries(
 
     repo = IntelligenceRepo(get_duck())
     points = await repo.timeseries_query(
-        strategy_id=strategy_id, skill_name=skill, days=days, environment=environment,
+        strategy_id=strategy_id,
+        skill_name=skill,
+        days=days,
+        environment=environment,
     )
     return {
         "strategy_id": strategy_id,
@@ -344,8 +348,11 @@ async def timeseries(
 
 @router.get("/intelligence-gate", response_model=IntelligenceGateValue)
 async def intelligence_gate(
-    environment: str = Query("paper", description="paper | live | public. Defaults to paper; "
-                             "public returns PUBLIC_OBSERVATION only (no account-scoped trades)."),
+    environment: str = Query(
+        "paper",
+        description="paper | live | public. Defaults to paper; "
+        "public returns PUBLIC_OBSERVATION only (no account-scoped trades).",
+    ),
     strategy_id: str = Query("ALT-ORB-01", max_length=64),
     start: date | None = Query(None, description="First session date (inclusive)"),
     end: date | None = Query(None, description="Last session date (inclusive)"),
@@ -353,11 +360,17 @@ async def intelligence_gate(
     min_gated_trades: int = Query(30, ge=1, le=100000),
     min_doubtful_trades: int = Query(30, ge=0, le=100000),
     min_nonzero_sessions: int = Query(10, ge=0, le=10000),
-    allow_rule_derived: bool = Query(False, description="Use the published ×0.5 rule for doubtful trades "
-                                     "with no recorded counterfactual (flagged rule_derived)"),
-    doubtful_sizing_applied: bool = Query(False, description="Worker ALT_AGI_DOUBTFUL_SIZING_ENABLED for "
-                                          "rule-derived / recorded decisions without the flag (default false = "
-                                          "observe-only, the worker default)"),
+    allow_rule_derived: bool = Query(
+        False,
+        description="Use the published ×0.5 rule for doubtful trades "
+        "with no recorded counterfactual (flagged rule_derived)",
+    ),
+    doubtful_sizing_applied: bool = Query(
+        False,
+        description="Worker ALT_AGI_DOUBTFUL_SIZING_ENABLED for "
+        "rule-derived / recorded decisions without the flag (default false = "
+        "observe-only, the worker default)",
+    ),
     _auth=Depends(require_token),
 ) -> IntelligenceGateValue:
     """Does the AI intelligence gate improve results versus trading without it?
@@ -377,14 +390,22 @@ async def intelligence_gate(
     enforce_environment(_auth, environment)
     if start and end and start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
-    cfg = GateValueConfig(min_sessions=min_sessions, min_gated_trades=min_gated_trades,
-                          min_doubtful_trades=min_doubtful_trades,
-                          min_nonzero_sessions=min_nonzero_sessions,
-                          allow_rule_derived=allow_rule_derived,
-                          doubtful_sizing_applied=doubtful_sizing_applied)
+    cfg = GateValueConfig(
+        min_sessions=min_sessions,
+        min_gated_trades=min_gated_trades,
+        min_doubtful_trades=min_doubtful_trades,
+        min_nonzero_sessions=min_nonzero_sessions,
+        allow_rule_derived=allow_rule_derived,
+        doubtful_sizing_applied=doubtful_sizing_applied,
+    )
     report = await intelligence_gate_value(
-        get_duck(), environment=environment, strategy_id=strategy_id,
-        start=start.isoformat() if start else None, end=end.isoformat() if end else None, cfg=cfg)
+        get_duck(),
+        environment=environment,
+        strategy_id=strategy_id,
+        start=start.isoformat() if start else None,
+        end=end.isoformat() if end else None,
+        cfg=cfg,
+    )
     return IntelligenceGateValue.model_validate(report)
 
 
@@ -413,14 +434,19 @@ async def levers(
     enforce_environment(_auth, environment)
     if start and end and start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
-    cfg = LeverValueConfig(min_sessions=min_sessions, min_applied_trades=min_applied_trades,
-                           min_nonzero_sessions=min_nonzero_sessions)
+    cfg = LeverValueConfig(
+        min_sessions=min_sessions, min_applied_trades=min_applied_trades, min_nonzero_sessions=min_nonzero_sessions
+    )
     report = await lever_registry(
-        get_duck(), environment=environment, strategy_id=strategy_id,
-        start=start.isoformat() if start else None, end=end.isoformat() if end else None,
-        lever_id=lever_id, cfg=cfg)
+        get_duck(),
+        environment=environment,
+        strategy_id=strategy_id,
+        start=start.isoformat() if start else None,
+        end=end.isoformat() if end else None,
+        lever_id=lever_id,
+        cfg=cfg,
+    )
     return LeverRegistry.model_validate(report)
-
 
 
 class SkipReplayItem(BaseModel):
@@ -451,6 +477,7 @@ async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) 
     # runner principal(s) so no read token can inject counterfactuals.
     from alt_agi.api.auth import require_named_principal  # noqa: PLC0415
     from alt_agi.config import settings as _s  # noqa: PLC0415
+
     names = frozenset(n.strip() for n in (_s.EXPERIMENT_RUNNER_PRINCIPALS or "").split(",") if n.strip())
     require_named_principal(_auth, names, "EXPERIMENT_RUNNER_PRINCIPALS")
     """Store the nightly counterfactual replay of breakouts an alt-agi skip lever vetoed
@@ -470,23 +497,44 @@ async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) 
     snap_id = f"skip-replay-{sd}-{digest[:16]}"
     # deterministic content (the id hashes the items): a re-post is the same snapshot
     now = f"{sd}T23:00:00+00:00"
-    snap = {"snapshot_id": snap_id, "snapshot_type": "SKIP_REPLAY",
-            "context": {"installation_id": "alt-backend", "environment": "paper",
-                        "account_ref": "replay", "strategy_id": "ALT-ORB-01", "strategy_version": "",
-                        "config_digest": body.engine_digest or "", "session_id": None,
-                        "session_date": sd, "data_feed": "sip", "source_type": "SHADOW_SIMULATION"},
-            "observed_at": now, "available_at": now, "quality": "COMPLETE",
-            "payload": {"session_date": sd, "items": items, "label": "BAR_MODELED",
-                        "engine_ref": body.engine_ref, "engine_digest": body.engine_digest,
-                        "note": body.note},
-            "limitations": ["counterfactual: the backtest engine's simulation of a breakout that "
-                            "live vetoed (BAR_MODELED, identical-fill assumption)"],
-            "source_ref": f"alt-backend drift {sd}"}
+    snap = {
+        "snapshot_id": snap_id,
+        "snapshot_type": "SKIP_REPLAY",
+        "context": {
+            "installation_id": "alt-backend",
+            "environment": "paper",
+            "account_ref": "replay",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "",
+            "config_digest": body.engine_digest or "",
+            "session_id": None,
+            "session_date": sd,
+            "data_feed": "sip",
+            "source_type": "SHADOW_SIMULATION",
+        },
+        "observed_at": now,
+        "available_at": now,
+        "quality": "COMPLETE",
+        "payload": {
+            "session_date": sd,
+            "items": items,
+            "label": "BAR_MODELED",
+            "engine_ref": body.engine_ref,
+            "engine_digest": body.engine_digest,
+            "note": body.note,
+        },
+        "limitations": [
+            "counterfactual: the backtest engine's simulation of a breakout that "
+            "live vetoed (BAR_MODELED, identical-fill assumption)"
+        ],
+        "source_ref": f"alt-backend drift {sd}",
+    }
     from alt_agi.storage.duckdb_repositories import ConflictError  # noqa: PLC0415
+
     try:
         row = snapshot_row(snap)
-        row["produced_by"] = getattr(_auth, "name", None)   # the lever registry trusts runner rows only
+        row["produced_by"] = getattr(_auth, "name", None)  # the lever registry trusts runner rows only
         result = await SnapshotRepo(get_duck()).insert(row)
     except ConflictError:
-        result = "exists"   # same id = same items; metadata (engine digest) may differ
+        result = "exists"  # same id = same items; metadata (engine digest) may differ
     return {"snapshot_id": snap_id, "result": result, "items": len(items)}

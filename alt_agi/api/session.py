@@ -10,6 +10,7 @@ GET /v1/session/today returns a composite view of:
 This avoids a UI needing 6 separate API calls to render a session dashboard.
 All Decimal values are rounded to 4 significant figures for display.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 def _today_utc() -> str:
     # Name kept for merge-friendliness; returns the US/Eastern session date.
     from alt_agi.market_calendar import session_date_et  # noqa: PLC0415
+
     return session_date_et()
 
 
@@ -185,15 +187,21 @@ async def session_today(
     # ── 5b. Ops alerts (environment-neutral + this principal's environments) ──
     try:
         from alt_agi.ops import alerts as alerts_mod  # noqa: PLC0415
+
         alert_state = await alerts_mod.summary(
-            db, environments=getattr(_auth, "environments", None), status="firing", limit=5)
+            db, environments=getattr(_auth, "environments", None), status="firing", limit=5
+        )
         alerts_summary = {
             "firing_total": alert_state["counts"]["firing_total"],
             "firing_by_severity": alert_state["counts"]["firing_by_severity"],
             "monitoring": alert_state["monitoring"],
-            "latest": [{k: a.get(k) for k in ("fingerprint", "source", "alertname", "severity",
-                                              "summary", "starts_at", "last_seen")}
-                       for a in alert_state["alerts"]],
+            "latest": [
+                {
+                    k: a.get(k)
+                    for k in ("fingerprint", "source", "alertname", "severity", "summary", "starts_at", "last_seen")
+                }
+                for a in alert_state["alerts"]
+            ],
         }
     except Exception as exc:  # the dashboard must render without the alerts block
         logger.warning("session/today: ops alerts unavailable: %s", exc)
@@ -252,7 +260,7 @@ async def session_history(
             strategy_id=strategy_id,
             environment=environment,
             session_date=session_date,
-            exclude_expired=False,   # historical — don't filter by expiry
+            exclude_expired=False,  # historical — don't filter by expiry
             exclude_fixtures=True,
             exclude_superseded=True,
             limit=1,
@@ -260,17 +268,17 @@ async def session_history(
         if rows:
             rec = rows[0]
             entry: dict = {
-                "intelligence_id":    rec.get("intelligence_id"),
-                "status":             rec.get("status"),
-                "model_id":           rec.get("model_id"),
-                "as_of":              rec.get("as_of"),
-                "valid_until":        rec.get("valid_until"),
-                "recorded_at":        rec.get("recorded_at"),
-                "summary":            rec.get("summary"),
-                "typed_output_type":  rec.get("typed_output_type"),
-                "typed_output":       _round_decimals(rec.get("typed_output")),
-                "supersedes_id":      rec.get("supersedes_id"),
-                "has_record":         True,
+                "intelligence_id": rec.get("intelligence_id"),
+                "status": rec.get("status"),
+                "model_id": rec.get("model_id"),
+                "as_of": rec.get("as_of"),
+                "valid_until": rec.get("valid_until"),
+                "recorded_at": rec.get("recorded_at"),
+                "summary": rec.get("summary"),
+                "typed_output_type": rec.get("typed_output_type"),
+                "typed_output": _round_decimals(rec.get("typed_output")),
+                "supersedes_id": rec.get("supersedes_id"),
+                "has_record": True,
             }
             if include_metrics:
                 entry["metrics"] = _round_decimals(rec.get("metrics", {}))
@@ -299,32 +307,32 @@ async def session_history(
         payload = snap.get("payload", {})
         cands = payload.get("candidates", [])
         candidates_summary = {
-            "available":        True,
-            "snapshot_id":      snap.get("snapshot_id"),
-            "candidate_count":  len(cands),
-            "content_digest":   snap.get("content_digest"),
-            "observed_at":      snap.get("observed_at"),
-            "quality":          snap.get("quality"),
-            "top_symbols":      [c.get("symbol") for c in cands[:5] if isinstance(c, dict)],
+            "available": True,
+            "snapshot_id": snap.get("snapshot_id"),
+            "candidate_count": len(cands),
+            "content_digest": snap.get("content_digest"),
+            "observed_at": snap.get("observed_at"),
+            "quality": snap.get("quality"),
+            "top_symbols": [c.get("symbol") for c in cands[:5] if isinstance(c, dict)],
         }
 
     complete_skills = [s for s, v in skills.items() if v.get("status") == "COMPLETE"]
-    missing_skills  = [s for s, v in skills.items() if not v.get("has_record")]
+    missing_skills = [s for s, v in skills.items() if not v.get("has_record")]
 
     return {
         "session_date": session_date,
-        "strategy_id":  strategy_id,
-        "environment":  environment,
-        "as_of":        now_iso,
+        "strategy_id": strategy_id,
+        "environment": environment,
+        "as_of": now_iso,
         "readiness": {
-            "ranking_ready":    "opportunity-ranking" in complete_skills,
-            "complete_skills":  complete_skills,
-            "missing_skills":   missing_skills,
-            "skills_complete":  len(complete_skills),
-            "skills_total":     len(_SKILL_ORDER),
+            "ranking_ready": "opportunity-ranking" in complete_skills,
+            "complete_skills": complete_skills,
+            "missing_skills": missing_skills,
+            "skills_complete": len(complete_skills),
+            "skills_total": len(_SKILL_ORDER),
         },
         "candidates": candidates_summary,
-        "skills":     skills,
+        "skills": skills,
     }
 
 
@@ -400,14 +408,15 @@ async def session_stream(
     event_types: str | None = Query(
         None,
         description="Comma-separated event types to filter (default: all). "
-                    "Options: intelligence_published, pipeline_started, pipeline_step_started, "
-                    "pipeline_step_complete, pipeline_complete, pipeline_error, "
-                    "generation_started, generation_complete, agent_run_started, "
-                    "agent_run_finished, agent_run_skipped, ops_alert",
+        "Options: intelligence_published, pipeline_started, pipeline_step_started, "
+        "pipeline_step_complete, pipeline_complete, pipeline_error, "
+        "generation_started, generation_complete, agent_run_started, "
+        "agent_run_finished, agent_run_skipped, ops_alert",
     ),
     last_event_id: int | None = Query(None, alias="Last-Event-ID", description="Resume from event ID"),
     last_event_id_header: str | None = Header(
-        None, alias="Last-Event-ID",
+        None,
+        alias="Last-Event-ID",
         description="Standard SSE reconnect header (sent automatically by EventSource)",
     ),
     _auth=Depends(require_token),
@@ -466,11 +475,7 @@ async def session_stream(
                 last_sent = max(last_sent, missed["id"])
                 if not _visible(missed):
                     continue
-                yield (
-                    f"id: {missed['id']}\n"
-                    f"event: {missed['type']}\n"
-                    f"data: {json.dumps(missed)}\n\n"
-                )
+                yield (f"id: {missed['id']}\nevent: {missed['type']}\ndata: {json.dumps(missed)}\n\n")
 
             # Browser reconnect delay hint
             yield "retry: 3000\n\n"
@@ -489,11 +494,7 @@ async def session_stream(
                     last_sent = event["id"]
                     if not _visible(event):
                         continue
-                    yield (
-                        f"id: {event['id']}\n"
-                        f"event: {event['type']}\n"
-                        f"data: {json.dumps(event)}\n\n"
-                    )
+                    yield (f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n")
                 except asyncio.TimeoutError:
                     # Heartbeat keeps proxies and load balancers from closing the connection
                     hb = {
@@ -548,7 +549,9 @@ async def session_dates(
     db = get_duck()
     intel_repo = IntelligenceRepo(db)
     dates = await intel_repo.complete_session_dates(
-        strategy_id=strategy_id, environment=environment, limit=limit,
+        strategy_id=strategy_id,
+        environment=environment,
+        limit=limit,
     )
 
     return {
@@ -567,11 +570,12 @@ _ACCOUNT_SOURCE_TYPES = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
 async def session_explanations(
     session_date: str = PathParam(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD"),
     strategy_id: str = Query("ALT-ORB-01", description="Strategy identifier"),
-    environment: str = Query("paper", pattern="^(paper|live)$",
-                             description="Account environment (paper | live); never public"),
+    environment: str = Query(
+        "paper", pattern="^(paper|live)$", description="Account environment (paper | live); never public"
+    ),
     _auth=Depends(require_token),
 ) -> dict:
-    """"Explain my day": the latest VERIFIED session-debrief's per-trade explanations.
+    """ "Explain my day": the latest VERIFIED session-debrief's per-trade explanations.
 
     Account data — read scope plus the principal's environment list, like the other
     account-scoped reads; only PAPER_ACTUAL / LIVE_ACTUAL records of the requested
@@ -583,26 +587,49 @@ async def session_explanations(
     TRADE_OUTCOME snapshot for the date exists than the one the explanations cite.
     """
     from alt_agi.storage.agent_runs import AgentRunRepo  # noqa: PLC0415
+
     enforce_environment(_auth, environment)
     db = get_duck()
     source_type = _ACCOUNT_SOURCE_TYPES[environment]
     rows = await IntelligenceRepo(db).list(
-        skill_name="session-debrief", strategy_id=strategy_id, environment=environment,
-        session_date=session_date, source_type=source_type, typed_output_type="AdvisoryAnalysis",
-        exclude_expired=False, exclude_fixtures=True, exclude_superseded=False, limit=50)
+        skill_name="session-debrief",
+        strategy_id=strategy_id,
+        environment=environment,
+        session_date=session_date,
+        source_type=source_type,
+        typed_output_type="AdvisoryAnalysis",
+        exclude_expired=False,
+        exclude_fixtures=True,
+        exclude_superseded=False,
+        limit=50,
+    )
     latest_to = await SnapshotRepo(db).list(
-        snapshot_type="TRADE_OUTCOME", source_type=source_type, strategy_id=strategy_id,
-        session_date=session_date, environment=environment, exclude_fixtures=True, limit=1)
+        snapshot_type="TRADE_OUTCOME",
+        source_type=source_type,
+        strategy_id=strategy_id,
+        session_date=session_date,
+        environment=environment,
+        exclude_fixtures=True,
+        limit=1,
+    )
     latest_to_id = latest_to[0].get("snapshot_id") if latest_to else None
-    out: dict[str, Any] = {"session_date": session_date, "strategy_id": strategy_id,
-                           "environment": environment, "available": False}
+    out: dict[str, Any] = {
+        "session_date": session_date,
+        "strategy_id": strategy_id,
+        "environment": environment,
+        "available": False,
+    }
     runs = AgentRunRepo(db)
     unverified = 0
-    for rec in rows:                                       # newest first
+    for rec in rows:  # newest first
         typed = rec.get("typed_output") if isinstance(rec.get("typed_output"), dict) else {}
         ctx = rec.get("context") or {}
-        if (typed.get("analysis_kind") != "SESSION_DEBRIEF" or not typed.get("trade_explanations")
-                or ctx.get("environment") != environment or ctx.get("source_type") != source_type):
+        if (
+            typed.get("analysis_kind") != "SESSION_DEBRIEF"
+            or not typed.get("trade_explanations")
+            or ctx.get("environment") != environment
+            or ctx.get("source_type") != source_type
+        ):
             continue
         run = await runs.get(rec.get("producer_run_id") or "")
         if not run or not run.get("verified"):
@@ -611,22 +638,31 @@ async def session_explanations(
         coverage = typed.get("explanation_coverage") or {"status": "not_assessed"}
         cited_to = coverage.get("trade_outcome_snapshot_id")
         explanations = typed.get("trade_explanations") or []
-        return {**out, "available": True,
-                "intelligence_id": rec.get("intelligence_id"),
-                "producer_run_id": rec.get("producer_run_id"),
-                "run_verified": True,
-                "as_of": rec.get("as_of"),
-                "summary": rec.get("summary"),
-                "coverage": coverage,
-                "complete": coverage.get("status") == "complete" and (latest_to_id in (None, cited_to)),
-                "trade_outcome": {"snapshot_id": cited_to, "latest_snapshot_id": latest_to_id,
-                                  "stale": bool(latest_to_id and cited_to and latest_to_id != cited_to)},
-                "explanations": explanations,
-                "entered": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "entered"),
-                "skipped": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "skipped"),
-                "limitations": rec.get("limitations") or [],
-                "advisory_only": True}
-    out["reason"] = (f"{unverified} session-debrief record(s) with explanations, none from a verified run"
-                     if unverified else "no session-debrief with trade explanations for this date")
+        return {
+            **out,
+            "available": True,
+            "intelligence_id": rec.get("intelligence_id"),
+            "producer_run_id": rec.get("producer_run_id"),
+            "run_verified": True,
+            "as_of": rec.get("as_of"),
+            "summary": rec.get("summary"),
+            "coverage": coverage,
+            "complete": coverage.get("status") == "complete" and (latest_to_id in (None, cited_to)),
+            "trade_outcome": {
+                "snapshot_id": cited_to,
+                "latest_snapshot_id": latest_to_id,
+                "stale": bool(latest_to_id and cited_to and latest_to_id != cited_to),
+            },
+            "explanations": explanations,
+            "entered": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "entered"),
+            "skipped": sum(1 for e in explanations if isinstance(e, dict) and e.get("action") == "skipped"),
+            "limitations": rec.get("limitations") or [],
+            "advisory_only": True,
+        }
+    out["reason"] = (
+        f"{unverified} session-debrief record(s) with explanations, none from a verified run"
+        if unverified
+        else "no session-debrief with trade explanations for this date"
+    )
     out["trade_outcome"] = {"snapshot_id": None, "latest_snapshot_id": latest_to_id, "stale": False}
     return out

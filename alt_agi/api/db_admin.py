@@ -6,6 +6,7 @@ Experiment records, quarantine_log and QUARANTINED_FIXTURE rows are never purged
 Agent-tier audit (agent_runs + agent_evidence) and extractor_runs are purged on
 ALT_AGI_AGENT_AUDIT_RETENTION_DAYS.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
@@ -50,11 +51,23 @@ async def db_stats(_auth=Depends(require_token)) -> dict:
 
 @router.post("/purge")
 async def purge_old_data(
-    dry_run: bool = Query(True, description="Preview deletions without committing (default: true — always preview first)"),
-    intel_retention_days: int | None = Query(None, ge=1, description="Override intel retention days (>=1). Omit to use ALT_AGI_INTEL_RETENTION_DAYS."),
-    snapshot_retention_days: int | None = Query(None, ge=1, description="Override snapshot retention days (>=1). Omit to use ALT_AGI_SNAPSHOT_RETENTION_DAYS."),
-    fixture_retention_days: int | None = Query(None, ge=1, description="Override fixture retention days (>=1). Omit to use ALT_AGI_FIXTURE_RETENTION_DAYS."),
-    agent_audit_retention_days: int | None = Query(None, ge=1, description="Override agent/extractor audit retention days (>=1). Omit to use ALT_AGI_AGENT_AUDIT_RETENTION_DAYS."),
+    dry_run: bool = Query(
+        True, description="Preview deletions without committing (default: true — always preview first)"
+    ),
+    intel_retention_days: int | None = Query(
+        None, ge=1, description="Override intel retention days (>=1). Omit to use ALT_AGI_INTEL_RETENTION_DAYS."
+    ),
+    snapshot_retention_days: int | None = Query(
+        None, ge=1, description="Override snapshot retention days (>=1). Omit to use ALT_AGI_SNAPSHOT_RETENTION_DAYS."
+    ),
+    fixture_retention_days: int | None = Query(
+        None, ge=1, description="Override fixture retention days (>=1). Omit to use ALT_AGI_FIXTURE_RETENTION_DAYS."
+    ),
+    agent_audit_retention_days: int | None = Query(
+        None,
+        ge=1,
+        description="Override agent/extractor audit retention days (>=1). Omit to use ALT_AGI_AGENT_AUDIT_RETENTION_DAYS.",
+    ),
     _auth=Depends(require_token),
 ) -> dict:
     """Purge expired and fixture data beyond retention windows.
@@ -83,8 +96,10 @@ async def purge_old_data(
         → {"dry_run":false,"total_deleted":142,...}
     """
     from alt_agi.ops.purge import run_purge  # noqa: PLC0415
+
     return await run_purge(
-        get_duck(), dry_run=dry_run,
+        get_duck(),
+        dry_run=dry_run,
         intel_retention_days=intel_retention_days,
         snapshot_retention_days=snapshot_retention_days,
         fixture_retention_days=fixture_retention_days,

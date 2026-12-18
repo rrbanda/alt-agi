@@ -3,6 +3,7 @@
 Produced by ``alt_agi.analytics.lever_value.evaluate`` (deterministic, no LLM).
 See docs/reference/api/analytics.md.
 """
+
 from __future__ import annotations
 
 from typing import Literal
@@ -49,10 +50,10 @@ class Lever(_M):
     n_trades: int
     n_applied_trades: int
     shares_removed: int
-    n_blocked_entries: int = 0     # entries this lever took below the minimum size (SIGNALS)
-    n_skipped_signals: int = 0     # breakouts this skip lever vetoed (SIGNALS)
+    n_blocked_entries: int = 0  # entries this lever took below the minimum size (SIGNALS)
+    n_skipped_signals: int = 0  # breakouts this skip lever vetoed (SIGNALS)
     total_effect: float | None
-    value_source: Literal["realized", "replay", "none"] = "realized"   # replay = BAR_MODELED counterfactual
+    value_source: Literal["realized", "replay", "none"] = "realized"  # replay = BAR_MODELED counterfactual
     value: LeverValue
 
 

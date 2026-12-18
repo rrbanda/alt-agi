@@ -71,6 +71,7 @@ CANDIDATES snapshots, read intelligence or create experiments.
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -164,9 +165,7 @@ def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
                 )
             has_plain, has_hash = "token" in item, "token_sha256" in item
             if has_plain == has_hash:
-                raise TokenConfigError(
-                    f"ALT_AGI_API_TOKENS['{name}'] needs exactly one of 'token' or 'token_sha256'"
-                )
+                raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'] needs exactly one of 'token' or 'token_sha256'")
             if has_plain:
                 tok = str(item["token"])
                 if len(tok) < 16:
@@ -176,20 +175,15 @@ def _parse_tokens(raw_tokens: str, legacy: str) -> tuple[_TokenEntry, ...]:
                 try:
                     digest = bytes.fromhex(str(item["token_sha256"]).strip().lower())
                 except ValueError:
-                    raise TokenConfigError(
-                        f"ALT_AGI_API_TOKENS['{name}'].token_sha256 is not hex"
-                    ) from None
+                    raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'].token_sha256 is not hex") from None
                 if len(digest) != 32:
-                    raise TokenConfigError(
-                        f"ALT_AGI_API_TOKENS['{name}'].token_sha256 must be 64 hex chars"
-                    )
+                    raise TokenConfigError(f"ALT_AGI_API_TOKENS['{name}'].token_sha256 must be 64 hex chars")
             envs = item.get("environments")
             if envs is not None:
-                if (not isinstance(envs, list) or not envs
-                        or any(not isinstance(e, str) or not e.strip() for e in envs)):
+                if not isinstance(envs, list) or not envs or any(not isinstance(e, str) or not e.strip() for e in envs):
                     raise TokenConfigError(
                         f"ALT_AGI_API_TOKENS['{name}'].environments must be a non-empty list of "
-                        "environment names (e.g. [\"paper\"])"
+                        'environment names (e.g. ["paper"])'
                     )
                 envs = frozenset(e.strip() for e in envs)
             entries.append(_TokenEntry(name, digest, frozenset(scopes), envs))
@@ -227,10 +221,13 @@ _ADMIN_POST_EXACT = {
     "/v1/pipeline/trigger",
     "/v1/risk/halt",
     "/v1/risk/reinstate",
-    "/v1/agent/runs",   # starts an LLM agent run (spends budget; agent must not self-spawn)
+    "/v1/agent/runs",  # starts an LLM agent run (spends budget; agent must not self-spawn)
 }
-_ADMIN_POST_PREFIX = ("/v1/quarantine/", "/v1/import/",
-                      "/v1/agent/findings/")   # finding reviews grade the agent: humans only
+_ADMIN_POST_PREFIX = (
+    "/v1/quarantine/",
+    "/v1/import/",
+    "/v1/agent/findings/",
+)  # finding reviews grade the agent: humans only
 _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")
 # POST /v1/experiments/{id}/promotion — admin override (REJECTED). The runner and promoter
 # endpoints (/catalog, /claim, /runner-*, /promotion-pr, /promotion-status) are write scope
@@ -254,8 +251,11 @@ def required_scope(method: str, path: str) -> str:
         return "read"
     if path.startswith("/v1/agent/findings/") and path.endswith(_ISSUE_FILER_SUFFIX):
         return "write"
-    if (path in _ADMIN_POST_EXACT or path.startswith(_ADMIN_POST_PREFIX)
-            or (method == "POST" and _ADMIN_POST_PATTERN.match(path))):
+    if (
+        path in _ADMIN_POST_EXACT
+        or path.startswith(_ADMIN_POST_PREFIX)
+        or (method == "POST" and _ADMIN_POST_PATTERN.match(path))
+    ):
         return "admin"
     if path.startswith(_READ_POST_PREFIX) or path in _READ_POST_EXACT:
         return "read"
@@ -284,8 +284,10 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         # lever registry: the nightly lever guard proposes (never merges) a switch-off PR
         # for an active alt-agi lever whose value verdict is HURTS
         (frozenset({"GET"}), re.compile(r"/v1/analytics/levers")),
-        (frozenset({"POST"}), re.compile(
-            rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)")),
+        (
+            frozenset({"POST"}),
+            re.compile(rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)"),
+        ),
     ),
     "issue-filer": (
         (frozenset({"GET"}), re.compile(r"/v1/agent/findings/escalations")),
@@ -318,8 +320,12 @@ def principal_roles(name: str | None) -> frozenset[str]:
 
 
 def role_principal_names() -> frozenset[str]:
-    return (_names(settings.EXPERIMENT_RUNNER_PRINCIPALS) | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
-            | _names(settings.ISSUE_FILER_PRINCIPALS) | _names(settings.MONITORING_PRINCIPALS))
+    return (
+        _names(settings.EXPERIMENT_RUNNER_PRINCIPALS)
+        | _names(settings.EXPERIMENT_PROMOTER_PRINCIPALS)
+        | _names(settings.ISSUE_FILER_PRINCIPALS)
+        | _names(settings.MONITORING_PRINCIPALS)
+    )
 
 
 def require_named_principal(principal: Principal, names: frozenset[str], setting: str) -> None:
@@ -328,9 +334,14 @@ def require_named_principal(principal: Principal, names: frozenset[str], setting
     if not principal.authenticated:
         return
     if principal.name not in names:
-        raise HTTPException(status_code=403, detail={
-            "error": "PRINCIPAL_NOT_ALLOWED", "principal": principal.name,
-            "detail": f"only principals listed in ALT_AGI_{setting} may call this endpoint"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "PRINCIPAL_NOT_ALLOWED",
+                "principal": principal.name,
+                "detail": f"only principals listed in ALT_AGI_{setting} may call this endpoint",
+            },
+        )
 
 
 def role_allows(roles: frozenset[str], method: str, path: str) -> bool:
@@ -338,18 +349,26 @@ def role_allows(roles: frozenset[str], method: str, path: str) -> bool:
     if method in ("HEAD", "OPTIONS"):
         method = "GET"
     path = path.rstrip("/") or "/"
-    return any(method in methods and pattern.fullmatch(path)
-               for role in roles for methods, pattern in ROLE_ALLOWLISTS.get(role, ()))
+    return any(
+        method in methods and pattern.fullmatch(path)
+        for role in roles
+        for methods, pattern in ROLE_ALLOWLISTS.get(role, ())
+    )
 
 
 def enforce_role_confinement(request: Request, principal: Principal) -> None:
     """403 ROLE_PRINCIPAL_FORBIDDEN when a role principal leaves its allow-list."""
     roles = principal_roles(principal.name) if principal.authenticated else frozenset()
     if roles and not role_allows(roles, request.method, request.url.path):
-        raise HTTPException(status_code=403, detail={
-            "error": "ROLE_PRINCIPAL_FORBIDDEN", "principal": principal.name,
-            "roles": sorted(roles),
-            "detail": "this principal may only call its role's endpoints"})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "ROLE_PRINCIPAL_FORBIDDEN",
+                "principal": principal.name,
+                "roles": sorted(roles),
+                "detail": "this principal may only call its role's endpoints",
+            },
+        )
 
 
 _ANONYMOUS_TEST = Principal("anonymous-test", frozenset({"admin"}), authenticated=False)
@@ -367,12 +386,10 @@ def resolve_principal(request: Request) -> Principal:
         raise HTTPException(status_code=503, detail="API tokens not configured")
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer ") or len(auth) <= 7:
-        raise HTTPException(status_code=401, detail="Unauthorized",
-                            headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Bearer"})
     principal = authenticate(auth[7:])
     if principal is None:
-        raise HTTPException(status_code=401, detail="Unauthorized",
-                            headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Bearer"})
     request.state.principal = principal
     return principal
 
@@ -395,17 +412,19 @@ def _enforce(request: Request, principal: Principal, scope: str) -> None:
     if not principal.has(scope):
         raise HTTPException(
             status_code=403,
-            detail={"error": "INSUFFICIENT_SCOPE", "required_scope": scope,
-                    "principal": principal.name},
+            detail={"error": "INSUFFICIENT_SCOPE", "required_scope": scope, "principal": principal.name},
         )
 
 
 def _environment_forbidden(principal: Principal, what: str) -> HTTPException:
     return HTTPException(
         status_code=403,
-        detail={"error": "ENVIRONMENT_FORBIDDEN", "principal": principal.name,
-                "allowed_environments": sorted(principal.environments or ()),
-                "detail": what},
+        detail={
+            "error": "ENVIRONMENT_FORBIDDEN",
+            "principal": principal.name,
+            "allowed_environments": sorted(principal.environments or ()),
+            "detail": what,
+        },
     )
 
 
@@ -415,12 +434,12 @@ def enforce_environment(principal: Principal | None, environment: str | None) ->
         raise _environment_forbidden(principal, f"environment {environment!r} is not allowed for this principal")
 
 
-def enforce_record_access(principal: Principal | None, source_type: str | None,
-                          environment: str | None) -> None:
+def enforce_record_access(principal: Principal | None, source_type: str | None, environment: str | None) -> None:
     """403 when ``principal`` may not read/write a record of this source_type/environment."""
     if isinstance(principal, Principal) and not principal.can_access_record(source_type, environment):
         raise _environment_forbidden(
-            principal, f"{source_type} record in environment {environment!r} is not allowed for this principal")
+            principal, f"{source_type} record in environment {environment!r} is not allowed for this principal"
+        )
 
 
 def _enforce_environment_query(request: Request, principal: Principal) -> None:
@@ -430,15 +449,15 @@ def _enforce_environment_query(request: Request, principal: Principal) -> None:
     enforce_environment(principal, env)
     if not env and request.query_params.get("exclude_fixtures", "").lower() == "false":
         raise _environment_forbidden(
-            principal, "exclude_fixtures=false requires an explicit environment for this principal")
+            principal, "exclude_fixtures=false requires an explicit environment for this principal"
+        )
 
 
 async def require_token(request: Request) -> Principal:
     """Authenticate and enforce the scope required by the central policy."""
     scope = required_scope(request.method, request.url.path)
     if scope == "admin":
-        request.state.admin_audit = {"params": await _audit_params(request), "actor": "unknown",
-                                     "authenticated": False}
+        request.state.admin_audit = {"params": await _audit_params(request), "actor": "unknown", "authenticated": False}
     principal = resolve_principal(request)
     if scope == "admin":
         request.state.admin_audit.update(actor=principal.name, authenticated=principal.authenticated)

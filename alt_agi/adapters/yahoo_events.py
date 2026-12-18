@@ -13,6 +13,7 @@
 All calls are failure-tolerant: errors come back as ``available=False`` with an
 ``error`` string and are counted under provider ``yfinance_events``.
 """
+
 from __future__ import annotations
 
 import logging
@@ -33,6 +34,7 @@ SOURCE_URL = "https://finance.yahoo.com"
 
 def _timeout() -> float:
     from alt_agi.config import settings  # noqa: PLC0415
+
     return float(settings.YAHOO_TIMEOUT_SECONDS)
 
 
@@ -59,17 +61,27 @@ def earnings_timing(symbol: str, day: date | str) -> dict[str, Any]:
         retrieved_at = now_utc().isoformat()
         try:
             import yfinance as yf  # noqa: PLC0415
+
             df = yf.Ticker(symbol).get_earnings_dates(limit=8)
             stamps = [] if df is None or df.empty else [t.to_pydatetime() for t in df.index]
         except Exception as exc:
             observability.record_provider_call("yfinance_events", ok=False)
-            return {"available": False, "symbol": symbol, "retrieved_at": retrieved_at,
-                    "error": f"YFINANCE_EARNINGS_ERROR: {type(exc).__name__}: {str(exc)[:80]}"}
+            return {
+                "available": False,
+                "symbol": symbol,
+                "retrieved_at": retrieved_at,
+                "error": f"YFINANCE_EARNINGS_ERROR: {type(exc).__name__}: {str(exc)[:80]}",
+            }
         observability.record_provider_call("yfinance_events", ok=True)
         hits = earnings_rows_for_day(stamps, d)
-        return {"available": True, "symbol": symbol, "retrieved_at": retrieved_at, "error": None,
-                "reports_on_day": bool(hits),
-                "timing": timing_from_timestamp(hits[0]) if hits else None}
+        return {
+            "available": True,
+            "symbol": symbol,
+            "retrieved_at": retrieved_at,
+            "error": None,
+            "reports_on_day": bool(hits),
+            "timing": timing_from_timestamp(hits[0]) if hits else None,
+        }
 
     return _EARN_CACHE.get_or_load(f"{symbol}:{d.isoformat()}", _load)
 
@@ -84,8 +96,14 @@ def actions_from_frame(df: Any) -> list[dict[str, Any]]:
         split = float(row.get("Stock Splits", 0) or 0)
         div = float(row.get("Dividends", 0) or 0)
         if split:
-            out.append({"action_type": "REVERSE_SPLIT" if split < 1 else "SPLIT", "ex_date": ex,
-                        "ratio": f"{split:g}:1" if split >= 1 else f"1:{1 / split:g}", "value": split})
+            out.append(
+                {
+                    "action_type": "REVERSE_SPLIT" if split < 1 else "SPLIT",
+                    "ex_date": ex,
+                    "ratio": f"{split:g}:1" if split >= 1 else f"1:{1 / split:g}",
+                    "value": split,
+                }
+            )
         if div:
             out.append({"action_type": "DIVIDEND", "ex_date": ex, "ratio": None, "value": round(div, 6)})
     return out
@@ -96,13 +114,24 @@ def recent_actions(symbol: str) -> dict[str, Any]:
         retrieved_at = now_utc().isoformat()
         try:
             import yfinance as yf  # noqa: PLC0415
+
             df = yf.Ticker(symbol).history(period="2mo", actions=True, auto_adjust=False, timeout=_timeout())
         except Exception as exc:
             observability.record_provider_call("yfinance_events", ok=False)
-            return {"available": False, "symbol": symbol, "actions": [], "retrieved_at": retrieved_at,
-                    "error": f"YFINANCE_ACTIONS_ERROR: {type(exc).__name__}: {str(exc)[:80]}"}
+            return {
+                "available": False,
+                "symbol": symbol,
+                "actions": [],
+                "retrieved_at": retrieved_at,
+                "error": f"YFINANCE_ACTIONS_ERROR: {type(exc).__name__}: {str(exc)[:80]}",
+            }
         observability.record_provider_call("yfinance_events", ok=True)
-        return {"available": True, "symbol": symbol, "actions": actions_from_frame(df),
-                "retrieved_at": retrieved_at, "error": None}
+        return {
+            "available": True,
+            "symbol": symbol,
+            "actions": actions_from_frame(df),
+            "retrieved_at": retrieved_at,
+            "error": None,
+        }
 
     return _ACTION_CACHE.get_or_load(symbol, _load)
