@@ -1,6 +1,7 @@
 """Analytics endpoints — deterministic calculations, no LLM required."""
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +14,7 @@ from alt_agi.analytics import portfolio as pfl
 from alt_agi.analytics import execution as exc_
 from alt_agi.analytics import performance as perf
 from alt_agi.analytics import technical as tech
+from alt_agi.contracts.intel_gate import IntelligenceGateValue
 
 router = APIRouter(prefix="/v1/analytics", tags=["analytics"])
 
@@ -337,3 +339,45 @@ async def timeseries(
         "point_count": len(points),
         "points": points,
     }
+
+
+@router.get("/intelligence-gate", response_model=IntelligenceGateValue)
+async def intelligence_gate(
+    environment: str = Query("paper", description="paper | live | public. Defaults to paper; "
+                             "public returns PUBLIC_OBSERVATION only (no account-scoped trades)."),
+    strategy_id: str = Query("ALT-ORB-01", max_length=64),
+    start: date | None = Query(None, description="First session date (inclusive)"),
+    end: date | None = Query(None, description="Last session date (inclusive)"),
+    min_sessions: int = Query(20, ge=1, le=10000),
+    min_gated_trades: int = Query(30, ge=1, le=100000),
+    allow_rule_derived: bool = Query(False, description="Use the published ×0.5 rule for doubtful trades "
+                                     "with no recorded counterfactual (flagged rule_derived)"),
+    doubtful_sizing_applied: bool = Query(False, description="Worker ALT_AGI_DOUBTFUL_SIZING_ENABLED for "
+                                          "rule-derived / recorded decisions without the flag (default false = "
+                                          "observe-only, the worker default)"),
+    _auth=Depends(require_token),
+) -> IntelligenceGateValue:
+    """Does the AI intelligence gate improve results versus trading without it?
+
+    Deterministic: joins TRADE_OUTCOME trades to the tier and counterfactual size the worker
+    recorded (DECISION snapshots) or, for the tier only, alt-agi's deterministic
+    CandidateRanking. Verdict COLLECTING | HELPS | HURTS | NO_DETECTABLE_EFFECT with a seeded
+    bootstrap over per-session effects. Read scope; environment isolation as every
+    account-scoped read (the default ``paper`` is enforced against the token's environments).
+    """
+    from alt_agi.analytics.intel_gate_value import GateValueConfig, intelligence_gate_value  # noqa: PLC0415
+    from alt_agi.api.auth import enforce_environment  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+
+    if environment not in ("paper", "live", "public"):
+        raise HTTPException(status_code=422, detail="environment must be paper, live or public")
+    enforce_environment(_auth, environment)
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    cfg = GateValueConfig(min_sessions=min_sessions, min_gated_trades=min_gated_trades,
+                          allow_rule_derived=allow_rule_derived,
+                          doubtful_sizing_applied=doubtful_sizing_applied)
+    report = await intelligence_gate_value(
+        get_duck(), environment=environment, strategy_id=strategy_id,
+        start=start.isoformat() if start else None, end=end.isoformat() if end else None, cfg=cfg)
+    return IntelligenceGateValue.model_validate(report)

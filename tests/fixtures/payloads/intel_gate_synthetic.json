@@ -1,0 +1,172 @@
+{
+ "_source": "SYNTHETIC fixture in the exact shape of alt-agi TRADE_OUTCOME / deterministic CandidateRanking records and the alt-backend /intelligence-export/decisions export. Invented tickers, quantities, prices and session. Edge cases: tier only in reason_code/consumption_result (intelligence_tier null), regime haircut (actual = baseline/2), one doubtful decision with shadow = floor(baseline x 0.5), one decision without an outcome (EEEE), and ranking tiers that disagree with the recorded tiers.",
+ "trade_outcome": {
+  "snapshot_id": "trade-outcome-2030-01-02-synthetic",
+  "session_date": "2030-01-02",
+  "environment": "paper",
+  "source_type": "PAPER_ACTUAL",
+  "recorded_at": "2030-01-02T21:10:00+00:00",
+  "payload": {
+   "session_date": "2030-01-02",
+   "closed_trades": [
+    {
+     "symbol": "AAAA",
+     "gross_pnl": 30.0,
+     "quantity": 20,
+     "avg_entry": 10.0,
+     "stop_price": 9.5,
+     "close_reason": "eod",
+     "costs_known": true
+    },
+    {
+     "symbol": "BBBB",
+     "gross_pnl": -25.0,
+     "quantity": 50,
+     "avg_entry": 20.0,
+     "stop_price": 19.4,
+     "close_reason": "eod",
+     "costs_known": true
+    },
+    {
+     "symbol": "CCCC",
+     "gross_pnl": 45.0,
+     "quantity": 150,
+     "avg_entry": 5.0,
+     "stop_price": 4.8,
+     "close_reason": "eod",
+     "costs_known": true
+    },
+    {
+     "symbol": "DDDD",
+     "gross_pnl": -60.0,
+     "quantity": 400,
+     "avg_entry": 3.0,
+     "stop_price": 2.9,
+     "close_reason": "eod",
+     "costs_known": true
+    }
+   ]
+  }
+ },
+ "candidate_ranking": {
+  "intelligence_id": "opportunity-ranking-2030-01-02-synthetic",
+  "session_date": "2030-01-02",
+  "environment": "paper",
+  "source_type": "PAPER_ACTUAL",
+  "recorded_at": "2030-01-02T14:36:00+00:00",
+  "typed_output": {
+   "rankings": [
+    {
+     "symbol": "EEEE",
+     "contextual_rank": 1,
+     "tier": "approved"
+    },
+    {
+     "symbol": "AAAA",
+     "contextual_rank": 2,
+     "tier": "approved"
+    },
+    {
+     "symbol": "BBBB",
+     "contextual_rank": 3,
+     "tier": "doubtful"
+    },
+    {
+     "symbol": "CCCC",
+     "contextual_rank": 4,
+     "tier": "doubtful"
+    },
+    {
+     "symbol": "DDDD",
+     "contextual_rank": 5,
+     "tier": "doubtful"
+    }
+   ]
+  }
+ },
+ "decision_export": {
+  "snapshot_id": "0000000000000000000000000000000000000000000000000000000000000001",
+  "snapshot_type": "DECISION",
+  "context": {
+   "installation_id": "alt-backend",
+   "environment": "paper",
+   "account_ref": "PAPER-ACCOUNT",
+   "strategy_id": "ALT-ORB-01",
+   "strategy_version": "ALT-ORB-01.1.0.0",
+   "config_digest": "synthetic-config",
+   "session_id": "sess-synthetic-20300102",
+   "session_date": "2030-01-02",
+   "data_feed": "iex",
+   "source_type": "PAPER_ACTUAL"
+  },
+  "source_ref": "orb_sessions/sess-synthetic-20300102/decisions",
+  "content_digest": "0000000000000000000000000000000000000000000000000000000000000001",
+  "observed_at": "2030-01-02T23:00:00+00:00",
+  "available_at": "2030-01-02T23:00:00+00:00",
+  "quality": "COMPLETE",
+  "limitations": [
+   "shadow_quantity is hypothetical only \u2014 actual_quantity was submitted to broker",
+   "intelligence_ids_applied is empty in shadow mode"
+  ],
+  "payload": {
+   "decisions": [
+    {
+     "symbol": "AAAA",
+     "baseline_quantity": 40,
+     "shadow_quantity": null,
+     "actual_quantity": 20,
+     "consumption_result": "GATE_UNRANKED",
+     "reason_code": "unranked",
+     "intelligence_tier": null,
+     "policy_id": "candidate-gate-research-v1",
+     "policy_version": "1.0.0"
+    },
+    {
+     "symbol": "BBBB",
+     "baseline_quantity": 100,
+     "shadow_quantity": null,
+     "actual_quantity": 50,
+     "consumption_result": "GATE_UNRANKED",
+     "reason_code": "unranked",
+     "intelligence_tier": null,
+     "policy_id": "candidate-gate-research-v1",
+     "policy_version": "1.0.0"
+    },
+    {
+     "symbol": "CCCC",
+     "baseline_quantity": 300,
+     "shadow_quantity": null,
+     "actual_quantity": 150,
+     "consumption_result": "GATE_UNRANKED",
+     "reason_code": "unranked",
+     "intelligence_tier": null,
+     "policy_id": "candidate-gate-research-v1",
+     "policy_version": "1.0.0"
+    },
+    {
+     "symbol": "DDDD",
+     "baseline_quantity": 801,
+     "shadow_quantity": 400,
+     "actual_quantity": 400,
+     "consumption_result": "GATE_DOUBTFUL",
+     "reason_code": "doubtful",
+     "intelligence_tier": null,
+     "policy_id": "candidate-gate-research-v1",
+     "policy_version": "1.0.0"
+    },
+    {
+     "symbol": "EEEE",
+     "baseline_quantity": 60,
+     "shadow_quantity": null,
+     "actual_quantity": 30,
+     "consumption_result": "GATE_APPROVED",
+     "reason_code": "approved",
+     "intelligence_tier": null,
+     "policy_id": "candidate-gate-research-v1",
+     "policy_version": "1.0.0"
+    }
+   ],
+   "decision_count": 5
+  }
+ }
+}

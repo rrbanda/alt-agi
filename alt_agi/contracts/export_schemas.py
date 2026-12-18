@@ -22,6 +22,7 @@ from alt_agi.contracts.core import (
 from alt_agi.contracts.advisory import AdvisoryAnalysis
 from alt_agi.contracts.experiments import ExperimentCatalog, RunnerResult
 from alt_agi.contracts.proof_card import ExperimentProofCard
+from alt_agi.contracts.intel_gate import IntelligenceGateValue
 
 CONTRACTS_DIR = Path(__file__).parent.parent.parent / "contracts" / "v1"
 
@@ -49,6 +50,7 @@ _MODELS = {
     "experiment_catalog": ExperimentCatalog,
     "experiment_runner_result": RunnerResult,
     "experiment_proof_card": ExperimentProofCard,
+    "intelligence_gate_value": IntelligenceGateValue,
 }
 
 

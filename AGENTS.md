@@ -110,6 +110,7 @@ alt_agi/
 ├── analytics/            # pure deterministic math: technical, market, performance, portfolio, execution, ranking,
 │                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test),
 │                         # proof_card (experiment proof card: readiness, digest, PR-body markdown)
+│                         # intel_gate_value (does the intelligence gate help? verdict + seeded bootstrap)
 ├── contracts/
 │   ├── core.py           # Pydantic v2 models (see "Models")
 │   ├── advisory.py       # AdvisoryAnalysis (advisory_only: true; checks/defects for PIPELINE_AUDIT)
@@ -468,7 +469,7 @@ evidence refs — numbers come from stored data), `list_experiments`, `get_exper
 (AST-whitelisted arithmetic); write — `publish_advisory_analysis`, `publish_session_debrief`,
 `publish_execution_analysis` (numbers copied server-side from `analytics_evidence_id`),
 `create_experiment` (requires invalidation conditions + thesis challenge), `publish_experiment_result`,
-`report_no_op`. Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
+`report_no_op`; read — `get_intelligence_gate_value` (see "Intelligence-gate value check"). Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
 strategy and environment from the run. No raw SQL, no generic HTTP, no operational typed outputs.
 Read results are compact by default (`include_full`, `include_payload`, `include_ohlcv` to expand).
 
@@ -564,6 +565,21 @@ Full spec: `docs/concepts/experiment-loop.md` (contract v1.7). Summary:
   `?format=markdown` renders it for (public) PR bodies: server-computed fields only, the digest in a
   marker comment, and the hypothesis only when the proposing run read no non-public evidence
   (`run_exposure`; no run / unknown run / account reads → withheld), fenced and `neutralise()`d.
+
+### Intelligence-gate value check — does the AI gate help?
+
+`GET /v1/analytics/intelligence-gate` / MCP `get_intelligence_gate_value` (`analytics/intel_gate_value.py`,
+contract `IntelligenceGateValue`; deterministic, no LLM). Joins TRADE_OUTCOME trades to the tier and
+counterfactual size the worker recorded (DECISION snapshots: `baseline_quantity`, `shadow_quantity` =
+the worker's `doubtful_counterfactual_qty`, `actual_quantity`) or, for the tier only, alt-agi's deterministic
+CandidateRanking. Only `doubtful` sizes differ (×0.5); `gate_effect = pnl_with_gate − pnl_without_gate`
+assuming identical fills (per-share P&L unchanged). Verdict `COLLECTING` (< 20 complete sessions or
+< 30 gated trades; `min_sessions` / `min_gated_trades`), else `HELPS` / `HURTS` when the seeded percentile
+bootstrap CI of the mean session effect excludes 0, else `NO_DETECTABLE_EFFECT`. Doubtful trades with no
+recorded counterfactual are not evaluable (their session is excluded) unless `allow_rule_derived=true`
+(flagged `rule_derived`). Gate-rejected symbols and regime multipliers are not stored → not counted
+(`missing[]`). Paper is the default environment and is enforced against the token's `environments`.
+DECISION snapshots are not part of the post-close import yet (follow-up).
 
 ### Which tier runs when
 
@@ -745,6 +761,7 @@ GET    /v1/intelligence/generating               read  in-progress generation en
 GET    /v1/premarket-scan                        read  flat PremktScanResult for a session
 POST   /v1/analytics/{market,ranking,portfolio,execution,performance}  read  pure math (performance rate limited)
 GET    /v1/analytics/timeseries                  read
+GET    /v1/analytics/intelligence-gate           read  ?environment=paper (default, enforced)&start=&end=; IntelligenceGateValue
 GET    /v1/market-data/{daily,intraday,regime-inputs,sec-filings,news,etf-flow,gap-scanner,sector-uptrend,
                         earnings-calendar,economic-calendar}  read  cached public proxies; data_errors + data_status
 GET    /v1/market-data/{event-calendar,eligibility}  read  published record for session_date, or live=true

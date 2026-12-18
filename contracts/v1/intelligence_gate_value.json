@@ -1,0 +1,811 @@
+{
+  "$defs": {
+    "EnvironmentSplit": {
+      "additionalProperties": false,
+      "properties": {
+        "gate_effect": {
+          "$ref": "#/$defs/GateEffectTotals"
+        },
+        "n_sessions": {
+          "title": "N Sessions",
+          "type": "integer"
+        },
+        "per_tier": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TierStats"
+          },
+          "propertyNames": {
+            "enum": [
+              "approved",
+              "doubtful",
+              "unranked",
+              "unknown"
+            ]
+          },
+          "title": "Per Tier",
+          "type": "object"
+        }
+      },
+      "required": [
+        "per_tier",
+        "gate_effect",
+        "n_sessions"
+      ],
+      "title": "EnvironmentSplit",
+      "type": "object"
+    },
+    "GateBootstrap": {
+      "additionalProperties": false,
+      "properties": {
+        "ci_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ci High"
+        },
+        "ci_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ci Low"
+        },
+        "confidence": {
+          "title": "Confidence",
+          "type": "number"
+        },
+        "mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mean"
+        },
+        "method": {
+          "title": "Method",
+          "type": "string"
+        },
+        "n": {
+          "title": "N",
+          "type": "integer"
+        },
+        "resamples": {
+          "title": "Resamples",
+          "type": "integer"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "method",
+        "n",
+        "resamples",
+        "confidence",
+        "seed",
+        "mean",
+        "ci_low",
+        "ci_high"
+      ],
+      "title": "GateBootstrap",
+      "type": "object"
+    },
+    "GateConfigEcho": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_rule_derived": {
+          "title": "Allow Rule Derived",
+          "type": "boolean"
+        },
+        "bootstrap_resamples": {
+          "title": "Bootstrap Resamples",
+          "type": "integer"
+        },
+        "confidence": {
+          "title": "Confidence",
+          "type": "number"
+        },
+        "doubtful_factor": {
+          "title": "Doubtful Factor",
+          "type": "number"
+        },
+        "doubtful_sizing_applied": {
+          "title": "Doubtful Sizing Applied",
+          "type": "boolean"
+        },
+        "min_gated_trades": {
+          "title": "Min Gated Trades",
+          "type": "integer"
+        },
+        "min_sessions": {
+          "title": "Min Sessions",
+          "type": "integer"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min_sessions",
+        "min_gated_trades",
+        "bootstrap_resamples",
+        "confidence",
+        "seed",
+        "doubtful_factor",
+        "allow_rule_derived",
+        "doubtful_sizing_applied"
+      ],
+      "title": "GateConfigEcho",
+      "type": "object"
+    },
+    "GateDataAvailability": {
+      "additionalProperties": false,
+      "properties": {
+        "decision_sessions": {
+          "title": "Decision Sessions",
+          "type": "integer"
+        },
+        "decisions_without_outcome": {
+          "title": "Decisions Without Outcome",
+          "type": "integer"
+        },
+        "gate_rejections_counted": {
+          "title": "Gate Rejections Counted",
+          "type": "integer"
+        },
+        "ranking_sessions": {
+          "title": "Ranking Sessions",
+          "type": "integer"
+        },
+        "skipped_trade_rows": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Skipped Trade Rows",
+          "type": "array"
+        },
+        "trade_outcome_sessions": {
+          "title": "Trade Outcome Sessions",
+          "type": "integer"
+        },
+        "trades_tier_from_decision": {
+          "title": "Trades Tier From Decision",
+          "type": "integer"
+        },
+        "trades_tier_from_ranking": {
+          "title": "Trades Tier From Ranking",
+          "type": "integer"
+        },
+        "trades_tier_unknown": {
+          "title": "Trades Tier Unknown",
+          "type": "integer"
+        },
+        "trades_total": {
+          "title": "Trades Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "trade_outcome_sessions",
+        "decision_sessions",
+        "ranking_sessions",
+        "trades_total",
+        "trades_tier_from_decision",
+        "trades_tier_from_ranking",
+        "trades_tier_unknown",
+        "decisions_without_outcome",
+        "gate_rejections_counted",
+        "skipped_trade_rows"
+      ],
+      "title": "GateDataAvailability",
+      "type": "object"
+    },
+    "GateEffectTotals": {
+      "additionalProperties": false,
+      "properties": {
+        "counterfactual_sources": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Counterfactual Sources",
+          "type": "object"
+        },
+        "n_evaluable_trades": {
+          "title": "N Evaluable Trades",
+          "type": "integer"
+        },
+        "n_gated_trades": {
+          "title": "N Gated Trades",
+          "type": "integer"
+        },
+        "n_not_evaluable_trades": {
+          "title": "N Not Evaluable Trades",
+          "type": "integer"
+        },
+        "n_size_changed_trades": {
+          "title": "N Size Changed Trades",
+          "type": "integer"
+        },
+        "total_gate_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total Gate Effect"
+        },
+        "total_pnl_with_gate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total Pnl With Gate"
+        },
+        "total_pnl_without_gate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total Pnl Without Gate"
+        }
+      },
+      "required": [
+        "n_evaluable_trades",
+        "n_gated_trades",
+        "n_size_changed_trades",
+        "n_not_evaluable_trades",
+        "total_pnl_with_gate",
+        "total_pnl_without_gate",
+        "total_gate_effect",
+        "counterfactual_sources"
+      ],
+      "title": "GateEffectTotals",
+      "type": "object"
+    },
+    "GateSession": {
+      "additionalProperties": false,
+      "properties": {
+        "actual_pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Actual Pnl"
+        },
+        "complete": {
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "gate_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gate Effect"
+        },
+        "n_evaluable_trades": {
+          "title": "N Evaluable Trades",
+          "type": "integer"
+        },
+        "n_gated_trades": {
+          "title": "N Gated Trades",
+          "type": "integer"
+        },
+        "n_trades": {
+          "title": "N Trades",
+          "type": "integer"
+        },
+        "session_date": {
+          "title": "Session Date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "environment",
+        "session_date",
+        "n_trades",
+        "n_evaluable_trades",
+        "complete",
+        "n_gated_trades",
+        "actual_pnl",
+        "gate_effect"
+      ],
+      "title": "GateSession",
+      "type": "object"
+    },
+    "GateTrade": {
+      "additionalProperties": false,
+      "properties": {
+        "counterfactual_source": {
+          "enum": [
+            "recorded",
+            "rule_derived",
+            "not_applicable",
+            "missing"
+          ],
+          "title": "Counterfactual Source",
+          "type": "string"
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string"
+        },
+        "evaluable": {
+          "title": "Evaluable",
+          "type": "boolean"
+        },
+        "gate_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gate Effect"
+        },
+        "gross_pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gross Pnl"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Note"
+        },
+        "pnl_with_gate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pnl With Gate"
+        },
+        "pnl_without_gate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pnl Without Gate"
+        },
+        "qty_with_gate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Qty With Gate"
+        },
+        "qty_without_gate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Qty Without Gate"
+        },
+        "quantity": {
+          "title": "Quantity",
+          "type": "integer"
+        },
+        "session_date": {
+          "title": "Session Date",
+          "type": "string"
+        },
+        "symbol": {
+          "title": "Symbol",
+          "type": "string"
+        },
+        "tier": {
+          "enum": [
+            "approved",
+            "doubtful",
+            "unranked",
+            "unknown"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "tier_source": {
+          "enum": [
+            "decision",
+            "ranking",
+            "none"
+          ],
+          "title": "Tier Source",
+          "type": "string"
+        },
+        "traded_arm": {
+          "anyOf": [
+            {
+              "enum": [
+                "with_gate",
+                "without_gate",
+                "same"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Traded Arm"
+        }
+      },
+      "required": [
+        "environment",
+        "session_date",
+        "symbol",
+        "tier",
+        "tier_source",
+        "quantity",
+        "gross_pnl",
+        "qty_with_gate",
+        "qty_without_gate",
+        "counterfactual_source",
+        "traded_arm",
+        "pnl_with_gate",
+        "pnl_without_gate",
+        "gate_effect",
+        "evaluable",
+        "note"
+      ],
+      "title": "GateTrade",
+      "type": "object"
+    },
+    "GateVerdictBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "evaluable_sessions": {
+          "title": "Evaluable Sessions",
+          "type": "integer"
+        },
+        "gated_trades": {
+          "title": "Gated Trades",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "sessions_helped": {
+          "title": "Sessions Helped",
+          "type": "integer"
+        },
+        "sessions_hurt": {
+          "title": "Sessions Hurt",
+          "type": "integer"
+        },
+        "sessions_neutral": {
+          "title": "Sessions Neutral",
+          "type": "integer"
+        },
+        "significance": {
+          "$ref": "#/$defs/GateBootstrap"
+        },
+        "verdict": {
+          "enum": [
+            "COLLECTING",
+            "HELPS",
+            "HURTS",
+            "NO_DETECTABLE_EFFECT"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict",
+        "reason",
+        "evaluable_sessions",
+        "gated_trades",
+        "sessions_helped",
+        "sessions_hurt",
+        "sessions_neutral",
+        "significance"
+      ],
+      "title": "GateVerdictBlock",
+      "type": "object"
+    },
+    "GateWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "End"
+        },
+        "first_session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "First Session"
+        },
+        "last_session": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Session"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Start"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "first_session",
+        "last_session"
+      ],
+      "title": "GateWindow",
+      "type": "object"
+    },
+    "TierStats": {
+      "additionalProperties": false,
+      "properties": {
+        "mean_pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mean Pnl"
+        },
+        "n_trades": {
+          "title": "N Trades",
+          "type": "integer"
+        },
+        "total_pnl": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total Pnl"
+        },
+        "win_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Win Rate"
+        },
+        "wins": {
+          "title": "Wins",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "n_trades",
+        "total_pnl",
+        "mean_pnl",
+        "wins",
+        "win_rate"
+      ],
+      "title": "TierStats",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Does the AI intelligence gate improve results versus trading without it?",
+  "properties": {
+    "by_environment": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EnvironmentSplit"
+      },
+      "title": "By Environment",
+      "type": "object"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Caveats",
+      "type": "array"
+    },
+    "config": {
+      "$ref": "#/$defs/GateConfigEcho"
+    },
+    "data_availability": {
+      "$ref": "#/$defs/GateDataAvailability"
+    },
+    "definitions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Definitions",
+      "type": "object"
+    },
+    "environment": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Environment"
+    },
+    "gate_effect": {
+      "$ref": "#/$defs/GateEffectTotals"
+    },
+    "method_version": {
+      "title": "Method Version",
+      "type": "string"
+    },
+    "missing": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing",
+      "type": "array"
+    },
+    "per_tier": {
+      "additionalProperties": {
+        "$ref": "#/$defs/TierStats"
+      },
+      "propertyNames": {
+        "enum": [
+          "approved",
+          "doubtful",
+          "unranked",
+          "unknown"
+        ]
+      },
+      "title": "Per Tier",
+      "type": "object"
+    },
+    "sessions": {
+      "items": {
+        "$ref": "#/$defs/GateSession"
+      },
+      "title": "Sessions",
+      "type": "array"
+    },
+    "strategy_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Strategy Id"
+    },
+    "trades": {
+      "items": {
+        "$ref": "#/$defs/GateTrade"
+      },
+      "title": "Trades",
+      "type": "array"
+    },
+    "verdict": {
+      "$ref": "#/$defs/GateVerdictBlock"
+    },
+    "window": {
+      "$ref": "#/$defs/GateWindow"
+    }
+  },
+  "required": [
+    "method_version",
+    "environment",
+    "strategy_id",
+    "window",
+    "config",
+    "verdict",
+    "per_tier",
+    "gate_effect",
+    "by_environment",
+    "sessions",
+    "trades",
+    "data_availability",
+    "missing",
+    "definitions",
+    "caveats"
+  ],
+  "title": "IntelligenceGateValue",
+  "type": "object",
+  "x_schema_version": "v1"
+}
