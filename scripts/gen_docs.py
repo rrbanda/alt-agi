@@ -27,6 +27,8 @@ import inspect
 import os
 import re
 import sys
+import types
+import typing
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,8 @@ def _type_name(annotation: Any) -> str:
     meta = getattr(annotation, "__metadata__", None)
     if meta is not None:  # Annotated[...] alias (OptionalUrl, CsvNames, ...)
         annotation = annotation.__origin__
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):  # version-independent
+        return " | ".join("None" if a is type(None) else _type_name(a) for a in typing.get_args(annotation))
     name = getattr(annotation, "__name__", None)
     return name if name and not str(annotation).startswith(("typing.", "str |", "bool |")) else str(annotation)
 
