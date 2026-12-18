@@ -54,8 +54,8 @@ ET = ZoneInfo("America/New_York")
 
 
 def _set_now(monkeypatch, when: datetime) -> None:
-    import alt_agi.api.copilot as api_copilot
-    monkeypatch.setattr(api_copilot, "now_et", lambda: when)
+    import alt_agi.services.copilot as copilot_svc
+    monkeypatch.setattr(copilot_svc, "now_et", lambda: when)
 
 
 def H(tok: str) -> dict:
