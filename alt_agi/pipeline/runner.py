@@ -33,6 +33,7 @@ import httpx  # noqa: F401  (tests patch runner.httpx.AsyncClient)
 from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
 from alt_agi.pipeline.transport import HTTP_OK, api_get
+from alt_agi.services import backend_import
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
 PUBLIC_DATA_ENVIRONMENT = "public"
@@ -100,9 +101,9 @@ def get_status() -> dict[str, Any]:
 async def _auto_import_if_needed(today: str) -> None:
     """Import CANDIDATES snapshots from alt-backend at the OR freeze window.
 
-    Fires once per session day between 09:35–09:40 ET when BACKEND_BASE_URL is set.
-    Uses BackendAdapter directly then stores via the snapshot repo — same validation
-    path as POST /v1/import/backend.
+    Fires once per session day between 09:35–10:00 ET when BACKEND_BASE_URL is set.
+    One implementation with POST /v1/import/backend and the post-close import:
+    ``services.backend_import.import_session_candidates``.
     """
     global _last_auto_import_date
     if _last_auto_import_date == today:
@@ -126,46 +127,12 @@ async def _auto_import_if_needed(today: str) -> None:
 
     logger.info("pipeline: auto-import triggered session=%s", today)
     try:
-        from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError  # noqa: F401
-        from alt_agi.services import provenance as _prov  # noqa: PLC0415
-        from alt_agi.services import snapshots as _snap_svc  # noqa: PLC0415
-        from alt_agi.storage.duckdb_database import get_duck
-        from alt_agi.storage.duckdb_repositories import ConflictError
-
-        adapter = BackendAdapter()
-        snapshots = await adapter.import_snapshots(snapshot_type="CANDIDATES", session_date=today)
-        if not snapshots:
-            logger.warning("pipeline: auto-import returned no CANDIDATES snapshots session=%s", today)
-            return
-
-        producer = _prov.pipeline_principal_name()
-        repo = _snap_svc.snapshot_repo()
-        imported = 0
-        for snap in snapshots:
-            snap_id = snap.get("snapshot_id")
-            if not snap_id:
-                continue
-            errors = _snap_svc.validate_snapshot(snap)
-            if errors:
-                logger.warning("pipeline: auto-import snapshot %s failed validation: %s", snap_id, errors)
-                continue
-            row = _snap_svc.pipeline_import_row(snap, producer)
-            try:
-                result = await repo.insert(row)
-                if result == "created":
-                    imported += 1
-            except ConflictError:
-                pass  # already exists — idempotent
-            except Exception as exc:
-                logger.warning("pipeline: auto-import insert failed snap=%s: %s", snap_id, exc)
-
+        imported = await backend_import.import_session_candidates(today)
         if imported > 0:
-            await get_duck().checkpoint()
             logger.info("pipeline: auto-import complete imported=%d session=%s", imported, today)
             # Only mark done when we actually imported something — if validation
             # failed for all snapshots on a transient error, allow retry next poll.
             _last_auto_import_date = today
-
     except Exception as exc:
         logger.warning("pipeline: auto-import failed (non-critical): %s", exc)
         # Do not set _last_auto_import_date — allow retry on next poll cycle

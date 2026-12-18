@@ -47,9 +47,7 @@ class _Repo:
 
 @pytest.fixture
 def auto_import(monkeypatch):
-    from alt_agi.adapters import backend
-    from alt_agi.services import provenance, snapshots
-    from alt_agi.storage import duckdb_database
+    from alt_agi.services import backend_import, provenance
     from alt_agi.storage.duckdb_repositories import ConflictError
 
     state = {"snaps": [], "checkpoints": 0, "raise": None}
@@ -67,10 +65,11 @@ def auto_import(monkeypatch):
             state["checkpoints"] += 1
 
     monkeypatch.setattr(runner_mod.settings, "BACKEND_BASE_URL", "http://backend:8000")
-    monkeypatch.setattr(backend, "BackendAdapter", Adapter)
-    monkeypatch.setattr(snapshots, "snapshot_repo", lambda: repo)
-    monkeypatch.setattr(snapshots, "validate_snapshot", lambda s: ["bad"] if s.get("invalid") else [])
-    monkeypatch.setattr(duckdb_database, "get_duck", lambda: Duck())
+    # the auto-import is services.backend_import.import_session_candidates (one implementation)
+    monkeypatch.setattr(backend_import, "BackendAdapter", Adapter)
+    monkeypatch.setattr(backend_import, "snapshot_repo", lambda: repo)
+    monkeypatch.setattr(backend_import, "validate_snapshot", lambda s: ["bad"] if s.get("invalid") else [])
+    monkeypatch.setattr(backend_import, "get_duck", lambda: Duck())
     monkeypatch.setattr(provenance, "pipeline_principal_name", lambda: "pipeline")
     state["repo"] = repo
     return state
