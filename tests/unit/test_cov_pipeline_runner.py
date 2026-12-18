@@ -309,9 +309,9 @@ async def test_halt_refresh_not_spawned_twice(monkeypatch):
     spawned.assert_not_called()
 
 
-# ── run_forever ─────────────────────────────────────────────────────────────
+# ── poll job (scheduler) ────────────────────────────────────────────────────
 
-async def test_run_forever_counts_errors_and_stops_on_cancel(monkeypatch):
+async def test_poll_job_counts_errors_and_stops_on_cancel(monkeypatch):
     calls = {"n": 0}
 
     async def poll():
@@ -321,8 +321,10 @@ async def test_run_forever_counts_errors_and_stops_on_cancel(monkeypatch):
         raise asyncio.CancelledError
 
     monkeypatch.setattr(runner_mod, "_poll_and_run", poll)
-    monkeypatch.setattr(runner_mod.settings, "PIPELINE_POLL_INTERVAL_SECONDS", 0)
+    runner_mod.on_poll_start()
+    assert runner_mod.get_status()["enabled"] is True
+    await runner_mod.poll_job()
     with pytest.raises(asyncio.CancelledError):
-        await runner_mod.run_forever()
+        await runner_mod.poll_job()
     st = runner_mod.get_status()
     assert st["enabled"] is False and st["last_error"] == "poll exploded" and st["total_errors"] == 1

@@ -39,6 +39,7 @@ structlog.configure(
     logger_factory=structlog.stdlib.LoggerFactory(),
     cache_logger_on_first_use=True,
 )
+from alt_agi.runtime import get_runtime
 from alt_agi.storage.duckdb_database import DuckDatabase, get_duck, set_duck
 from alt_agi.api.health import router as health_router
 from alt_agi.api.skills import router as skills_router
@@ -69,9 +70,7 @@ from alt_agi.api.auth import (
     require_token,
 )
 from alt_agi.api.ratelimit import heavy_analytics_limit, market_data_limit, validate_limits
-from alt_agi.storage import backup as backup_mod
 from alt_agi.pipeline import runner as pipeline_runner
-from alt_agi.ops import freshness as freshness_mod
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -340,41 +339,25 @@ async def lifespan(app: FastAPI):
     halt_state = await load_halt_state(db, force=True)
     logger.info("risk: trading_allowed=%s (restored from DuckDB)", halt_state["trading_allowed"])
 
-    backup_task = None
-    if settings.BACKUP_SCHEDULE_ENABLED and settings.db_url != ":memory:":
-        backup_task = asyncio.create_task(
-            backup_mod.run_backup_schedule(
-                get_duck,
-                settings.BACKUP_DIR,
-                settings.BACKUP_RETENTION_COUNT,
-                settings.BACKUP_SCHEDULE_TIME_ET,
-            )
-        )
+    # One scheduler runs every background job (alt_agi/scheduler/jobs.py has the table):
+    # backup + purge after the close, freshness gauges, the pipeline poll and the agent
+    # tier's round (gateway probe, metrics, claim expiry, post-close import, schedule).
+    from alt_agi.scheduler.jobs import build_scheduler  # noqa: PLC0415
 
-    purge_task = None
-    if settings.PURGE_SCHEDULE_ENABLED and settings.db_url != ":memory:":
-        from alt_agi.ops.purge import run_purge_schedule  # noqa: PLC0415
-
-        purge_task = asyncio.create_task(run_purge_schedule(get_duck, settings.PURGE_SCHEDULE_TIME_ET))
-
-    # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
-    freshness_task = asyncio.create_task(freshness_mod.run_monitor(get_duck))
-
-    pipeline_task = None
+    runtime = get_runtime()
+    app.state.runtime = runtime
+    scheduler = runtime.scheduler = build_scheduler(get_duck, file_db=settings.db_url != ":memory:")
+    await scheduler.start()
     if settings.PIPELINE_ENABLED:
-        pipeline_task = asyncio.create_task(pipeline_runner.run_forever())
         logger.info(
             "Intelligence pipeline started poll_interval=%ds max_runtime=%ds",
             settings.PIPELINE_POLL_INTERVAL_SECONDS,
             settings.PIPELINE_MAX_RUNTIME_SECONDS,
         )
 
-    # Agent tier (off the order path): post-close debrief scheduler.
-    # The loop always runs (gateway probe + agent metrics, so a missing tier is visible
-    # to the alert rules); it schedules runs only when AGENT_URL is set.
+    # Agent tier (off the order path): post-close schedule + on-demand runs.
     from alt_agi.agent_tier import service as agent_service  # noqa: PLC0415
 
-    agent_task = asyncio.create_task(agent_service.run_scheduler())
     if settings.AGENT_URL:
         logger.info(
             "Agent tier enabled (post-close schedule %r, on-demand via POST /v1/agent/runs)", settings.AGENT_SCHEDULE
@@ -392,15 +375,13 @@ async def lifespan(app: FastAPI):
             await stack.enter_async_context(mcp_lifespan())
         yield
 
+    # Shutdown: active agent runs first (recorded "shutdown:" error, gateway stop
+    # requested), then every scheduled job (an in-flight run is cancelled), then the
+    # pipeline executors.
     await agent_service.shutdown()
-    for task in (pipeline_task, backup_task, purge_task, freshness_task, agent_task):
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-    if pipeline_task is not None:
+    await scheduler.stop()
+    runtime.scheduler = None
+    if settings.PIPELINE_ENABLED:
         logger.info("Intelligence pipeline stopped")
     pipeline_runner.shutdown_executor()
 

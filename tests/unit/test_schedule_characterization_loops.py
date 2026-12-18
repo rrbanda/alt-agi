@@ -33,26 +33,10 @@ class Sim:
     def et(self) -> str:
         return self.now.astimezone(ET).strftime("%Y-%m-%d %H:%M:%S.%f")[:-4]
 
-    def frozen_dt(self):
-        sim = self
-
-        class _DT(datetime):
-            @classmethod
-            def now(cls, tz=None):  # type: ignore[override]
-                return sim.now.astimezone(tz) if tz is not None else sim.now.replace(tzinfo=None)
-
-        return _DT
-
     async def sleep(self, seconds: float) -> None:
         self.events.append(("sleep", round(float(seconds), 3)))
         self.now += timedelta(seconds=float(seconds))
         await asyncio.sleep(0)
-
-
-def _asyncio_with_sleep(sim: Sim):
-    ns = {k: getattr(asyncio, k) for k in dir(asyncio) if not k.startswith("__")}
-    ns["sleep"] = sim.sleep
-    return SimpleNamespace(**ns)
 
 
 def _logs(caplog, *names: str) -> list[tuple[str, str, str]]:
@@ -62,58 +46,62 @@ def _logs(caplog, *names: str) -> list[tuple[str, str, str]]:
 # ── harness (the only part that knows how jobs are started) ──────────────────
 
 
-async def _drive_pipeline_loop(sim: Sim, monkeypatch) -> None:
-    import alt_agi.pipeline.runner as runner_mod
+class _SimClock:
+    def __init__(self, sim: Sim) -> None:
+        self.sim = sim
 
-    monkeypatch.setattr(runner_mod, "asyncio", _asyncio_with_sleep(sim))
+    def now(self) -> datetime:
+        return self.sim.now
+
+
+async def _drive(sim: Sim, jobs) -> None:
+    """Run jobs on the production scheduler with a virtual clock: dispatch what is due,
+    wait for it, then "sleep" (advance the clock) to the earliest next run."""
+    from alt_agi.scheduler import Scheduler
+
+    sched = Scheduler(clock=_SimClock(sim))
+    for job in jobs:
+        sched.add(job)
     try:
-        await runner_mod.run_forever()
+        while True:
+            nxt = await sched.tick(wait=True)
+            await sim.sleep((nxt - sim.now).total_seconds())
     except (asyncio.CancelledError, Stop):
         pass
+
+
+async def _drive_pipeline_loop(sim: Sim, monkeypatch) -> None:
+    from alt_agi.scheduler.jobs import pipeline_job
+
+    await _drive(sim, [pipeline_job()])
 
 
 async def _drive_agent_loop(sim: Sim, monkeypatch) -> None:
-    from alt_agi.agent_tier import service
+    from alt_agi.scheduler.jobs import agent_jobs
 
-    monkeypatch.setattr(service, "asyncio", _asyncio_with_sleep(sim))
-    try:
-        await service.run_scheduler()
-    except (asyncio.CancelledError, Stop):
-        pass
+    await _drive(sim, agent_jobs())
 
 
 async def _drive_backup_loop(sim: Sim, monkeypatch, at_et: str = "16:30") -> None:
-    from alt_agi.storage import backup
+    from alt_agi.config import settings
+    from alt_agi.scheduler.jobs import backup_job
 
-    monkeypatch.setattr(backup, "asyncio", _asyncio_with_sleep(sim))
-    monkeypatch.setattr(backup, "datetime", sim.frozen_dt())
-    try:
-        await backup.run_backup_schedule(lambda: "db", "/b", 7, at_et)
-    except (asyncio.CancelledError, Stop):
-        pass
+    monkeypatch.setattr(settings, "BACKUP_SCHEDULE_TIME_ET", at_et)
+    await _drive(sim, [backup_job(lambda: "db")])
 
 
 async def _drive_purge_loop(sim: Sim, monkeypatch, at_et: str = "16:45") -> None:
-    from alt_agi.ops import purge
-    from alt_agi.storage import backup
+    from alt_agi.config import settings
+    from alt_agi.scheduler.jobs import purge_job
 
-    monkeypatch.setattr(purge, "asyncio", _asyncio_with_sleep(sim))
-    monkeypatch.setattr(purge, "datetime", sim.frozen_dt())
-    monkeypatch.setattr(backup, "datetime", sim.frozen_dt())
-    try:
-        await purge.run_purge_schedule(lambda: "db", at_et)
-    except (asyncio.CancelledError, Stop):
-        pass
+    monkeypatch.setattr(settings, "PURGE_SCHEDULE_TIME_ET", at_et)
+    await _drive(sim, [purge_job(lambda: "db")])
 
 
 async def _drive_freshness_loop(sim: Sim, monkeypatch) -> None:
-    from alt_agi.ops import freshness
+    from alt_agi.scheduler.jobs import freshness_job
 
-    monkeypatch.setattr(freshness, "asyncio", _asyncio_with_sleep(sim))
-    try:
-        await freshness.run_monitor(lambda: "db")
-    except (asyncio.CancelledError, Stop):
-        pass
+    await _drive(sim, [freshness_job(lambda: "db")])
 
 
 # ── pipeline poll loop ───────────────────────────────────────────────────────

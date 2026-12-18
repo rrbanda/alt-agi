@@ -1032,53 +1032,65 @@ async def stop_orphans() -> int:
     return len(orphans)
 
 
-async def run_scheduler() -> None:
-    """Background loop (always started): gateway probe, agent metrics and — when
-    AGENT_URL is set — the post-close import and schedule."""
+# ── Scheduler jobs (alt_agi/scheduler/jobs.py registers them in this order, group
+# "agent", every AGENT_POLL_INTERVAL_SECONDS after the previous round completes) ──
+# The agent group always runs (gateway probe + agent metrics, so a missing tier is
+# visible to the alert rules); runs are scheduled only when AGENT_URL is set. Each job
+# guards and logs its own errors so one failure never skips the others.
+
+
+async def startup_sweep() -> None:
+    """``on_start`` of the agent group: mark orphaned runs (previous process) as error."""
     try:
         await stop_orphans()
     except Exception:
         logger.warning("agent_tier: orphan sweep failed", exc_info=True)
-    from alt_agi.agent_tier import gateway, post_close_import  # noqa: PLC0415
 
-    while True:
-        try:
-            await gateway.probe()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("agent_tier: gateway probe error", exc_info=True)
-        try:
-            from alt_agi.agent_tier.value import refresh_metrics  # noqa: PLC0415
 
-            await refresh_metrics()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("agent_tier: metrics refresh failed", exc_info=True)
-        try:  # experiment-loop claims past their TTL → QUEUED / FAILED by attempts
-            from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
+async def gateway_probe_job() -> None:
+    from alt_agi.agent_tier import gateway  # noqa: PLC0415
 
-            await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
-        try:
-            await post_close_import.maybe_import()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.error("agent_tier: post-close import error", exc_info=True)
-        try:
-            run_id = await maybe_start_scheduled()
-            if run_id:
-                logger.info("agent_tier: scheduled run started run=%s", run_id)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.error("agent_tier: scheduler error", exc_info=True)
-        await asyncio.sleep(settings.AGENT_POLL_INTERVAL_SECONDS)
+    try:
+        await gateway.probe()
+    except Exception:
+        logger.warning("agent_tier: gateway probe error", exc_info=True)
+
+
+async def metrics_job() -> None:
+    try:
+        from alt_agi.agent_tier.value import refresh_metrics  # noqa: PLC0415
+
+        await refresh_metrics()
+    except Exception:
+        logger.warning("agent_tier: metrics refresh failed", exc_info=True)
+
+
+async def experiment_claim_expiry_job() -> None:
+    """Experiment-loop claims past their TTL → QUEUED / FAILED by attempts."""
+    try:
+        from alt_agi.storage.experiment_loop import ExperimentLoopRepo  # noqa: PLC0415
+
+        await ExperimentLoopRepo(get_duck()).expire_claims(settings.EXPERIMENT_MAX_ATTEMPTS)
+    except Exception:
+        logger.warning("agent_tier: experiment claim expiry failed", exc_info=True)
+
+
+async def post_close_import_job() -> None:
+    from alt_agi.agent_tier import post_close_import  # noqa: PLC0415
+
+    try:
+        await post_close_import.maybe_import()
+    except Exception:
+        logger.error("agent_tier: post-close import error", exc_info=True)
+
+
+async def schedule_job() -> None:
+    try:
+        run_id = await maybe_start_scheduled()
+        if run_id:
+            logger.info("agent_tier: scheduled run started run=%s", run_id)
+    except Exception:
+        logger.error("agent_tier: scheduler error", exc_info=True)
 
 
 async def shutdown() -> None:

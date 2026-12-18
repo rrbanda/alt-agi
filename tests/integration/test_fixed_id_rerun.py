@@ -30,7 +30,7 @@ def client():
     db = DuckDatabase(":memory:")
     db.connect()
     set_duck(db)
-    with patch("alt_agi.main.freshness_mod.run_monitor", new=_noop_monitor):
+    with patch("alt_agi.ops.freshness.monitor_tick", new=_noop_monitor):
         yield TestClient(app)
     db.close()
 

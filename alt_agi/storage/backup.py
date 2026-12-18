@@ -15,19 +15,18 @@ used offline, with alt-agi stopped — see docs/deployment/backup-restore.md.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import re
 import shutil
-from datetime import datetime, time as dtime, timedelta, UTC
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any, cast
 
 import duckdb
 
-from alt_agi.market_calendar import ET, is_trading_day
+from alt_agi.market_calendar import next_trading_day_at
 
 logger = logging.getLogger(__name__)
 
@@ -176,27 +175,17 @@ async def create_backup(db, backup_dir: str, retention: int) -> dict[str, Any]:
 
 def next_backup_at(now: datetime, at_et: str) -> datetime:
     """Next scheduled backup instant (UTC): ``at_et`` on the next trading day."""
-    hh, mm = (int(x) for x in at_et.split(":", 1))
-    local = now.astimezone(ET)
-    candidate = datetime.combine(local.date(), dtime(hh, mm), tzinfo=ET)
-    if candidate <= local or not is_trading_day(candidate.date()):
-        d = local.date() + timedelta(days=1)
-        while not is_trading_day(d):
-            d += timedelta(days=1)
-        candidate = datetime.combine(d, dtime(hh, mm), tzinfo=ET)
-    return candidate.astimezone(UTC)
+    return next_trading_day_at(now, at_et)
 
 
-async def run_backup_schedule(get_db, backup_dir: str, retention: int, at_et: str) -> None:
-    """Background loop: back up after the close on each trading day."""
-    while True:
-        target = next_backup_at(datetime.now(UTC), at_et)
-        delay = (target - datetime.now(UTC)).total_seconds()
-        logger.info("backup: next scheduled backup at %s", target.isoformat())
-        await asyncio.sleep(max(delay, 1.0))
-        try:
-            await create_backup(get_db(), backup_dir, retention)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.error("backup: scheduled backup failed: %s", exc, exc_info=True)
+def announce_next_backup(target: datetime) -> None:
+    logger.info("backup: next scheduled backup at %s", target.isoformat())
+
+
+async def scheduled_backup(get_db, backup_dir: str, retention: int) -> None:
+    """Scheduler job ``backup`` (after the close on each trading day): one backup;
+    failures are logged, the next trading day's backup is still scheduled."""
+    try:
+        await create_backup(get_db(), backup_dir, retention)
+    except Exception as exc:
+        logger.error("backup: scheduled backup failed: %s", exc, exc_info=True)

@@ -3,7 +3,7 @@
   "cc_threshold": 15,
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/evidence.py": 0.0,
-    "alt_agi/agent_tier/service.py": 8.41,
+    "alt_agi/agent_tier/service.py": 9.5,
     "alt_agi/analytics/experiment_eval.py": 15.17,
     "alt_agi/analytics/intel_gate_value.py": 11.19,
     "alt_agi/analytics/proof_card.py": 1.94,

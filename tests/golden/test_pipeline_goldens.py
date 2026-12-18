@@ -34,7 +34,7 @@ def golden_db(monkeypatch):
 
 @pytest.fixture
 def client(golden_db):
-    with patch("alt_agi.main.freshness_mod.run_monitor", new=_noop_monitor):
+    with patch("alt_agi.ops.freshness.monitor_tick", new=_noop_monitor):
         yield TestClient(app)
 
 

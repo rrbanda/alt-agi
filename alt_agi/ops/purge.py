@@ -18,7 +18,6 @@ than ALERT_RESOLVED_RETENTION_DAYS are deleted; firing alerts and the heartbeat 
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from datetime import datetime, UTC
@@ -27,7 +26,6 @@ from collections.abc import Callable
 
 from alt_agi import observability
 from alt_agi.config import settings
-from alt_agi.storage.backup import next_backup_at
 from alt_agi.storage.duckdb_repositories import PurgeRepo
 
 logger = logging.getLogger(__name__)
@@ -141,20 +139,31 @@ async def scheduled_purge(db) -> dict[str, Any]:
     return result
 
 
-async def run_purge_schedule(get_db: Callable[[], Any], at_et: str) -> None:
-    """Background loop: purge after the close (and the backup) on each NYSE trading day."""
-    while True:
-        target = next_backup_at(datetime.now(UTC), at_et)
-        logger.info("purge: next scheduled purge at %s", target.isoformat())
-        await asyncio.sleep(max((target - datetime.now(UTC)).total_seconds(), 1.0))
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                result = await scheduled_purge(get_db())
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.error("purge: scheduled purge failed: %s", exc, exc_info=True)
-                break
-            if not result.get("skipped") or attempt == MAX_RETRIES:
-                break
-            await asyncio.sleep(RETRY_SECONDS)  # the backup may still be running
+def announce_next_purge(target: datetime) -> None:
+    logger.info("purge: next scheduled purge at %s", target.isoformat())
+
+
+class PurgeJob:
+    """Scheduler job ``purge`` (after the close and the backup, each trading day).
+
+    A run that finds no backup for today is retried every RETRY_SECONDS (the backup may
+    still be running), at most MAX_RETRIES times; an error is logged and not retried.
+    ``run`` returns the seconds until the retry, or None when the day's purge is done.
+    The attempt counter lives on this object (one per scheduler)."""
+
+    def __init__(self, get_db: Callable[[], Any]) -> None:
+        self._get_db = get_db
+        self.attempt = 0
+
+    async def run(self) -> float | None:
+        try:
+            result = await scheduled_purge(self._get_db())
+        except Exception as exc:
+            logger.error("purge: scheduled purge failed: %s", exc, exc_info=True)
+            self.attempt = 0
+            return None
+        if result.get("skipped") and self.attempt < MAX_RETRIES:
+            self.attempt += 1
+            return float(RETRY_SECONDS)
+        self.attempt = 0
+        return None

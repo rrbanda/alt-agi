@@ -1,6 +1,6 @@
 """Autonomous pre-session pipeline runner.
 
-Runs as a background asyncio task when PIPELINE_ENABLED=true.
+Runs as the scheduler job ``pipeline.poll`` (alt_agi/scheduler) when PIPELINE_ENABLED=true.
 Polls for CANDIDATES snapshots with no matching CandidateRanking and
 executes the three-skill chain (market-regime, catalyst-research,
 opportunity-ranking) deterministically — no agent in the critical path.
@@ -441,28 +441,31 @@ async def _eligibility_halt_refresh_job(today: str, base: str, token: str, slot:
         logger.warning("pipeline: eligibility halt refresh failed (retry next poll): %s", exc)
 
 
-async def run_forever() -> None:
-    """Main background loop — runs until cancelled by lifespan shutdown."""
-    st = state()
-    st.status["enabled"] = True
+def on_poll_start() -> None:
+    """Scheduler ``on_start`` hook of the pipeline poll job (runs once, before the first poll)."""
+    state().status["enabled"] = True
     logger.info(
         "pipeline: runner started poll_interval=%ds max_runtime=%ds",
         settings.PIPELINE_POLL_INTERVAL_SECONDS,
         settings.PIPELINE_MAX_RUNTIME_SECONDS,
     )
-    while True:
-        try:
-            await _poll_and_run()
-        except asyncio.CancelledError:
-            logger.info("pipeline: runner cancelled — shutting down cleanly")
-            st.status["enabled"] = False
-            raise
-        except Exception as exc:
-            st.status["last_error"] = str(exc)
-            st.status["total_errors"] += 1
-            logger.error("pipeline: unhandled error in poll loop: %s", exc, exc_info=True)
 
-        await asyncio.sleep(settings.PIPELINE_POLL_INTERVAL_SECONDS)
+
+async def poll_job() -> None:
+    """One pipeline poll (scheduler job, every PIPELINE_POLL_INTERVAL_SECONDS after the
+    previous poll completes). Errors are counted and logged; cancellation during a poll
+    (shutdown) marks the runner disabled."""
+    st = state()
+    try:
+        await _poll_and_run()
+    except asyncio.CancelledError:
+        logger.info("pipeline: runner cancelled — shutting down cleanly")
+        st.status["enabled"] = False
+        raise
+    except Exception as exc:
+        st.status["last_error"] = str(exc)
+        st.status["total_errors"] += 1
+        logger.error("pipeline: unhandled error in poll loop: %s", exc, exc_info=True)
 
 
 # CANDIDATES snapshots are account-scoped (PAPER_ACTUAL / LIVE_ACTUAL), and
