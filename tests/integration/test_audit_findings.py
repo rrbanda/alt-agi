@@ -112,8 +112,7 @@ async def _insert(db, snap_id, stype, produced_by, payload=None, **ctx):
 
 
 async def test_loaders_ignore_public_and_untrusted_rows(db):
-    from alt_agi.analytics.intel_gate_value import load_inputs
-    from alt_agi.analytics.lever_value import load_signal_snapshots
+    from alt_agi.services.value_analytics import load_inputs, load_signal_snapshots
     for stype in ("TRADE_OUTCOME", "DECISION", "SIGNALS"):
         await _insert(db, f"good-{stype}", stype, "orb-worker")
         await _insert(db, f"legacy-{stype}", stype, None)

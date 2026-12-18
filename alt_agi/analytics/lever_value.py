@@ -31,14 +31,12 @@ from typing import Any
 from collections.abc import Iterable
 
 from alt_agi.analytics.intel_gate_value import (
-    GateInputs,
     _int,
     _latest_per_session,
     _money,
     _payload,
     _session_date,
     bootstrap_mean_ci,
-    load_inputs,
     normalize_trades,
 )
 
@@ -479,70 +477,4 @@ def evaluate(
     }
 
 
-async def lever_registry(
-    db,
-    *,
-    environment: str | None = "paper",
-    strategy_id: str | None = "ALT-ORB-01",
-    start: str | None = None,
-    end: str | None = None,
-    lever_id: str | None = None,
-    cfg: LeverValueConfig | None = None,
-) -> dict[str, Any]:
-    inputs: GateInputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    signals = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    replays = await load_signal_snapshots(
-        db, environment=environment, strategy_id=strategy_id, start=start, end=end, snapshot_type="SKIP_REPLAY"
-    )
-    return evaluate(
-        inputs.trade_snapshots,
-        inputs.decision_snapshots,
-        cfg,
-        environment=environment,
-        strategy_id=strategy_id,
-        start=start,
-        end=end,
-        lever_id=lever_id,
-        signal_snapshots=signals,
-        replay_snapshots=replays,
-    )
-
-
-async def load_signal_snapshots(
-    db,
-    *,
-    environment: str | None,
-    strategy_id: str | None,
-    start: str | None = None,
-    end: str | None = None,
-    snapshot_type: str = "SIGNALS",
-) -> list[dict[str, Any]]:
-    """SIGNALS (or SKIP_REPLAY) snapshots under the caller's environment isolation (fail
-    closed). SKIP_REPLAY rows are research (SHADOW_SIMULATION) and are read only for an
-    explicit account environment, scoped to it."""
-    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
-
-    # Through the storage facade (the known analytics -> storage edge, removed when these
-    # loaders move to the service layer — refactoring plan step 23).
-    from alt_agi.storage.duckdb_repositories import (  # noqa: PLC0415
-        AccountEvidenceQueries,
-        EvidenceWindow,
-        isolation_clause,
-    )
-
-    research = snapshot_type == "SKIP_REPLAY"
-    if research and environment not in ("paper", "live"):
-        return []
-    iso_sql, iso_params = isolation_clause(environment, not research)
-    # replays: only the drift monitor's SHADOW_SIMULATION rows (never fixtures)
-    # SIGNALS: account-sourced rows from trusted producers; SKIP_REPLAY: the runner's
-    # SHADOW_SIMULATION rows only (never fixtures / PUBLIC_OBSERVATION / other principals)
-    return await AccountEvidenceQueries(db).typed_snapshots(
-        snapshot_type,
-        isolation=(iso_sql, iso_params),
-        trusted=trusted_evidence_sql(snapshot_type),
-        window=EvidenceWindow(strategy_id, start, end),
-    )
-
-
-__all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "lever_registry", "parse_lever_effects"]
+__all__ = ["LEVER_CATALOG", "LeverValueConfig", "evaluate", "parse_lever_effects"]

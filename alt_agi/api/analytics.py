@@ -273,7 +273,8 @@ async def intelligence_gate(
     bootstrap over per-session effects. Read scope; environment isolation as every
     account-scoped read (the default ``paper`` is enforced against the token's environments).
     """
-    from alt_agi.analytics.intel_gate_value import GateValueConfig, intelligence_gate_value  # noqa: PLC0415
+    from alt_agi.analytics.intel_gate_value import GateValueConfig  # noqa: PLC0415
+    from alt_agi.services.value_analytics import intelligence_gate_value  # noqa: PLC0415
     from alt_agi.api.auth import enforce_environment  # noqa: PLC0415
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
 
@@ -317,7 +318,8 @@ async def levers(
     observed mode, and whether it helps — measured per lever from the worker's recorded
     lever_effects joined to realized trades. Deterministic; read scope; environment isolation
     as every account-scoped read."""
-    from alt_agi.analytics.lever_value import LeverValueConfig, lever_registry  # noqa: PLC0415
+    from alt_agi.analytics.lever_value import LeverValueConfig  # noqa: PLC0415
+    from alt_agi.services.value_analytics import lever_registry  # noqa: PLC0415
     from alt_agi.api.auth import enforce_environment  # noqa: PLC0415
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
 

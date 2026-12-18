@@ -4,7 +4,7 @@
   "files_mi_lt_threshold": {
     "alt_agi/agent_tier/service.py": 9.27,
     "alt_agi/analytics/experiment_eval.py": 15.17,
-    "alt_agi/analytics/intel_gate_value.py": 11.19,
+    "alt_agi/analytics/intel_gate_value.py": 10.99,
     "alt_agi/analytics/proof_card.py": 1.94,
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/storage/experiment_loop.py": 13.62

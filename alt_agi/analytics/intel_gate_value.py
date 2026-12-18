@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
@@ -639,61 +639,3 @@ def evaluate(
         "definitions": dict(DEFINITIONS),
         "caveats": caveats,
     }
-
-
-# ── storage loader ────────────────────────────────────────────────────────────
-
-
-@dataclass
-class GateInputs:
-    trade_snapshots: list[dict[str, Any]] = field(default_factory=list)
-    decision_snapshots: list[dict[str, Any]] = field(default_factory=list)
-    ranking_records: list[dict[str, Any]] = field(default_factory=list)
-
-
-async def load_inputs(
-    db, *, environment: str | None, strategy_id: str | None, start: str | None = None, end: str | None = None
-) -> GateInputs:
-    """Read the three inputs under ``isolation_clause(environment)`` (fail closed: no
-    environment → PUBLIC_OBSERVATION only, which carries no account-scoped trades)."""
-    from alt_agi.services.provenance import trusted_evidence_sql  # noqa: PLC0415
-
-    # Through the storage facade (the known analytics -> storage edge, removed when these
-    # loaders move to the service layer — refactoring plan step 23).
-    from alt_agi.storage.duckdb_repositories import (  # noqa: PLC0415
-        AccountEvidenceQueries,
-        EvidenceWindow,
-        isolation_clause,
-    )
-
-    iso_sql, iso_params = isolation_clause(environment, True)
-    # defense in depth: account-sourced rows from trusted producers only (a PUBLIC_OBSERVATION
-    # or untrusted-producer TRADE_OUTCOME / DECISION must never move a verdict)
-    trusted = {st: trusted_evidence_sql(st) for st in ("TRADE_OUTCOME", "DECISION")}
-
-    trades, decisions, ranks = await AccountEvidenceQueries(db).gate_inputs(
-        isolation=(iso_sql, iso_params), trusted=trusted, window=EvidenceWindow(strategy_id, start, end)
-    )
-    return GateInputs(trades, decisions, ranks)
-
-
-async def intelligence_gate_value(
-    db,
-    *,
-    environment: str | None = "paper",
-    strategy_id: str | None = "ALT-ORB-01",
-    start: str | None = None,
-    end: str | None = None,
-    cfg: GateValueConfig | None = None,
-) -> dict[str, Any]:
-    inputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
-    return evaluate(
-        inputs.trade_snapshots,
-        inputs.decision_snapshots,
-        inputs.ranking_records,
-        cfg,
-        environment=environment,
-        strategy_id=strategy_id,
-        start=start,
-        end=end,
-    )
