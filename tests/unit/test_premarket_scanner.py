@@ -426,7 +426,9 @@ def test_premarket_regime_runs_once_in_window():
 
     fake_now = datetime(2026, 12, 16, 8, 30, tzinfo=ZoneInfo("America/New_York"))
     original = runner_mod._last_premarket_regime_date
+    original_attempt = runner_mod._last_premarket_regime_attempt
     runner_mod._last_premarket_regime_date = None
+    runner_mod._last_premarket_regime_attempt = None   # retry throttle leaks across tests
 
     async def run():
         with patch("alt_agi.pipeline.runner.datetime") as mock_dt, \
@@ -444,3 +446,4 @@ def test_premarket_regime_runs_once_in_window():
         assert ctx["environment"] == "public" and ctx["source_type"] == "PUBLIC_OBSERVATION"
     finally:
         runner_mod._last_premarket_regime_date = original
+        runner_mod._last_premarket_regime_attempt = original_attempt
