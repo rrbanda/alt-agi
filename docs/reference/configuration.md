@@ -216,6 +216,18 @@ On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copi
 | `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | `float` | `600` | Wall clock per copilot run (capped by `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS`); on expiry the run is stopped. | |
 | `ALT_AGI_COPILOT_MAX_PROPOSALS` | `int` | `3` | Runnable experiments one copilot run may create (1–3; replaces `EXPERIMENT_MAX_PER_RUN` for that run; the `EXPERIMENT_MAX_QUEUED` queue cap still applies). | |
 
+### Agent learning
+
+Governed lessons from the agent's own tool errors ([Agent learning](../concepts/agent-learning.md)). Failed MCP tool calls of agent runs are always recorded; these settings govern what the agent may turn into lessons and what later runs receive.
+
+| Variable | Type | Default | Description | Production |
+|---|---|---|---|---|
+| `ALT_AGI_AGENT_LESSONS_ENABLED` | `bool` | `true` | `false`: `propose_lesson` is refused (`LESSONS_DISABLED`) and no lesson is delivered; failures are still recorded. | |
+| `ALT_AGI_AGENT_LESSONS_MAX_ACTIVE` | `int` | `12` | Active lessons in total (1–50); a proposal beyond it is refused (`LESSON_CAPACITY`). At most 2 per tool and 1 per failure signature. | |
+| `ALT_AGI_AGENT_LESSONS_MAX_PER_RUN` | `int` | `2` | Lessons one run may propose (1–5; `LESSON_RUN_LIMIT`). | |
+| `ALT_AGI_AGENT_LESSONS_MAX_CHARS` | `int` | `2200` | Character budget of the lessons block in a run's instructions (200–8000; Hermes' own `memory_char_limit` default). Lessons that do not fit are not delivered to that run. | |
+| `ALT_AGI_AGENT_LESSONS_EVAL_DELIVERIES` | `int` | `5` | Finished runs that must receive a lesson before it is judged; a lesson whose failure signature recurs at least as often as in the 30 days before it is then retired (`no_improvement`). | |
+
 ---
 
 ## Ops alerts

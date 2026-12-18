@@ -5,6 +5,7 @@ runs before a start, orphans after a restart)."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import datetime, timedelta
 from typing import Any
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from alt_agi import events as event_bus
 from alt_agi.adapters import agent_harness
+from alt_agi.agent_tier import learning
 from alt_agi.agent_tier.catalog import require_skill_text
 from alt_agi.agent_tier.verification import _verify
 from alt_agi.config import settings
@@ -71,8 +73,11 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         # stoppable id for the orphan sweep (H3).
         await repo.update(run_id, harness_run_id=harness_run_id)
 
+    lessons: list[dict[str, Any]] = []
     try:
         skill_text = require_skill_text(skill)  # never start a run without the reviewed procedure
+        lessons = await learning.lessons_for_run(skill, args.get("environment"))
+        lessons_text = learning.render_lessons(lessons)
         await repo.update(run_id, status="running")
         _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
@@ -85,9 +90,18 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
             total_timeout=timeout or settings.AGENT_RUN_TIMEOUT_SECONDS,
             runs_path=settings.AGENT_RUNS_PATH,
             skill_text=skill_text,
+            lessons_text=lessons_text,
             on_submitted=_submitted,
         )
+        if result.run_id is None:
+            lessons = []  # never submitted: nothing was delivered
+        await learning.record_delivery(lessons, run_id, skill)
         fields = await _verify(run_id, result)
+        if lessons:
+            fields.setdefault("runtime", {}).update(
+                lessons=[x["lesson_id"] for x in lessons],
+                lessons_sha256=hashlib.sha256(lessons_text.encode()).hexdigest(),
+            )
     except asyncio.CancelledError:
         # Graceful shutdown: the harness has already asked the gateway to stop the run.
         # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
@@ -101,6 +115,8 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
     finally:
         st.active = None  # writes after this point are refused (run no longer active)
     await _record_finished(repo, run_id, skill, args, fields)
+    if lessons and fields.get("harness_run_id"):
+        await learning.evaluate_lessons([x["lesson_id"] for x in lessons])
 
 
 async def _record_shutdown(repo: AgentRunRepo, run_id: str) -> None:

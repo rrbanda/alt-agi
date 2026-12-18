@@ -14,6 +14,9 @@ legacy principals are now gated exactly as for TRADE_SNAPSHOT_PRODUCERS.
 
 Removed since (``REMOVED_FIELDS``): the agent token budget settings. Their env vars are
 still accepted and ignored (alt_agi.config.agent.RETIRED_ENV_VARS).
+
+Added since (``ADDED_FIELDS``, with their defaults): the agent-learning settings
+(docs/concepts/agent-learning.md). New settings never change an existing one.
 """
 
 from __future__ import annotations
@@ -27,6 +30,13 @@ import pytest
 from alt_agi.config import Settings
 
 REMOVED_FIELDS = {"AGENT_DAILY_TOKEN_BUDGET", "AGENT_MAX_TOKENS_PER_RUN"}  # no token budget
+ADDED_FIELDS = {
+    "AGENT_LESSONS_ENABLED": True,
+    "AGENT_LESSONS_MAX_ACTIVE": 12,
+    "AGENT_LESSONS_MAX_PER_RUN": 2,
+    "AGENT_LESSONS_MAX_CHARS": 2200,
+    "AGENT_LESSONS_EVAL_DELIVERIES": 5,
+}
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 
 SCENARIOS = {
@@ -138,6 +148,8 @@ def test_effective_values_match_pre_refactor_settings(monkeypatch, scenario):
         for k, v in EXPECTED[scenario].items()
         if k not in REMOVED_FIELDS
     }
+    added = {k: got.pop(k) for k in ADDED_FIELDS}
+    assert added == ADDED_FIELDS, "an added setting's default changed"
     assert set(got) == set(expected), "field set changed"
     mismatches = {
         k: (expected[k], got[k]) for k in expected if json.loads(json.dumps(got[k], default=str)) != expected[k]

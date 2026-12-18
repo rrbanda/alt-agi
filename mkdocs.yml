@@ -64,6 +64,7 @@ nav:
     - Source Isolation: concepts/source-isolation.md
     - Typed Outputs: concepts/typed-outputs.md
     - Agent Value Measurement: concepts/agent-value.md
+    - Agent Learning: concepts/agent-learning.md
     - Experiment Loop: concepts/experiment-loop.md
     - Strategy Copilot: concepts/strategy-copilot.md
   - Guides:

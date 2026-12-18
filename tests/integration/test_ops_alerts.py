@@ -473,7 +473,7 @@ def test_migration_18_upgrades_from_17(tmp_path):
     db2 = DuckDatabase(path)
     db2.connect()
     try:
-        assert LATEST_SCHEMA_VERSION == 18 and db2.schema_version == 18
+        assert LATEST_SCHEMA_VERSION >= 18 and db2.schema_version == LATEST_SCHEMA_VERSION
         tables = {r[0] for r in db2._db.execute(
             "SELECT table_name FROM information_schema.tables").fetchall()}
         assert {"ops_alerts", "ops_alert_events", "ops_monitoring_heartbeat"} <= tables

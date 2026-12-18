@@ -62,6 +62,7 @@ async def run_purge(
         snapshot_retention_days=s_ret, fixture_retention_days=f_ret, dry_run=dry_run, protect_actual=protect_actual
     )
     audit_result = await purge_repo.purge_agent_audit(retention_days=a_ret, dry_run=dry_run)
+    learning_result = await purge_repo.purge_agent_learning(retention_days=a_ret, dry_run=dry_run)
     from alt_agi.storage.ops_alerts import OpsAlertRepo  # noqa: PLC0415
 
     ev_ret = _resolve(None, settings.ALERT_EVENT_RETENTION_DAYS)
@@ -81,8 +82,11 @@ async def run_purge(
         "intelligence": intel_result,
         "snapshots": snap_result,
         "agent_audit": audit_result,
+        "agent_learning": learning_result,
         "ops_alerts": alerts_result,
-        total_key: sum(r.get(total_key, 0) for r in (intel_result, snap_result, audit_result, alerts_result)),
+        total_key: sum(
+            r.get(total_key, 0) for r in (intel_result, snap_result, audit_result, learning_result, alerts_result)
+        ),
         "retention_used": {
             "intel_retention_days": i_ret,
             "snapshot_retention_days": s_ret,

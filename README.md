@@ -65,7 +65,8 @@ runtime parameters, so other strategies can use it.
 | Strategy Copilot | Turns a plain-English idea into at most 3 catalog-validated experiments | `POST /v1/copilot/requests` (`mode: "propose"`) |
 | Operator Copilot | Answers an operator question from recorded data only, citing every record (read-only) | `POST /v1/copilot/requests` (`mode: "ask"`) |
 | Value report | `COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, from automatic signals only | `GET /v1/agent/value` |
-| Typed MCP tools | 22 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs | `/mcp` (streamable HTTP) |
+| Governed learning | Every failed tool call is recorded; after its main output a run may propose a one-line rule, which a deterministic gate checks. Accepted rules are delivered to later runs and retired automatically if the failure keeps recurring | `GET /v1/agent/lessons`, MCP `propose_lesson` |
+| Typed MCP tools | 23 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and lessons | `/mcp` (streamable HTTP) |
 
 ### Experiment loop (agent proposes, deterministic code decides)
 
@@ -178,7 +179,7 @@ curl -s http://127.0.0.1:8090/health
 ```
 
 `test` mode skips auth and uses an in-memory database. Interactive API docs are at `/docs`, `/redoc`
-and `/openapi.json` (93 paths, 99 operations; `ALT_AGI_DOCS_ENABLED`, which should be off on
+and `/openapi.json` (96 paths, 102 operations; `ALT_AGI_DOCS_ENABLED`, which should be off on
 internet-reachable hosts).
 
 **Tests** (in-memory DuckDB and a fake Hermes gateway, no external services):
@@ -211,6 +212,7 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Source isolation](docs/concepts/source-isolation.md) | Paper, live and public separation |
 | [Experiment loop](docs/concepts/experiment-loop.md) | Catalog, verdicts, replication, promotion, reversal |
 | [Agent value](docs/concepts/agent-value.md) | How the agent tier must prove value |
+| [Agent learning](docs/concepts/agent-learning.md) | Governed lessons from the agent's own tool errors |
 | [Strategy and Operator Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests and operator questions |
 | [Extractors](docs/concepts/extractors.md) | LLM extractors as shadow features |
 | [Strategy integration](docs/guides/strategy-integration.md) | Wiring a strategy to alt-agi |

@@ -17,6 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 
 from alt_agi.agent_tier import publishing
+from alt_agi.agent_tier.learning import record_tool_failure
 from alt_agi.agent_tier.read_evidence import ReadEvidence, record_read, resolve_refs
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import AgentToolRefused
@@ -37,7 +38,37 @@ INSTRUCTIONS = (
     "cite at least one; unknown ids, ids from another run and ungrounded claims are rejected."
 )
 
-mcp = FastMCP(
+
+class AltAgiMCP(FastMCP):
+    """FastMCP whose every tool call outcome passes through alt-agi: a failed call of an
+    active agent run (argument validation, an alt-agi refusal, an HTTP error behind the
+    tool) is recorded in the tool-failure ledger (agent_tier/learning.py) and the agent sees
+    the failure id in the error text, so it can later cite it in ``propose_lesson``."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as exc:
+            failure_id = await _record_failure(self.get_context(), name, str(exc), arguments)
+            if failure_id is None:
+                raise
+            # Prefixed, so the original message (which may end with an evidence id the agent
+            # must cite, e.g. a queue-full refusal) is left exactly as it was.
+            raise ToolError(f"[failure_id: {failure_id}] {exc}") from None  # noqa: TRY003 — agent-facing text
+
+
+async def _record_failure(ctx: Context, tool: str, message: str, arguments: Any) -> str | None:
+    """Record a failed call of the caller's active run (agent principals only)."""
+    try:
+        run = _ledger_run(ctx)
+    except Exception:  # noqa: BLE001 — recording must never replace the agent's real tool error
+        return None
+    if run is None:
+        return None
+    return await record_tool_failure(run, tool, message, arguments)
+
+
+mcp = AltAgiMCP(
     name="alt-agi",
     instructions=INSTRUCTIONS,
     stateless_http=True,
