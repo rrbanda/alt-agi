@@ -86,7 +86,7 @@ async def list_agent_runs(
         environments=principal_environments(_auth),
         environment=environment,
     )
-    from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+    from alt_agi.services.copilot_requests import redact_run  # noqa: PLC0415
 
     items = [redact_run(r, _auth) for r in items]
     active = service.current_run()
@@ -104,7 +104,7 @@ async def get_agent_run(run_id: str, _auth=Depends(require_token)) -> dict:
     if row is None:
         raise NotFound(detail=f"agent run {run_id!r} not found")
     enforce_environment(_auth, run_environment(row))
-    from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
+    from alt_agi.services.copilot_requests import redact_run  # noqa: PLC0415
 
     return redact_run(row, _auth)
 

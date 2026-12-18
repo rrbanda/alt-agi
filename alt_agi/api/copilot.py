@@ -123,7 +123,7 @@ async def create_copilot_request(
     text = copilot_svc.checked_request_text(body.text)
     environment = settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
     enforce_environment(principal, environment)
-    copilot_svc.check_schedule_window()
+    copilot_svc.check_schedule_window(copilot.blackout_window)
     key = _key(request, principal)
     repo = AgentRunRepo(get_duck())
 

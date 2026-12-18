@@ -18,7 +18,7 @@ Pure functions (stdlib only), so every layer may use them:
 
 Each function reproduces the exact output of the implementation it replaced
 (``extractors.sanitize._normalize`` / ``redact_instructions``,
-``agent_tier.copilot.sanitize_request_text``, ``agent_tier.escalation.neutralise``);
+``services.copilot_requests.sanitize_request_text``, ``agent_tier.escalation.neutralise``);
 those names remain as thin wrappers. tests/unit/test_sanitize_characterization.py pins it.
 """
 

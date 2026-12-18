@@ -108,8 +108,6 @@ forbidden_modules =
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
-ignored_imports =
-    alt_agi.services.copilot -> alt_agi.agent_tier.copilot
 
 [importlinter:contract:pipeline-below-interfaces]
 name = pipeline does not import api / mcp_server / agent_tier / main

@@ -3,17 +3,18 @@
 Who may ask and who may read (the rules ``api/copilot.py`` documents), the request-text
 and schedule-window guards, and the views of a copilot request / answer. Starting the
 agent run, rate limiting and the HTTP status of a refused run stay in the router (they
-are interface wiring around ``agent_tier.service``).
+are interface wiring around ``agent_tier.service``; the blackout window is injected).
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime, UTC
 from typing import Any
 from urllib.parse import quote
 
-from alt_agi.agent_tier import copilot
+from alt_agi.services import copilot_requests as copilot
 from alt_agi.config import settings
 from alt_agi.contracts.errors import Conflict, Forbidden, ValidationFailed
 from alt_agi.market_calendar import is_trading_day, now_et, previous_trading_day
@@ -107,10 +108,14 @@ def checked_request_text(raw: str) -> str:
     return text
 
 
-def check_schedule_window() -> None:
-    """409 COPILOT_SCHEDULE_WINDOW (+ Retry-After) inside the post-close agent cycle."""
+BlackoutWindow = Callable[[datetime], "tuple[datetime, datetime] | None"]
+
+
+def check_schedule_window(blackout_window: BlackoutWindow) -> None:
+    """409 COPILOT_SCHEDULE_WINDOW (+ Retry-After) inside the post-close agent cycle.
+    ``blackout_window`` is the agent tier's schedule-aware window (injected by the router)."""
     now = now_et()
-    window = copilot.blackout_window(now)
+    window = blackout_window(now)
     if window is None:
         return
     retry = max(1, int((window[1] - now).total_seconds()))
