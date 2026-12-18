@@ -1,0 +1,296 @@
+{
+  "current_including_expired": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:15:00+00:00",
+          "content_digest": "41ade5ecd81f19683a35fb4065fd170dbc3304ac141cf15d659f617a22b32dba",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "public",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:15:00+00:00",
+              "description": "TradingView gap scanner (unknown phase, gap basis gap): 3 candidates gapping ≥1.5% with min_price=$5.0, min_volume=1,000,000",
+              "evidence_id": "ev-premarket-scan-2026-12-16",
+              "observed_at": "2026-12-16T14:15:00+00:00",
+              "source": "tradingview-screener",
+              "source_reference": "public-scanner-api"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-premarket-scan-2026-12-16"
+              ],
+              "finding": "Pre-market scan found 3 candidates (TradingView available)."
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "premarket-scan-2026-12-16-r1797430500",
+          "limitations": [],
+          "metrics": {
+            "min_atr": 0.5,
+            "min_gap_pct": 1.5,
+            "min_premarket_dollar_volume": 1000000.0,
+            "min_premarket_volume": 50000,
+            "min_price": 5.0,
+            "min_volume": 1000000,
+            "scan_slot": "late",
+            "sorted_by": null,
+            "total_candidates": 3,
+            "tv_available": true
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:15:00+00:00",
+          "skill_name": "premarket-scan",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Pre-market scanner: 3 gap candidates for 2026-12-16. Top 3: JBL, NVDA, MEGL.",
+          "supersedes_id": "premarket-scan-2026-12-16",
+          "typed_output": {
+            "candidates": [
+              {
+                "atr": 6.4,
+                "avg_volume_10d": 1500000,
+                "close": 220.0,
+                "gap_basis": null,
+                "gap_pct": 6.2,
+                "market_cap": 24000000000.0,
+                "premarket_change_pct": 6.2,
+                "premarket_dollar_volume": 98000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 420000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 1,
+                "relative_volume": 5.1,
+                "sector": "Electronic Technology",
+                "static_eligible": true,
+                "symbol": "JBL"
+              },
+              {
+                "atr": 5.1,
+                "avg_volume_10d": 200000000,
+                "close": 180.0,
+                "gap_basis": null,
+                "gap_pct": 3.4,
+                "market_cap": 4400000000000.0,
+                "premarket_change_pct": 3.4,
+                "premarket_dollar_volume": 1650000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 9000000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 2,
+                "relative_volume": 2.2,
+                "sector": "Electronic Technology",
+                "static_eligible": true,
+                "symbol": "NVDA"
+              },
+              {
+                "atr": 1.2,
+                "avg_volume_10d": 5000000,
+                "close": 8.0,
+                "gap_basis": null,
+                "gap_pct": 12.5,
+                "market_cap": 150000000.0,
+                "premarket_change_pct": 12.5,
+                "premarket_dollar_volume": 21000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 2500000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 3,
+                "relative_volume": 9.0,
+                "sector": "Finance",
+                "static_eligible": true,
+                "symbol": "MEGL"
+              }
+            ],
+            "scan_time": "2026-12-16T14:15:00+00:00",
+            "session_date": "2026-12-16",
+            "total_scanned": 3
+          },
+          "typed_output_type": "PremktScanResult",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "known_at": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:15:00+00:00",
+          "content_digest": "41ade5ecd81f19683a35fb4065fd170dbc3304ac141cf15d659f617a22b32dba",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "public",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:15:00+00:00",
+              "description": "TradingView gap scanner (unknown phase, gap basis gap): 3 candidates gapping ≥1.5% with min_price=$5.0, min_volume=1,000,000",
+              "evidence_id": "ev-premarket-scan-2026-12-16",
+              "observed_at": "2026-12-16T14:15:00+00:00",
+              "source": "tradingview-screener",
+              "source_reference": "public-scanner-api"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-premarket-scan-2026-12-16"
+              ],
+              "finding": "Pre-market scan found 3 candidates (TradingView available)."
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "premarket-scan-2026-12-16-r1797430500",
+          "limitations": [],
+          "metrics": {
+            "min_atr": 0.5,
+            "min_gap_pct": 1.5,
+            "min_premarket_dollar_volume": 1000000.0,
+            "min_premarket_volume": 50000,
+            "min_price": 5.0,
+            "min_volume": 1000000,
+            "scan_slot": "late",
+            "sorted_by": null,
+            "total_candidates": 3,
+            "tv_available": true
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:15:00+00:00",
+          "skill_name": "premarket-scan",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Pre-market scanner: 3 gap candidates for 2026-12-16. Top 3: JBL, NVDA, MEGL.",
+          "supersedes_id": "premarket-scan-2026-12-16",
+          "typed_output": {
+            "candidates": [
+              {
+                "atr": 6.4,
+                "avg_volume_10d": 1500000,
+                "close": 220.0,
+                "gap_basis": null,
+                "gap_pct": 6.2,
+                "market_cap": 24000000000.0,
+                "premarket_change_pct": 6.2,
+                "premarket_dollar_volume": 98000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 420000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 1,
+                "relative_volume": 5.1,
+                "sector": "Electronic Technology",
+                "static_eligible": true,
+                "symbol": "JBL"
+              },
+              {
+                "atr": 5.1,
+                "avg_volume_10d": 200000000,
+                "close": 180.0,
+                "gap_basis": null,
+                "gap_pct": 3.4,
+                "market_cap": 4400000000000.0,
+                "premarket_change_pct": 3.4,
+                "premarket_dollar_volume": 1650000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 9000000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 2,
+                "relative_volume": 2.2,
+                "sector": "Electronic Technology",
+                "static_eligible": true,
+                "symbol": "NVDA"
+              },
+              {
+                "atr": 1.2,
+                "avg_volume_10d": 5000000,
+                "close": 8.0,
+                "gap_basis": null,
+                "gap_pct": 12.5,
+                "market_cap": 150000000.0,
+                "premarket_change_pct": 12.5,
+                "premarket_dollar_volume": 21000000.0,
+                "premarket_gap_pct": null,
+                "premarket_rvol": null,
+                "premarket_volume": 2500000,
+                "prior_session_gap_pct": null,
+                "prior_session_relative_volume": null,
+                "rank": 3,
+                "relative_volume": 9.0,
+                "sector": "Finance",
+                "static_eligible": true,
+                "symbol": "MEGL"
+              }
+            ],
+            "scan_time": "2026-12-16T14:15:00+00:00",
+            "session_date": "2026-12-16",
+            "total_scanned": 3
+          },
+          "typed_output_type": "PremktScanResult",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": "2026-12-16T14:40:00+00:00",
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  }
+}

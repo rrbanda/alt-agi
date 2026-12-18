@@ -1,0 +1,103 @@
+{
+  "body": {
+    "as_of": "2026-12-16T14:20:00+00:00",
+    "available": true,
+    "eligibility": {
+      "eligible_count": 2,
+      "generated_at": "2026-12-16T14:20:00+00:00",
+      "ineligible_count": 1,
+      "policy_version": "eligibility-v1",
+      "scan_intelligence_id": "premarket-scan-2026-12-16-r1797430500",
+      "session_date": "2026-12-16",
+      "sources": [
+        {
+          "available": true,
+          "error": null,
+          "name": "nasdaqtrader trade halts",
+          "retrieved_at": "2026-12-16T13:00:00+00:00",
+          "url": "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+        },
+        {
+          "available": true,
+          "error": null,
+          "name": "nasdaq split calendar",
+          "retrieved_at": "2026-12-16T13:00:00+00:00",
+          "url": "https://api.nasdaq.com/api/calendar/splits"
+        },
+        {
+          "available": true,
+          "error": null,
+          "name": "yfinance corporate actions",
+          "retrieved_at": "2026-12-16T14:20:00+00:00",
+          "url": "https://finance.yahoo.com"
+        }
+      ],
+      "symbols": [
+        {
+          "avg_dollar_volume": 330000000.0,
+          "corporate_actions": [],
+          "data_complete": true,
+          "eligible": true,
+          "halt_reason_code": null,
+          "halt_status": "NOT_HALTED",
+          "halted_at": null,
+          "liquidity_tier": "TIER_2",
+          "price": 220.0,
+          "reasons": [],
+          "resumption_trade_at": null,
+          "split_within_2_sessions": false,
+          "symbol": "JBL"
+        },
+        {
+          "avg_dollar_volume": 36000000000.0,
+          "corporate_actions": [],
+          "data_complete": true,
+          "eligible": true,
+          "halt_reason_code": null,
+          "halt_status": "NOT_HALTED",
+          "halted_at": null,
+          "liquidity_tier": "TIER_1",
+          "price": 180.0,
+          "reasons": [],
+          "resumption_trade_at": null,
+          "split_within_2_sessions": false,
+          "symbol": "NVDA"
+        },
+        {
+          "avg_dollar_volume": 40000000.0,
+          "corporate_actions": [
+            {
+              "action_type": "REVERSE_SPLIT",
+              "ex_date": "2026-12-17",
+              "ratio": "1:100",
+              "retrieved_at": "2026-12-16T13:00:00+00:00",
+              "sessions_from_session_date": 1,
+              "source": "nasdaq split calendar",
+              "value": null
+            }
+          ],
+          "data_complete": true,
+          "eligible": false,
+          "halt_reason_code": null,
+          "halt_status": "NOT_HALTED",
+          "halted_at": null,
+          "liquidity_tier": "TIER_3",
+          "price": 8.0,
+          "reasons": [
+            "SPLIT_WITHIN_2_SESSIONS"
+          ],
+          "resumption_trade_at": null,
+          "split_within_2_sessions": true,
+          "symbol": "MEGL"
+        }
+      ]
+    },
+    "intelligence_id": "eligibility-2026-12-16",
+    "limitations": [],
+    "published": true,
+    "session_date": "2026-12-16",
+    "source_type": "PUBLIC_OBSERVATION",
+    "status": "COMPLETE"
+  },
+  "status_code": 200
+}

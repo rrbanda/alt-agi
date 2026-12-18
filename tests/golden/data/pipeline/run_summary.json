@@ -1,0 +1,47 @@
+{
+  "catalyst_research": {
+    "created": true,
+    "intelligence_id": "catalyst-research-2026-12-16-alt-orb-01-dccfff0bdaf8",
+    "skipped": null
+  },
+  "eligibility": {
+    "created": true,
+    "intelligence_id": "eligibility-2026-12-16",
+    "skipped": null
+  },
+  "event_calendar": {
+    "created": true,
+    "intelligence_id": "event-calendar-2026-12-16",
+    "skipped": null
+  },
+  "event_calendar_refresh": {
+    "created": false,
+    "intelligence_id": "event-calendar-2026-12-16",
+    "skipped": null
+  },
+  "open_regime": {
+    "created": true,
+    "intelligence_id": "market-regime-2026-12-16-open",
+    "skipped": null
+  },
+  "opportunity_ranking": {
+    "created": true,
+    "intelligence_id": "opportunity-ranking-2026-12-16-alt-orb-01-golden-candidate",
+    "skipped": null
+  },
+  "premarket_regime": {
+    "created": true,
+    "intelligence_id": "market-regime-2026-12-16",
+    "skipped": null
+  },
+  "premarket_scan_early": {
+    "created": true,
+    "intelligence_id": "premarket-scan-2026-12-16",
+    "skipped": null
+  },
+  "premarket_scan_late": {
+    "created": true,
+    "intelligence_id": "premarket-scan-2026-12-16-r1797430500",
+    "skipped": null
+  }
+}

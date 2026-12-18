@@ -1,0 +1,248 @@
+{
+  "current_including_expired": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:00+00:00",
+          "content_digest": "9342fc771c55f4091a9990946fdb48dacc2184b32d11b440518919c2d9526df9",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "iex",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:00+00:00",
+              "content_digest": "a49c88e146c8aacd",
+              "description": "Yahoo Finance SPY+QQQ daily bars (confirmed closes through 2026-12-15). source_type=PUBLIC_OBSERVATION.",
+              "evidence_id": "ev-regime-yahoo-2026-12-16",
+              "observed_at": "2026-12-16T14:36:00+00:00",
+              "source": "yahoo-finance-adapter",
+              "source_reference": "/v1/market-data/regime-inputs"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "direction=BULLISH (observation: SPY SMA50/SMA200 trend, opening gap and breadth when available, inference: classified per threshold table)"
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "structure=TRENDING (observation: SPY daily ADX(14)=55.12, inference: TRENDING if ADX>20)"
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "volatility=LOW (observation: SPY 10-day realized vol 0.0232400081659958879532425448857440608022038572365864373503866, VIX 14.80; inference: LOW<0.12, NORMAL 0.12-0.25, HIGH>0.25, and VIX>25 raises LOW/NORMAL to HIGH — rule applied: realized-vol band LOW)"
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "market-regime-2026-12-16-open",
+          "limitations": [
+            "DETERMINISTIC: math-only (no qualitative synthesis); this record is the decision of record — agent-tier reviews are advisory and never supersede it",
+            "WINDOW: 10-day realized vol; intraday conditions may differ from daily regime",
+            "TIMING: open refresh during the regular session — opening gap included from the session's 1-minute bars"
+          ],
+          "metrics": {
+            "intraday_trend": {
+              "consistency_ratio": "1",
+              "direction": "UP",
+              "slope": "0.10"
+            },
+            "opening_gap": "0.002975969049921880812439550629",
+            "qqq_relative_strength": "0.00147751948938058276320283586519702144947492830226765283559",
+            "regime_phase": "regular",
+            "spy_above_ema_20": true,
+            "spy_above_sma_200": true,
+            "spy_above_sma_50": true,
+            "spy_adx_14": "55.12",
+            "spy_realized_vol_annualized": "0.0232400081659958879532425448857440608022038572365864373503866"
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:00+00:00",
+          "skill_name": "market-regime",
+          "skill_version": "2.0.0",
+          "status": "COMPLETE",
+          "summary": "Deterministic market regime: BULLISH TRENDING with LOW volatility. SPY data: available. Window: 10 confirmed daily closes through 2026-12-15. Tail scenarios: 0. These are observations; whether regime persists into today's session is an inference.",
+          "supersedes_id": "market-regime-2026-12-16",
+          "typed_output": {
+            "direction": "BULLISH",
+            "evidence_ids": [
+              "ev-regime-yahoo-2026-12-16"
+            ],
+            "methodology_id": "market-regime-deterministic-v1",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 10,
+            "orb_implications": "",
+            "quantitative_features": {
+              "intraday_trend": {
+                "consistency_ratio": "1",
+                "direction": "UP",
+                "slope": "0.10"
+              },
+              "opening_gap": "0.002975969049921880812439550629",
+              "qqq_relative_strength": "0.00147751948938058276320283586519702144947492830226765283559",
+              "spy_realized_vol_annualized": "0.0232400081659958879532425448857440608022038572365864373503866"
+            },
+            "structure": "TRENDING",
+            "tail_scenarios": [],
+            "volatility": "LOW"
+          },
+          "typed_output_type": "MarketRegimeAssessment",
+          "valid_until": "2026-12-16T18:36:00+00:00"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "known_at": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:00+00:00",
+          "content_digest": "9342fc771c55f4091a9990946fdb48dacc2184b32d11b440518919c2d9526df9",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "iex",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:00+00:00",
+              "content_digest": "a49c88e146c8aacd",
+              "description": "Yahoo Finance SPY+QQQ daily bars (confirmed closes through 2026-12-15). source_type=PUBLIC_OBSERVATION.",
+              "evidence_id": "ev-regime-yahoo-2026-12-16",
+              "observed_at": "2026-12-16T14:36:00+00:00",
+              "source": "yahoo-finance-adapter",
+              "source_reference": "/v1/market-data/regime-inputs"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "direction=BULLISH (observation: SPY SMA50/SMA200 trend, opening gap and breadth when available, inference: classified per threshold table)"
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "structure=TRENDING (observation: SPY daily ADX(14)=55.12, inference: TRENDING if ADX>20)"
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-yahoo-2026-12-16"
+              ],
+              "finding": "volatility=LOW (observation: SPY 10-day realized vol 0.0232400081659958879532425448857440608022038572365864373503866, VIX 14.80; inference: LOW<0.12, NORMAL 0.12-0.25, HIGH>0.25, and VIX>25 raises LOW/NORMAL to HIGH — rule applied: realized-vol band LOW)"
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "market-regime-2026-12-16-open",
+          "limitations": [
+            "DETERMINISTIC: math-only (no qualitative synthesis); this record is the decision of record — agent-tier reviews are advisory and never supersede it",
+            "WINDOW: 10-day realized vol; intraday conditions may differ from daily regime",
+            "TIMING: open refresh during the regular session — opening gap included from the session's 1-minute bars"
+          ],
+          "metrics": {
+            "intraday_trend": {
+              "consistency_ratio": "1",
+              "direction": "UP",
+              "slope": "0.10"
+            },
+            "opening_gap": "0.002975969049921880812439550629",
+            "qqq_relative_strength": "0.00147751948938058276320283586519702144947492830226765283559",
+            "regime_phase": "regular",
+            "spy_above_ema_20": true,
+            "spy_above_sma_200": true,
+            "spy_above_sma_50": true,
+            "spy_adx_14": "55.12",
+            "spy_realized_vol_annualized": "0.0232400081659958879532425448857440608022038572365864373503866"
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:00+00:00",
+          "skill_name": "market-regime",
+          "skill_version": "2.0.0",
+          "status": "COMPLETE",
+          "summary": "Deterministic market regime: BULLISH TRENDING with LOW volatility. SPY data: available. Window: 10 confirmed daily closes through 2026-12-15. Tail scenarios: 0. These are observations; whether regime persists into today's session is an inference.",
+          "supersedes_id": "market-regime-2026-12-16",
+          "typed_output": {
+            "direction": "BULLISH",
+            "evidence_ids": [
+              "ev-regime-yahoo-2026-12-16"
+            ],
+            "methodology_id": "market-regime-deterministic-v1",
+            "methodology_version": "1.0.0",
+            "observation_window_days": 10,
+            "orb_implications": "",
+            "quantitative_features": {
+              "intraday_trend": {
+                "consistency_ratio": "1",
+                "direction": "UP",
+                "slope": "0.10"
+              },
+              "opening_gap": "0.002975969049921880812439550629",
+              "qqq_relative_strength": "0.00147751948938058276320283586519702144947492830226765283559",
+              "spy_realized_vol_annualized": "0.0232400081659958879532425448857440608022038572365864373503866"
+            },
+            "structure": "TRENDING",
+            "tail_scenarios": [],
+            "volatility": "LOW"
+          },
+          "typed_output_type": "MarketRegimeAssessment",
+          "valid_until": "2026-12-16T18:36:00+00:00"
+        }
+      ],
+      "known_at": "2026-12-16T14:40:00+00:00",
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  }
+}

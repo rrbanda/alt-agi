@@ -1,0 +1,436 @@
+{
+  "current_including_expired": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:30+00:00",
+          "content_digest": "f962741e9bb982aff10dfd093358b04264234808dfef68deaafe9bb61ee2309d",
+          "context": {
+            "account_ref": "PA-GOLDEN",
+            "config_digest": "cfg-golden-0001",
+            "data_feed": "iex",
+            "environment": "paper",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PAPER_ACTUAL",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "content_digest": "golden-candidate",
+              "description": "Frozen CANDIDATES snapshot candidates-2026-12-16-golden with 3 symbols",
+              "evidence_id": "ev-candidates-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "candidates-snapshot",
+              "source_reference": "candidates-2026-12-16-golden"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "MarketRegimeAssessment: BULLISH TRENDING LOW. Used for gap_quality multiplier and volatility cap.",
+              "evidence_id": "ev-regime-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "market-regime-intelligence",
+              "source_reference": "market-regime-2026-12-16-open"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "CatalystAssessment: catalyst_gap_term applied for 2 symbols",
+              "evidence_id": "ev-catalyst-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "catalyst-research-intelligence",
+              "source_reference": "catalyst-research-2026-12-16-alt-orb-01-dccfff0bdaf8"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "Pre-market gap data for 3 symbols from TradingView. Gapping ≥2%: 3 symbols.",
+              "evidence_id": "ev-premarket-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "premarket-scan-intelligence",
+              "source_reference": "PremktScanResult-2026-12-16"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "After-hours data (prior session) for 3 symbols. AH-confirmed: 0 symbols [].",
+              "evidence_id": "ev-ah-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "yahoo-finance-ah-adapter",
+              "source_reference": "yfinance-prepost"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "SPY pre-market gap: 0.31% direction=up. Used for spy_gap_match signal.",
+              "evidence_id": "ev-spy-gap-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "yahoo-finance-spy-premarket",
+              "source_reference": "yfinance-prepost-SPY"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-candidates-2026-12-16"
+              ],
+              "finding": "Ranked 3 of 3 eligible candidates. completeness=COMPLETE. Pre-market gap data for 3 of 3 candidates. Gapping ≥2% (sweet spot): 3 symbols."
+            },
+            {
+              "evidence_ids": [
+                "ev-ah-2026-12-16"
+              ],
+              "finding": "AH confirmation: 0 symbols had prior-day AH move >1% in same direction as gap: []."
+            },
+            {
+              "evidence_ids": [
+                "ev-spy-gap-2026-12-16",
+                "ev-catalyst-2026-12-16"
+              ],
+              "finding": "SPY pre-market: direction=up gap=0.31%. Catalyst boosts applied to 1 symbols. Earnings proximity (CONFLICTING): ['MEGL']."
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-2026-12-16"
+              ],
+              "finding": "Regime: BULLISH TRENDING volatility=LOW. Gap multiplier: 1.1× (BULLISH+TRENDING). Vol cap: 8% (normal)."
+            }
+          ],
+          "input_snapshot_ids": [
+            "candidates-2026-12-16-golden"
+          ],
+          "intelligence_id": "opportunity-ranking-2026-12-16-alt-orb-01-golden-candidate",
+          "limitations": [
+            "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",
+            "GAP_COVERAGE: pre-market gap data for 3/3 candidates — missing gap defaults to 0 (neutral, not penalized)",
+            "AH_COVERAGE: AH data for 2/3 candidates — missing defaults to 0 (neutral)",
+            "SPY_GAP: SPY pre-market gap available",
+            "FAIL_OPEN: all missing signals default to 0 (neutral contribution) — no candidate is penalized for missing data"
+          ],
+          "metrics": {
+            "ah_confirmed": 0,
+            "catalyst_boosted": 1,
+            "completeness": "COMPLETE",
+            "degraded_inputs": [],
+            "earnings_conflicting": 1,
+            "eligible_candidates": 3,
+            "gapped_ge2pct": 3,
+            "premarket_data_coverage": 3,
+            "ranked_candidates": 3,
+            "regime_direction": "BULLISH",
+            "regime_volatility": "LOW",
+            "spy_direction": "up",
+            "total_candidates": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:30+00:00",
+          "skill_name": "opportunity-ranking",
+          "skill_version": "2.0.0",
+          "status": "COMPLETE",
+          "summary": "Ranking v2 (off-market signals): 3 candidates ranked. Top 3: MEGL, JBL, NVDA. Gap coverage: 3/3. AH-confirmed: 0. SPY: up. Regime: BULLISH TRENDING LOW. Catalyst boosts: ['NVDA']. Conflicts: ['MEGL']. Agent tier may supersede with enriched analysis and refined projections.",
+          "supersedes_id": null,
+          "typed_output": {
+            "candidate_content_digest": "golden-candidates-digest-0001",
+            "candidate_snapshot_id": "candidates-2026-12-16-golden",
+            "completeness": "COMPLETE",
+            "feature_definition_version": "2.0.0",
+            "ranking_method_id": "deterministic-weighted-v2",
+            "ranking_method_version": "2.0.0",
+            "rankings": [
+              {
+                "baseline_rank": 3,
+                "contextual_rank": 1,
+                "evidence_ids": [],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.0,
+                  "dollar_or_volume": 0.0,
+                  "gap_quality": 0.3,
+                  "premarket_vol": 0.375,
+                  "relative_volume": 2.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 17.1429,
+                "risk_estimate_pct": 2.1978,
+                "symbol": "MEGL",
+                "tier": "approved"
+              },
+              {
+                "baseline_rank": 2,
+                "contextual_rank": 2,
+                "evidence_ids": [],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.1,
+                  "dollar_or_volume": 0.25,
+                  "gap_quality": 0.15,
+                  "premarket_vol": 0.375,
+                  "relative_volume": 1.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 3.5632,
+                "risk_estimate_pct": 0.2998,
+                "symbol": "JBL",
+                "tier": "doubtful"
+              },
+              {
+                "baseline_rank": 1,
+                "contextual_rank": 3,
+                "evidence_ids": [
+                  "ev-edgar-nvda-2026-12-16-6-000101"
+                ],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.2,
+                  "dollar_or_volume": 0.5,
+                  "gap_quality": 0.0,
+                  "premarket_vol": 0.0,
+                  "relative_volume": 0.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 4.1641,
+                "risk_estimate_pct": 0.2185,
+                "symbol": "NVDA",
+                "tier": "doubtful"
+              }
+            ]
+          },
+          "typed_output_type": "CandidateRanking",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "known_at": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:30+00:00",
+          "content_digest": "f962741e9bb982aff10dfd093358b04264234808dfef68deaafe9bb61ee2309d",
+          "context": {
+            "account_ref": "PA-GOLDEN",
+            "config_digest": "cfg-golden-0001",
+            "data_feed": "iex",
+            "environment": "paper",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PAPER_ACTUAL",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "content_digest": "golden-candidate",
+              "description": "Frozen CANDIDATES snapshot candidates-2026-12-16-golden with 3 symbols",
+              "evidence_id": "ev-candidates-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "candidates-snapshot",
+              "source_reference": "candidates-2026-12-16-golden"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "MarketRegimeAssessment: BULLISH TRENDING LOW. Used for gap_quality multiplier and volatility cap.",
+              "evidence_id": "ev-regime-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "market-regime-intelligence",
+              "source_reference": "market-regime-2026-12-16-open"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "CatalystAssessment: catalyst_gap_term applied for 2 symbols",
+              "evidence_id": "ev-catalyst-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "catalyst-research-intelligence",
+              "source_reference": "catalyst-research-2026-12-16-alt-orb-01-dccfff0bdaf8"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "Pre-market gap data for 3 symbols from TradingView. Gapping ≥2%: 3 symbols.",
+              "evidence_id": "ev-premarket-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "premarket-scan-intelligence",
+              "source_reference": "PremktScanResult-2026-12-16"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "After-hours data (prior session) for 3 symbols. AH-confirmed: 0 symbols [].",
+              "evidence_id": "ev-ah-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "yahoo-finance-ah-adapter",
+              "source_reference": "yfinance-prepost"
+            },
+            {
+              "available_at": "2026-12-16T14:36:30+00:00",
+              "description": "SPY pre-market gap: 0.31% direction=up. Used for spy_gap_match signal.",
+              "evidence_id": "ev-spy-gap-2026-12-16",
+              "observed_at": "2026-12-16T14:36:30+00:00",
+              "source": "yahoo-finance-spy-premarket",
+              "source_reference": "yfinance-prepost-SPY"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [
+                "ev-candidates-2026-12-16"
+              ],
+              "finding": "Ranked 3 of 3 eligible candidates. completeness=COMPLETE. Pre-market gap data for 3 of 3 candidates. Gapping ≥2% (sweet spot): 3 symbols."
+            },
+            {
+              "evidence_ids": [
+                "ev-ah-2026-12-16"
+              ],
+              "finding": "AH confirmation: 0 symbols had prior-day AH move >1% in same direction as gap: []."
+            },
+            {
+              "evidence_ids": [
+                "ev-spy-gap-2026-12-16",
+                "ev-catalyst-2026-12-16"
+              ],
+              "finding": "SPY pre-market: direction=up gap=0.31%. Catalyst boosts applied to 1 symbols. Earnings proximity (CONFLICTING): ['MEGL']."
+            },
+            {
+              "evidence_ids": [
+                "ev-regime-2026-12-16"
+              ],
+              "finding": "Regime: BULLISH TRENDING volatility=LOW. Gap multiplier: 1.1× (BULLISH+TRENDING). Vol cap: 8% (normal)."
+            }
+          ],
+          "input_snapshot_ids": [
+            "candidates-2026-12-16-golden"
+          ],
+          "intelligence_id": "opportunity-ranking-2026-12-16-alt-orb-01-golden-candidate",
+          "limitations": [
+            "DETERMINISTIC: ranking weights are research-derived but unvalidated on live paper data — use shadow period to validate before tightening gate threshold",
+            "GAP_COVERAGE: pre-market gap data for 3/3 candidates — missing gap defaults to 0 (neutral, not penalized)",
+            "AH_COVERAGE: AH data for 2/3 candidates — missing defaults to 0 (neutral)",
+            "SPY_GAP: SPY pre-market gap available",
+            "FAIL_OPEN: all missing signals default to 0 (neutral contribution) — no candidate is penalized for missing data"
+          ],
+          "metrics": {
+            "ah_confirmed": 0,
+            "catalyst_boosted": 1,
+            "completeness": "COMPLETE",
+            "degraded_inputs": [],
+            "earnings_conflicting": 1,
+            "eligible_candidates": 3,
+            "gapped_ge2pct": 3,
+            "premarket_data_coverage": 3,
+            "ranked_candidates": 3,
+            "regime_direction": "BULLISH",
+            "regime_volatility": "LOW",
+            "spy_direction": "up",
+            "total_candidates": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:30+00:00",
+          "skill_name": "opportunity-ranking",
+          "skill_version": "2.0.0",
+          "status": "COMPLETE",
+          "summary": "Ranking v2 (off-market signals): 3 candidates ranked. Top 3: MEGL, JBL, NVDA. Gap coverage: 3/3. AH-confirmed: 0. SPY: up. Regime: BULLISH TRENDING LOW. Catalyst boosts: ['NVDA']. Conflicts: ['MEGL']. Agent tier may supersede with enriched analysis and refined projections.",
+          "supersedes_id": null,
+          "typed_output": {
+            "candidate_content_digest": "golden-candidates-digest-0001",
+            "candidate_snapshot_id": "candidates-2026-12-16-golden",
+            "completeness": "COMPLETE",
+            "feature_definition_version": "2.0.0",
+            "ranking_method_id": "deterministic-weighted-v2",
+            "ranking_method_version": "2.0.0",
+            "rankings": [
+              {
+                "baseline_rank": 3,
+                "contextual_rank": 1,
+                "evidence_ids": [],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.0,
+                  "dollar_or_volume": 0.0,
+                  "gap_quality": 0.3,
+                  "premarket_vol": 0.375,
+                  "relative_volume": 2.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 17.1429,
+                "risk_estimate_pct": 2.1978,
+                "symbol": "MEGL",
+                "tier": "approved"
+              },
+              {
+                "baseline_rank": 2,
+                "contextual_rank": 2,
+                "evidence_ids": [],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.1,
+                  "dollar_or_volume": 0.25,
+                  "gap_quality": 0.15,
+                  "premarket_vol": 0.375,
+                  "relative_volume": 1.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 3.5632,
+                "risk_estimate_pct": 0.2998,
+                "symbol": "JBL",
+                "tier": "doubtful"
+              },
+              {
+                "baseline_rank": 1,
+                "contextual_rank": 3,
+                "evidence_ids": [
+                  "ev-edgar-nvda-2026-12-16-6-000101"
+                ],
+                "feature_contributions": {
+                  "ah_confirmation": 0.0,
+                  "catalyst_gap_term": 0.2,
+                  "dollar_or_volume": 0.5,
+                  "gap_quality": 0.0,
+                  "premarket_vol": 0.0,
+                  "relative_volume": 0.0,
+                  "spy_gap_match": 0.0
+                },
+                "predicted_return_pct": 4.1641,
+                "risk_estimate_pct": 0.2185,
+                "symbol": "NVDA",
+                "tier": "doubtful"
+              }
+            ]
+          },
+          "typed_output_type": "CandidateRanking",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": "2026-12-16T14:40:00+00:00",
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  }
+}

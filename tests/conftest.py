@@ -106,3 +106,14 @@ def _reset_module_runtime_state():
     reset_module_runtime_state()
     yield
     reset_module_runtime_state()
+
+
+def pytest_addoption(parser):
+    parser.addoption("--update-goldens", action="store_true", default=False,
+                     help="Rewrite tests/golden/data/*.json instead of comparing (same as "
+                          "ALT_AGI_UPDATE_GOLDENS=1). Review the diff before committing.")
+
+
+def pytest_configure(config):
+    if config.getoption("--update-goldens", default=False):
+        os.environ["ALT_AGI_UPDATE_GOLDENS"] = "1"

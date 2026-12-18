@@ -1,0 +1,264 @@
+{
+  "401_missing_token": {
+    "body": {
+      "detail": "Unauthorized"
+    },
+    "request": "GET /v1/intelligence",
+    "status_code": 401
+  },
+  "401_unknown_token": {
+    "body": {
+      "detail": "Unauthorized"
+    },
+    "request": "GET /v1/intelligence",
+    "status_code": 401
+  },
+  "403_agent_snapshot_write": {
+    "body": {
+      "detail": {
+        "detail": "agent principals may not write snapshots (observations); agents publish advisory intelligence only (via the MCP tools) and read observations recorded by the backend/pipeline",
+        "error": "AGENT_WRITE_FORBIDDEN",
+        "principal": "hermes"
+      }
+    },
+    "request": "POST /v1/snapshots",
+    "status_code": 403
+  },
+  "403_environment_forbidden": {
+    "body": {
+      "detail": {
+        "allowed_environments": [
+          "paper"
+        ],
+        "detail": "environment 'live' is not allowed for this principal",
+        "error": "ENVIRONMENT_FORBIDDEN",
+        "principal": "orb-worker"
+      }
+    },
+    "request": "GET /v1/intelligence",
+    "status_code": 403
+  },
+  "403_operational_type_by_non_deterministic": {
+    "body": {
+      "detail": "principal 'operator' may not publish operational typed output 'MarketRegimeAssessment' (reserved for: ['pipeline'])"
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 403
+  },
+  "403_read_scope_write": {
+    "body": {
+      "detail": {
+        "error": "INSUFFICIENT_SCOPE",
+        "principal": "dashboard",
+        "required_scope": "write"
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 403
+  },
+  "403_write_scope_admin_endpoint": {
+    "body": {
+      "detail": {
+        "error": "INSUFFICIENT_SCOPE",
+        "principal": "pipeline",
+        "required_scope": "admin"
+      }
+    },
+    "request": "POST /v1/risk/halt",
+    "status_code": 403
+  },
+  "409_intelligence_conflict": {
+    "body": {
+      "detail": "Intelligence record 'golden-err-1' already exists with different content (intelligence records are immutable; publish a new intelligence_id with supersedes_id to revise it)"
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 409
+  },
+  "422_catalyst_vetoes_no_symbols": {
+    "body": {
+      "detail": "symbols is required"
+    },
+    "request": "GET /v1/market-data/catalyst-vetoes",
+    "status_code": 422
+  },
+  "422_complete_without_typed_output": {
+    "body": {
+      "detail": {
+        "errors": [
+          "COMPLETE records require a non-null typed_output"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_duplicate_evidence": {
+    "body": {
+      "detail": {
+        "errors": [
+          "Duplicate evidence_id in evidence list"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_event_calendar_bad_date": {
+    "body": {
+      "detail": "session_date must be YYYY-MM-DD"
+    },
+    "request": "GET /v1/market-data/event-calendar",
+    "status_code": 422
+  },
+  "422_experiment_missing_field": {
+    "body": {
+      "detail": "Missing required field: baseline_strategy_id"
+    },
+    "request": "POST /v1/experiments",
+    "status_code": 422
+  },
+  "422_experiment_naive_created_at": {
+    "body": {
+      "detail": "created_at must be timezone-aware"
+    },
+    "request": "POST /v1/experiments",
+    "status_code": 422
+  },
+  "422_future_evidence": {
+    "body": {
+      "detail": {
+        "errors": [
+          "evidence 'ev-1': observed_at (2026-12-16T15:00:00+00:00) is after as_of — future evidence rejected"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_known_at_naive": {
+    "body": {
+      "detail": "known_at must be timezone-aware"
+    },
+    "request": "GET /v1/intelligence",
+    "status_code": 422
+  },
+  "422_market_strategy_reserved": {
+    "body": {
+      "detail": {
+        "errors": [
+          "strategy_id '__market__' is reserved for PUBLIC_OBSERVATION records of ['EligibilityAssessment', 'EventCalendar', 'MarketRegimeAssessment', 'PremktScanResult']; got typed_output_type='PerformanceEvaluation' source_type='PAPER_ACTUAL'"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_missing_producer_run_id": {
+    "body": {
+      "detail": {
+        "errors": [
+          "producer_run_id is required for non-deterministic producers (model_id='some-llm', principal='pipeline')"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_naive_timestamp": {
+    "body": {
+      "detail": {
+        "errors": [
+          "as_of and valid_until must be timezone-aware"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_paper_actual_wrong_environment": {
+    "body": {
+      "detail": {
+        "errors": [
+          "context.source_type PAPER_ACTUAL requires context.environment='paper', got 'live'"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_query_limit_out_of_range": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "ge": 1
+          },
+          "input": "0",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be greater than or equal to 1",
+          "type": "greater_than_equal"
+        }
+      ]
+    },
+    "request": "GET /v1/intelligence",
+    "status_code": 422
+  },
+  "422_snapshot_available_before_observed": {
+    "body": {
+      "detail": {
+        "errors": [
+          "available_at cannot be before observed_at"
+        ]
+      }
+    },
+    "request": "POST /v1/snapshots",
+    "status_code": 422
+  },
+  "422_snapshot_bad_type": {
+    "body": {
+      "detail": {
+        "errors": [
+          "snapshot_type must be one of ['CANDIDATES', 'DECISION', 'EXECUTIONS', 'MARKET', 'NEWS', 'PERFORMANCE', 'PORTFOLIO', 'RESEARCH', 'SESSION', 'SIGNALS', 'SKIP_REPLAY', 'TRADE_OUTCOME', 'UNIVERSE']"
+        ]
+      }
+    },
+    "request": "POST /v1/snapshots",
+    "status_code": 422
+  },
+  "422_supersedes_unknown": {
+    "body": {
+      "detail": {
+        "errors": [
+          "supersedes_id 'missing' does not exist"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_unknown_snapshot": {
+    "body": {
+      "detail": {
+        "errors": [
+          "Unknown snapshot IDs: ['nope']"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  },
+  "422_valid_until_not_after_as_of": {
+    "body": {
+      "detail": {
+        "errors": [
+          "valid_until must be after as_of"
+        ]
+      }
+    },
+    "request": "POST /v1/intelligence",
+    "status_code": 422
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "body": {
+    "as_of": "2026-12-16T15:05:00+00:00",
+    "limitations": [
+      "EDGAR_UNAVAILABLE: 2 symbol(s) not checked (not vetoed)"
+    ],
+    "method_version": "catalyst-veto-v1",
+    "observe_only_reasons": [
+      "DELISTING",
+      "DELISTING_FORM25",
+      "OFFERING_PRICED"
+    ],
+    "observed": [
+      "AAAA"
+    ],
+    "session_date": "2026-12-16",
+    "source": "SEC EDGAR submissions (data.sec.gov)",
+    "source_type": "PUBLIC_OBSERVATION",
+    "symbols": {
+      "AAAA": {
+        "checked_at": "2026-12-16T15:05:00+00:00",
+        "error": null,
+        "matched": [
+          {
+            "accepted_at": "2026-12-15T22:01:00+00:00",
+            "accession_no": "a-1",
+            "form": "424B5",
+            "items": [],
+            "reasons": [
+              "OFFERING_PRICED"
+            ]
+          }
+        ],
+        "observed": [
+          "OFFERING_PRICED"
+        ],
+        "reasons": [],
+        "status": "CHECKED",
+        "veto": false
+      },
+      "BBBB": {
+        "checked_at": "2026-12-16T15:05:00+00:00",
+        "error": null,
+        "matched": [],
+        "observed": [],
+        "reasons": [],
+        "status": "CHECKED",
+        "veto": false
+      },
+      "CCCC": {
+        "checked_at": "2026-12-16T15:05:00+00:00",
+        "error": "sec-edgar http_503",
+        "matched": [],
+        "observed": [],
+        "reasons": [],
+        "status": "UNAVAILABLE",
+        "veto": false
+      },
+      "DDDD": {
+        "checked_at": "2026-12-16T15:05:00+00:00",
+        "error": "sec-edgar timeout",
+        "matched": [],
+        "observed": [],
+        "reasons": [],
+        "status": "UNAVAILABLE",
+        "veto": false
+      },
+      "EEEE": {
+        "checked_at": "2026-12-16T15:05:00+00:00",
+        "error": null,
+        "matched": [],
+        "observed": [],
+        "reasons": [],
+        "status": "NOT_FOUND",
+        "veto": false
+      }
+    },
+    "vetoed": [],
+    "window_start": "2026-12-15T21:00:00+00:00"
+  },
+  "status_code": 200
+}
