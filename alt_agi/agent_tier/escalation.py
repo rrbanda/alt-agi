@@ -40,6 +40,7 @@ neutralised — and their numbers were checked against the cited evidence by the
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, UTC
 from typing import Any
 
@@ -173,101 +174,130 @@ async def _record_category(record_ids: list[str]) -> str:
     return ", ".join(names) if names else "deterministic records"
 
 
-async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
-    """Title, body, labels and marker for one finding (server-side evidence)."""
-    d = _as_dict(finding.get("details"))
-    fid = finding["finding_id"]
-    run_id = finding.get("run_id") or ""
-    grounded = [g for g in finding.get("grounded_in") or [] if isinstance(g, str)]
-    run = await AgentRunRepo(get_duck()).get(run_id) if run_id else None
-    record_ids = [r for r in d.get("record_ids") or [] if isinstance(r, str)]
-    intelligence_id = finding.get("intelligence_id")
-    withheld: set[str] = set()
-    if finding.get("environment") == "public":
-        # A public defect goes to a possibly PUBLIC tracker: render only public evidence
-        # and records (defence in depth — its environment already required that).
-        entries = await evidence_closure(grounded)
-        public_ids = {g for g in grounded if g in entries and entry_is_public(entries[g], entries)}
-        public_reads = {
-            entries[g].get("source_reference") for g in public_ids if entries[g].get("tool") in RECORD_READ_TOOLS
-        }
-        withheld = {g for g in grounded if g not in public_ids} | {r for r in record_ids if r not in public_reads}
-        if intelligence_id and not await _record_is_public(intelligence_id):
-            intelligence_id = None
-        # A run that read ANY non-public evidence had paper/live data in context: none of
-        # the agent's free text (statement, expected, observed, check, fix_area) is rendered.
-        redact = not run_id or (await run_exposure(run_id)).read_non_public
-    else:
-        entries = await ledger().get_many(grounded)
-        redact = False
-    shown_records = [r for r in record_ids if r not in withheld]
+@dataclass
+class _Visibility:
+    """What of a finding may be rendered: ledger entries, withheld ids, the advisory record
+    id (None when withheld) and whether the agent's free text is redacted."""
 
-    if redact:
-        category = await _record_category(shown_records)
-        sev = d.get("severity") or "unknown"
-        title = f"[agent-finding][{sev}] {finding.get('skill') or 'agent'} defect in {category}"
-        if shown_records:
-            title += ": " + ", ".join(shown_records)
-        title = neutralise(title)
-        title = title if len(title) <= _TITLE_MAX else title[: _TITLE_MAX - 1] + "…"
-        lines = [
-            marker(fid),
-            f"**Severity:** `{sev}` · **Category:** {_cell(category, 200)}",
-            f"**Session:** {finding.get('session_date') or 'n/a'} · **Environment:** public"
-            f" · **Skill:** {_cell(finding.get('skill') or 'n/a')}",
-            "",
-            "### Defect",
-            "The agent's statement, expected / observed values, check and fix area are **not shown here**: "
-            "the audit run that produced this finding also read non-public (account) data. The defect cites "
-            "only the public evidence below. Full text (authenticated): "
-            f"`GET /v1/agent/findings/{fid}`.",
-        ]
-    else:
-        title = title_for(finding)
-        lines = [
-            marker(fid),
-            f"**Severity:** `{d.get('severity') or 'unknown'}` · **Check:** {_cell(d.get('check'), 300)}",
-            f"**Session:** {finding.get('session_date') or 'n/a'} · **Strategy:** "
-            f"{finding.get('strategy_id') or 'n/a'} · **Environment:** {finding.get('environment') or 'n/a'}"
-            f" · **Skill:** {finding.get('skill') or 'n/a'}",
-            "",
-            "### Defect (agent statement — numbers verified against the cited evidence by alt-agi)",
-            _quote(finding.get("statement")),
-            "",
-            "**Expected**",
-            _quote(d.get("expected")),
-            "",
-            "**Observed**",
-            _quote(d.get("observed")),
-        ]
-        if d.get("fix_area"):
-            lines += ["", "**Suggested fix area (agent)**", _quote(d.get("fix_area"), 300)]
-    lines += ["", "### Affected records"]
+    entries: dict[str, dict[str, Any]]
+    withheld: set[str]
+    intelligence_id: str | None
+    redact: bool
+
+
+async def _public_visibility(
+    finding: dict[str, Any], grounded: list[str], record_ids: list[str], run_id: str
+) -> _Visibility:
+    """A public defect goes to a possibly PUBLIC tracker: render only public evidence and
+    records (defence in depth — its environment already required that)."""
+    entries = await evidence_closure(grounded)
+    public_ids = {g for g in grounded if g in entries and entry_is_public(entries[g], entries)}
+    public_reads = {
+        entries[g].get("source_reference") for g in public_ids if entries[g].get("tool") in RECORD_READ_TOOLS
+    }
+    withheld = {g for g in grounded if g not in public_ids} | {r for r in record_ids if r not in public_reads}
+    intelligence_id = finding.get("intelligence_id")
+    if intelligence_id and not await _record_is_public(intelligence_id):
+        intelligence_id = None
+    # A run that read ANY non-public evidence had paper/live data in context: none of
+    # the agent's free text (statement, expected, observed, check, fix_area) is rendered.
+    redact = not run_id or (await run_exposure(run_id)).read_non_public
+    return _Visibility(entries, withheld, intelligence_id, redact)
+
+
+async def _visibility(finding: dict[str, Any], grounded: list[str], record_ids: list[str], run_id: str) -> _Visibility:
+    if finding.get("environment") == "public":
+        return await _public_visibility(finding, grounded, record_ids, run_id)
+    return _Visibility(await ledger().get_many(grounded), set(), finding.get("intelligence_id"), False)
+
+
+def _clip_title(title: str) -> str:
+    title = neutralise(title)
+    return title if len(title) <= _TITLE_MAX else title[: _TITLE_MAX - 1] + "…"
+
+
+async def _redacted_header(finding: dict[str, Any], fid: str, shown_records: list[str]) -> tuple[str, list[str]]:
+    d = _as_dict(finding.get("details"))
+    category = await _record_category(shown_records)
+    sev = d.get("severity") or "unknown"
+    title = f"[agent-finding][{sev}] {finding.get('skill') or 'agent'} defect in {category}"
+    if shown_records:
+        title += ": " + ", ".join(shown_records)
+    lines = [
+        marker(fid),
+        f"**Severity:** `{sev}` · **Category:** {_cell(category, 200)}",
+        f"**Session:** {finding.get('session_date') or 'n/a'} · **Environment:** public"
+        f" · **Skill:** {_cell(finding.get('skill') or 'n/a')}",
+        "",
+        "### Defect",
+        "The agent's statement, expected / observed values, check and fix area are **not shown here**: "
+        "the audit run that produced this finding also read non-public (account) data. The defect cites "
+        "only the public evidence below. Full text (authenticated): "
+        f"`GET /v1/agent/findings/{fid}`.",
+    ]
+    return _clip_title(title), lines
+
+
+def _full_header(finding: dict[str, Any], fid: str) -> tuple[str, list[str]]:
+    d = _as_dict(finding.get("details"))
+    lines = [
+        marker(fid),
+        f"**Severity:** `{d.get('severity') or 'unknown'}` · **Check:** {_cell(d.get('check'), 300)}",
+        f"**Session:** {finding.get('session_date') or 'n/a'} · **Strategy:** "
+        f"{finding.get('strategy_id') or 'n/a'} · **Environment:** {finding.get('environment') or 'n/a'}"
+        f" · **Skill:** {finding.get('skill') or 'n/a'}",
+        "",
+        "### Defect (agent statement — numbers verified against the cited evidence by alt-agi)",
+        _quote(finding.get("statement")),
+        "",
+        "**Expected**",
+        _quote(d.get("expected")),
+        "",
+        "**Observed**",
+        _quote(d.get("observed")),
+    ]
+    if d.get("fix_area"):
+        lines += ["", "**Suggested fix area (agent)**", _quote(d.get("fix_area"), 300)]
+    return title_for(finding), lines
+
+
+def _record_lines(shown_records: list[str], record_ids: list[str], withheld: set[str]) -> list[str]:
+    lines = ["", "### Affected records"]
     lines += [f"- `{_cell(r, 200)}` — `GET /v1/intelligence/{_cell(r, 200)}`" for r in shown_records] or [
         "- (none listed)"
     ]
     if any(r in withheld for r in record_ids):
         lines.append("- (non-public records withheld)")
-    lines += [
+    return lines
+
+
+def _evidence_row(g: str, withheld: set[str], entries: dict[str, dict[str, Any]]) -> str:
+    if g in withheld:
+        return "| (withheld) | — | — | non-public evidence withheld | — | — | — |"
+    e = entries.get(g)
+    if e is None:
+        return f"| `{_cell(g)}` | — | — | evidence purged or unknown | — | — | — |"
+    return (
+        f"| `{_cell(g)}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
+        f"{_cell(e.get('source_reference'))} | {_cell(e.get('as_of'))} | {_cell(e.get('known_at'))} | "
+        f"`{_cell(e.get('payload_sha256'), 16)}` |"
+    )
+
+
+def _evidence_lines(grounded: list[str], vis: _Visibility) -> list[str]:
+    return [
         "",
         "### Evidence (rendered from alt-agi's evidence ledger)",
         "| evidence id | tool | source | reference | data as of | known at | payload sha256 |",
         "|---|---|---|---|---|---|---|",
+        *(_evidence_row(g, vis.withheld, vis.entries) for g in grounded),
     ]
-    for g in grounded:
-        if g in withheld:
-            lines.append("| (withheld) | — | — | non-public evidence withheld | — | — | — |")
-            continue
-        e = entries.get(g)
-        if e is None:
-            lines.append(f"| `{_cell(g)}` | — | — | evidence purged or unknown | — | — | — |")
-            continue
-        lines.append(
-            f"| `{_cell(g)}` | {_cell(e.get('tool'))} | {_cell(e.get('source'))} | "
-            f"{_cell(e.get('source_reference'))} | {_cell(e.get('as_of'))} | {_cell(e.get('known_at'))} | "
-            f"`{_cell(e.get('payload_sha256'), 16)}` |"
-        )
-    lines += [
+
+
+def _provenance_lines(finding: dict[str, Any], run_id: str, run: dict[str, Any] | None, vis: _Visibility) -> list[str]:
+    fid = finding["finding_id"]
+    intelligence_id = vis.intelligence_id
+    return [
         "",
         "### Provenance",
         f"- Finding: `{fid}` — `GET /v1/agent/findings/{fid}` (occurrences: {finding.get('occurrences') or 1})",
@@ -281,11 +311,30 @@ async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
         "Closing this issue as **completed** confirms the defect in alt-agi's value report; "
         "closing as **not planned** or **duplicate** rejects it.",
     ]
+
+
+async def render_issue(finding: dict[str, Any]) -> dict[str, Any]:
+    """Title, body, labels and marker for one finding (server-side evidence)."""
+    d = _as_dict(finding.get("details"))
+    fid = finding["finding_id"]
+    run_id = finding.get("run_id") or ""
+    grounded = [g for g in finding.get("grounded_in") or [] if isinstance(g, str)]
+    run = await AgentRunRepo(get_duck()).get(run_id) if run_id else None
+    record_ids = [r for r in d.get("record_ids") or [] if isinstance(r, str)]
+    vis = await _visibility(finding, grounded, record_ids, run_id)
+    shown_records = [r for r in record_ids if r not in vis.withheld]
+    if vis.redact:
+        title, lines = await _redacted_header(finding, fid, shown_records)
+    else:
+        title, lines = _full_header(finding, fid)
+    lines += _record_lines(shown_records, record_ids, vis.withheld)
+    lines += _evidence_lines(grounded, vis)
+    lines += _provenance_lines(finding, run_id, run, vis)
     return {
         "finding_id": fid,
         "severity": d.get("severity"),
         "title": title,
-        "redacted": redact,
+        "redacted": vis.redact,
         "body": "\n".join(lines),
         "labels": labels_for(d.get("severity")),
         "marker": marker(fid),
