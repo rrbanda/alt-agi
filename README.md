@@ -7,7 +7,8 @@ regime, the premarket movers, which symbols are untradable today, which catalyst
 candidates deserve full size. Every answer is a typed, schema-validated record that cites the data it
 was built from and can be replayed exactly as it looked at any past instant.
 
-A deterministic pipeline makes the decisions. An AI agent tier (Hermes) works after the close, reviews
+A deterministic pipeline makes the decisions. An AI agent tier (Hermes) works after the close and on
+demand. It reviews
 those decisions, explains each trade and proposes strategy experiments. Deterministic code then
 backtests the experiments and judges the results. Nothing the AI says reaches an order, and the
 system measures whether the AI is adding value at all.
@@ -51,7 +52,7 @@ runtime parameters, so other strategies can use it.
 | Eligibility | Per-symbol hard exclusions (halts, splits within 2 sessions, price, liquidity), with halts re-checked every 5 minutes | `EligibilityAssessment`, `GET /v1/market-data/eligibility` |
 | Catalyst research | 8-K and news catalysts classified by keyword, with an optional Nemotron classifier | `CatalystAssessment` |
 | Candidate ranking | `approved` / `doubtful` tiers with predicted return, still published (marked degraded) when an input fails | `CandidateRanking` |
-| Intraday catalyst veto | SEC-filing veto on the order path (8-K 4.02 / 1.03, S-1 / F-1, NT filings); skip-only, and a symbol that cannot be checked is not vetoed | `GET /v1/market-data/catalyst-vetoes` |
+| Intraday catalyst veto | SEC-filing veto on the order path: 8-K 4.02 / 1.03, S-1 / F-1 and NT filings veto. 424B prospectuses, 8-K 3.01 / 3.02 and Form 25 are observe-only. Skip-only, and a symbol that cannot be checked is not vetoed | `GET /v1/market-data/catalyst-vetoes` |
 | Point-in-time reads | Any read replayed as of an instant, including supersession and quarantine | `known_at=` on intelligence, snapshot and scan reads |
 
 ### AI agent tier (post-close, off the order path)
@@ -88,7 +89,7 @@ runtime parameters, so other strategies can use it.
 
 | Feature | What you get | Where |
 |---|---|---|
-| Market-data proxies | 13 cached endpoints (daily / intraday bars, regime inputs, SEC filings, news, ETF flow, gap scanner, sector breadth, earnings and economic calendars, event risk), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
+| Market-data proxies | 13 endpoints (daily / intraday bars, regime inputs, SEC filings, news, ETF flow, gap scanner, sector breadth, earnings and economic calendars, event calendar, eligibility, catalyst vetoes), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
 | Deterministic analytics | Market, ranking, portfolio, execution and performance metrics (win rate, expectancy, drawdown, Sortino, VaR, Calmar) | `POST /v1/analytics/*` |
 | Snapshots | Observation records (candidates, executions, performance, trade outcomes, decisions) with provenance | `/v1/snapshots` |
 | LLM extractors (optional) | Schema-constrained 8-K / headline classification, recorded as shadow features only | `/v1/extractors/*` |
@@ -102,7 +103,7 @@ runtime parameters, so other strategies can use it.
 | Freshness | Expected premarket records checked against their ET deadlines | `GET /v1/ops/freshness` |
 | Ops alerts | Alertmanager and worker alerts stored and pushed to the UI | `GET /v1/ops/alerts`, SSE `ops_alert` |
 | Metrics | Prometheus `altagi_*` metrics plus 23 alert rules | `/metrics`, [`deploy/alerts/alt-agi.rules.yml`](deploy/alerts/alt-agi.rules.yml) |
-| Backups and retention | Daily `EXPORT DATABASE` backups and a retention purge that never deletes actual paper/live data | `/v1/db/{backup,backups,purge,stats}` |
+| Backups and retention | Daily `EXPORT DATABASE` backups. The daily retention purge runs only after a same-day backup and never deletes actual paper/live data | `/v1/db/{backup,backups,purge,stats}` |
 | Audit trails | An append-only admin audit log and quarantine log | `GET /v1/audit/admin`, `/v1/quarantine/*` |
 
 ---
@@ -115,9 +116,9 @@ never waits on alt-agi or reads agent output.
 | Input | Endpoint | Effect on the worker |
 |---|---|---|
 | Premarket scan | `GET /v1/premarket-scan?session_date=` | Supplies the candidate universe |
-| Eligibility | `GET /v1/intelligence?typed_output_type=EligibilityAssessment&...` | Hard exclusion of halted, recently split, sub-$5 or illiquid symbols; halts re-checked every 5 min |
+| Eligibility | `GET /v1/intelligence?typed_output_type=EligibilityAssessment&...` | Hard exclusion (worker flag `ALTOGUARDA_ORB_ELIGIBILITY_EXCLUSIONS`) of halted, recently split, sub-$5 or illiquid symbols; halts re-checked every 5 min |
 | Market regime | `GET /v1/intelligence?typed_output_type=MarketRegimeAssessment&...` | Size factors, credited only where they cut deeper than the strategy's own regime rule |
-| Candidate ranking | `GET /v1/intelligence?typed_output_type=CandidateRanking&...` | In `active_paper`: doubtful entries trade ×0.5, and approved entries scale by predicted return within [0.8, 1.0] (reduce-only, attributed per entry, kill switch `ALT_AGI_LEVERS_ENABLED` on the worker) |
+| Candidate ranking | `GET /v1/intelligence?typed_output_type=CandidateRanking&...` | In `active_paper`: doubtful entries trade ×0.5, and approved entries scale by predicted return within [0.8, 1.0]; a model-fallback haircut (×0.85) applies when the session is already busy. All levers are reduce-only and attributed per entry, with the kill switch `ALT_AGI_LEVERS_ENABLED` and per-lever `ALT_AGI_LEVERS_DISABLED` on the worker |
 | Intraday catalyst veto | `GET /v1/market-data/catalyst-vetoes?symbols=` | Skip-only SEC-filing veto |
 | Event calendar | `GET /v1/market-data/event-calendar?session_date=` | Logged only |
 | Trade outcomes | `POST /v1/snapshots` (`TRADE_OUTCOME`) after the close | Feeds the debrief, the explanations, the gate value check and the lever registry |
@@ -151,7 +152,7 @@ ledger and the verification.
 ## Security model
 
 - **Scoped tokens.** `read` ⊆ `write` ⊆ `admin`, with an optional `environments` list (requests
-  outside it get 403 `ENVIRONMENT_FORBIDDEN`). Tokens are stored as SHA-256 digests. Production
+  outside it get 403 `ENVIRONMENT_FORBIDDEN`). Tokens are configured as SHA-256 digests (or plaintext ≥ 16 chars) and compared in constant time. Production
   refuses to start without tokens, with placeholder tokens or with conflicting roles.
 - **Deterministic producers.** Only these principals may write the operational records the worker
   consumes. Admin is no exception.
