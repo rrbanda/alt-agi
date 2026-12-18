@@ -1,0 +1,1656 @@
+{
+  "$defs": {
+    "EvaluationThresholds": {
+      "properties": {
+        "max_dd_worsening": {
+          "title": "Max Dd Worsening",
+          "type": "number"
+        },
+        "max_p": {
+          "title": "Max P",
+          "type": "number"
+        },
+        "min_delta_r": {
+          "title": "Min Delta R",
+          "type": "number"
+        },
+        "min_oos_trades": {
+          "title": "Min Oos Trades",
+          "type": "integer"
+        },
+        "min_trades": {
+          "title": "Min Trades",
+          "type": "integer"
+        },
+        "sharpe_tolerance": {
+          "title": "Sharpe Tolerance",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min_trades",
+        "min_oos_trades",
+        "min_delta_r",
+        "max_p",
+        "max_dd_worsening",
+        "sharpe_tolerance"
+      ],
+      "title": "EvaluationThresholds",
+      "type": "object"
+    },
+    "EvaluationWindow": {
+      "properties": {
+        "end": {
+          "format": "date",
+          "title": "End",
+          "type": "string"
+        },
+        "in_sample_days": {
+          "title": "In Sample Days",
+          "type": "integer"
+        },
+        "in_sample_end": {
+          "format": "date",
+          "title": "In Sample End",
+          "type": "string"
+        },
+        "in_sample_start": {
+          "format": "date",
+          "title": "In Sample Start",
+          "type": "string"
+        },
+        "out_of_sample_days": {
+          "title": "Out Of Sample Days",
+          "type": "integer"
+        },
+        "out_of_sample_end": {
+          "format": "date",
+          "title": "Out Of Sample End",
+          "type": "string"
+        },
+        "out_of_sample_start": {
+          "format": "date",
+          "title": "Out Of Sample Start",
+          "type": "string"
+        },
+        "start": {
+          "format": "date",
+          "title": "Start",
+          "type": "string"
+        },
+        "trading_days": {
+          "title": "Trading Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "in_sample_start",
+        "in_sample_end",
+        "out_of_sample_start",
+        "out_of_sample_end",
+        "trading_days",
+        "in_sample_days",
+        "out_of_sample_days"
+      ],
+      "title": "EvaluationWindow",
+      "type": "object"
+    },
+    "ExperimentStatus": {
+      "description": "Server-owned lifecycle state (never accepted from a client).",
+      "enum": [
+        "QUEUED",
+        "NOT_RUNNABLE",
+        "RUNNING",
+        "EVALUATED",
+        "PROMOTABLE",
+        "NOT_REPLICATED",
+        "FAILED",
+        "PR_OPENED",
+        "PROMOTED",
+        "REJECTED",
+        "MONITORING",
+        "FORWARD_CONFIRMED",
+        "REVERSAL_PROPOSED",
+        "REVERSAL_PR_OPENED",
+        "REVERTED"
+      ],
+      "title": "ExperimentStatus",
+      "type": "string"
+    },
+    "ProofBlocker": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        }
+      },
+      "required": [
+        "code",
+        "detail"
+      ],
+      "title": "ProofBlocker",
+      "type": "object"
+    },
+    "ProofChange": {
+      "additionalProperties": false,
+      "properties": {
+        "base_preset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Preset"
+        },
+        "catalog_found": {
+          "title": "Catalog Found",
+          "type": "boolean"
+        },
+        "catalog_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Catalog Version"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/ProofParameterChange"
+          },
+          "title": "Parameters",
+          "type": "array"
+        },
+        "runnable": {
+          "title": "Runnable",
+          "type": "boolean"
+        },
+        "variant_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Digest"
+        }
+      },
+      "required": [
+        "runnable",
+        "catalog_found"
+      ],
+      "title": "ProofChange",
+      "type": "object"
+    },
+    "ProofCorner": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Checks",
+          "type": "object"
+        },
+        "metrics": {
+          "$ref": "#/$defs/ProofCornerMetrics"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        }
+      },
+      "required": [
+        "name",
+        "metrics"
+      ],
+      "title": "ProofCorner",
+      "type": "object"
+    },
+    "ProofCornerMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_expectancy_r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Expectancy R"
+        },
+        "baseline_max_drawdown": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Max Drawdown"
+        },
+        "baseline_oos_trades": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Oos Trades"
+        },
+        "baseline_sharpe": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Sharpe"
+        },
+        "baseline_trades": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Trades"
+        },
+        "delta_expectancy_r_full": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Expectancy R Full"
+        },
+        "delta_expectancy_r_in_sample": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Expectancy R In Sample"
+        },
+        "delta_expectancy_r_out_of_sample": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delta Expectancy R Out Of Sample"
+        },
+        "drawdown_worsening": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drawdown Worsening"
+        },
+        "mean_daily_diff_full": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Daily Diff Full"
+        },
+        "paired_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paired Days"
+        },
+        "paired_p_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paired P Value"
+        },
+        "paired_t": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paired T"
+        },
+        "sharpe_delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sharpe Delta"
+        },
+        "variant_expectancy_r": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Expectancy R"
+        },
+        "variant_max_drawdown": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Max Drawdown"
+        },
+        "variant_oos_trades": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Oos Trades"
+        },
+        "variant_sharpe": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Sharpe"
+        },
+        "variant_trades": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant Trades"
+        }
+      },
+      "title": "ProofCornerMetrics",
+      "type": "object"
+    },
+    "ProofEvidenceQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Digest"
+        },
+        "fidelity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProofFidelity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fidelity_blocking": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fidelity Blocking",
+          "type": "array"
+        },
+        "fidelity_source": {
+          "enum": [
+            "plan",
+            "catalog",
+            "none"
+          ],
+          "title": "Fidelity Source",
+          "type": "string"
+        },
+        "param_fidelity": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Param Fidelity",
+          "type": "object"
+        },
+        "primary_engine_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Digest"
+        },
+        "primary_engine_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Ref"
+        },
+        "primary_engine_ref_clean": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Engine Ref Clean"
+        },
+        "provisional": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provisional"
+        },
+        "provisional_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Provisional Reasons",
+          "type": "array"
+        },
+        "required_corners": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required Corners"
+        }
+      },
+      "required": [
+        "fidelity_source"
+      ],
+      "title": "ProofEvidenceQuality",
+      "type": "object"
+    },
+    "ProofFidelity": {
+      "additionalProperties": false,
+      "properties": {
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/ProofGap"
+          },
+          "title": "Gaps",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "partial"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ProofFidelity",
+      "type": "object"
+    },
+    "ProofForward": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_unknown": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Unknown"
+        },
+        "checked_through": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked Through"
+        },
+        "days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Days"
+        },
+        "history": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "History",
+          "type": "array"
+        },
+        "mode_verdicts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode Verdicts"
+        },
+        "new_values": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "New Values"
+        },
+        "old_values": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Old Values"
+        },
+        "results_shown": {
+          "default": 0,
+          "title": "Results Shown",
+          "type": "integer"
+        },
+        "results_total": {
+          "default": 0,
+          "title": "Results Total",
+          "type": "integer"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        }
+      },
+      "title": "ProofForward",
+      "type": "object"
+    },
+    "ProofGap": {
+      "additionalProperties": false,
+      "properties": {
+        "affects": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "const": "all",
+              "type": "string"
+            }
+          ],
+          "title": "Affects"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "affects"
+      ],
+      "title": "ProofGap",
+      "type": "object"
+    },
+    "ProofHypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "enum": [
+            "UNVERIFIED_AGENT_TEXT",
+            "UNVERIFIED_PROPOSER_TEXT"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "note": {
+          "default": "free text written by the proposer; the server did not verify it \u2014 only the verdicts, metrics and pins below are server-computed",
+          "title": "Note",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "verified": {
+          "const": false,
+          "default": false,
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "label"
+      ],
+      "title": "ProofHypothesis",
+      "type": "object"
+    },
+    "ProofIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "default": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Created At"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Decided At"
+        },
+        "experiment_id": {
+          "title": "Experiment Id",
+          "type": "string"
+        },
+        "forward_confirmed_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forward Confirmed At"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        },
+        "promoted_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Promoted At"
+        },
+        "proposer": {
+          "$ref": "#/$defs/ProofProposer"
+        },
+        "recorded_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recorded At"
+        },
+        "reverted_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reverted At"
+        },
+        "status": {
+          "$ref": "#/$defs/ExperimentStatus"
+        },
+        "status_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Status Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "experiment_id",
+        "status",
+        "proposer"
+      ],
+      "title": "ProofIdentity",
+      "type": "object"
+    },
+    "ProofParameterChange": {
+      "additionalProperties": false,
+      "properties": {
+        "blocking_gaps": {
+          "items": {
+            "$ref": "#/$defs/ProofGap"
+          },
+          "title": "Blocking Gaps",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "fidelity_ok": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fidelity Ok"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "old_value": {
+          "default": null,
+          "title": "Old Value"
+        },
+        "old_value_known": {
+          "title": "Old Value Known",
+          "type": "boolean"
+        },
+        "proposed_value": {
+          "default": null,
+          "title": "Proposed Value"
+        }
+      },
+      "required": [
+        "name",
+        "old_value_known"
+      ],
+      "title": "ProofParameterChange",
+      "type": "object"
+    },
+    "ProofPhaseResult": {
+      "additionalProperties": false,
+      "properties": {
+        "acceptance_met": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Acceptance Met"
+        },
+        "baseline_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Digest"
+        },
+        "catalog_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Catalog Version"
+        },
+        "corner_sensitivity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Corner Sensitivity"
+        },
+        "corners": {
+          "items": {
+            "$ref": "#/$defs/ProofCorner"
+          },
+          "title": "Corners",
+          "type": "array"
+        },
+        "corners_agree": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Corners Agree"
+        },
+        "engine_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Engine Digest"
+        },
+        "engine_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Engine Ref"
+        },
+        "engine_ref_clean": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Engine Ref Clean"
+        },
+        "forward": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forward"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "live_trades": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Trades"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        },
+        "provisional": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provisional"
+        },
+        "provisional_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Provisional Reasons",
+          "type": "array"
+        },
+        "recorded_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recorded At"
+        },
+        "result_id": {
+          "title": "Result Id",
+          "type": "string"
+        },
+        "thresholds": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thresholds"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verdict"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window"
+        }
+      },
+      "required": [
+        "phase",
+        "result_id"
+      ],
+      "title": "ProofPhaseResult",
+      "type": "object"
+    },
+    "ProofPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "calendar": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calendar"
+        },
+        "plan_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plan Version"
+        },
+        "primary_metric": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Metric"
+        },
+        "primary_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvaluationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "replication_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replication Note"
+        },
+        "replication_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvaluationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "test": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Test"
+        },
+        "thresholds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvaluationThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ProofPlan",
+      "type": "object"
+    },
+    "ProofPromotion": {
+      "additionalProperties": false,
+      "properties": {
+        "pr_state": {
+          "enum": [
+            "none",
+            "open",
+            "merged",
+            "closed",
+            "unknown"
+          ],
+          "title": "Pr State",
+          "type": "string"
+        },
+        "pr_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pr Url"
+        },
+        "reversal_pr_state": {
+          "enum": [
+            "none",
+            "open",
+            "merged"
+          ],
+          "title": "Reversal Pr State",
+          "type": "string"
+        },
+        "reversal_pr_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reversal Pr Url"
+        },
+        "reversal_proposed": {
+          "title": "Reversal Proposed",
+          "type": "boolean"
+        },
+        "reversal_prs": {
+          "items": {
+            "$ref": "#/$defs/ProofReversalPR"
+          },
+          "title": "Reversal Prs",
+          "type": "array"
+        },
+        "revert_marker": {
+          "title": "Revert Marker",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pr_state",
+        "reversal_proposed",
+        "reversal_pr_state",
+        "revert_marker"
+      ],
+      "title": "ProofPromotion",
+      "type": "object"
+    },
+    "ProofProposer": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_produced": {
+          "title": "Agent Produced",
+          "type": "boolean"
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Created By"
+        },
+        "producer_run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Producer Run Id"
+        },
+        "run_found": {
+          "title": "Run Found",
+          "type": "boolean"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Skill"
+        }
+      },
+      "required": [
+        "agent_produced",
+        "run_found"
+      ],
+      "title": "ProofProposer",
+      "type": "object"
+    },
+    "ProofProvenance": {
+      "additionalProperties": false,
+      "properties": {
+        "content_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Content Digest",
+          "type": "string"
+        },
+        "digest_algorithm": {
+          "title": "Digest Algorithm",
+          "type": "string"
+        },
+        "generated_at": {
+          "title": "Generated At",
+          "type": "string"
+        },
+        "llm_involved": {
+          "const": false,
+          "default": false,
+          "title": "Llm Involved",
+          "type": "boolean"
+        },
+        "sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "generated_at",
+        "content_digest",
+        "digest_algorithm",
+        "sources"
+      ],
+      "title": "ProofProvenance",
+      "type": "object"
+    },
+    "ProofReadiness": {
+      "additionalProperties": false,
+      "properties": {
+        "blockers": {
+          "items": {
+            "$ref": "#/$defs/ProofBlocker"
+          },
+          "title": "Blockers",
+          "type": "array"
+        },
+        "promotable": {
+          "title": "Promotable",
+          "type": "boolean"
+        },
+        "state": {
+          "title": "State",
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/ProofBlocker"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "promotable",
+        "state"
+      ],
+      "title": "ProofReadiness",
+      "type": "object"
+    },
+    "ProofReversalPR": {
+      "additionalProperties": false,
+      "properties": {
+        "pr_url": {
+          "title": "Pr Url",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "synced_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Synced At"
+        }
+      },
+      "required": [
+        "pr_url"
+      ],
+      "title": "ProofReversalPR",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "GET /v1/experiments/{id}/proof \u2014 see module docstring.",
+  "properties": {
+    "card_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Card Version",
+      "type": "integer"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Caveats",
+      "type": "array"
+    },
+    "change": {
+      "$ref": "#/$defs/ProofChange"
+    },
+    "evidence_quality": {
+      "$ref": "#/$defs/ProofEvidenceQuality"
+    },
+    "forward": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProofForward"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "hypothesis": {
+      "$ref": "#/$defs/ProofHypothesis"
+    },
+    "identity": {
+      "$ref": "#/$defs/ProofIdentity"
+    },
+    "kind": {
+      "const": "ExperimentProofCard",
+      "default": "ExperimentProofCard",
+      "title": "Kind",
+      "type": "string"
+    },
+    "phases": {
+      "items": {
+        "$ref": "#/$defs/ProofPhaseResult"
+      },
+      "title": "Phases",
+      "type": "array"
+    },
+    "plan": {
+      "$ref": "#/$defs/ProofPlan"
+    },
+    "promotion": {
+      "$ref": "#/$defs/ProofPromotion"
+    },
+    "provenance": {
+      "$ref": "#/$defs/ProofProvenance"
+    },
+    "readiness": {
+      "$ref": "#/$defs/ProofReadiness"
+    },
+    "schema_version": {
+      "const": "v1",
+      "default": "v1",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "identity",
+    "hypothesis",
+    "change",
+    "evidence_quality",
+    "plan",
+    "promotion",
+    "readiness",
+    "provenance"
+  ],
+  "title": "ExperimentProofCard",
+  "type": "object",
+  "x_schema_version": "v1"
+}
