@@ -41,6 +41,7 @@ from collections.abc import Callable
 from alt_agi import observability
 from alt_agi.contracts.core import OPERATIONAL_SOURCE_TYPES
 from alt_agi.market_calendar import ET, is_trading_day, session_date_et
+from alt_agi.storage.repos import freshness as freshness_queries
 
 logger = logging.getLogger(__name__)
 
@@ -75,31 +76,7 @@ def _iso(ts: float | None) -> str | None:
 
 async def _load_rows(db, session_date: str) -> tuple[list[dict], list[dict]]:
     types = sorted({e.typed_output_type for e in EXPECTATIONS} | {"CandidateRanking"})
-    ph_t = ",".join("?" * len(types))
-    ph_s = ",".join("?" * len(_OPERATIONAL))
-
-    def _do():
-        intel = db._db.execute(
-            f"""SELECT intelligence_id, typed_output_type, status, epoch(recorded_at),
-                       json_extract_string(metrics, '$.scan_slot'),
-                       json_extract_string(typed_output, '$.candidate_snapshot_id'),
-                       json_extract_string(typed_output, '$.candidate_content_digest'),
-                       environment, strategy_id, model_id
-                FROM intelligence
-                WHERE session_date = ? AND typed_output_type IN ({ph_t}) AND source_type IN ({ph_s})
-                ORDER BY recorded_at""",
-            [session_date, *types, *_OPERATIONAL],
-        ).fetchall()
-        snaps = db._db.execute(
-            f"""SELECT snapshot_id, content_digest, epoch(recorded_at), environment, strategy_id
-                FROM snapshots
-                WHERE session_date = ? AND snapshot_type = 'CANDIDATES' AND source_type IN ({ph_s})
-                ORDER BY recorded_at""",
-            [session_date, *_OPERATIONAL],
-        ).fetchall()
-        return intel, snaps
-
-    intel, snaps = await db.run_async(_do)
+    intel, snaps = await freshness_queries.session_rows(db, session_date, types, list(_OPERATIONAL))
     intel_rows = [
         dict(
             zip(

@@ -27,6 +27,7 @@ from alt_agi.storage.digests import (
     resolve_snapshot_digests,
 )
 from alt_agi.storage.duckdb_database import DuckDatabase
+from alt_agi.storage.repos.account_evidence import AccountEvidenceQueries, EvidenceWindow  # noqa: F401 — re-exported facade
 
 
 class ConflictError(Conflict):

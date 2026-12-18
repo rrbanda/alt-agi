@@ -249,8 +249,8 @@ def _migration_8_market_wide_event_risk(conn: duckdb.DuckDBPyConnection) -> None
 
 
 def _migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:
-    """LLM extractor provenance table — DDL owned by alt_agi/extractors/store.py."""
-    from alt_agi.extractors.store import migration_6_extractor_runs  # noqa: PLC0415
+    """LLM extractor provenance table — DDL owned by alt_agi/storage/repos/extractor_runs.py."""
+    from alt_agi.storage.repos.extractor_runs import migration_6_extractor_runs  # noqa: PLC0415
 
     migration_6_extractor_runs(conn)
 
