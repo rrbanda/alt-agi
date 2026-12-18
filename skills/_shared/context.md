@@ -35,7 +35,7 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | `list_experiments` / `get_experiment` | Experiments with lifecycle status, overrides, verdicts and queue state (filter by `status`); full plan and results |
 | `get_experiment_catalog` | The backtest parameter catalog (what a runnable variant may change) and the queue state |
 | `calc` | Safe arithmetic over evidence references (mean, stdev, sums, ratios) — the result is new evidence |
-| `publish_session_debrief` | The post-close debrief (AdvisoryAnalysis, SESSION_DEBRIEF) |
+| `publish_session_debrief` | The post-close debrief (AdvisoryAnalysis, SESSION_DEBRIEF), incl. `trade_explanations` (explain my day: one per closed trade, checked against TRADE_OUTCOME) |
 | `publish_advisory_analysis` | Any other advisory analysis (regime/catalyst review, performance, portfolio, research, strategy proposal) |
 | `publish_execution_analysis` | Execution-quality analysis (typed output `ExecutionAnalysis`) |
 | `create_experiment` | Propose an experiment; with a `variant` (1–3 catalog overrides) it is queued for a deterministic backtest |

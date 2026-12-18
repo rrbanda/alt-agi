@@ -186,7 +186,8 @@ def finding_id_for(kind: str, digest: str, strategy_id: str | None = "", skill: 
 
 def extract_findings(typed_output: dict[str, Any]) -> list[dict[str, Any]]:
     """Disagreements, hypotheses, PIPELINE_AUDIT defects and open questions of an
-    AdvisoryAnalysis typed output."""
+    AdvisoryAnalysis typed output. SESSION_DEBRIEF ``trade_explanations`` (account data)
+    are deliberately never extracted: findings feed the auto-escalated issues."""
     out: list[dict[str, Any]] = []
     for d in typed_output.get("disagreements") or []:
         if isinstance(d, dict) and d.get("statement"):

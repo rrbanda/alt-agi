@@ -43,7 +43,9 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field, field_validator
 
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags, resolve_inputs
-from alt_agi.contracts.advisory import AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation
+from alt_agi.contracts.advisory import (
+    AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation, TradeExplanation,
+)
 from alt_agi.contracts.core import SnapshotType
 
 logger = logging.getLogger(__name__)
@@ -164,6 +166,9 @@ class PublishResult(BaseModel):
     session_date: str | None = None
     strategy_id: str | None = None
     environment: str | None = None
+    # SESSION_DEBRIEF with trade_explanations: server-computed coverage against the cited
+    # TRADE_OUTCOME (complete | incomplete + missing_symbols | not_assessed).
+    explanation_coverage: dict[str, Any] | None = None
 
 
 EVIDENCE_IDS = Annotated[list[Annotated[str, Field(max_length=80)]],
@@ -340,11 +345,21 @@ async def _publish_record(ctx: Context, *, typed_output_type: str, typed_output:
         "summary": summary,
         "limitations": limitations,
     }
+    if typed_output_type == "AdvisoryAnalysis" and typed_output.get("trade_explanations"):
+        # "Explain my day": coverage is computed by alt-agi from the cited TRADE_OUTCOME read
+        # (never by the agent) and re-checked on write (agent_tier/trade_explanations.py).
+        from alt_agi.agent_tier.trade_explanations import compute_coverage  # noqa: PLC0415
+        closure = await evidence_closure(list(cited_evidence))
+        own = {k: v for k, v in closure.items() if v.get("run_id") == run.run_id}
+        typed_output["explanation_coverage"] = compute_coverage(
+            typed_output, list(dict.fromkeys(cited_evidence)), own, session_date=session_date,
+            environment=scope.environment, strategy_id=scope.strategy_id)
     res = await _call(ctx, "POST", "/v1/intelligence", body=body)
     return PublishResult(created=bool(res.get("created")), id=intelligence_id,
                          producer_run_id=run.run_id, typed_output_type=typed_output_type,
                          skill_name=scope.skill, session_date=session_date,
-                         strategy_id=scope.strategy_id, environment=data_scope)
+                         strategy_id=scope.strategy_id, environment=data_scope,
+                         explanation_coverage=typed_output.get("explanation_coverage"))
 
 
 # ── payload trimming (token cost) ────────────────────────────────────────────
@@ -972,6 +987,7 @@ async def publish_advisory_analysis(
     valid_days: int = Field(default=30, ge=1, le=365),
     checks: list[AuditCheck] = Field(default_factory=list, max_length=60),
     defects: list[Defect] = Field(default_factory=list, max_length=30),
+    trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60),
 ) -> PublishResult:
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
     run = _active_run()
@@ -983,6 +999,9 @@ async def publish_advisory_analysis(
     if (checks or defects) and kind != AdvisoryKind.PIPELINE_AUDIT.value:
         raise ToolError("checks / defects are only accepted for analysis_kind PIPELINE_AUDIT "
                         "(skill pipeline-audit); put other disagreements in `disagreements`")
+    if trade_explanations and kind != AdvisoryKind.SESSION_DEBRIEF.value:
+        raise ToolError("trade_explanations are only accepted for analysis_kind SESSION_DEBRIEF "
+                        "(skill session-debrief, publish_session_debrief)")
     reviewed = list(dict.fromkeys([*reviewed_record_ids,
                                    *(r for item in [*checks, *defects] for r in item.record_ids)]))
     typed = {
@@ -996,9 +1015,11 @@ async def publish_advisory_analysis(
     if kind == AdvisoryKind.PIPELINE_AUDIT.value:
         typed["checks"] = [c.model_dump() for c in checks]
         typed["defects"] = [d.model_dump() for d in defects]
+    if trade_explanations:
+        typed["trade_explanations"] = [t.model_dump() for t in trade_explanations]
     return await _publish_record(
         ctx, typed_output_type="AdvisoryAnalysis", typed_output=typed, summary=summary,
-        cited_evidence=_claim_ids(observations, hypotheses, disagreements, checks, defects)
+        cited_evidence=_claim_ids(observations, hypotheses, disagreements, checks, defects, trade_explanations)
         + list(evidence_ids),
         limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=valid_days,
         requested_skill=skill_name, requested_strategy=strategy_id, requested_session_date=session_date)
@@ -1006,7 +1027,13 @@ async def publish_advisory_analysis(
 
 @mcp.tool(description=(
     "Publish the post-session debrief (AdvisoryAnalysis, kind SESSION_DEBRIEF) for the run's trading "
-    "day. session_date / strategy_id / environment come from the run."))
+    "day. session_date / strategy_id / environment come from the run. trade_explanations ('explain my "
+    "day'): one item per closed trade of the session's TRADE_OUTCOME (action=entered: symbol, "
+    "entry_reason, exit_reason = its close_reason verbatim, pnl = its gross_pnl, tier if recorded, a "
+    "plain-English explanation, grounded_in incl. the TRADE_OUTCOME read) plus notable skipped signals "
+    "(action=skipped, skip_reason). Unknown reasons: 'reason not recorded'. alt-agi rejects mismatched "
+    "exit_reason / pnl, trades not in TRADE_OUTCOME, symbols or numbers not in the cited evidence, and "
+    "returns explanation_coverage (complete | incomplete + missing_symbols)."))
 async def publish_session_debrief(
     ctx: Context,
     summary: str = Field(min_length=1, max_length=_MAX_TEXT),
@@ -1020,13 +1047,15 @@ async def publish_session_debrief(
     evidence_ids: EVIDENCE_IDS = Field(default_factory=list),
     limitations: list[str] = Field(default_factory=list, max_length=20),
     input_snapshot_ids: list[str] = Field(default_factory=list, max_length=20),
+    trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60),
 ) -> PublishResult:
     return await publish_advisory_analysis(
         ctx, skill_name="session-debrief", analysis_kind=AdvisoryKind.SESSION_DEBRIEF,
         summary=summary, strategy_id=strategy_id, session_date=session_date,
         reviewed_record_ids=reviewed_record_ids, observations=observations, hypotheses=hypotheses,
         disagreements=disagreements, open_questions=open_questions, evidence_ids=evidence_ids,
-        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=90, checks=[], defects=[])
+        limitations=limitations, input_snapshot_ids=input_snapshot_ids, valid_days=90, checks=[], defects=[],
+        trade_explanations=trade_explanations)
 
 
 @mcp.tool(description=(

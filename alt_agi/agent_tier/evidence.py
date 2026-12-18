@@ -41,6 +41,8 @@ Not checked: ISO dates, clock times, identifiers (ALT-ORB-01, 8-K, ev_ ids), ind
 names (S&P 500, Nasdaq-100, Russell 2000), the unit constants 0/1/2/100/252/365/10000,
 hypothesis ``test_plan``, ``open_questions`` and ``limitations``. ExecutionAnalysis
 numbers must equal the ``analytics`` of a cited ``get_execution_analytics`` evidence entry.
+SESSION_DEBRIEF ``trade_explanations`` ("explain my day") are checked against the cited
+TRADE_OUTCOME read — see agent_tier/trade_explanations.py.
 """
 from __future__ import annotations
 
@@ -777,6 +779,12 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
                 errors.append(f"checks[{i}] (outcome {(item or {}).get('outcome')!r}) has empty grounded_in — "
                               "a performed check must cite the evidence it was decided on")
             claim_refs.append((f"checks[{i}].grounded_in", grounded))
+        for i, item in enumerate(typed.get("trade_explanations") or []):
+            grounded = _ids((item or {}).get("grounded_in"))
+            if not grounded:
+                errors.append(f"trade_explanations[{i}] has empty grounded_in — every explanation must cite "
+                              "evidence ids from this run's ledger (the TRADE_OUTCOME read for entered trades)")
+            claim_refs.append((f"trade_explanations[{i}].grounded_in", grounded))
         errors += await _reviewed_errors(_ids(typed.get("reviewed_record_ids")))
     elif tot == "ExecutionAnalysis":
         claim_refs.append(("typed_output.evidence_ids", _ids(typed.get("evidence_ids"))))
@@ -802,6 +810,14 @@ async def check_intelligence(body: dict[str, Any], run_id: str) -> list[str]:
     errors += number_errors(body, own, scope.args if scope is not None else None)
     if scope is not None:
         errors += scope_errors(body, scope, own)
+    if tot == "AdvisoryAnalysis":
+        from alt_agi.agent_tier.trade_explanations import explanation_errors  # noqa: PLC0415
+        ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+        errors += explanation_errors(
+            body, own, session_date=scope.session_date if scope is not None else ctx.get("session_date"),
+            environment=scope.environment if scope is not None else ctx.get("environment"),
+            strategy_id=scope.strategy_id if scope is not None else ctx.get("strategy_id"),
+            args_values=payload_values(scope.args).all() if scope is not None and scope.args else None)
     return errors
 
 

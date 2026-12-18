@@ -92,6 +92,76 @@ class Defect(BaseModel):
     grounded_in: list[str] = Field(default_factory=list, max_length=50)
 
 
+# TRADE_OUTCOME close_reason values (alt-backend orb_eod.classify_exit).
+CloseReason = Literal["stopped", "eod", "emergency", "target_hit", "unknown"]
+CLOSE_REASONS: tuple[str, ...] = ("stopped", "eod", "emergency", "target_hit", "unknown")
+# Intelligence tiers the ORB worker applies to a candidate (opportunity-ranking / intel gate).
+ExplanationTier = Literal["approved", "doubtful", "unranked"]
+
+
+class TradeExplanation(BaseModel):
+    """"Explain my day": one plain-English, evidence-grounded explanation of a trade the
+    session took (``entered``) or a notable signal it did not take (``skipped``).
+
+    SESSION_DEBRIEF only. Account data (paper/live) — never published as public data.
+    Server-side (agent_tier/trade_explanations.py, agent writes): an entered trade must be
+    in the session's TRADE_OUTCOME the item cites, ``exit_reason`` must equal its
+    ``close_reason`` and ``pnl`` its ``gross_pnl`` (to the cent); the symbol, any ticker
+    and every number in the text must appear in the cited evidence; a ``tier`` must be
+    recorded for that symbol in the cited evidence. Unknown reasons are written as
+    "reason not recorded", never guessed.
+    """
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    symbol: str = Field(pattern=r"^[A-Z][A-Z0-9.]{0,9}$")
+    action: Literal["entered", "skipped"]
+    # entered: why the trade was entered (rule / signal), from the evidence.
+    entry_reason: str = Field(default="", max_length=1000)
+    # skipped: why the signal / candidate was not taken (recorded rejection reason).
+    skip_reason: str = Field(default="", max_length=1000)
+    # entered only: the TRADE_OUTCOME close_reason, verbatim.
+    exit_reason: CloseReason | None = None
+    # entered only: the TRADE_OUTCOME gross_pnl (USD).
+    pnl: float | None = None
+    tier: ExplanationTier | None = None   # None = not recorded
+    # Plain-English account of the trade for a non-quant reader.
+    explanation: str = Field(min_length=1, max_length=2000)
+    grounded_in: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def _action_shape(self):
+        if self.action == "entered":
+            if not self.entry_reason.strip():
+                raise ValueError(f"{self.symbol}: an entered trade needs entry_reason "
+                                 "(\"reason not recorded\" when the evidence has none)")
+            if self.exit_reason is None or self.pnl is None:
+                raise ValueError(f"{self.symbol}: an entered trade needs exit_reason and pnl "
+                                 "(copied from TRADE_OUTCOME)")
+            if self.skip_reason:
+                raise ValueError(f"{self.symbol}: skip_reason is only for skipped signals")
+        else:
+            if not self.skip_reason.strip():
+                raise ValueError(f"{self.symbol}: a skipped signal needs skip_reason "
+                                 "(\"reason not recorded\" when the evidence has none)")
+            if self.exit_reason is not None or self.pnl is not None:
+                raise ValueError(f"{self.symbol}: a skipped signal has no exit_reason / pnl")
+        return self
+
+
+class ExplanationCoverage(BaseModel):
+    """Server-computed (never agent-written) coverage of ``trade_explanations`` against the
+    TRADE_OUTCOME the debrief cites: ``complete`` = every closed trade is explained,
+    ``incomplete`` = some are not (``missing_symbols``), ``not_assessed`` = no
+    TRADE_OUTCOME was cited (none published, or not read)."""
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    status: Literal["complete", "incomplete", "not_assessed"]
+    trade_outcome_snapshot_id: str | None = None
+    trades: int = Field(default=0, ge=0)
+    explained: int = Field(default=0, ge=0)
+    missing_symbols: list[str] = Field(default_factory=list, max_length=200)
+
+
 class AdvisoryAnalysis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -109,6 +179,18 @@ class AdvisoryAnalysis(BaseModel):
     # PIPELINE_AUDIT only: the checks performed and the defects found.
     checks: list[AuditCheck] = Field(default_factory=list, max_length=60)
     defects: list[Defect] = Field(default_factory=list, max_length=30)
+    # SESSION_DEBRIEF only: "explain my day" (per-trade explanations) and its
+    # server-computed coverage against the cited TRADE_OUTCOME.
+    trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60)
+    explanation_coverage: ExplanationCoverage | None = None
+
+    @model_validator(mode="after")
+    def _explanations_shape(self):
+        if self.analysis_kind != AdvisoryKind.SESSION_DEBRIEF and (
+                self.trade_explanations or self.explanation_coverage is not None):
+            raise ValueError("trade_explanations / explanation_coverage are only allowed on a "
+                             "SESSION_DEBRIEF analysis")
+        return self
 
     @model_validator(mode="after")
     def _audit_shape(self):

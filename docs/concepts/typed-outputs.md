@@ -419,6 +419,26 @@ This record type closes the feedback loop: by recording what intelligence was ap
 
 ---
 
+## AdvisoryAnalysis — trade explanations ("explain my day")
+
+A `SESSION_DEBRIEF` AdvisoryAnalysis may carry `trade_explanations` — one plain-English
+item per closed trade of the session (and optionally notable skipped signals):
+
+```json
+{"symbol": "<TICKER>", "action": "entered", "entry_reason": "<rule/signal, or 'reason not recorded'>",
+ "exit_reason": "stopped|eod|emergency|target_hit|unknown", "pnl": "<TRADE_OUTCOME gross_pnl>",
+ "tier": "approved|doubtful|unranked|null", "explanation": "<one or two plain sentences>",
+ "grounded_in": ["ev_..."]}
+```
+
+The agent writes the prose; alt-agi validates it (`agent_tier/trade_explanations.py`):
+an entered trade must be in the cited TRADE_OUTCOME of the run's session, `exit_reason`
+must equal its `close_reason` and `pnl` its `gross_pnl` (to the cent); symbols, tickers and
+numbers in the text must appear in the cited evidence; a tier must be recorded for the
+symbol. The server stamps `explanation_coverage` (`complete`, `incomplete` +
+`missing_symbols`, `not_assessed`). Consumers read the latest verified set with
+`GET /v1/session/{date}/explanations` (read scope, account environments only).
+
 ## Consuming typed outputs
 
 Query by `typed_output_type` to get only records with a specific schema:
