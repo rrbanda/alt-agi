@@ -1028,4 +1028,8 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]
     assert cfg["model"]["default"] == "${LLM_MODEL}"
     assert cfg["agent"]["max_turns"] >= 60                    # pipeline-audit needs ~20-30 tool calls
+    # second wall-clock guard: Hermes wraps up before alt-agi's run timeout stops the run
+    budget = cfg["agent"]["run_budget_seconds"]
+    default_timeout = type(settings).model_fields["AGENT_RUN_TIMEOUT_SECONDS"].default
+    assert 0.9 * default_timeout <= budget < default_timeout
     assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}
