@@ -10,7 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
 from alt_agi.api.auth import enforce_record_access, require_token
-from alt_agi.api.provenance import forbid_agent_principal
+from alt_agi.api.provenance import (
+    evidence_source_error,
+    forbid_agent_principal,
+    forbid_untrusted_evidence_producer,
+)
 from alt_agi.contracts.core import SnapshotType, SourceSnapshot
 from alt_agi.storage.duckdb_database import SESSION_DATE_INFERRED_TYPES, get_duck
 from alt_agi.storage.duckdb_repositories import (
@@ -81,6 +85,9 @@ def _validate_snapshot(body: dict[str, Any]) -> list[str]:
             f"context.source_type {ctx.get('source_type')} requires context.environment="
             f"{required_env!r}, got {ctx.get('environment')!r}"
         )
+    source_error = evidence_source_error(body.get("snapshot_type"), ctx.get("source_type"))
+    if source_error and ctx.get("source_type"):
+        errors.append(source_error)
     if "payload" not in body:
         errors.append("payload required")
     if not errors:
@@ -178,6 +185,9 @@ async def create_snapshot(
     enforce_record_access(_auth, _ctx.get("source_type"), _ctx.get("environment"))
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
+    # TRADE_OUTCOME / DECISION / SIGNALS / SKIP_REPLAY feed the lever / gate value verdicts:
+    # trusted producers only (a leaked write token must not forge a HURTS verdict).
+    forbid_untrusted_evidence_producer(_auth, body.get("snapshot_type"))
 
     snapshot_id = body["snapshot_id"]
     row = snapshot_row(body)

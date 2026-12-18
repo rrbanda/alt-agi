@@ -32,7 +32,7 @@ increases a size, and the worker never waits on alt-agi or reads agent output.
 | Market regime | `GET /v1/intelligence?typed_output_type=MarketRegimeAssessment&...` | Size factors, credited only where they cut deeper than the strategy's own regime rule |
 | Candidate ranking | `GET /v1/intelligence?typed_output_type=CandidateRanking&...` | `approved` / `doubtful` tiers. In `active_paper` (alt-backend levers, reduce-only, on by default since alt-backend #76): doubtful entries trade ×0.5; approved entries scale by predicted return, clamped to [0.8, 1.0]. Kill switch `ALT_AGI_LEVERS_ENABLED`, per-lever `ALT_AGI_LEVERS_DISABLED`; every lever's effect is attributed per entry |
 | Event calendar | `GET /v1/market-data/event-calendar?session_date=` | Log-only (FOMC, CPI, earnings timing, early closes) |
-| Intraday catalyst veto | `GET /v1/market-data/catalyst-vetoes?symbols=` | **On the order path.** Deterministic SEC-filing check: 8-K items 3.02 / 4.02 / 1.03, S-1 / F-1, NT filings. Skip-only; a symbol that cannot be checked is not vetoed |
+| Intraday catalyst veto | `GET /v1/market-data/catalyst-vetoes?symbols=` | **On the order path.** Deterministic SEC-filing check: 8-K items 4.02 / 1.03 (3.02 observe-only), S-1 / F-1, NT filings. Skip-only; a symbol that cannot be checked is not vetoed |
 | Trade outcomes | `POST /v1/snapshots` (`TRADE_OUTCOME`) after the close | Feeds the debrief, the gate value check and the lever registry |
 
 Only records with `model_id == "deterministic"` are consumed. Worker modes (`disabled`, `shadow`,

@@ -93,6 +93,35 @@ def _may_read(principal: Principal, row: dict[str, Any]) -> bool:
             or principal.name in settings.copilot_principals)
 
 
+def is_copilot_answer(row: dict[str, Any]) -> bool:
+    typed = row.get("typed_output") if isinstance(row.get("typed_output"), dict) else {}
+    return (row.get("typed_output_type") == "AdvisoryAnalysis"
+            and typed.get("analysis_kind") == copilot.COPILOT_KIND)
+
+
+async def copilot_answer_readable(principal: Any, row: dict[str, Any]) -> bool:
+    """The GET /v1/copilot/requests rule (``_may_read``) for a COPILOT_ANSWER intelligence
+    record read through /v1/intelligence: requester, COPILOT_PRINCIPALS or admin; never an
+    agent. The requester comes from the answering run (fail closed: unknown run → only
+    admin / copilot principals). Non-copilot records are always readable here."""
+    if not is_copilot_answer(row):
+        return True
+    if not isinstance(principal, Principal):
+        return False
+    run = None
+    if principal.authenticated and row.get("producer_run_id"):
+        run = await AgentRunRepo(get_duck()).get(str(row["producer_run_id"]))
+    if not _may_read(principal, run or {}):
+        return False
+    args = (run or {}).get("args") if isinstance((run or {}).get("args"), dict) else {}
+    env = args.get("environment") or (row.get("context") or {}).get("environment")
+    return principal.can_access_environment(str(env)) if env else True
+
+
+async def filter_copilot_answers(principal: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [r for r in rows if await copilot_answer_readable(principal, r)]
+
+
 def _session_date() -> str:
     """The run's session date: today (ET) on a trading day, else the previous trading day."""
     today = now_et().date()

@@ -127,12 +127,16 @@ def settled(session_date: str, now_et: datetime | None = None) -> bool:
 
 
 async def _existing(snapshot_type: str, session_id: str) -> str | None:
+    """The stored snapshot of this type for the backend session — account-sourced and from a
+    trusted producer only, so a row planted by another write token cannot block the import."""
+    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
     db = get_duck()
+    t_sql, t_params = trusted_evidence_sql(snapshot_type)
 
     def _do():
         return db._db.execute(
-            "SELECT snapshot_id FROM snapshots WHERE snapshot_type=? AND session_id=? "
-            "ORDER BY recorded_at DESC LIMIT 1", [snapshot_type, session_id]).fetchone()
+            f"SELECT snapshot_id FROM snapshots WHERE snapshot_type=? AND session_id=?{t_sql} "
+            "ORDER BY recorded_at DESC LIMIT 1", [snapshot_type, session_id, *t_params]).fetchone()
     row = await db.run_async(_do)
     return row[0] if row else None
 
@@ -140,14 +144,15 @@ async def _existing(snapshot_type: str, session_id: str) -> str | None:
 async def _trade_outcome_for(session_date: str) -> str | None:
     """The latest operational TRADE_OUTCOME (pushed by the worker) for the session date —
     account-sourced rows only (never a fixture / replay row)."""
+    from alt_agi.api.provenance import trusted_evidence_sql  # noqa: PLC0415
     db = get_duck()
+    t_sql, t_params = trusted_evidence_sql("TRADE_OUTCOME")
 
     def _do():
         return db._db.execute(
             "SELECT snapshot_id FROM snapshots WHERE snapshot_type='TRADE_OUTCOME' AND "
-            "source_type IN ('PAPER_ACTUAL', 'LIVE_ACTUAL') AND "
-            "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ? "
-            "ORDER BY recorded_at DESC LIMIT 1", [session_date]).fetchone()
+            "COALESCE(CAST(session_date AS VARCHAR), json_extract_string(payload, '$.session_date')) = ?"
+            f"{t_sql} ORDER BY recorded_at DESC LIMIT 1", [session_date, *t_params]).fetchone()
     row = await db.run_async(_do)
     return row[0] if row else None
 

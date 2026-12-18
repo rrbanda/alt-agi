@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from typing import Any
 
@@ -29,6 +30,32 @@ _EDGAR_BASE = "https://efts.sec.gov"
 _COMPANY_BASE = "https://data.sec.gov"
 _MIN_REQUEST_GAP = 0.11  # SEC requests courtesy throttle ≥100ms
 _last_request_time: float = 0.0
+_next_request_slot: float = 0.0
+_throttle_lock = threading.Lock()
+CIK_CACHE_TTL_SECONDS = 24 * 3600.0
+_TICKERS_LOADED_KEY = "\x00company_tickers_loaded"
+
+
+def _reserve_request_slot() -> float:
+    """Reserve the next request slot; returns the seconds to wait before sending."""
+    global _next_request_slot
+    with _throttle_lock:
+        now = time.monotonic()
+        slot = max(now, _next_request_slot)
+        _next_request_slot = slot + _MIN_REQUEST_GAP
+        return slot - now
+
+
+def _cache_get(cache: dict[str, Any], key: str, now: float) -> str | None:
+    """Fresh CIK for ``key`` or None (expired entries are dropped)."""
+    entry = cache.get(key)
+    if isinstance(entry, str):          # plain value (pre-TTL format): treat as fresh
+        return entry
+    if isinstance(entry, tuple) and len(entry) == 2:
+        if now - entry[1] < CIK_CACHE_TTL_SECONDS:
+            return entry[0] or None
+        cache.pop(key, None)
+    return None
 
 
 def _user_agent() -> str:
@@ -41,15 +68,16 @@ def _user_agent() -> str:
 class SecEdgarAdapter:
     """Read-only SEC EDGAR filing retrieval."""
 
-    # CIK lookup cache: symbol → CIK
-    _cik_cache: dict[str, str] = {}
+    # CIK lookup cache: symbol → (CIK, monotonic time cached); expires after CIK_CACHE_TTL_SECONDS
+    _cik_cache: dict[str, tuple[str, float]] = {}
 
     async def _get(self, url: str, params: dict | None = None) -> Any:
         global _last_request_time
-        # Courtesy throttle
-        since_last = time.monotonic() - _last_request_time
-        if since_last < _MIN_REQUEST_GAP:
-            await asyncio.sleep(_MIN_REQUEST_GAP - since_last)
+        # Courtesy throttle: each request reserves the next free slot under a lock, so
+        # concurrent requests (coroutines or threads) are spaced ≥ _MIN_REQUEST_GAP apart.
+        wait = _reserve_request_slot()
+        if wait > 0:
+            await asyncio.sleep(wait)
 
         headers = {
             "User-Agent": _user_agent(),
@@ -68,11 +96,19 @@ class SecEdgarAdapter:
 
     async def lookup_cik(self, symbol: str) -> tuple[str | None, dict[str, Any] | None]:
         """(cik, data_error). ``(None, None)`` means EDGAR answered and has no such ticker;
-        ``(None, error)`` means the lookup itself failed — not a fact about the company."""
-        if symbol in self._cik_cache:
-            return self._cik_cache[symbol], None
-        if symbol.upper() in self._cik_cache:
-            return self._cik_cache[symbol.upper()], None
+        ``(None, error)`` means the lookup itself failed — not a fact about the company.
+
+        Entries expire after ``CIK_CACHE_TTL_SECONDS`` (tickers are reassigned). While the
+        last company_tickers.json download is fresh, an unknown ticker is answered from it
+        (no re-download per unknown symbol)."""
+        now = time.monotonic()
+        sym = symbol.upper()
+        hit = _cache_get(self._cik_cache, sym, now) or _cache_get(self._cik_cache, symbol, now)
+        if hit:
+            return hit, None
+        loaded = self._cik_cache.get(_TICKERS_LOADED_KEY)
+        if isinstance(loaded, tuple) and now - loaded[1] < CIK_CACHE_TTL_SECONDS:
+            return None, None
         try:
             data = await self._get("https://www.sec.gov/files/company_tickers.json")
             if not isinstance(data, dict):
@@ -80,15 +116,19 @@ class SecEdgarAdapter:
             # Cache every ticker from the one download (the file is ~1 MB; looking up 20
             # candidates must not fetch it 20 times).
             found: str | None = None
+            now = time.monotonic()
             for entry in data.values():
                 if isinstance(entry, dict) and entry.get("ticker") and entry.get("cik_str") is not None:
                     t = str(entry["ticker"]).upper()
                     c = str(entry["cik_str"]).zfill(10)
-                    self._cik_cache.setdefault(t, c)
-                    if t == symbol.upper():
+                    current = _cache_get(self._cik_cache, t, now)
+                    if current is None or current == c:
+                        self._cik_cache[t] = (c, now)
+                    if t == sym and found is None:
                         found = c
+            self._cik_cache[_TICKERS_LOADED_KEY] = ("", now)
             if found:
-                self._cik_cache[symbol] = found
+                self._cik_cache[sym] = (found, now)
                 return found, None
         except Exception as exc:
             logger.debug("CIK lookup failed for %s: %s", symbol, exc)

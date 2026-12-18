@@ -485,7 +485,9 @@ async def post_skip_replays(body: SkipReplayBody, _auth=Depends(require_token)) 
             "source_ref": f"alt-backend drift {sd}"}
     from alt_agi.storage.duckdb_repositories import ConflictError  # noqa: PLC0415
     try:
-        result = await SnapshotRepo(get_duck()).insert(snapshot_row(snap))
+        row = snapshot_row(snap)
+        row["produced_by"] = getattr(_auth, "name", None)   # the lever registry trusts runner rows only
+        result = await SnapshotRepo(get_duck()).insert(row)
     except ConflictError:
         result = "exists"   # same id = same items; metadata (engine digest) may differ
     return {"snapshot_id": snap_id, "result": result, "items": len(items)}

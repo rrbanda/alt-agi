@@ -15,11 +15,16 @@ async def test_endpoint_validates_and_delegates(client, monkeypatch):
         seen["args"] = (session_date.isoformat(), symbols)
         return {"vetoed": ["AAAA"], "symbols": {}, "session_date": session_date.isoformat()}
 
+    from alt_agi.api import event_risk
+    from alt_agi.market_calendar import session_date_et
+
     monkeypatch.setattr(cv, "check_symbols", fake)
-    r = await client.get(PATH, params={"symbols": "aaaa,BBBB", "session_date": "2030-01-03"},
+    event_risk._reset_veto_budget()
+    today = session_date_et()
+    r = await client.get(PATH, params={"symbols": "aaaa,BBBB", "session_date": today},
                          headers=H(READ_TOK))
     assert r.status_code == 200, r.text
-    assert r.json()["vetoed"] == ["AAAA"] and seen["args"] == ("2030-01-03", ["AAAA", "BBBB"])
+    assert r.json()["vetoed"] == ["AAAA"] and seen["args"] == (today, ["AAAA", "BBBB"])
     assert (await client.get(PATH, params={"symbols": ""}, headers=H(READ_TOK))).status_code == 422
     assert (await client.get(PATH, headers=H(READ_TOK))).status_code == 422
     many = ",".join(f"S{i:03d}" for i in range(31))

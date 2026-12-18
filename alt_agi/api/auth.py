@@ -284,8 +284,6 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         # lever registry: the nightly lever guard proposes (never merges) a switch-off PR
         # for an active alt-agi lever whose value verdict is HURTS
         (frozenset({"GET"}), re.compile(r"/v1/analytics/levers")),
-        # ...and raises an ops alert when it opens one (also needs WORKER_ALERT_PRINCIPALS)
-        (frozenset({"POST"}), re.compile(r"/v1/ops/alerts/worker")),
         (frozenset({"POST"}), re.compile(
             rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)")),
     ),

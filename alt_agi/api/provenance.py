@@ -236,3 +236,97 @@ def candidate_snapshot_trusted(snapshot: dict[str, Any], *, producers: set[str],
         return recorded_dt < datetime.fromisoformat(legacy_cutoff)
     except (TypeError, ValueError):
         return False
+
+
+# ── Account-evidence snapshot producers (lever / intelligence-gate value, debrief import) ──
+
+# Snapshots the lever registry, the intelligence-gate value check and the debrief import
+# count as account evidence. Each must be account-sourced (never PUBLIC_OBSERVATION,
+# which every isolation clause admits) and come from a trusted producer.
+TRADE_EVIDENCE_SNAPSHOT_TYPES = frozenset({"TRADE_OUTCOME", "DECISION", "SIGNALS"})
+# Post-close import inputs: deduped by (type, session_id), so a planted row must not
+# count as "already imported".
+IMPORT_EVIDENCE_SNAPSHOT_TYPES = frozenset({"EXECUTIONS", "PERFORMANCE"})
+ACCOUNT_SOURCE_TYPES: tuple[str, ...] = ("PAPER_ACTUAL", "LIVE_ACTUAL")
+SKIP_REPLAY_SNAPSHOT_TYPE = "SKIP_REPLAY"
+SKIP_REPLAY_SOURCE_TYPES: tuple[str, ...] = ("SHADOW_SIMULATION",)
+_ANONYMOUS_TEST_PRINCIPAL = "anonymous-test"
+
+
+def trade_snapshot_producers() -> set[str]:
+    """Principals whose TRADE_OUTCOME / DECISION / SIGNALS (and post-close EXECUTIONS /
+    PERFORMANCE) snapshots count: TRADE_SNAPSHOT_PRODUCERS + the pipeline principal (backend
+    import) + configured admin principals — never a role or agent principal."""
+    from alt_agi.api.auth import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
+    names = _csv(settings.TRADE_SNAPSHOT_PRODUCERS) | {pipeline_principal_name()}
+    try:
+        names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
+    except TokenConfigError:
+        pass
+    return names - set(role_principal_names()) - agent_principals()
+
+
+def skip_replay_producers() -> set[str]:
+    """Principals whose SKIP_REPLAY snapshots count: EXPERIMENT_RUNNER_PRINCIPALS only
+    (plus the auth-skipped test principal when auth is off)."""
+    names = _csv(settings.EXPERIMENT_RUNNER_PRINCIPALS) - agent_principals()
+    if not settings.require_auth:
+        names.add(_ANONYMOUS_TEST_PRINCIPAL)
+    return names
+
+
+def evidence_rule(snapshot_type: str | None) -> tuple[tuple[str, ...], set[str]] | None:
+    """(allowed source types, trusted producers) for a guarded snapshot type, else None."""
+    if snapshot_type in TRADE_EVIDENCE_SNAPSHOT_TYPES or snapshot_type in IMPORT_EVIDENCE_SNAPSHOT_TYPES:
+        return ACCOUNT_SOURCE_TYPES, trade_snapshot_producers()
+    if snapshot_type == SKIP_REPLAY_SNAPSHOT_TYPE:
+        return SKIP_REPLAY_SOURCE_TYPES, skip_replay_producers()
+    return None
+
+
+def evidence_source_error(snapshot_type: str | None, source_type: str | None) -> str | None:
+    """422 text when a TRADE_OUTCOME / DECISION / SIGNALS / SKIP_REPLAY snapshot carries a
+    source type the value checks must not count (e.g. PUBLIC_OBSERVATION)."""
+    if snapshot_type in TRADE_EVIDENCE_SNAPSHOT_TYPES:
+        allowed = ACCOUNT_SOURCE_TYPES
+    elif snapshot_type == SKIP_REPLAY_SNAPSHOT_TYPE:
+        allowed = SKIP_REPLAY_SOURCE_TYPES
+    else:
+        return None
+    if source_type in allowed:
+        return None
+    return (f"context.source_type for {snapshot_type} snapshots must be one of {list(allowed)}, "
+            f"got {source_type!r}")
+
+
+def forbid_untrusted_evidence_producer(principal: Any, snapshot_type: str | None) -> None:
+    """403 UNTRUSTED_SNAPSHOT_PRODUCER when ``principal`` may not write this account-evidence
+    snapshot type (TRADE_OUTCOME / DECISION / SIGNALS / SKIP_REPLAY)."""
+    if snapshot_type not in TRADE_EVIDENCE_SNAPSHOT_TYPES and snapshot_type != SKIP_REPLAY_SNAPSHOT_TYPE:
+        return
+    rule = evidence_rule(snapshot_type)
+    name = getattr(principal, "name", None)
+    if rule is None or (name and name in rule[1]):
+        return
+    setting = ("EXPERIMENT_RUNNER_PRINCIPALS" if snapshot_type == SKIP_REPLAY_SNAPSHOT_TYPE
+               else "TRADE_SNAPSHOT_PRODUCERS")
+    raise HTTPException(status_code=403, detail={
+        "error": "UNTRUSTED_SNAPSHOT_PRODUCER", "principal": name, "snapshot_type": snapshot_type,
+        "detail": f"{snapshot_type} snapshots are counted by the lever / gate value checks and "
+                  f"are accepted only from ALT_AGI_{setting} (or the pipeline / admin principals)"})
+
+
+def trusted_evidence_sql(snapshot_type: str, alias: str = "") -> tuple[str, list[Any]]:
+    """SQL predicate (`` AND ...``) restricting a guarded snapshot type to its allowed source
+    types and trusted producers. ``produced_by IS NULL`` rows are accepted: every API write
+    path stamps produced_by, so NULL means an in-process writer or a pre-migration-17 row."""
+    rule = evidence_rule(snapshot_type)
+    if rule is None:
+        return "", []
+    sources, producers = rule
+    a = f"{alias}." if alias else ""
+    names = sorted(producers)
+    trusted = f"{a}produced_by IN ({','.join('?' * len(names))})" if names else "FALSE"
+    sql = (f" AND {a}source_type IN ({','.join('?' * len(sources))})"
+           f" AND ({a}produced_by IS NULL OR {trusted})")
+    return sql, [*sources, *names]

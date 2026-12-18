@@ -91,6 +91,12 @@ def _snap_repo() -> SnapshotRepo:
     return SnapshotRepo(get_duck())
 
 
+async def _copilot_filter(principal: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop COPILOT_ANSWER records the principal may not read (GET /v1/copilot/requests rule)."""
+    from alt_agi.api.copilot import filter_copilot_answers  # noqa: PLC0415
+    return await filter_copilot_answers(principal, rows)
+
+
 @router.get("/history")
 async def history_query(
     strategy_id: str | None = Query(None),
@@ -124,6 +130,7 @@ async def history_query(
         exclude_fixtures=exclude_fixtures,
         limit=limit,
     )
+    rows = await _copilot_filter(_auth, rows)
     return {
         "items": rows,
         "count": len(rows),
@@ -729,12 +736,14 @@ async def list_intelligence(
         limit=limit,
         offset=offset,
     )
+    has_more = len(rows) == limit
+    rows = await _copilot_filter(_auth, rows)
     return {
         "items": rows,
         "count": len(rows),
         "offset": offset,
         "limit": limit,
-        "has_more": len(rows) == limit,
+        "has_more": has_more,
         "known_at": known.isoformat() if known else None,
         "isolation": isolation_description(environment, exclude_fixtures),
     }
@@ -779,6 +788,7 @@ async def export_intelligence(
         exclude_fixtures=True,
         limit=500,
     )
+    rows = await _copilot_filter(_auth, rows)
 
     if format == "jsonl":
         def _gen():
@@ -803,6 +813,12 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
         raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
+    from alt_agi.api.copilot import copilot_answer_readable  # noqa: PLC0415
+    if not await copilot_answer_readable(_auth, row):
+        raise HTTPException(status_code=403, detail={
+            "error": "COPILOT_FORBIDDEN", "principal": getattr(_auth, "name", None),
+            "detail": "a COPILOT_ANSWER is readable only by its requester, "
+                      "ALT_AGI_COPILOT_PRINCIPALS or admin"})
     return row
 
 

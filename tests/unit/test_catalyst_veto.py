@@ -32,6 +32,7 @@ def test_accepted_time_read_as_eastern():
     (_f("424B4"), "OFFERING_PRICED"),
     (_f("25-NSE"), "DELISTING_FORM25"),
     (_f("8-K", items=["3.01"]), "DELISTING"),
+    (_f("8-K", items=["3.02", "9.01"]), "UNREGISTERED_EQUITY_SALE"),
 ])
 def test_debt_ambiguous_filings_are_observed_not_vetoed(filing, reason):
     """424B5 takedowns / Form 25 can be debt series (EDGAR does not say): reported only."""
@@ -42,9 +43,8 @@ def test_debt_ambiguous_filings_are_observed_not_vetoed(filing, reason):
 @pytest.mark.parametrize("filing,reason", [
     (_f("S-1"), "OFFERING_REGISTERED"),
     (_f("F-1"), "OFFERING_REGISTERED"),
-    (_f("8-K", items=["3.02", "9.01"]), "UNREGISTERED_EQUITY_SALE"),
     (_f("8-K", items=["4.02"]), "NON_RELIANCE"),
-    (_f("8-K/A", items=["1.03"]), "BANKRUPTCY"),
+    (_f("8-K", items=["1.03"]), "BANKRUPTCY"),
     (_f("NT 10-Q"), "LATE_FILING"),
 ])
 def test_negative_catalysts_veto(filing, reason):
