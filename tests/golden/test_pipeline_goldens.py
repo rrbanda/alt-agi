@@ -6,7 +6,6 @@ See tests/golden/harness.py for the replayed timeline and the faked providers, a
 tests/golden/_golden.py for updating (ALT_AGI_UPDATE_GOLDENS=1)."""
 from __future__ import annotations
 
-from datetime import date
 from unittest.mock import patch
 
 import pytest
@@ -179,8 +178,13 @@ def test_catalyst_vetoes_golden(client, monkeypatch):
 
     monkeypatch.setattr(sec_edgar, "SecEdgarAdapter", _FakeEdgar)
     monkeypatch.setattr(catalyst_veto, "datetime", _FrozenDatetime)
+    monkeypatch.setattr("alt_agi.api.event_risk.session_date_et", lambda *a, **k: h.SESSION)
     resp = client.get("/v1/market-data/catalyst-vetoes",
                       params={"symbols": "aaaa,BBBB,CCCC,DDDD,EEEE", "session_date": h.SESSION},
                       headers=h.H(h.WORKER_TOK))
-    assert_golden("worker/catalyst_vetoes", {"status_code": resp.status_code, "body": resp.json()})
-    assert date.fromisoformat(h.SESSION)  # session is a fixed, valid date
+    old = client.get("/v1/market-data/catalyst-vetoes",
+                     params={"symbols": "AAAA", "session_date": "2026-12-01"}, headers=h.H(h.WORKER_TOK))
+    assert_golden("worker/catalyst_vetoes", {
+        "status_code": resp.status_code, "body": resp.json(),
+        "outside_session_window": {"status_code": old.status_code, "body": old.json()},
+    })

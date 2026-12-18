@@ -8,7 +8,8 @@
     "observe_only_reasons": [
       "DELISTING",
       "DELISTING_FORM25",
-      "OFFERING_PRICED"
+      "OFFERING_PRICED",
+      "UNREGISTERED_EQUITY_SALE"
     ],
     "observed": [
       "AAAA"
@@ -77,6 +78,12 @@
     },
     "vetoed": [],
     "window_start": "2026-12-15T21:00:00+00:00"
+  },
+  "outside_session_window": {
+    "body": {
+      "detail": "session_date must be today (2026-12-16, ET) or the previous trading day (2026-12-15)"
+    },
+    "status_code": 422
   },
   "status_code": 200
 }
