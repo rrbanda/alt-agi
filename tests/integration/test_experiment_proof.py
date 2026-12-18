@@ -1,5 +1,5 @@
-"""Proof card endpoint (GET /v1/experiments/{id}/proof[?format=markdown]) and
-lifecycle states, auth / isolation, digest stability and
+"""Proof card endpoint (GET /v1/experiments/{id}/proof[?format=markdown]) and the
+get_experiment_proof MCP tool: lifecycle states, auth / isolation, digest stability and
 the public-markdown disclosure rule for agent text."""
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
     _ledger_entry,
     client,
     db,
+    mcp_session,
 )
 from tests.integration.test_experiment_loop import (  # noqa: F401 — fixtures
     ADMIN_TOK,
@@ -236,3 +237,21 @@ async def test_markdown_withholds_agent_text_unless_public_only_run(client, monk
     unknown = await _card(client, "e-unknown")
     assert unknown["identity"]["proposer"]["run_found"] is False
     assert "external-run-1" not in md and "not an alt-agi agent run" in md     # proposer-supplied run id
+
+
+async def test_mcp_get_experiment_proof(client, db):  # noqa: F811
+    from alt_agi.agent_tier.evidence import ledger
+    await _publish_catalog(client)
+    await _create(client, "e-mcp", 1.5)
+    run_id = await _activate("agr_pcmcp0000001", skill="strategy-optimization")
+    async with mcp_session(HERMES_TOK) as sess:
+        tools = {t.name: t for t in (await sess.list_tools()).tools}
+        assert "get_experiment_proof" in tools
+        res = await sess.call_tool("get_experiment_proof", {"experiment_id": "e-mcp"})
+        assert not res.isError, res.content
+        card = res.structuredContent
+    assert card["kind"] == "ExperimentProofCard" and card["identity"]["experiment_id"] == "e-mcp"
+    assert card["evidence_id"].startswith("ev_")
+    entries = await ledger().list_for_run(run_id)
+    entry = next(e for e in entries if e["tool"] == "get_experiment_proof")
+    assert entry["source_reference"] == f"e-mcp@{card['provenance']['content_digest']}"
