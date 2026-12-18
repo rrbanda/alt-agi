@@ -62,8 +62,14 @@ markers = [
 [dependency-groups]
 dev = [
     "anyio>=4.16.0",
+    "import-linter>=2.18",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
+    "radon>=6.0.1",
+    "xenon>=0.9.3",
 ]
 
 [tool.ruff]
