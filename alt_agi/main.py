@@ -120,7 +120,11 @@ def _agent_tier_problems(tokens) -> list[str]:
     write-scoped — never admin — agent principal in ALT_AGI_API_TOKENS. No secret values
     are included in the messages.
     """
-    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
+    return _agent_gateway_problems() + _agent_principal_problems(tokens)
+
+
+def _agent_gateway_problems() -> list[str]:
+    """Gateway URL / key, MCP and the post-close schedule."""
     from alt_agi.config import KNOWN_DEFAULT_TOKENS  # noqa: PLC0415
 
     problems: list[str] = []
@@ -140,6 +144,14 @@ def _agent_tier_problems(tokens) -> list[str]:
             problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
     except ValueError as exc:
         problems.append(str(exc))
+    return problems
+
+
+def _agent_principal_problems(tokens) -> list[str]:
+    """A write-scoped, never admin, agent principal that may use the schedule's environment."""
+    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
+
+    problems: list[str] = []
     names = agent_principals()
     agents = [e for e in tokens if e.name in names]
     writers = [e for e in agents if {"write", "admin"} & set(e.scopes)]
@@ -148,21 +160,26 @@ def _agent_tier_problems(tokens) -> list[str]:
     admins = sorted(e.name for e in agents if "admin" in e.scopes)
     if admins:
         problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
+    env_problem = _agent_environment_problem(writers)
+    return problems + ([env_problem] if env_problem else [])
+
+
+def _agent_environment_problem(writers) -> str | None:
+    """AGENT_SCHEDULE_ENVIRONMENT must be paper|live and inside the agent writers' environments."""
     env = settings.AGENT_SCHEDULE_ENVIRONMENT
     if env not in ("paper", "live"):
-        problems.append(f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}")
-    else:
-        # Scheduled runs read and publish in this environment with the agent's token:
-        # outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
-        restricted = [e for e in writers if e.environments is not None and env not in e.environments]
-        if restricted:
-            problems.append(
-                f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT={env!r} is outside the environments list of agent "
-                f"principal(s) {sorted(e.name for e in restricted)} "
-                f"({sorted(set().union(*(e.environments or () for e in restricted)))}) — scheduled runs "
-                "could not read or publish"
-            )
-    return problems
+        return f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}"
+    # Scheduled runs read and publish in this environment with the agent's token:
+    # outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
+    restricted = [e for e in writers if e.environments is not None and env not in e.environments]
+    if not restricted:
+        return None
+    return (
+        f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT={env!r} is outside the environments list of agent "
+        f"principal(s) {sorted(e.name for e in restricted)} "
+        f"({sorted(set().union(*(e.environments or () for e in restricted)))}) — scheduled runs "
+        "could not read or publish"
+    )
 
 
 def _experiment_role_problems(tokens=()) -> list[str]:
@@ -201,71 +218,16 @@ def _note_retired_env_vars() -> None:
 
 def _validate_startup_config() -> None:
     """Refuse unsafe production configuration; warn on risky non-production config."""
-    try:
-        tokens = configured_tokens()
-    except TokenConfigError as exc:
-        raise RuntimeError(f"Invalid token configuration: {exc}") from None
-    validate_limits()
-    try:
-        settings.pipeline_environments
-    except ValueError as exc:
-        raise RuntimeError(str(exc)) from None
-    if settings.PIPELINE_ENABLED and tokens:
-        env_problem = _pipeline_environment_problem()
-        if env_problem:
-            logger.warning("config: %s — those polls would fail with 403", env_problem)
-
-    _note_retired_env_vars()
-
-    if settings.API_TOKEN.get_secret_value():
-        logger.warning(
-            "config: ALT_AGI_API_TOKEN is DEPRECATED (single shared full-access token, principal=%s). "
-            "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.",
-            LEGACY_PRINCIPAL,
-        )
-
-    origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+    tokens = _parsed_config()
+    _warn_pipeline_environment_and_deprecations(tokens)
     defaults_in_use = known_default_tokens_in_use() if tokens else []
-
     if settings.ENVIRONMENT == "production":
-        problems = []
-        if not tokens:
-            problems.append("no API token configured (set ALT_AGI_API_TOKENS or ALT_AGI_API_TOKEN)")
-        if defaults_in_use:
-            problems.append(f"known default/placeholder token in use for: {', '.join(defaults_in_use)}")
-        if "*" in origins:
-            problems.append('ALT_AGI_CORS_ORIGINS="*" is not allowed in production')
-        if settings.PIPELINE_ENABLED and tokens:
-            pipeline_problem = _pipeline_token_problem()
-            if pipeline_problem:
-                problems.append(pipeline_problem)
-        problems += _experiment_role_problems(tokens)
-        if settings.agent_required:
-            problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
-        else:
-            logger.warning(
-                "config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
-                "requires the advisory agent tier ON in every deployment"
-            )
-        if problems:
-            raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
-        if not origins:
-            logger.info("config: ALT_AGI_CORS_ORIGINS empty — browser cross-origin access blocked")
+        _refuse_unsafe_production(tokens, defaults_in_use)
     elif defaults_in_use:
         logger.warning(
             "config: known default token in use for %s — never use in production", ", ".join(defaults_in_use)
         )
-    if settings.ENVIRONMENT != "production" and settings.PIPELINE_ENABLED and tokens and settings.require_auth:
-        pipeline_problem = _pipeline_token_problem()
-        if pipeline_problem:
-            logger.warning("config: %s — pipeline publishes will fail", pipeline_problem)
-    if settings.ENVIRONMENT != "production":
-        for problem in _experiment_role_problems(tokens):
-            logger.warning("config: %s — those principals get 403 on those endpoints", problem)
-    if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
-        logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
-    if not settings.SEC_EDGAR_USER_AGENT:
-        logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
+    _warn_risky_config(tokens)
     try:
         from alt_agi.observability import AGENT_TIER_REQUIRED  # noqa: PLC0415
 
@@ -279,6 +241,82 @@ def _validate_startup_config() -> None:
             )
     if settings.mcp_enabled and not settings.AGENT_URL:
         logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
+
+
+def _warn_pipeline_environment_and_deprecations(tokens) -> None:
+    if settings.PIPELINE_ENABLED and tokens:
+        env_problem = _pipeline_environment_problem()
+        if env_problem:
+            logger.warning("config: %s — those polls would fail with 403", env_problem)
+    _note_retired_env_vars()
+    if settings.API_TOKEN.get_secret_value():
+        logger.warning(
+            "config: ALT_AGI_API_TOKEN is DEPRECATED (single shared full-access token, principal=%s). "
+            "Migrate consumers to scoped ALT_AGI_API_TOKENS entries.",
+            LEGACY_PRINCIPAL,
+        )
+
+
+def _parsed_config():
+    """The configured tokens; invalid tokens / limits / pipeline environments fail startup."""
+    try:
+        tokens = configured_tokens()
+    except TokenConfigError as exc:
+        raise RuntimeError(f"Invalid token configuration: {exc}") from None
+    validate_limits()
+    try:
+        settings.pipeline_environments
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    return tokens
+
+
+def _configured_origins() -> list[str]:
+    return [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+
+
+def _refuse_unsafe_production(tokens, defaults_in_use: list[str]) -> None:
+    """ENVIRONMENT=production: raise RuntimeError listing every unsafe setting."""
+    origins = _configured_origins()
+    problems = []
+    if not tokens:
+        problems.append("no API token configured (set ALT_AGI_API_TOKENS or ALT_AGI_API_TOKEN)")
+    if defaults_in_use:
+        problems.append(f"known default/placeholder token in use for: {', '.join(defaults_in_use)}")
+    if "*" in origins:
+        problems.append('ALT_AGI_CORS_ORIGINS="*" is not allowed in production')
+    if settings.PIPELINE_ENABLED and tokens:
+        pipeline_problem = _pipeline_token_problem()
+        if pipeline_problem:
+            problems.append(pipeline_problem)
+    problems += _experiment_role_problems(tokens)
+    if settings.agent_required:
+        problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
+    else:
+        logger.warning(
+            "config: ALT_AGI_AGENT_REQUIRED=false in production — the owner mandate "
+            "requires the advisory agent tier ON in every deployment"
+        )
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+    if not origins:
+        logger.info("config: ALT_AGI_CORS_ORIGINS empty — browser cross-origin access blocked")
+
+
+def _warn_risky_config(tokens) -> None:
+    """Warnings outside production (pipeline token, role conflicts) and everywhere (no
+    tokens, no SEC user agent)."""
+    if settings.ENVIRONMENT != "production" and settings.PIPELINE_ENABLED and tokens and settings.require_auth:
+        pipeline_problem = _pipeline_token_problem()
+        if pipeline_problem:
+            logger.warning("config: %s — pipeline publishes will fail", pipeline_problem)
+    if settings.ENVIRONMENT != "production":
+        for problem in _experiment_role_problems(tokens):
+            logger.warning("config: %s — those principals get 403 on those endpoints", problem)
+    if not tokens and settings.ENVIRONMENT not in ("test", "fixture"):
+        logger.warning("config: no API tokens configured — all authenticated endpoints return 503")
+    if not settings.SEC_EDGAR_USER_AGENT:
+        logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
 
 
 @asynccontextmanager

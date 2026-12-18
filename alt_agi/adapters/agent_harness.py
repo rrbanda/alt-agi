@@ -188,22 +188,27 @@ class _RunObserver:
         name = event.get("event", "")
         self.result.events_seen += 1
         if name == "tool.started":
-            tool = str(event.get("tool") or "")
-            if tool and len(self.result.tools_called) < _MAX_TOOL_EVENTS:
-                self.result.tools_called.append(tool)
+            self._tool_started(str(event.get("tool") or ""))
         elif name == "tool.completed":
             if event.get("error") and len(self.result.tool_errors) < _MAX_TOOL_EVENTS:
                 self.result.tool_errors.append(str(event.get("tool") or ""))
         elif name == "approval.request":
             self.approval = event
         elif name in TERMINAL_EVENTS:
-            self.terminal = True
-            self.result.status = TERMINAL_EVENTS[name]
-            self.result.output = str(event.get("output") or "")
-            self.result.usage = event.get("usage") or {}
-            self.result.runtime = event.get("runtime") or {}
-            if name != "run.completed":
-                self.result.error = str(event.get("error") or event.get("turn_exit_reason") or name)
+            self._terminal(name, event)
+
+    def _tool_started(self, tool: str) -> None:
+        if tool and len(self.result.tools_called) < _MAX_TOOL_EVENTS:
+            self.result.tools_called.append(tool)
+
+    def _terminal(self, name: str, event: dict) -> None:
+        self.terminal = True
+        self.result.status = TERMINAL_EVENTS[name]
+        self.result.output = str(event.get("output") or "")
+        self.result.usage = event.get("usage") or {}
+        self.result.runtime = event.get("runtime") or {}
+        if name != "run.completed":
+            self.result.error = str(event.get("error") or event.get("turn_exit_reason") or name)
 
 
 async def _post_quiet(client: httpx.AsyncClient, url: str, api_key: str, body: dict) -> bool:
@@ -246,99 +251,124 @@ async def run_skill(
     # Delivered by alt-agi with the run: loading does not depend on the model calling a tool.
     result.skill_loaded = True
     result.skill_sha256 = hashlib.sha256(skill_text.encode()).hexdigest()
+    body: dict[str, Any] = {
+        "input": build_skill_input(skill_name, args),
+        "instructions": build_run_instructions(skill_name, skill_text, instructions),
+        "session_id": session_ref,
+    }
+    # Only send a model when one is explicitly configured. Hermes treats the run's
+    # `model` as the provider model to call (not an alias), so a label like
+    # "hermes-agent" makes the provider return 404; omitting it uses the agent profile's
+    # configured model (verified against a live gateway).
+    if model:
+        body["model"] = model
 
     async with httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(30.0, read=60.0)) as client:
-        # 1. Submit
-        try:
-            headers = _headers(api_key, json_body=True)
-            headers["Idempotency-Key"] = session_ref
-            body: dict[str, Any] = {
-                "input": build_skill_input(skill_name, args),
-                "instructions": build_run_instructions(skill_name, skill_text, instructions),
-                "session_id": session_ref,
-            }
-            # Only send a model when one is explicitly configured. Hermes treats the
-            # run's `model` as the provider model to call (not an alias), so a label
-            # like "hermes-agent" makes the provider return 404; omitting it uses the
-            # agent profile's configured model (verified against a live gateway).
-            if model:
-                body["model"] = model
-            resp = await client.post(
-                f"{base}{runs_path}",
-                json=body,
-                headers=headers,
-                timeout=_SUBMIT_TIMEOUT,
-            )
-            if resp.status_code not in (200, 201, 202):
-                result.error = f"{SUBMIT_HTTP_PREFIX} {resp.status_code}: {resp.text[:300]}"
-                return _finish(result, started)
-            result.run_id = str(resp.json()["run_id"])
-        except Exception as exc:
-            result.error = f"{SUBMIT_FAILED_PREFIX}: {exc}"
+        headers = {**_headers(api_key, json_body=True), "Idempotency-Key": session_ref}
+        if not await _submit(client, f"{base}{runs_path}", headers, body, result):
             return _finish(result, started)
-
+        assert result.run_id is not None  # set by a successful submit
         run_url = f"{base}{runs_path}/{result.run_id}"
         if on_submitted is not None:
             try:
                 await on_submitted(result.run_id)
             except Exception as exc:  # persistence is best-effort; never abort the run
                 logger.warning("agent_harness: on_submitted failed for %s: %s", result.run_id, exc)
-
-        # 2. Follow the event stream under a wall-clock budget; on a drop, poll status.
-        stream_error: str | None = None
-        try:
-            remaining = max(1.0, total_timeout - (time.monotonic() - started))
-            async with asyncio.timeout(remaining):
-                try:
-                    await _follow_events(client, f"{run_url}/events", api_key, observer, run_url)
-                except (httpx.HTTPError, RuntimeError) as exc:
-                    stream_error = f"event stream failed: {exc}"
-                if not observer.terminal and observer.approval is None:
-                    await _poll_until_terminal(client, run_url, api_key, result, stream_error)
-                    observer.terminal = True  # polling returns only with a final status
-                    if result.status not in TERMINAL_STATUSES:  # gateway lost the run
-                        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
-        except TimeoutError:
-            result.status = "timeout"
-            result.error = f"run exceeded {total_timeout:.0f}s wall-clock budget" + (
-                f" ({stream_error}; status polling did not reach a terminal state)" if stream_error else ""
-            )
-            result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
-            return _finish(result, started)
-        except asyncio.CancelledError:
-            # Shutdown / cancellation: never leave the gateway run going unattended.
-            try:
-                result.stopped = await asyncio.wait_for(
-                    asyncio.shield(_post_quiet(client, f"{run_url}/stop", api_key, {})), _CANCEL_STOP_TIMEOUT
-                )
-            except (asyncio.CancelledError, TimeoutError, Exception):
-                logger.warning("agent_harness: stop on cancel failed for %s", result.run_id)
-            raise
-        except Exception as exc:
-            result.status = "error"
-            result.error = f"event stream failed: {exc}"
-            result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
-            return _finish(result, started)
-
-        if observer.approval is not None:
-            req = observer.approval
-            body = {"choice": "deny"}
-            if req.get("request_id"):
-                body["request_id"] = req["request_id"]
-            await _post_quiet(client, f"{run_url}/approval", api_key, body)
-            result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
-            result.status = "approval_denied"
-            result.error = (
-                "agent requested approval for "
-                f"{req.get('tool') or req.get('command') or req.get('description') or 'a tool call'}; "
-                "alt-agi never auto-approves — denied and stopped"
-            )
-        elif not observer.terminal:
-            result.status = "error"
-            result.error = "event stream ended without a terminal run event"
-            result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
-
+        ctx = _RunCtx(client, run_url, api_key, total_timeout)
+        if await _follow_run(ctx, observer, budget=max(1.0, total_timeout - (time.monotonic() - started))):
+            await _settle_run(client, run_url, api_key, observer)
     return _finish(result, started)
+
+
+async def _submit(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict[str, Any], result: RunResult
+) -> bool:
+    """POST /v1/runs; sets ``result.run_id`` (True) or ``result.error`` (False)."""
+    try:
+        resp = await client.post(url, json=body, headers=headers, timeout=_SUBMIT_TIMEOUT)
+        if resp.status_code not in (200, 201, 202):
+            result.error = f"{SUBMIT_HTTP_PREFIX} {resp.status_code}: {resp.text[:300]}"
+            return False
+        result.run_id = str(resp.json()["run_id"])
+    except Exception as exc:
+        result.error = f"{SUBMIT_FAILED_PREFIX}: {exc}"
+        return False
+    return True
+
+
+@dataclass
+class _RunCtx:
+    client: httpx.AsyncClient
+    run_url: str
+    api_key: str
+    total_timeout: float
+
+
+async def _follow_run(ctx: _RunCtx, observer: _RunObserver, *, budget: float) -> bool:
+    """Follow the event stream under the wall-clock ``budget``; on a drop, poll status.
+    False when the run already ended in timeout / error (and was stopped)."""
+    client, run_url, api_key, total_timeout = ctx.client, ctx.run_url, ctx.api_key, ctx.total_timeout
+    result = observer.result
+    stream_error: str | None = None
+    try:
+        async with asyncio.timeout(budget):
+            try:
+                await _follow_events(client, f"{run_url}/events", api_key, observer, run_url)
+            except (httpx.HTTPError, RuntimeError) as exc:
+                stream_error = f"event stream failed: {exc}"
+            if not observer.terminal and observer.approval is None:
+                await _poll_until_terminal(client, run_url, api_key, result, stream_error)
+                observer.terminal = True  # polling returns only with a final status
+                if result.status not in TERMINAL_STATUSES:  # gateway lost the run
+                    result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
+    except TimeoutError:
+        result.status = "timeout"
+        result.error = f"run exceeded {total_timeout:.0f}s wall-clock budget" + (
+            f" ({stream_error}; status polling did not reach a terminal state)" if stream_error else ""
+        )
+        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
+        return False
+    except asyncio.CancelledError:
+        await _stop_on_cancel(client, run_url, api_key, result)
+        raise
+    except Exception as exc:
+        result.status = "error"
+        result.error = f"event stream failed: {exc}"
+        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
+        return False
+    return True
+
+
+async def _stop_on_cancel(client: httpx.AsyncClient, run_url: str, api_key: str, result: RunResult) -> None:
+    """Shutdown / cancellation: never leave the gateway run going unattended."""
+    try:
+        result.stopped = await asyncio.wait_for(
+            asyncio.shield(_post_quiet(client, f"{run_url}/stop", api_key, {})), _CANCEL_STOP_TIMEOUT
+        )
+    except (asyncio.CancelledError, TimeoutError, Exception):
+        logger.warning("agent_harness: stop on cancel failed for %s", result.run_id)
+
+
+async def _settle_run(client: httpx.AsyncClient, run_url: str, api_key: str, observer: _RunObserver) -> None:
+    """After the stream: deny + stop on an approval request; stop a run with no terminal event."""
+    result = observer.result
+    if observer.approval is not None:
+        req = observer.approval
+        body = {"choice": "deny"}
+        if req.get("request_id"):
+            body["request_id"] = req["request_id"]
+        await _post_quiet(client, f"{run_url}/approval", api_key, body)
+        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
+        result.status = "approval_denied"
+        result.error = (
+            "agent requested approval for "
+            f"{req.get('tool') or req.get('command') or req.get('description') or 'a tool call'}; "
+            "alt-agi never auto-approves — denied and stopped"
+        )
+    elif not observer.terminal:
+        result.status = "error"
+        result.error = "event stream ended without a terminal run event"
+        result.stopped = await _post_quiet(client, f"{run_url}/stop", api_key, {})
 
 
 async def _follow_events(
@@ -377,13 +407,9 @@ async def _poll_until_terminal(
         result.runtime["stream_error"] = stream_error[:300]
     not_found = 0
     while True:
-        try:
-            resp = await client.get(run_url, headers=_headers(api_key), timeout=10.0)
-            not_found = not_found + 1 if resp.status_code == 404 else 0
-            data = resp.json() if resp.status_code == 200 else {}
-        except Exception as exc:  # transient: keep polling until the budget expires
-            logger.info("agent_harness: status poll failed for %s: %s", run_url, exc)
-            data = {}
+        code, data = await _status_once(client, run_url, api_key)
+        if code is not None:  # a transport error leaves the 404 streak as it was
+            not_found = not_found + 1 if code == 404 else 0
         if not_found >= STATUS_POLL_MAX_404:
             result.status = "error"
             result.error = (
@@ -392,7 +418,7 @@ async def _poll_until_terminal(
                 + (f" ({stream_error[:200]})" if stream_error else "")
             )
             return
-        status = str(data.get("status") or "") if isinstance(data, dict) else ""
+        status = str(data.get("status") or "")
         if status in TERMINAL_STATUSES:
             result.status = status
             if isinstance(data.get("usage"), dict) and not result.usage:
@@ -401,6 +427,17 @@ async def _poll_until_terminal(
                 result.error = str(data.get("error") or f"gateway reports {status}")
             return
         await asyncio.sleep(STATUS_POLL_SECONDS)
+
+
+async def _status_once(client: httpx.AsyncClient, run_url: str, api_key: str) -> tuple[int | None, dict]:
+    """(HTTP status or None on a transport error, status object or {}) of one status poll."""
+    try:
+        resp = await client.get(run_url, headers=_headers(api_key), timeout=10.0)
+        data = resp.json() if resp.status_code == 200 else {}
+    except Exception as exc:  # transient: keep polling until the budget expires
+        logger.info("agent_harness: status poll failed for %s: %s", run_url, exc)
+        return None, {}
+    return resp.status_code, data if isinstance(data, dict) else {}
 
 
 def _finish(result: RunResult, started: float) -> RunResult:

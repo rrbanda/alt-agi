@@ -335,18 +335,22 @@ MONITORED_TABLES = (
     "ops_alert_events",
 )
 
-_duck: DuckDatabase | None = None
+
+class _DuckHolder:
+    """The process's current database (set by main.lifespan / tests via ``set_duck``)."""
+
+    current: DuckDatabase | None = None
 
 
 def get_duck() -> DuckDatabase:
-    if _duck is None:
+    db = _DuckHolder.current
+    if db is None:
         raise RuntimeError("DuckDatabase not initialized — lifespan not started")
-    return _duck
+    return db
 
 
 def set_duck(db: DuckDatabase) -> None:
-    global _duck
-    _duck = db
+    _DuckHolder.current = db
 
 
 # ── In-memory generation registry ────────────────────────────────────────────

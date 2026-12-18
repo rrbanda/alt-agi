@@ -25,6 +25,7 @@ Two kinds of metrics:
 
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -455,18 +456,13 @@ def newest_backup_timestamp(backup_dir: str) -> float | None:
     return None
 
 
-_collector_registered = False
-
-
+@functools.cache
 def register_state_collector() -> None:
-    global _collector_registered
-    if _collector_registered:
-        return
+    """Register the pipeline / kill-switch / backup collector once per process."""
     try:
         REGISTRY.register(_StateCollector())
-    except ValueError:
+    except ValueError:  # already registered (module reloaded)
         pass
-    _collector_registered = True
 
 
 register_state_collector()
