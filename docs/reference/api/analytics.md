@@ -274,3 +274,46 @@ attributed (not stored per decision); gross P&L only.
 
 - [Dashboard Integration Guide](../../guides/dashboard-integration.md) — using timeseries for live charts
 - [Strategy Integration Guide](../../guides/strategy-integration.md) — using performance analytics for attribution
+
+---
+
+## `GET /v1/analytics/levers`
+
+**The AI lever registry.** Every way alt-agi changes an ALT-ORB-01 entry is a named lever with a
+hard bound. alt-agi levers are reduce-only: they can cut size or skip a symbol, never add risk,
+and never touch stops or open positions. For each lever the report gives its observed mode and
+whether it helps, measured from what the worker recorded. Deterministic (no LLM), read scope.
+Also exposed as the read-only MCP tool `get_lever_registry`.
+
+For every accepted entry the worker (alt-backend migration 0079+) records `lever_effects`: one
+entry per lever, in application order, with `qty_before` / `qty_after`. These are exported in
+DECISION snapshots and imported after the close. For each realized trade and lever:
+
+```
+lever_effect = per_share_pnl × (qty_after − qty_before) × traded_qty / final_qty
+```
+
+That is the P&L with the lever minus the P&L without that one step, with the other levers held
+fixed. A positive value means the lever helped.
+
+| Lever | Source | Kind | Bound |
+|---|---|---|---|
+| `doubtful_sizing` | alt-agi | size | ×0.5 on doubtful-tier symbols |
+| `market_regime_rule` | rule | size | strategy's own SPY/VIX haircut (reference only) |
+| `regime_sizing` | alt-agi | size | only the cut beyond the rule; floored at ×0.5 |
+| `predicted_return_scaling` | alt-agi | size | approved tier; ×[0.8, 1.0] |
+| `model_haircut` | alt-agi | size | ×0.85 with the deterministic fallback model and the book ≥60% deployed |
+| `risk_budget_cap` | rule | size | never above the risk budget (reference only) |
+| `eligibility_exclusion` | alt-agi | skip | pre-freeze exclusion; `NOT_MEASURABLE` (excluded symbols have no outcome) |
+
+The verdict follows the same rules as the intelligence-gate check: `COLLECTING` until there are
+`min_sessions` (20) complete sessions and `min_applied_trades` (10). After that, `HELPS` or
+`HURTS` when the seeded 95% bootstrap CI of the mean session effect excludes 0; otherwise
+`NO_DETECTABLE_EFFECT`.
+
+Query parameters: `environment` (default `paper`; enforced against the token), `strategy_id`,
+`start`, `end`, `lever_id` (one lever and its trades only), `min_sessions`, `min_applied_trades`.
+
+The worker can switch levers off without a deploy: `ALT_AGI_LEVERS_ENABLED=false` turns off all
+alt-agi levers, and `ALT_AGI_LEVERS_DISABLED=<id,...>` turns off individual levers (alt-backend
+`kube/configmap.yaml`). A switched-off lever shows `observed_mode: off`.

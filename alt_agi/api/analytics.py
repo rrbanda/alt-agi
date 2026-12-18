@@ -15,6 +15,7 @@ from alt_agi.analytics import execution as exc_
 from alt_agi.analytics import performance as perf
 from alt_agi.analytics import technical as tech
 from alt_agi.contracts.intel_gate import IntelligenceGateValue
+from alt_agi.contracts.levers import LeverRegistry
 
 router = APIRouter(prefix="/v1/analytics", tags=["analytics"])
 
@@ -381,3 +382,35 @@ async def intelligence_gate(
         get_duck(), environment=environment, strategy_id=strategy_id,
         start=start.isoformat() if start else None, end=end.isoformat() if end else None, cfg=cfg)
     return IntelligenceGateValue.model_validate(report)
+
+
+@router.get("/levers", response_model=LeverRegistry)
+async def levers(
+    environment: str = Query("paper", description="paper | live | public (public carries no trades)"),
+    strategy_id: str = Query("ALT-ORB-01", max_length=64),
+    start: date | None = Query(None, description="First session date (inclusive)"),
+    end: date | None = Query(None, description="Last session date (inclusive)"),
+    lever_id: str | None = Query(None, max_length=64, description="Only this lever (and its trades)"),
+    min_sessions: int = Query(20, ge=1, le=10000),
+    min_applied_trades: int = Query(10, ge=1, le=100000),
+    _auth=Depends(require_token),
+) -> LeverRegistry:
+    """The AI lever registry: every way alt-agi changes an ALT-ORB-01 entry, its bound, its
+    observed mode, and whether it helps — measured per lever from the worker's recorded
+    lever_effects joined to realized trades. Deterministic; read scope; environment isolation
+    as every account-scoped read."""
+    from alt_agi.analytics.lever_value import LeverValueConfig, lever_registry  # noqa: PLC0415
+    from alt_agi.api.auth import enforce_environment  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+
+    if environment not in ("paper", "live", "public"):
+        raise HTTPException(status_code=422, detail="environment must be paper, live or public")
+    enforce_environment(_auth, environment)
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    cfg = LeverValueConfig(min_sessions=min_sessions, min_applied_trades=min_applied_trades)
+    report = await lever_registry(
+        get_duck(), environment=environment, strategy_id=strategy_id,
+        start=start.isoformat() if start else None, end=end.isoformat() if end else None,
+        lever_id=lever_id, cfg=cfg)
+    return LeverRegistry.model_validate(report)

@@ -76,9 +76,9 @@ CAVEATS: list[str] = [
     "Symbols the gate kept out of the book (a doubtful 50% size below the minimum quantity is "
     "rejected before any attribution is written) have no position and no outcome; they are not "
     "counted. Their outcome is not knowable from stored data.",
-    "Only the doubtful-tier size reduction is attributed. alt-agi's regime multipliers "
-    "(direction / tail) and the deterministic-model haircut also only apply when the gate is active, "
-    "but their per-decision factors are not stored, so their effect is not measured here.",
+    "Only the doubtful-tier size reduction is attributed here. The other alt-agi levers (regime "
+    "multipliers, predicted-return scaling, deterministic-model haircut) are measured per lever by "
+    "GET /v1/levers from the recorded lever_effects.",
     "A ranking-derived tier (tier_source=ranking) assumes the worker ran with the gate active "
     "and had the ranking at its freeze; that is not guaranteed (a ranking published after the freeze leaves "
     "the worker's decisions unranked although the ranking tiers them). The DECISION record is authoritative.",
@@ -204,7 +204,7 @@ def normalize_decisions(snapshots: Iterable[dict[str, Any]]) -> dict[tuple[str, 
         for d in snap["payload"].get("decisions") or []:
             if not isinstance(d, dict) or not d.get("symbol"):
                 continue
-            out[(env, sd, str(d["symbol"]).upper())] = {
+            rec = {
                 "tier": _decision_tier(d),
                 "baseline_quantity": _int(d.get("baseline_quantity")),
                 "shadow_quantity": _int(d.get("shadow_quantity")),
@@ -213,7 +213,27 @@ def normalize_decisions(snapshots: Iterable[dict[str, Any]]) -> dict[tuple[str, 
                 if isinstance(d.get("doubtful_sizing_applied"), bool) else None,
                 "snapshot_id": str(snap.get("snapshot_id") or ""),
             }
+            _apply_doubtful_lever(rec, d.get("lever_effects"))
+            out[(env, sd, str(d["symbol"]).upper())] = rec
     return out
+
+
+def _apply_doubtful_lever(rec: dict[str, Any], lever_effects: Any) -> None:
+    """alt-backend 0079+ records carry per-lever effects; the doubtful_sizing entry is the
+    authoritative record of whether the ×0.5 was applied (mode active) and of the size it
+    was applied to (qty_before). It supersedes the deprecated shadow_quantity."""
+    if not isinstance(lever_effects, list):
+        return
+    for e in lever_effects:
+        if not isinstance(e, dict) or e.get("lever_id") != "doubtful_sizing":
+            continue
+        before = _int(e.get("qty_before"))
+        if e.get("mode") in ("active", "off"):
+            rec["doubtful_sizing_applied"] = e.get("mode") == "active"
+        if rec["tier"] == "doubtful" and before is not None and before > 0:
+            rec["baseline_quantity"] = before
+            rec["shadow_quantity"] = math.floor(Fraction(before) * Fraction(1, 2))
+        return
 
 
 def normalize_ranking_tiers(records: Iterable[dict[str, Any]]) -> dict[tuple[str, str], dict[str, str]]:
@@ -474,8 +494,8 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
                        "counterfactual size (see trades[].note) and are excluded from the gate effect.")
     missing.append("Gate-rejected symbols (doubtful size below the minimum quantity) are not recorded "
                    "anywhere alt-agi can read, so the number of trades the gate prevented is unknown.")
-    missing.append("Per-decision regime factor (alt-agi direction / tail multipliers) and the "
-                   "deterministic-model haircut are not stored — their effect is not attributed.")
+    missing.append("The other alt-agi levers (regime, predicted-return, model haircut) are not part of "
+                   "this check — see GET /v1/levers.")
     caveats = list(CAVEATS)
     if totals["counterfactual_sources"].get("rule_derived"):
         caveats.append(

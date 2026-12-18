@@ -279,6 +279,9 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(rf"/v1/experiments/(promotions|reversals|{_SEG})")),
         # the proof card (JSON / ?format=markdown) is the PR body's evidence section
         (frozenset({"GET"}), re.compile(rf"/v1/experiments/{_SEG}/proof")),
+        # lever registry: the nightly lever guard proposes (never merges) a switch-off PR
+        # for an active alt-agi lever whose value verdict is HURTS
+        (frozenset({"GET"}), re.compile(r"/v1/analytics/levers")),
         (frozenset({"POST"}), re.compile(
             rf"/v1/experiments/{_SEG}/(promotion-pr|promotion-status|reversal-pr|reversal-status)")),
     ),
