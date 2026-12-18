@@ -1,0 +1,229 @@
+{
+  "before_any_scan": {
+    "body": {
+      "available": false,
+      "candidates": [],
+      "limitations": [
+        "No pre-market scan available for this session — alt-backend will use ADV-based universe fallback"
+      ],
+      "session_date": "2026-12-16"
+    },
+    "status_code": 200
+  },
+  "known_at_after_early": {
+    "body": {
+      "available": true,
+      "candidates": [
+        {
+          "atr": 6.4,
+          "avg_volume_10d": 1500000,
+          "close": 220.0,
+          "gap_basis": null,
+          "gap_pct": 6.2,
+          "market_cap": 24000000000.0,
+          "premarket_change_pct": 6.2,
+          "premarket_dollar_volume": 98000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 420000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 1,
+          "relative_volume": 5.1,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "JBL"
+        },
+        {
+          "atr": 5.1,
+          "avg_volume_10d": 200000000,
+          "close": 180.0,
+          "gap_basis": null,
+          "gap_pct": 3.4,
+          "market_cap": 4400000000000.0,
+          "premarket_change_pct": 3.4,
+          "premarket_dollar_volume": 1650000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 9000000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 2,
+          "relative_volume": 2.2,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "NVDA"
+        },
+        {
+          "atr": 1.2,
+          "avg_volume_10d": 5000000,
+          "close": 8.0,
+          "gap_basis": null,
+          "gap_pct": 12.5,
+          "market_cap": 150000000.0,
+          "premarket_change_pct": 12.5,
+          "premarket_dollar_volume": 21000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 2500000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 3,
+          "relative_volume": 9.0,
+          "sector": "Finance",
+          "static_eligible": true,
+          "symbol": "MEGL"
+        }
+      ],
+      "limitations": [],
+      "scan_time": "2026-12-16T13:10:00+00:00",
+      "session_date": "2026-12-16",
+      "total_scanned": 3
+    },
+    "status_code": 200
+  },
+  "known_at_after_late": {
+    "body": {
+      "available": true,
+      "candidates": [
+        {
+          "atr": 6.4,
+          "avg_volume_10d": 1500000,
+          "close": 220.0,
+          "gap_basis": null,
+          "gap_pct": 6.2,
+          "market_cap": 24000000000.0,
+          "premarket_change_pct": 6.2,
+          "premarket_dollar_volume": 98000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 420000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 1,
+          "relative_volume": 5.1,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "JBL"
+        },
+        {
+          "atr": 5.1,
+          "avg_volume_10d": 200000000,
+          "close": 180.0,
+          "gap_basis": null,
+          "gap_pct": 3.4,
+          "market_cap": 4400000000000.0,
+          "premarket_change_pct": 3.4,
+          "premarket_dollar_volume": 1650000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 9000000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 2,
+          "relative_volume": 2.2,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "NVDA"
+        },
+        {
+          "atr": 1.2,
+          "avg_volume_10d": 5000000,
+          "close": 8.0,
+          "gap_basis": null,
+          "gap_pct": 12.5,
+          "market_cap": 150000000.0,
+          "premarket_change_pct": 12.5,
+          "premarket_dollar_volume": 21000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 2500000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 3,
+          "relative_volume": 9.0,
+          "sector": "Finance",
+          "static_eligible": true,
+          "symbol": "MEGL"
+        }
+      ],
+      "limitations": [],
+      "scan_time": "2026-12-16T14:15:00+00:00",
+      "session_date": "2026-12-16",
+      "total_scanned": 3
+    },
+    "status_code": 200
+  },
+  "known_at_default_session": {
+    "body": {
+      "available": true,
+      "candidates": [
+        {
+          "atr": 6.4,
+          "avg_volume_10d": 1500000,
+          "close": 220.0,
+          "gap_basis": null,
+          "gap_pct": 6.2,
+          "market_cap": 24000000000.0,
+          "premarket_change_pct": 6.2,
+          "premarket_dollar_volume": 98000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 420000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 1,
+          "relative_volume": 5.1,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "JBL"
+        },
+        {
+          "atr": 5.1,
+          "avg_volume_10d": 200000000,
+          "close": 180.0,
+          "gap_basis": null,
+          "gap_pct": 3.4,
+          "market_cap": 4400000000000.0,
+          "premarket_change_pct": 3.4,
+          "premarket_dollar_volume": 1650000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 9000000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 2,
+          "relative_volume": 2.2,
+          "sector": "Electronic Technology",
+          "static_eligible": true,
+          "symbol": "NVDA"
+        },
+        {
+          "atr": 1.2,
+          "avg_volume_10d": 5000000,
+          "close": 8.0,
+          "gap_basis": null,
+          "gap_pct": 12.5,
+          "market_cap": 150000000.0,
+          "premarket_change_pct": 12.5,
+          "premarket_dollar_volume": 21000000.0,
+          "premarket_gap_pct": null,
+          "premarket_rvol": null,
+          "premarket_volume": 2500000,
+          "prior_session_gap_pct": null,
+          "prior_session_relative_volume": null,
+          "rank": 3,
+          "relative_volume": 9.0,
+          "sector": "Finance",
+          "static_eligible": true,
+          "symbol": "MEGL"
+        }
+      ],
+      "limitations": [],
+      "scan_time": "2026-12-16T14:15:00+00:00",
+      "session_date": "2026-12-16",
+      "total_scanned": 3
+    },
+    "status_code": 200
+  }
+}

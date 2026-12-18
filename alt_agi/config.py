@@ -147,7 +147,9 @@ class Settings(BaseSettings):
     # principals are always accepted; role and agent principals never. These snapshot
     # types must be PAPER_ACTUAL / LIVE_ACTUAL. SKIP_REPLAY snapshots are accepted only
     # from EXPERIMENT_RUNNER_PRINCIPALS (POST /v1/analytics/levers/skip-replays).
-    TRADE_SNAPSHOT_PRODUCERS: str = "orb-worker,legacy-api-token,anonymous-test"
+    # anonymous-test is added only when auth is off (test/fixture) and legacy-api-token
+    # only when API_TOKEN is set (api/provenance.trade_snapshot_producers).
+    TRADE_SNAPSHOT_PRODUCERS: str = "orb-worker"
 
     # GET /v1/market-data/catalyst-vetoes: per-principal budget of symbols (not requests)
     # checked per rolling window — each uncached symbol costs up to two SEC EDGAR requests.

@@ -1,0 +1,208 @@
+{
+  "conflicting_replay": {
+    "body": {
+      "detail": "Snapshot 'trade-outcome-2026-12-16-golden' exists with different content"
+    },
+    "status_code": 409
+  },
+  "get": {
+    "body": {
+      "available_at": "2026-12-16T21:05:00+00:00",
+      "canonical_digest": "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b",
+      "content_digest": "golden-trade-outcome-0001",
+      "context": {
+        "account_ref": "PA-GOLDEN",
+        "config_digest": "cfg-golden-0001",
+        "data_feed": "iex",
+        "environment": "paper",
+        "installation_id": "orb-worker-01",
+        "session_date": "2026-12-16",
+        "session_id": null,
+        "source_type": "PAPER_ACTUAL",
+        "strategy_id": "ALT-ORB-01",
+        "strategy_version": "1.1.0"
+      },
+      "limitations": [],
+      "observed_at": "2026-12-16T21:05:00+00:00",
+      "payload": {
+        "closed_trades": [
+          {
+            "close_reason": "EOD",
+            "entered_at": "2026-12-16T14:41:00+00:00",
+            "entry_price": 184.45,
+            "exit_price": 187.1,
+            "exited_at": "2026-12-16T20:55:00+00:00",
+            "gross_pnl": 106.0,
+            "quantity": 40,
+            "side": "long",
+            "symbol": "NVDA"
+          },
+          {
+            "close_reason": "STOP",
+            "entered_at": "2026-12-16T14:47:00+00:00",
+            "entry_price": 236.0,
+            "exit_price": 233.1,
+            "exited_at": "2026-12-16T15:32:00+00:00",
+            "gross_pnl": -43.5,
+            "quantity": 15,
+            "side": "long",
+            "symbol": "JBL"
+          }
+        ],
+        "session_date": "2026-12-16"
+      },
+      "produced_by": "orb-worker",
+      "quality": "COMPLETE",
+      "recorded_at": "2026-12-16T21:05:30+00:00",
+      "snapshot_id": "trade-outcome-2026-12-16-golden",
+      "snapshot_type": "TRADE_OUTCOME",
+      "source_ref": "orb_eod"
+    },
+    "status_code": 200
+  },
+  "idempotent_replay": {
+    "body": {
+      "canonical_digest": "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b",
+      "created": false,
+      "snapshot": {
+        "available_at": "2026-12-16T21:05:00+00:00",
+        "canonical_digest": "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b",
+        "content_digest": "golden-trade-outcome-0001",
+        "context": {
+          "account_ref": "PA-GOLDEN",
+          "config_digest": "cfg-golden-0001",
+          "data_feed": "iex",
+          "environment": "paper",
+          "installation_id": "orb-worker-01",
+          "session_date": "2026-12-16",
+          "session_id": null,
+          "source_type": "PAPER_ACTUAL",
+          "strategy_id": "ALT-ORB-01",
+          "strategy_version": "1.1.0"
+        },
+        "limitations": [],
+        "observed_at": "2026-12-16T21:05:00+00:00",
+        "payload": {
+          "closed_trades": [
+            {
+              "close_reason": "EOD",
+              "entered_at": "2026-12-16T14:41:00+00:00",
+              "entry_price": 184.45,
+              "exit_price": 187.1,
+              "exited_at": "2026-12-16T20:55:00+00:00",
+              "gross_pnl": 106.0,
+              "quantity": 40,
+              "side": "long",
+              "symbol": "NVDA"
+            },
+            {
+              "close_reason": "STOP",
+              "entered_at": "2026-12-16T14:47:00+00:00",
+              "entry_price": 236.0,
+              "exit_price": 233.1,
+              "exited_at": "2026-12-16T15:32:00+00:00",
+              "gross_pnl": -43.5,
+              "quantity": 15,
+              "side": "long",
+              "symbol": "JBL"
+            }
+          ],
+          "session_date": "2026-12-16"
+        },
+        "produced_by": "orb-worker",
+        "quality": "COMPLETE",
+        "recorded_at": "2026-12-16T21:05:30+00:00",
+        "snapshot_id": "trade-outcome-2026-12-16-golden",
+        "snapshot_type": "TRADE_OUTCOME",
+        "source_ref": "orb_eod"
+      },
+      "snapshot_id": "trade-outcome-2026-12-16-golden"
+    },
+    "status_code": 201
+  },
+  "list": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "available_at": "2026-12-16T21:05:00+00:00",
+          "canonical_digest": "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b",
+          "content_digest": "golden-trade-outcome-0001",
+          "context": {
+            "account_ref": "PA-GOLDEN",
+            "config_digest": "cfg-golden-0001",
+            "data_feed": "iex",
+            "environment": "paper",
+            "installation_id": "orb-worker-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PAPER_ACTUAL",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0"
+          },
+          "limitations": [],
+          "observed_at": "2026-12-16T21:05:00+00:00",
+          "payload": {
+            "closed_trades": [
+              {
+                "close_reason": "EOD",
+                "entered_at": "2026-12-16T14:41:00+00:00",
+                "entry_price": 184.45,
+                "exit_price": 187.1,
+                "exited_at": "2026-12-16T20:55:00+00:00",
+                "gross_pnl": 106.0,
+                "quantity": 40,
+                "side": "long",
+                "symbol": "NVDA"
+              },
+              {
+                "close_reason": "STOP",
+                "entered_at": "2026-12-16T14:47:00+00:00",
+                "entry_price": 236.0,
+                "exit_price": 233.1,
+                "exited_at": "2026-12-16T15:32:00+00:00",
+                "gross_pnl": -43.5,
+                "quantity": 15,
+                "side": "long",
+                "symbol": "JBL"
+              }
+            ],
+            "session_date": "2026-12-16"
+          },
+          "produced_by": "orb-worker",
+          "quality": "COMPLETE",
+          "recorded_at": "2026-12-16T21:05:30+00:00",
+          "snapshot_id": "trade-outcome-2026-12-16-golden",
+          "snapshot_type": "TRADE_OUTCOME",
+          "source_ref": "orb_eod"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "post": {
+    "body": {
+      "canonical_digest": "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b",
+      "content_digest": "golden-trade-outcome-0001",
+      "created": true,
+      "snapshot_id": "trade-outcome-2026-12-16-golden"
+    },
+    "status_code": 201
+  },
+  "stored_digests": [
+    "golden-trade-outcome-0001",
+    "d7070803334e4a82cdbfda08b1fb10d4fd5e2aeec1bc3d04bfdee2f6eb5dab5b"
+  ]
+}

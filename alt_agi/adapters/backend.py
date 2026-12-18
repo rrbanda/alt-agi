@@ -17,7 +17,6 @@ listing — it does not attempt to construct snapshots from listing metadata alo
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 

@@ -11,7 +11,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from alt_agi.api.auth import enforce_record_access, require_token
-from alt_agi.config import settings
 from alt_agi.contracts.core import EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (

@@ -1,0 +1,19 @@
+# Expanded rule set (plan Part 1, S12) — RATCHET mode, not blocking per violation.
+# scripts/quality_gate.py runs `ruff check --config quality/ruff-expanded.toml alt_agi`
+# and fails only if any rule's count rises above quality/ruff_baseline.json.
+# The blocking gate stays the narrow selection in pyproject.toml [tool.ruff.lint].
+target-version = "py311"
+line-length = 120
+extend-exclude = ["vendor"]
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "C90", "PL", "RUF", "S608", "BLE", "TRY", "DTZ"]
+ignore = [
+    "B008",  # FastAPI Depends()/Query() in argument defaults is the framework idiom
+]
+
+[lint.mccabe]
+max-complexity = 10   # S3 target
+
+[lint.pylint]
+max-args = 5          # S4 target

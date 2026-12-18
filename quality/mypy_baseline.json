@@ -1,0 +1,18 @@
+{
+  "by_code": {
+    "arg-type": 33,
+    "assignment": 10,
+    "attr-defined": 14,
+    "call-overload": 1,
+    "dict-item": 3,
+    "index": 15,
+    "misc": 1,
+    "no-redef": 1,
+    "operator": 20,
+    "return-value": 3,
+    "union-attr": 97,
+    "valid-type": 19,
+    "var-annotated": 5
+  },
+  "total": 222
+}

@@ -1,0 +1,194 @@
+# Import-layering contracts (refactoring plan S5), RATCHET mode.
+# Target layering:  contracts (domain) -> storage / adapters / analytics -> services
+#                   -> pipeline / agent_tier / ops -> api / mcp_server -> main / cli
+# Only direct imports are checked (allow_indirect_imports) — the rule is "no upward
+# import", not "no transitive path"; function-local imports count too.
+# `ignored_imports` lists TODAY's violations so the contracts pass now and block any
+# new upward import. Remove an entry when its import is fixed; never add one.
+# Run: uv run lint-imports   (also part of scripts/quality_gate.py)
+
+[importlinter]
+root_package = alt_agi
+include_external_packages = False
+
+[importlinter:contract:contracts-independent]
+name = contracts (domain models) depend on no other alt_agi layer
+type = forbidden
+source_modules =
+    alt_agi.contracts
+forbidden_modules =
+    alt_agi.api
+    alt_agi.storage
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.mcp_server
+    alt_agi.analytics
+    alt_agi.adapters
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.events
+    alt_agi.observability
+    alt_agi.client
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+
+[importlinter:contract:storage-below-services]
+name = storage does not import api / agent_tier / analytics / pipeline / mcp_server / adapters / ops / extractors
+type = forbidden
+source_modules =
+    alt_agi.storage
+forbidden_modules =
+    alt_agi.api
+    alt_agi.agent_tier
+    alt_agi.analytics
+    alt_agi.pipeline
+    alt_agi.mcp_server
+    alt_agi.adapters
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.storage.agent_runs -> alt_agi.agent_tier.value
+    alt_agi.storage.duckdb_database -> alt_agi.extractors.store
+    alt_agi.storage.experiment_loop -> alt_agi.analytics.experiment_eval
+
+[importlinter:contract:analytics-pure]
+name = analytics is pure math (no storage / api / pipeline / agent_tier / mcp_server / adapters)
+type = forbidden
+source_modules =
+    alt_agi.analytics
+forbidden_modules =
+    alt_agi.storage
+    alt_agi.api
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.mcp_server
+    alt_agi.adapters
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.analytics.intel_gate_value -> alt_agi.storage.duckdb_repositories
+    alt_agi.analytics.intel_gate_value -> alt_agi.api.provenance
+    alt_agi.analytics.lever_value -> alt_agi.api.provenance
+    alt_agi.analytics.lever_value -> alt_agi.storage.duckdb_repositories
+    alt_agi.analytics.proof_card -> alt_agi.agent_tier.escalation
+
+[importlinter:contract:adapters-outbound-only]
+name = adapters (outbound providers) do not import storage / api / pipeline / agent_tier / mcp_server / analytics
+type = forbidden
+source_modules =
+    alt_agi.adapters
+forbidden_modules =
+    alt_agi.storage
+    alt_agi.api
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.mcp_server
+    alt_agi.analytics
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.adapters.agent_harness -> alt_agi.storage.agent_runs
+
+[importlinter:contract:pipeline-below-interfaces]
+name = pipeline does not import api / mcp_server / agent_tier / main
+type = forbidden
+source_modules =
+    alt_agi.pipeline
+forbidden_modules =
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.agent_tier
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.pipeline.runner -> alt_agi.api.provenance
+    alt_agi.pipeline.runner -> alt_agi.api.snapshots
+
+[importlinter:contract:agent-tier-below-interfaces]
+name = agent_tier does not import api / mcp_server / main
+type = forbidden
+source_modules =
+    alt_agi.agent_tier
+forbidden_modules =
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.agent_tier.copilot -> alt_agi.api.provenance
+    alt_agi.agent_tier.post_close_import -> alt_agi.api.imports
+    alt_agi.agent_tier.post_close_import -> alt_agi.api.provenance
+    alt_agi.agent_tier.service -> alt_agi.api.auth
+    alt_agi.agent_tier.service -> alt_agi.api.provenance
+
+[importlinter:contract:ops-extractors-below-interfaces]
+name = ops / extractors do not import api / mcp_server / main
+type = forbidden
+source_modules =
+    alt_agi.ops
+    alt_agi.extractors
+forbidden_modules =
+    alt_agi.api
+    alt_agi.mcp_server
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+
+[importlinter:contract:extractors-standalone]
+name = extractors do not import pipeline / agent_tier
+type = forbidden
+source_modules =
+    alt_agi.extractors
+forbidden_modules =
+    alt_agi.pipeline
+    alt_agi.agent_tier
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.extractors.evaluation -> alt_agi.pipeline.deterministic
+
+[importlinter:contract:api-mcp-siblings]
+name = api does not import mcp_server (MCP is a thin adapter over REST, not the reverse)
+type = forbidden
+source_modules =
+    alt_agi.api
+forbidden_modules =
+    alt_agi.mcp_server
+allow_indirect_imports = True
+
+[importlinter:contract:composition-root]
+name = only main / cli are the composition root (nothing imports them)
+type = forbidden
+source_modules =
+    alt_agi.api
+    alt_agi.storage
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.mcp_server
+    alt_agi.analytics
+    alt_agi.adapters
+    alt_agi.ops
+    alt_agi.extractors
+    alt_agi.contracts
+    alt_agi.events
+    alt_agi.observability
+    alt_agi.config
+    alt_agi.market_calendar
+    alt_agi.client
+forbidden_modules =
+    alt_agi.main
+    alt_agi.cli
+allow_indirect_imports = True
+ignored_imports =
+    alt_agi.mcp_server.server -> alt_agi.main

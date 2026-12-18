@@ -251,14 +251,24 @@ ACCOUNT_SOURCE_TYPES: tuple[str, ...] = ("PAPER_ACTUAL", "LIVE_ACTUAL")
 SKIP_REPLAY_SNAPSHOT_TYPE = "SKIP_REPLAY"
 SKIP_REPLAY_SOURCE_TYPES: tuple[str, ...] = ("SHADOW_SIMULATION",)
 _ANONYMOUS_TEST_PRINCIPAL = "anonymous-test"
+_LEGACY_TOKEN_PRINCIPAL = "legacy-api-token"
 
 
 def trade_snapshot_producers() -> set[str]:
     """Principals whose TRADE_OUTCOME / DECISION / SIGNALS (and post-close EXECUTIONS /
     PERFORMANCE) snapshots count: TRADE_SNAPSHOT_PRODUCERS + the pipeline principal (backend
-    import) + configured admin principals — never a role or agent principal."""
+    import) + configured admin principals — never a role or agent principal.
+
+    Like skip_replay_producers, the auth-skipped test principal counts only when auth is
+    off, and the legacy single-token principal only when ALT_AGI_API_TOKEN is set — even
+    if either is listed in TRADE_SNAPSHOT_PRODUCERS."""
     from alt_agi.api.auth import TokenConfigError, configured_tokens, role_principal_names  # noqa: PLC0415
-    names = _csv(settings.TRADE_SNAPSHOT_PRODUCERS) | {pipeline_principal_name()}
+    names = _csv(settings.TRADE_SNAPSHOT_PRODUCERS) - {_ANONYMOUS_TEST_PRINCIPAL, _LEGACY_TOKEN_PRINCIPAL}
+    if not settings.require_auth:
+        names.add(_ANONYMOUS_TEST_PRINCIPAL)
+    if settings.API_TOKEN:
+        names.add(_LEGACY_TOKEN_PRINCIPAL)
+    names |= {pipeline_principal_name()}
     try:
         names |= {e.name for e in configured_tokens() if "admin" in e.scopes}
     except TokenConfigError:

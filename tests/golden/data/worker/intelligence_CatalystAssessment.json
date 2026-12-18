@@ -1,0 +1,278 @@
+{
+  "current_including_expired": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:10+00:00",
+          "content_digest": "56f8d1cb6a74174ba95fc7f277b94c46cdd975c24c586df61b535dc2513a3898",
+          "context": {
+            "account_ref": "PA-GOLDEN",
+            "config_digest": "cfg-golden-0001",
+            "data_feed": "iex",
+            "environment": "paper",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:10+00:00",
+              "description": "NVDA 8-K filed 2026-12-15",
+              "evidence_id": "ev-edgar-nvda-2026-12-16-6-000101",
+              "observed_at": "2026-12-16T14:36:10+00:00",
+              "source": "SEC_EDGAR",
+              "source_reference": "accession:0001045810-26-000101"
+            },
+            {
+              "available_at": "2026-12-16T14:36:10+00:00",
+              "description": "MEGL 8-K filed 2026-12-15",
+              "evidence_id": "ev-edgar-megl-2026-12-16-6-000202",
+              "observed_at": "2026-12-16T14:36:10+00:00",
+              "source": "SEC_EDGAR",
+              "source_reference": "accession:0001213900-26-000202"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [],
+              "finding": "NVDA: CONFIRMED"
+            },
+            {
+              "evidence_ids": [],
+              "finding": "JBL: NONE_FOUND"
+            },
+            {
+              "evidence_ids": [],
+              "finding": "MEGL: CONFLICTING"
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "catalyst-research-2026-12-16-alt-orb-01-dccfff0bdaf8",
+          "limitations": [
+            "NEWS_NOT_ASSESSED: NONE_FOUND for JBL rests on SEC EDGAR only (no news provider) — catalyst_confidence capped at 0.5",
+            "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
+            "EARNINGS_PROXIMITY: 4-calendar-day window is conservative; actual earnings date may differ",
+            "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP; set ALT_AGI_PIPELINE_NEMOTRON_URL for Decision model classification",
+            "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only"
+          ],
+          "metrics": {
+            "confirmed": 1,
+            "conflicting": 1,
+            "none_found": 1,
+            "symbols_researched": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:10+00:00",
+          "skill_name": "catalyst-research",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Deterministic catalyst research for 3 symbols. CONFIRMED: 1, CONFLICTING (earnings proximity): 1, NONE_FOUND: 1. Source: SEC EDGAR 8-K/10-Q (past 5 trading days). Keyword classification (deterministic; agent-tier reviews are advisory only).",
+          "supersedes_id": null,
+          "typed_output": {
+            "catalysts": [
+              {
+                "availability_time": null,
+                "catalyst_confidence": 1.0,
+                "catalyst_type": "EARNINGS_SURPRISE",
+                "category": "EARNINGS",
+                "evidence_ids": [
+                  "ev-edgar-nvda-2026-12-16-6-000101"
+                ],
+                "factual_summary": "8-K Item 2.02 (results of operations) filed 2026-12-15 (accession 0001045810-26-000101) — earnings released before the session. Observation: post-earnings gap setup. catalyst_type=EARNINGS_SURPRISE.",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "CONFIRMED",
+                "symbol": "NVDA"
+              },
+              {
+                "availability_time": null,
+                "catalyst_confidence": 0.5,
+                "catalyst_type": "NONE",
+                "category": null,
+                "evidence_ids": [],
+                "factual_summary": "No SEC filings in past 5 trading days and no confirming news (news provider not configured — news not assessed)",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "NONE_FOUND",
+                "symbol": "JBL"
+              },
+              {
+                "availability_time": null,
+                "catalyst_confidence": 1.0,
+                "catalyst_type": "OFFERING",
+                "category": "SEC_FILING",
+                "evidence_ids": [
+                  "ev-edgar-megl-2026-12-16-6-000202"
+                ],
+                "factual_summary": "catalyst_type=OFFERING: dilutive equity offering (8-K Item 3.02 or offering news). Inference: gap-ups on this news tend to be capped or fade — negative for a long-only ORB entry.",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "CONFLICTING",
+                "symbol": "MEGL"
+              }
+            ]
+          },
+          "typed_output_type": "CatalystAssessment",
+          "valid_until": "2026-12-16T18:36:10+00:00"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "known_at": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T14:36:10+00:00",
+          "content_digest": "56f8d1cb6a74174ba95fc7f277b94c46cdd975c24c586df61b535dc2513a3898",
+          "context": {
+            "account_ref": "PA-GOLDEN",
+            "config_digest": "cfg-golden-0001",
+            "data_feed": "iex",
+            "environment": "paper",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "ALT-ORB-01",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T14:36:10+00:00",
+              "description": "NVDA 8-K filed 2026-12-15",
+              "evidence_id": "ev-edgar-nvda-2026-12-16-6-000101",
+              "observed_at": "2026-12-16T14:36:10+00:00",
+              "source": "SEC_EDGAR",
+              "source_reference": "accession:0001045810-26-000101"
+            },
+            {
+              "available_at": "2026-12-16T14:36:10+00:00",
+              "description": "MEGL 8-K filed 2026-12-15",
+              "evidence_id": "ev-edgar-megl-2026-12-16-6-000202",
+              "observed_at": "2026-12-16T14:36:10+00:00",
+              "source": "SEC_EDGAR",
+              "source_reference": "accession:0001213900-26-000202"
+            }
+          ],
+          "findings": [
+            {
+              "evidence_ids": [],
+              "finding": "NVDA: CONFIRMED"
+            },
+            {
+              "evidence_ids": [],
+              "finding": "JBL: NONE_FOUND"
+            },
+            {
+              "evidence_ids": [],
+              "finding": "MEGL: CONFLICTING"
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "catalyst-research-2026-12-16-alt-orb-01-dccfff0bdaf8",
+          "limitations": [
+            "NEWS_NOT_ASSESSED: NONE_FOUND for JBL rests on SEC EDGAR only (no news provider) — catalyst_confidence capped at 0.5",
+            "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
+            "EARNINGS_PROXIMITY: 4-calendar-day window is conservative; actual earnings date may differ",
+            "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP; set ALT_AGI_PIPELINE_NEMOTRON_URL for Decision model classification",
+            "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only"
+          ],
+          "metrics": {
+            "confirmed": 1,
+            "conflicting": 1,
+            "none_found": 1,
+            "symbols_researched": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T14:36:10+00:00",
+          "skill_name": "catalyst-research",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Deterministic catalyst research for 3 symbols. CONFIRMED: 1, CONFLICTING (earnings proximity): 1, NONE_FOUND: 1. Source: SEC EDGAR 8-K/10-Q (past 5 trading days). Keyword classification (deterministic; agent-tier reviews are advisory only).",
+          "supersedes_id": null,
+          "typed_output": {
+            "catalysts": [
+              {
+                "availability_time": null,
+                "catalyst_confidence": 1.0,
+                "catalyst_type": "EARNINGS_SURPRISE",
+                "category": "EARNINGS",
+                "evidence_ids": [
+                  "ev-edgar-nvda-2026-12-16-6-000101"
+                ],
+                "factual_summary": "8-K Item 2.02 (results of operations) filed 2026-12-15 (accession 0001045810-26-000101) — earnings released before the session. Observation: post-earnings gap setup. catalyst_type=EARNINGS_SURPRISE.",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "CONFIRMED",
+                "symbol": "NVDA"
+              },
+              {
+                "availability_time": null,
+                "catalyst_confidence": 0.5,
+                "catalyst_type": "NONE",
+                "category": null,
+                "evidence_ids": [],
+                "factual_summary": "No SEC filings in past 5 trading days and no confirming news (news provider not configured — news not assessed)",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "NONE_FOUND",
+                "symbol": "JBL"
+              },
+              {
+                "availability_time": null,
+                "catalyst_confidence": 1.0,
+                "catalyst_type": "OFFERING",
+                "category": "SEC_FILING",
+                "evidence_ids": [
+                  "ev-edgar-megl-2026-12-16-6-000202"
+                ],
+                "factual_summary": "catalyst_type=OFFERING: dilutive equity offering (8-K Item 3.02 or offering news). Inference: gap-ups on this news tend to be capped or fade — negative for a long-only ORB entry.",
+                "publication_time": null,
+                "source_reference": "SEC_EDGAR",
+                "status": "CONFLICTING",
+                "symbol": "MEGL"
+              }
+            ]
+          },
+          "typed_output_type": "CatalystAssessment",
+          "valid_until": "2026-12-16T18:36:10+00:00"
+        }
+      ],
+      "known_at": "2026-12-16T14:40:00+00:00",
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  }
+}

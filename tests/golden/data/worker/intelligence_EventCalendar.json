@@ -1,0 +1,442 @@
+{
+  "current_including_expired": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T13:50:00+00:00",
+          "content_digest": "f7ce0154752d1cbf022f349ecc112b1c73653483473895d8fc38c2be076e9c7d",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "public",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "federalreserve.gov calendar.json read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-federalreserve-gov-calendar-json",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "federalreserve.gov calendar.json",
+              "source_reference": "https://www.federalreserve.gov/json/calendar.json"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "federalreserve.gov FOMC calendar read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-federalreserve-gov-fomc-calendar",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "federalreserve.gov FOMC calendar",
+              "source_reference": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "bls.gov release schedule read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-bls-gov-release-schedule",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "bls.gov release schedule",
+              "source_reference": "https://www.bls.gov/schedule/news_release/bls.ics"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "bea.gov release schedule read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-bea-gov-release-schedule",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "bea.gov release schedule",
+              "source_reference": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "census.gov economic indicator calendar read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-census-gov-economic-indicator-calendar",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "census.gov economic indicator calendar",
+              "source_reference": "https://www.census.gov/economic-indicators/calendar-listview.html"
+            },
+            {
+              "available_at": "2026-12-16T13:50:00+00:00",
+              "description": "computed: NYSE calendar rules (alt_agi.market_calendar) read at 2026-12-16T13:50:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-computed-nyse-calendar-rules-alt-agi-market-cale",
+              "observed_at": "2026-12-16T13:50:00+00:00",
+              "source": "computed: NYSE calendar rules (alt_agi.market_calendar)",
+              "source_reference": "computed"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "nasdaq earnings calendar 2026-12-16 read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-nasdaq-earnings-calendar-2026-12-16",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "nasdaq earnings calendar 2026-12-16",
+              "source_reference": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "nasdaq earnings calendar 2026-12-15 read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-nasdaq-earnings-calendar-2026-12-15",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "nasdaq earnings calendar 2026-12-15",
+              "source_reference": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-15"
+            }
+          ],
+          "findings": [
+            {
+              "finding": "0 market events (0 HIGH), 1 scan-symbol earnings reports."
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "event-calendar-2026-12-16",
+          "limitations": [
+            "SCHEDULE_NOT_COVERING_DATE: bls.gov release schedule lists 2027-01-08..2027-01-14",
+            "SCHEDULE_NOT_COVERING_DATE: census.gov economic indicator calendar lists 2027-01-15..2027-04-16"
+          ],
+          "metrics": {
+            "earnings_count": 1,
+            "high_importance_count": 0,
+            "high_importance_in_session": false,
+            "is_early_close": false,
+            "market_event_count": 0,
+            "symbols_checked": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T13:50:00+00:00",
+          "skill_name": "event-calendar",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Event calendar 2026-12-16: no market events; earnings for 1 scan symbols.",
+          "supersedes_id": null,
+          "typed_output": {
+            "earnings": [
+              {
+                "affects_session_open": true,
+                "eps_forecast": "$3.54",
+                "fiscal_quarter": "Nov/2026",
+                "report_date": "2026-12-16",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "source": "nasdaq earnings calendar",
+                "source_url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16",
+                "symbol": "JBL",
+                "timing": "BMO"
+              }
+            ],
+            "event_odds": [],
+            "generated_at": "2026-12-16T13:50:00+00:00",
+            "high_importance_in_session": false,
+            "high_importance_premarket": false,
+            "is_early_close": false,
+            "is_trading_day": true,
+            "market_events": [],
+            "methodology_id": "event-calendar-v1",
+            "session_close_et": "16:00",
+            "session_date": "2026-12-16",
+            "sources": [
+              {
+                "available": true,
+                "error": null,
+                "name": "federalreserve.gov calendar.json",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.federalreserve.gov/json/calendar.json"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "federalreserve.gov FOMC calendar",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "bls.gov release schedule",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.bls.gov/schedule/news_release/bls.ics"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "bea.gov release schedule",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "census.gov economic indicator calendar",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.census.gov/economic-indicators/calendar-listview.html"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "computed: NYSE calendar rules (alt_agi.market_calendar)",
+                "retrieved_at": "2026-12-16T13:50:00+00:00",
+                "url": null
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "nasdaq earnings calendar 2026-12-16",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "nasdaq earnings calendar 2026-12-15",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-15"
+              }
+            ],
+            "symbols_checked": [
+              "JBL",
+              "MEGL",
+              "NVDA"
+            ]
+          },
+          "typed_output_type": "EventCalendar",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": null,
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  },
+  "known_at": {
+    "body": {
+      "count": 1,
+      "has_more": false,
+      "isolation": {
+        "environment": "paper",
+        "public_only": false,
+        "source_types": [
+          "PUBLIC_OBSERVATION",
+          "PAPER_ACTUAL"
+        ]
+      },
+      "items": [
+        {
+          "as_of": "2026-12-16T13:50:00+00:00",
+          "content_digest": "f7ce0154752d1cbf022f349ecc112b1c73653483473895d8fc38c2be076e9c7d",
+          "context": {
+            "account_ref": "",
+            "config_digest": "",
+            "data_feed": "public",
+            "environment": "public",
+            "installation_id": "pipeline-runner-01",
+            "session_date": "2026-12-16",
+            "session_id": null,
+            "source_type": "PUBLIC_OBSERVATION",
+            "strategy_id": "__market__",
+            "strategy_version": "1.1.0"
+          },
+          "evidence": [
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "federalreserve.gov calendar.json read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-federalreserve-gov-calendar-json",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "federalreserve.gov calendar.json",
+              "source_reference": "https://www.federalreserve.gov/json/calendar.json"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "federalreserve.gov FOMC calendar read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-federalreserve-gov-fomc-calendar",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "federalreserve.gov FOMC calendar",
+              "source_reference": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "bls.gov release schedule read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-bls-gov-release-schedule",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "bls.gov release schedule",
+              "source_reference": "https://www.bls.gov/schedule/news_release/bls.ics"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "bea.gov release schedule read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-bea-gov-release-schedule",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "bea.gov release schedule",
+              "source_reference": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "census.gov economic indicator calendar read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-census-gov-economic-indicator-calendar",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "census.gov economic indicator calendar",
+              "source_reference": "https://www.census.gov/economic-indicators/calendar-listview.html"
+            },
+            {
+              "available_at": "2026-12-16T13:50:00+00:00",
+              "description": "computed: NYSE calendar rules (alt_agi.market_calendar) read at 2026-12-16T13:50:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-computed-nyse-calendar-rules-alt-agi-market-cale",
+              "observed_at": "2026-12-16T13:50:00+00:00",
+              "source": "computed: NYSE calendar rules (alt_agi.market_calendar)",
+              "source_reference": "computed"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "nasdaq earnings calendar 2026-12-16 read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-nasdaq-earnings-calendar-2026-12-16",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "nasdaq earnings calendar 2026-12-16",
+              "source_reference": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16"
+            },
+            {
+              "available_at": "2026-12-16T13:00:00+00:00",
+              "description": "nasdaq earnings calendar 2026-12-15 read at 2026-12-16T13:00:00+00:00",
+              "evidence_id": "ev-event-calendar-2026-12-16-nasdaq-earnings-calendar-2026-12-15",
+              "observed_at": "2026-12-16T13:00:00+00:00",
+              "source": "nasdaq earnings calendar 2026-12-15",
+              "source_reference": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-15"
+            }
+          ],
+          "findings": [
+            {
+              "finding": "0 market events (0 HIGH), 1 scan-symbol earnings reports."
+            }
+          ],
+          "input_snapshot_ids": [],
+          "intelligence_id": "event-calendar-2026-12-16",
+          "limitations": [
+            "SCHEDULE_NOT_COVERING_DATE: bls.gov release schedule lists 2027-01-08..2027-01-14",
+            "SCHEDULE_NOT_COVERING_DATE: census.gov economic indicator calendar lists 2027-01-15..2027-04-16"
+          ],
+          "metrics": {
+            "earnings_count": 1,
+            "high_importance_count": 0,
+            "high_importance_in_session": false,
+            "is_early_close": false,
+            "market_event_count": 0,
+            "symbols_checked": 3
+          },
+          "model_id": "deterministic",
+          "produced_by": "pipeline",
+          "producer_run_id": "pipeline-runner-2026-12-16",
+          "recorded_at": "2026-12-16T13:50:00+00:00",
+          "skill_name": "event-calendar",
+          "skill_version": "1.0.0",
+          "status": "COMPLETE",
+          "summary": "Event calendar 2026-12-16: no market events; earnings for 1 scan symbols.",
+          "supersedes_id": null,
+          "typed_output": {
+            "earnings": [
+              {
+                "affects_session_open": true,
+                "eps_forecast": "$3.54",
+                "fiscal_quarter": "Nov/2026",
+                "report_date": "2026-12-16",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "source": "nasdaq earnings calendar",
+                "source_url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16",
+                "symbol": "JBL",
+                "timing": "BMO"
+              }
+            ],
+            "event_odds": [],
+            "generated_at": "2026-12-16T13:50:00+00:00",
+            "high_importance_in_session": false,
+            "high_importance_premarket": false,
+            "is_early_close": false,
+            "is_trading_day": true,
+            "market_events": [],
+            "methodology_id": "event-calendar-v1",
+            "session_close_et": "16:00",
+            "session_date": "2026-12-16",
+            "sources": [
+              {
+                "available": true,
+                "error": null,
+                "name": "federalreserve.gov calendar.json",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.federalreserve.gov/json/calendar.json"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "federalreserve.gov FOMC calendar",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "bls.gov release schedule",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.bls.gov/schedule/news_release/bls.ics"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "bea.gov release schedule",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "census.gov economic indicator calendar",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://www.census.gov/economic-indicators/calendar-listview.html"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "computed: NYSE calendar rules (alt_agi.market_calendar)",
+                "retrieved_at": "2026-12-16T13:50:00+00:00",
+                "url": null
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "nasdaq earnings calendar 2026-12-16",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-16"
+              },
+              {
+                "available": true,
+                "error": null,
+                "name": "nasdaq earnings calendar 2026-12-15",
+                "retrieved_at": "2026-12-16T13:00:00+00:00",
+                "url": "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-15"
+              }
+            ],
+            "symbols_checked": [
+              "JBL",
+              "MEGL",
+              "NVDA"
+            ]
+          },
+          "typed_output_type": "EventCalendar",
+          "valid_until": "2026-12-16T21:30:00+00:00"
+        }
+      ],
+      "known_at": "2026-12-16T14:40:00+00:00",
+      "limit": 50,
+      "offset": 0
+    },
+    "status_code": 200
+  }
+}

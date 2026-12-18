@@ -10,13 +10,12 @@ shareable across paper, live, and test environments.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
 from fastapi import HTTPException
 
-from alt_agi.adapters.data_errors import data_error, error_from_exception, finalize, with_errors
+from alt_agi.adapters.data_errors import error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
 from alt_agi.adapters.yahoo_finance import YahooFinanceAdapter
 from alt_agi.adapters.sec_edgar import SecEdgarAdapter
