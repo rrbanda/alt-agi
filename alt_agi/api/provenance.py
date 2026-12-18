@@ -95,12 +95,29 @@ def forbid_agent_principal(principal: Any, what: str) -> None:
         })
 
 
+def read_only_run_error(run_ref: str | None, *, typed_output_type: str | None = None,
+                        analysis_kind: str | None = None) -> str | None:
+    """A read-only agent run (operator-copilot) may write exactly one thing: its
+    AdvisoryAnalysis COPILOT_ANSWER. Any other write citing it is refused server-side
+    (not left to the prompt or to verification after the record exists)."""
+    from alt_agi.agent_tier.service import OPERATOR_COPILOT_SKILL, current_run  # noqa: PLC0415
+    run = current_run()
+    ref = (run_ref or "").strip()
+    if run is None or not ref or run.run_id != ref or run.skill != OPERATOR_COPILOT_SKILL:
+        return None
+    if typed_output_type == "AdvisoryAnalysis" and analysis_kind == "COPILOT_ANSWER":
+        return None
+    return (f"run {ref!r} is a read-only operator-copilot run: it may only publish its "
+            "AdvisoryAnalysis COPILOT_ANSWER")
+
+
 async def provenance_errors(
     *,
     producer: str | None,
     model_id: str | None,
     producer_run_id: str | None,
     typed_output_type: str | None = None,
+    analysis_kind: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     model = model_id or "deterministic"
@@ -127,6 +144,10 @@ async def provenance_errors(
             errors.append(
                 f"producer_run_id {run_ref!r} is not an active alt-agi agent run"
             )
+    ro = read_only_run_error(run_ref, typed_output_type=typed_output_type,
+                             analysis_kind=analysis_kind)
+    if ro:
+        errors.append(ro)
     return errors
 
 

@@ -100,3 +100,51 @@ def test_forward_claim_payload_for_playbook():
     payload = _forward_claim_payload(exp)
     assert payload["variant"]["playbook"] == PB and payload["variant"]["overrides"] == {}
     assert payload["baseline"]["overrides"] == {}
+
+
+async def test_forward_window_without_regime_sessions_is_not_a_failure(db):
+    import json as _json
+    from datetime import datetime as _dt, timezone as _tz
+
+    from alt_agi.storage.experiment_loop import ExperimentLoopRepo
+
+    claim = {"window": {"start": "2030-01-02", "end": "2030-01-20"}}
+
+    def _seed(exp_id: str):
+        db._db.execute("INSERT INTO experiment_lifecycle (experiment_id, status, forward_state, created_at, updated_at) "
+                       "VALUES (?, 'MONITORING', ?, now(), now())",
+                       [exp_id, _json.dumps({"claim": claim, "attempts": 1, "checked_through": None})])
+
+    def _state(exp_id: str) -> dict:
+        return _json.loads(db._db.execute("SELECT forward_state FROM experiment_lifecycle WHERE experiment_id=?",
+                                          [exp_id]).fetchone()[0])
+
+    now = _dt(2030, 1, 21, tzinfo=_tz.utc)
+    _seed("e-noreg")
+    ExperimentLoopRepo._forward_fail_sync(
+        db._db, "e-noreg", "ValueError: NO_REGIME_SESSIONS: no vix_stress sessions in 2030-01-02..2030-01-20",
+        now, 3)
+    st = _state("e-noreg")
+    assert st["checked_through"] == "2030-01-20" and st["attempts"] == 0 and st["last_error"] is None
+    assert "NO_REGIME_SESSIONS" in st["last_note"]
+    # any other error still consumes an attempt
+    _seed("e-err")
+    ExperimentLoopRepo._forward_fail_sync(db._db, "e-err", "RuntimeError: boom", now, 3)
+    st = _state("e-err")
+    assert st["attempts"] == 2 and st["checked_through"] is None
+
+
+
+def test_playbook_rejects_not_backtestable_and_fidelity_blocked():
+    cat = {**PB_CATALOG,
+           "params": [*[p for p in PB_CATALOG["params"] if p["name"] != "breakeven_at_r"],
+                      {"name": "breakeven_at_r", "type": "enum", "current": "none",
+                       "choices": ["none", "0.5", "1.0"], "fidelity_ok": False}],
+           "fidelity": {"status": "partial", "gaps": [{"text": "breakeven bar-resolution", "affects": ["breakeven_at_r"]}]},
+           "not_backtestable": [*PB_CATALOG["not_backtestable"], "eod_exit_min_before_close"]}
+    _, r1 = validate_variant({"base_preset": "production", "overrides": {},
+                              "playbook": {"when": "vix_stress", "set": {"breakeven_at_r": "1.0"}}}, cat)
+    assert any("fidelity_ok is false" in r for r in r1)
+    _, r2 = validate_variant({"base_preset": "production", "overrides": {},
+                              "playbook": {"when": "vix_stress", "set": {"eod_exit_min_before_close": 25}}}, cat)
+    assert any("not backtestable" in r for r in r2)

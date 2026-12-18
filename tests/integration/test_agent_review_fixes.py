@@ -42,10 +42,16 @@ def _gateway_up(monkeypatch):
     monkeypatch.setattr(_gw, "probe", _up)
 
 @pytest.fixture(autouse=True)
-def _reset_state():
+def _reset_state(monkeypatch, request):
     post_close_import.reset()
     service._deferrals.clear()
     service._confirmed_idle.clear()
+    if "real_trade_outcome_wait" not in request.keywords:
+        # The worker's TRADE_OUTCOME push is independent of the import under test: present
+        # by default (tests of the TRADE_OUTCOME wait opt out with the marker).
+        async def _present(session_date):
+            return f"trade-outcome-{session_date}"
+        monkeypatch.setattr(post_close_import, "_trade_outcome_for", _present)
     yield
     post_close_import.reset()
     service._deferrals.clear()

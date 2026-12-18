@@ -58,6 +58,17 @@ def hit(bucket: str, spec: str, key: str) -> int | None:
     return max(1, int(stats.reset_time - time.time()))
 
 
+def peek(bucket: str, spec: str, key: str) -> int | None:
+    """Like ``hit`` but consumes nothing: Retry-After seconds when ``key`` is at the limit."""
+    if not settings.RATE_LIMIT_ENABLED or not spec:
+        return None
+    item = _parsed(spec)
+    if _limiter.test(item, bucket, key):
+        return None
+    stats = _limiter.get_window_stats(item, bucket, key)
+    return max(1, int(stats.reset_time - time.time()))
+
+
 def _check(request: Request, bucket: str, spec: str) -> None:
     if not settings.RATE_LIMIT_ENABLED or not spec:
         return

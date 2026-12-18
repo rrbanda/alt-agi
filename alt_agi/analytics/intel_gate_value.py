@@ -92,6 +92,11 @@ CAVEATS: list[str] = [
 class GateValueConfig:
     min_sessions: int = 20
     min_gated_trades: int = 30
+    # The gate only changes doubtful sizes (approved / unranked effects are 0), so a verdict
+    # also needs enough doubtful trades and enough sessions where it changed something: a
+    # percentile bootstrap over mostly-zero session effects is anti-conservative.
+    min_doubtful_trades: int = 30
+    min_nonzero_sessions: int = 10
     bootstrap_resamples: int = 5000
     confidence: float = 0.95
     seed: int = 1729
@@ -451,10 +456,17 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
                              confidence=cfg.confidence, seed=cfg.seed)
 
     n_sessions, n_gated = len(eval_sessions), sum(s["n_gated_trades"] for s in eval_sessions)
-    if n_sessions < cfg.min_sessions or n_gated < cfg.min_gated_trades:
+    complete_keys = {(s["environment"], s["session_date"]) for s in eval_sessions}
+    n_doubtful = sum(1 for r in rows if r["evaluable"] and r["tier"] == "doubtful"
+                     and (r["environment"], r["session_date"]) in complete_keys)
+    n_nonzero = sum(1 for e in effects if e != 0)
+    if (n_sessions < cfg.min_sessions or n_gated < cfg.min_gated_trades
+            or n_doubtful < cfg.min_doubtful_trades or n_nonzero < cfg.min_nonzero_sessions):
         verdict = "COLLECTING"
-        reason = (f"{n_sessions} evaluable session(s) (need {cfg.min_sessions}) and {n_gated} gated "
-                  f"trade(s) (need {cfg.min_gated_trades}) — not enough data to judge the gate")
+        reason = (f"{n_sessions} evaluable session(s) (need {cfg.min_sessions}), {n_gated} gated "
+                  f"trade(s) (need {cfg.min_gated_trades}), {n_doubtful} doubtful trade(s) (need "
+                  f"{cfg.min_doubtful_trades}) and {n_nonzero} session(s) where the gate changed P&L "
+                  f"(need {cfg.min_nonzero_sessions}) — not enough data to judge the gate")
     elif all(e == 0 for e in effects):
         verdict = "NO_DETECTABLE_EFFECT"
         reason = "the gate never changed a traded size in the window (no evaluable doubtful trades)"
@@ -513,6 +525,8 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
                    "first_session": session_dates[0] if session_dates else None,
                    "last_session": session_dates[-1] if session_dates else None},
         "config": {"min_sessions": cfg.min_sessions, "min_gated_trades": cfg.min_gated_trades,
+                   "min_doubtful_trades": cfg.min_doubtful_trades,
+                   "min_nonzero_sessions": cfg.min_nonzero_sessions,
                    "bootstrap_resamples": cfg.bootstrap_resamples, "confidence": cfg.confidence,
                    "seed": cfg.seed, "doubtful_factor": float(cfg.doubtful_factor),
                    "allow_rule_derived": cfg.allow_rule_derived,
@@ -520,6 +534,7 @@ def evaluate(trade_snapshots: Iterable[dict[str, Any]], decision_snapshots: Iter
         "verdict": {
             "verdict": verdict, "reason": reason,
             "evaluable_sessions": n_sessions, "gated_trades": n_gated,
+            "doubtful_trades": n_doubtful, "nonzero_sessions": n_nonzero,
             "sessions_helped": sum(1 for e in effects if e > 0),
             "sessions_hurt": sum(1 for e in effects if e < 0),
             "sessions_neutral": sum(1 for e in effects if e == 0),

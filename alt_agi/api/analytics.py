@@ -351,6 +351,8 @@ async def intelligence_gate(
     end: date | None = Query(None, description="Last session date (inclusive)"),
     min_sessions: int = Query(20, ge=1, le=10000),
     min_gated_trades: int = Query(30, ge=1, le=100000),
+    min_doubtful_trades: int = Query(30, ge=0, le=100000),
+    min_nonzero_sessions: int = Query(10, ge=0, le=10000),
     allow_rule_derived: bool = Query(False, description="Use the published ×0.5 rule for doubtful trades "
                                      "with no recorded counterfactual (flagged rule_derived)"),
     doubtful_sizing_applied: bool = Query(False, description="Worker ALT_AGI_DOUBTFUL_SIZING_ENABLED for "
@@ -376,6 +378,8 @@ async def intelligence_gate(
     if start and end and start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
     cfg = GateValueConfig(min_sessions=min_sessions, min_gated_trades=min_gated_trades,
+                          min_doubtful_trades=min_doubtful_trades,
+                          min_nonzero_sessions=min_nonzero_sessions,
                           allow_rule_derived=allow_rule_derived,
                           doubtful_sizing_applied=doubtful_sizing_applied)
     report = await intelligence_gate_value(
@@ -393,6 +397,7 @@ async def levers(
     lever_id: str | None = Query(None, max_length=64, description="Only this lever (and its trades)"),
     min_sessions: int = Query(20, ge=1, le=10000),
     min_applied_trades: int = Query(10, ge=1, le=100000),
+    min_nonzero_sessions: int = Query(10, ge=0, le=10000),
     _auth=Depends(require_token),
 ) -> LeverRegistry:
     """The AI lever registry: every way alt-agi changes an ALT-ORB-01 entry, its bound, its
@@ -408,7 +413,8 @@ async def levers(
     enforce_environment(_auth, environment)
     if start and end and start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
-    cfg = LeverValueConfig(min_sessions=min_sessions, min_applied_trades=min_applied_trades)
+    cfg = LeverValueConfig(min_sessions=min_sessions, min_applied_trades=min_applied_trades,
+                           min_nonzero_sessions=min_nonzero_sessions)
     report = await lever_registry(
         get_duck(), environment=environment, strategy_id=strategy_id,
         start=start.isoformat() if start else None, end=end.isoformat() if end else None,

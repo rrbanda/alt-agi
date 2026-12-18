@@ -102,7 +102,8 @@ async def test_query_validation_and_thresholds(db, client):
     assert r.status_code == 422
     r = await client.get(PATH, params={"start": "2030-01-03"}, headers=H(READ_TOK))
     assert r.json()["trades"] == []
-    r = await client.get(PATH, params={"min_sessions": 1, "min_gated_trades": 2}, headers=H(READ_TOK))
+    r = await client.get(PATH, params={"min_sessions": 1, "min_gated_trades": 2, "min_doubtful_trades": 1,
+                                       "min_nonzero_sessions": 1}, headers=H(READ_TOK))
     body = r.json()
     assert body["config"]["min_sessions"] == 1
     # one session, 2 gated trades: thresholds met; a single session cannot give a CI → no detectable effect

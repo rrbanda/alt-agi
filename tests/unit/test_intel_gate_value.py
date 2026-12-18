@@ -59,29 +59,30 @@ def _valid(report: dict) -> dict:
 # ── verdicts ─────────────────────────────────────────────────────────────────
 
 def test_gate_helps_when_doubtful_trades_lose():
-    tos, decs = _sessions(20, lambda i: -100.0 - (i % 5))
+    tos, decs = _sessions(30, lambda i: -100.0 - (i % 5))
     r = _valid(evaluate(tos, decs, []))
     assert r["verdict"]["verdict"] == "HELPS", r["verdict"]
+    assert r["verdict"]["doubtful_trades"] == 30 and r["verdict"]["nonzero_sessions"] == 30
     # observe-only: traded the no-gate size (100); gate would have traded 50 → half the loss
     t = next(x for x in r["trades"] if x["symbol"] == "DBT")
     assert (t["qty_with_gate"], t["qty_without_gate"], t["traded_arm"]) == (50, 100, "without_gate")
     assert t["pnl_with_gate"] == 50.0 * t["pnl_without_gate"] / 100.0
     assert t["gate_effect"] > 0 and t["counterfactual_source"] == "recorded"
     assert r["verdict"]["significance"]["ci_low"] > 0
-    assert r["per_tier"]["doubtful"]["n_trades"] == 20 and r["per_tier"]["doubtful"]["win_rate"] == 0.0
-    assert r["per_tier"]["approved"]["n_trades"] == 20 and r["per_tier"]["approved"]["win_rate"] == 1.0
+    assert r["per_tier"]["doubtful"]["n_trades"] == 30 and r["per_tier"]["doubtful"]["win_rate"] == 0.0
+    assert r["per_tier"]["approved"]["n_trades"] == 30 and r["per_tier"]["approved"]["win_rate"] == 1.0
 
 
 def test_gate_hurts_when_doubtful_trades_win():
-    tos, decs = _sessions(20, lambda i: 100.0 + i)
+    tos, decs = _sessions(30, lambda i: 100.0 + i)
     r = _valid(evaluate(tos, decs, []))
     assert r["verdict"]["verdict"] == "HURTS"
     assert r["gate_effect"]["total_gate_effect"] < 0
-    assert r["verdict"]["sessions_hurt"] == 20
+    assert r["verdict"]["sessions_hurt"] == 30
 
 
 def test_no_detectable_effect_when_mixed():
-    tos, decs = _sessions(20, lambda i: 100.0 if i % 2 else -100.0)
+    tos, decs = _sessions(30, lambda i: 100.0 if i % 2 else -100.0)
     r = _valid(evaluate(tos, decs, []))
     v = r["verdict"]
     assert v["verdict"] == "NO_DETECTABLE_EFFECT"
@@ -94,9 +95,28 @@ def test_no_detectable_effect_when_gate_never_changed_a_size():
         tos.append(_to(_day(i), [("A", 5.0, 10), ("B", -3.0, 10)]))
         decs.append(_dec(_day(i), [_d("A", "approved", 10, None, 10), _d("B", "approved", 10, None, 10)]))
     r = _valid(evaluate(tos, decs, []))
-    assert r["verdict"]["verdict"] == "NO_DETECTABLE_EFFECT"
-    assert "never changed" in r["verdict"]["reason"]
+    # no doubtful trade → nothing to judge: still collecting (not a "no effect" verdict)
+    assert r["verdict"]["verdict"] == "COLLECTING" and r["verdict"]["doubtful_trades"] == 0
     assert r["gate_effect"]["n_size_changed_trades"] == 0
+    r = _valid(evaluate(tos, decs, [], GateValueConfig(min_doubtful_trades=0, min_nonzero_sessions=0)))
+    assert r["verdict"]["verdict"] == "NO_DETECTABLE_EFFECT" and "never changed" in r["verdict"]["reason"]
+
+
+def test_few_doubtful_trades_cannot_decide_the_verdict():
+    """Review finding: 20 sessions where only 4 doubtful trades are non-zero used to give
+    HELPS (bootstrap over mostly-zero session means is anti-conservative)."""
+    tos, decs = [], []
+    for i in range(20):
+        trades = [("A", 5.0, 10), ("B", 5.0, 10)]
+        ds = [_d("A", "approved", 10, None, 10), _d("B", "approved", 10, None, 10)]
+        if i < 4:
+            trades.append(("DBT", -100.0, 100))
+            ds.append(_d("DBT", "doubtful", 100, 50, 100))
+        tos.append(_to(_day(i), trades))
+        decs.append(_dec(_day(i), ds))
+    r = _valid(evaluate(tos, decs, []))
+    assert r["verdict"]["verdict"] == "COLLECTING"
+    assert r["verdict"]["doubtful_trades"] == 4 and r["verdict"]["nonzero_sessions"] == 4
 
 
 def test_applied_sizing_flips_which_arm_was_traded():
@@ -123,7 +143,7 @@ def test_collecting_below_gated_trade_threshold():
     tos, decs = _sessions(25, lambda i: -100.0, approved_per_session=0)   # 25 gated trades
     r = evaluate(tos, decs, [])
     assert r["verdict"]["verdict"] == "COLLECTING" and r["verdict"]["gated_trades"] == 25
-    r = evaluate(tos, decs, [], GateValueConfig(min_sessions=25, min_gated_trades=25))
+    r = evaluate(tos, decs, [], GateValueConfig(min_sessions=25, min_gated_trades=25, min_doubtful_trades=25))
     assert r["verdict"]["verdict"] == "HELPS"
     assert r["config"]["min_gated_trades"] == 25
 

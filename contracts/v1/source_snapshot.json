@@ -21,7 +21,8 @@
         "RESEARCH",
         "DECISION",
         "TRADE_OUTCOME",
-        "UNIVERSE"
+        "UNIVERSE",
+        "SIGNALS"
       ],
       "title": "SnapshotType",
       "type": "string"

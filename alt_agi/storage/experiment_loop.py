@@ -175,6 +175,10 @@ def forward_baseline_problem(fstate: dict[str, Any], new_values: dict[str, Any])
     return None
 
 
+# Runner error code for a playbook window with no regime session (backtest/experiment_runner)
+NO_REGIME_SESSIONS = "NO_REGIME_SESSIONS"
+
+
 class QueueFull(Exception):
     def __init__(self, active: int, limit: int):
         super().__init__(f"experiment queue full: {active} QUEUED/RUNNING (max {limit})")
@@ -607,6 +611,17 @@ class ExperimentLoopRepo:
                        [exp_id]).fetchone()
         fstate = _j(r[1]) or {}
         claim = fstate.pop("claim", None) or {}
+        if error.startswith(NO_REGIME_SESSIONS) or f": {NO_REGIME_SESSIONS}" in error[:200]:
+            # A regime playbook's forward window held no regime session: nothing to measure
+            # yet. Not a failure — mark the window checked, consume no attempt.
+            fstate["checked_through"] = (claim.get("window") or {}).get("end") or fstate.get("checked_through")
+            fstate["attempts"] = 0
+            fstate["last_error"] = None
+            fstate["last_note"] = error[:500]
+            db.execute("UPDATE experiment_lifecycle SET forward_state=?, claim_id=NULL, claimed_by=NULL, "
+                       "claimed_at=NULL, claim_expires_at=NULL, updated_at=? WHERE experiment_id=?",
+                       [_dump(fstate), now, exp_id])
+            return r[0]
         attempts = int(fstate.get("attempts") or 0) + 1
         fstate["last_error"] = error[:1000]
         if attempts >= max_attempts:

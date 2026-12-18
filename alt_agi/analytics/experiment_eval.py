@@ -381,11 +381,21 @@ def _validate_playbook(playbook: Any, catalog: dict[str, Any],
     if not isinstance(values, dict) or not 1 <= len(values) <= max_set:
         return None, reasons + [f"playbook.set changes 1–{max_set} parameters"]
     allowed = set(block.get("params") or [])
+    not_bt = set(catalog.get("not_backtestable") or [])
+    from alt_agi.contracts.experiments import param_fidelity  # noqa: PLC0415
+    pf = param_fidelity(catalog)
     out: dict[str, Any] = {}
     for name in sorted(values):
         param = params.get(name)
+        if name in not_bt:
+            reasons.append(f"playbook.set.{name}: listed as not backtestable")
+            continue
         if name not in allowed or param is None:
             reasons.append(f"playbook.set.{name}: not a playbook parameter {sorted(allowed)}")
+            continue
+        if pf.get(name) is False:
+            reasons.append(f"playbook.set.{name}: fidelity_ok is false (an engine-vs-live gap affects it) — "
+                           "a playbook could never become promotable")
             continue
         value, err = _coerce(param, values[name])
         if err:

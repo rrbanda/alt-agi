@@ -135,7 +135,9 @@ async def create_copilot_request(body: CopilotRequest, request: Request,
                 "error": "COPILOT_IN_FLIGHT",
                 "detail": "a copilot request of yours is still running — poll it, then ask again"})
     await _in_flight()
-    retry_after = ratelimit.hit("copilot", settings.RATE_LIMIT_COPILOT, key)
+    # quota is checked here but consumed only once a run actually starts (a refused 409 /
+    # 429 / 503 below must not use up the principal's copilot requests)
+    retry_after = ratelimit.peek("copilot", settings.RATE_LIMIT_COPILOT, key)
     if retry_after is not None:
         raise HTTPException(status_code=429, headers={"Retry-After": str(retry_after)}, detail={
             "error": "RATE_LIMITED", "bucket": "copilot", "limit": settings.RATE_LIMIT_COPILOT,
@@ -157,6 +159,7 @@ async def create_copilot_request(body: CopilotRequest, request: Request,
         raise HTTPException(status_code=409, detail={"error": "AGENT_BUSY", "detail": str(exc)}) from None
     except service.AgentBudgetExhausted as exc:
         raise HTTPException(status_code=429, detail={"error": "AGENT_BUDGET_EXHAUSTED", "detail": str(exc)}) from None
+    ratelimit.hit("copilot", settings.RATE_LIMIT_COPILOT, key)
     return JSONResponse(status_code=202, content={
         "request_id": request_id, "run_id": run_id, "status": "queued", "mode": body.mode,
         "links": {"self": f"/v1/copilot/requests/{request_id}", "run": f"/v1/agent/runs/{run_id}"}})
