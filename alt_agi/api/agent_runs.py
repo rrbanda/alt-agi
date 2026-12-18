@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from alt_agi.contracts.errors import NotFound
+from alt_agi.contracts.errors import Conflict, NotFound, RateLimited, ServiceUnavailable, ValidationFailed
 from alt_agi.agent_tier import service
 from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
@@ -125,13 +125,13 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
             session_date=body.session_date or args.get("session_date"),
         )
     except service.AgentTierDisabled as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+        raise ServiceUnavailable(detail=str(exc)) from None
     except service.UnknownSkill as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise ValidationFailed(detail=str(exc)) from None
     except service.InvalidRunArgs as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise ValidationFailed(detail=str(exc)) from None
     except (service.AgentBusy, service.AgentGatewayBusy) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+        raise Conflict(detail=str(exc)) from None
     except service.AgentBudgetExhausted as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from None
+        raise RateLimited(detail=str(exc)) from None
     return {"run_id": run_id, "status": "queued", "message": "Agent run started — poll GET /v1/agent/runs/{run_id}"}

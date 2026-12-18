@@ -20,11 +20,11 @@ from typing import Literal
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from alt_agi.contracts.core import SourceType
-from alt_agi.contracts.errors import NotFound
+from alt_agi.contracts.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from alt_agi.agent_tier.value import agent_value
 from alt_agi.api.agent_runs import principal_environments
 from alt_agi.api.auth import enforce_record_access, require_token
@@ -65,9 +65,9 @@ async def list_findings(
     """Findings visible to the caller: a token with an ``environments`` list sees only
     findings from records in those environments or public ones."""
     if status and status not in STATUSES:
-        raise HTTPException(status_code=422, detail=f"status must be one of {list(STATUSES)}")
+        raise ValidationFailed(detail=f"status must be one of {list(STATUSES)}")
     if kind and kind not in KINDS:
-        raise HTTPException(status_code=422, detail=f"kind must be one of {list(KINDS)}")
+        raise ValidationFailed(detail=f"kind must be one of {list(KINDS)}")
     since = datetime.now(UTC) - timedelta(days=window_days) if window_days else None
     items = await AgentFindingsRepo(get_duck()).list(
         status=status,
@@ -107,14 +107,12 @@ def _require_issue_filer(principal) -> None:
 
     name = getattr(principal, "name", None)
     if is_agent_principal(name):
-        raise HTTPException(
-            status_code=403,
+        raise Forbidden(
             detail={"code": "AGENT_WRITE_FORBIDDEN", "message": "agent principals cannot escalate findings"},
         )
     is_admin = bool(getattr(principal, "has", None)) and principal.has("admin")
     if not is_admin and name not in settings.issue_filer_principals:
-        raise HTTPException(
-            status_code=403,
+        raise Forbidden(
             detail={
                 "code": "ISSUE_FILER_REQUIRED",
                 "message": "only ALT_AGI_ISSUE_FILER_PRINCIPALS or admin may read escalations / record issues",
@@ -192,14 +190,12 @@ async def issue_filed(finding_id: str, body: IssueFiled, request: Request, princ
     returns the stored issue with ``created: false``; a different issue → 409)."""
     row = await _finding_for_filer(finding_id, principal)
     if row.get("kind") != "defect":
-        raise HTTPException(status_code=422, detail="only defect findings are escalated to issues")
+        raise ValidationFailed(detail="only defect findings are escalated to issues")
     repo = AgentFindingsRepo(get_duck())
     existing = await repo.get_issue(finding_id)
     if existing is not None and existing["issue_url"] != body.issue_url:
         await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 409)
-        raise HTTPException(
-            status_code=409, detail={"message": "a different issue is already recorded", "issue": existing}
-        )
+        raise Conflict(detail={"message": "a different issue is already recorded", "issue": existing})
     issue, created = await repo.record_issue(
         finding_id,
         issue_url=body.issue_url,
@@ -220,9 +216,7 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
         stored = await repo.get_issue(finding_id)
         if stored is not None and stored["issue_url"] != body.issue_url:
             await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 409)
-            raise HTTPException(
-                status_code=409, detail={"message": "issue_url does not match the recorded issue", "issue": stored}
-            )
+            raise Conflict(detail={"message": "issue_url does not match the recorded issue", "issue": stored})
     issue = await repo.apply_issue_state(
         finding_id, state=body.state, state_reason=body.state_reason, updated_by=getattr(principal, "name", "unknown")
     )

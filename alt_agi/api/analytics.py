@@ -6,9 +6,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.analytics import market as mkt
@@ -90,7 +91,7 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
     """
     candidates = body.get("candidates", [])
     if not candidates:
-        raise HTTPException(status_code=422, detail="candidates list required")
+        raise ValidationFailed(detail="candidates list required")
 
     weight_input = body.get(
         "weights",
@@ -151,7 +152,7 @@ async def ranking_analytics(body: dict[str, Any], _auth=Depends(require_token)) 
 
     normalization = body.get("normalization", "percentile")
     if normalization not in ("percentile", "minmax"):
-        raise HTTPException(status_code=422, detail="normalization must be 'percentile' or 'minmax'")
+        raise ValidationFailed(detail="normalization must be 'percentile' or 'minmax'")
     ranked = rnk.rank_candidates(candidates, weights, extractors, normalization=normalization)
     return {"rankings": ranked, "candidate_count": len(ranked)}
 
@@ -387,10 +388,10 @@ async def intelligence_gate(
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
 
     if environment not in ("paper", "live", "public"):
-        raise HTTPException(status_code=422, detail="environment must be paper, live or public")
+        raise ValidationFailed(detail="environment must be paper, live or public")
     enforce_environment(_auth, environment)
     if start and end and start > end:
-        raise HTTPException(status_code=422, detail="start must be on or before end")
+        raise ValidationFailed(detail="start must be on or before end")
     cfg = GateValueConfig(
         min_sessions=min_sessions,
         min_gated_trades=min_gated_trades,
@@ -431,10 +432,10 @@ async def levers(
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
 
     if environment not in ("paper", "live", "public"):
-        raise HTTPException(status_code=422, detail="environment must be paper, live or public")
+        raise ValidationFailed(detail="environment must be paper, live or public")
     enforce_environment(_auth, environment)
     if start and end and start > end:
-        raise HTTPException(status_code=422, detail="start must be on or before end")
+        raise ValidationFailed(detail="start must be on or before end")
     cfg = LeverValueConfig(
         min_sessions=min_sessions, min_applied_trades=min_applied_trades, min_nonzero_sessions=min_nonzero_sessions
     )

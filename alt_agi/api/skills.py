@@ -13,7 +13,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
+
+from alt_agi.contracts.errors import NotFound
 
 router = APIRouter(prefix="/v1/skills", tags=["skills"])
 
@@ -67,8 +69,8 @@ async def list_skills() -> dict:
 @router.get("/{name}")
 async def get_skill(name: str) -> dict:
     if name not in _SKILL_NAMES:
-        raise HTTPException(status_code=404, detail=f"Skill {name!r} not registered")
+        raise NotFound(detail=f"Skill {name!r} not registered")
     try:
         return _load_skill(name)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"SKILL.md not found for {name!r}")
+        raise NotFound(detail=f"SKILL.md not found for {name!r}")

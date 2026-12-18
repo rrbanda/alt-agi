@@ -16,8 +16,9 @@ import threading
 import time
 from datetime import date, datetime, UTC
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
+from alt_agi.contracts.errors import RateLimited, ValidationFailed
 from alt_agi.contracts.core import SourceType
 from alt_agi.api.auth import require_token
 from alt_agi.market_calendar import previous_trading_day, session_date_et
@@ -41,7 +42,7 @@ def _session(session_date: str | None) -> str:
     try:
         date.fromisoformat(session_date)
     except ValueError:
-        raise HTTPException(status_code=422, detail="session_date must be YYYY-MM-DD") from None
+        raise ValidationFailed(detail="session_date must be YYYY-MM-DD") from None
     return session_date
 
 
@@ -206,8 +207,7 @@ def _veto_session(session_date: str | None) -> str:
     today = date.fromisoformat(session_date_et())
     allowed = {today.isoformat(), previous_trading_day(today).isoformat()}
     if sd not in allowed:
-        raise HTTPException(
-            status_code=422,
+        raise ValidationFailed(
             detail=(
                 f"session_date must be today ({today.isoformat()}, ET) or the previous trading day "
                 f"({previous_trading_day(today).isoformat()})"
@@ -230,15 +230,14 @@ async def catalyst_vetoes(
     sd = _veto_session(session_date)
     syms = _symbols(symbols)
     if not syms:
-        raise HTTPException(status_code=422, detail="symbols is required")
+        raise ValidationFailed(detail="symbols is required")
     from alt_agi.pipeline import catalyst_veto  # noqa: PLC0415
 
     if len(set(syms)) > catalyst_veto.MAX_SYMBOLS:
-        raise HTTPException(status_code=422, detail=f"at most {catalyst_veto.MAX_SYMBOLS} symbols")
+        raise ValidationFailed(detail=f"at most {catalyst_veto.MAX_SYMBOLS} symbols")
     retry = _charge_veto_budget(getattr(_auth, "name", None) or "anonymous", len(set(syms)))
     if retry is not None:
-        raise HTTPException(
-            status_code=429,
+        raise RateLimited(
             headers={"Retry-After": str(int(retry + 0.999))},
             detail={
                 "error": "CATALYST_VETO_BUDGET_EXCEEDED",

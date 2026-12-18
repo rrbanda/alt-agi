@@ -24,11 +24,12 @@ from __future__ import annotations
 import time
 from functools import lru_cache
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from limits import parse
 from limits.storage import MemoryStorage
 from limits.strategies import MovingWindowRateLimiter
 
+from alt_agi.contracts.errors import RateLimited
 from alt_agi.api.auth import resolve_principal
 from alt_agi.config import settings
 
@@ -79,8 +80,7 @@ def _check(request: Request, bucket: str, spec: str) -> None:
     if not _limiter.hit(item, bucket, key):
         stats = _limiter.get_window_stats(item, bucket, key)
         retry_after = max(1, int(stats.reset_time - time.time()))
-        raise HTTPException(
-            status_code=429,
+        raise RateLimited(
             detail={
                 "error": "RATE_LIMITED",
                 "bucket": bucket,

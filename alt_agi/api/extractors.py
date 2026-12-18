@@ -11,9 +11,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from alt_agi.contracts.errors import NotFound, ValidationFailed
 from alt_agi.api.auth import require_scope
 from alt_agi.services.provenance import forbid_agent_principal
 from alt_agi.storage.repos.extractor_runs import ExtractorRunRepo
@@ -62,9 +63,9 @@ async def record_run(body: ExtractorRunIn, _p=Depends(require_scope("write"))) -
     forbid_agent_principal(_p, "extractor runs")
     row = body.model_dump()
     if body.valid and body.parsed is None:
-        raise HTTPException(422, detail="valid runs must include parsed output")
+        raise ValidationFailed(detail="valid runs must include parsed output")
     if not body.valid and not body.error:
-        raise HTTPException(422, detail="invalid runs must include an error")
+        raise ValidationFailed(detail="invalid runs must include an error")
     result = await ExtractorRunRepo(get_duck()).insert(row)  # ExtractorRunConflict -> 409 (alt_agi.api.errors)
     return {"run_id": body.run_id, "created": result == "created"}
 
@@ -88,7 +89,7 @@ async def list_runs(
 ) -> dict:
     for name, ts in (("since", since), ("until", until)):
         if ts is not None and ts.tzinfo is None:
-            raise HTTPException(422, detail=f"{name} must be timezone-aware")
+            raise ValidationFailed(detail=f"{name} must be timezone-aware")
     items, total = await ExtractorRunRepo(get_duck()).list(
         task=task,
         task_version=task_version,
@@ -111,5 +112,5 @@ async def list_runs(
 async def get_run(run_id: str, _p=Depends(require_scope("read"))) -> dict:
     row = await ExtractorRunRepo(get_duck()).get(run_id)
     if row is None:
-        raise HTTPException(404, detail=f"extractor run {run_id!r} not found")
+        raise NotFound(detail=f"extractor run {run_id!r} not found")
     return row
