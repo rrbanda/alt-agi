@@ -264,6 +264,11 @@ window and split dates, variant, catalog version), `POST /v1/experiments/{id}/ru
 rows `<id>-primary` / `<id>-replication` / `<id>-forward-<window end>` (`HISTORICAL_REPLAY`)
 with per-arm metrics for full / in-sample / out-of-sample and the computed `evaluation`.
 
+Lever guard (principal `experiment-promoter`, read-only `GET /v1/analytics/levers`): the same
+nightly host job reads the lever registry. For an alt-agi lever that is `active` with value
+verdict `HURTS`, it opens (never merges) a PR adding the lever to alt-backend's
+`ALT_AGI_LEVERS_DISABLED`. See [Analytics](../reference/api/analytics.md).
+
 Promotion (principal `experiment-promoter`): `GET /v1/experiments/promotions` lists
 PROMOTABLE / PR_OPENED experiments with the overrides, the catalog's current values, the
 plan, both results and the caveats — everything the PR body needs.

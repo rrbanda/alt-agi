@@ -111,6 +111,9 @@ def test_role_allowlists():
     assert not role_allows(promoter, "POST", "/v1/experiments/claim")
     assert not role_allows(promoter, "POST", "/v1/experiments/exp-1/promotion")   # admin override
     assert not role_allows(promoter, "GET", "/v1/experiments/exp-1/extra")
+    assert role_allows(promoter, "GET", "/v1/analytics/levers")
+    assert not role_allows(promoter, "GET", "/v1/analytics/intelligence-gate")
+    assert not role_allows(promoter, "POST", "/v1/analytics/levers")
     assert role_allows(filer, "GET", "/v1/agent/findings/escalations")
     assert role_allows(filer, "GET", "/v1/agent/findings")
     assert role_allows(filer, "GET", "/v1/agent/findings/f-1")
@@ -136,6 +139,7 @@ async def test_runner_token_cannot_inject_candidates_or_read_intelligence(client
 
 async def test_promoter_and_issue_filer_confined(client):
     assert (await client.get("/v1/experiments/promotions", headers=H(PROMOTER_TOK))).status_code == 200
+    assert (await client.get("/v1/analytics/levers", headers=H(PROMOTER_TOK))).status_code == 200
     assert _forbidden_role(await client.post("/v1/experiments/claim", json={}, headers=H(PROMOTER_TOK)))
     assert _forbidden_role(await client.post("/v1/snapshots", json=_snap("s1"), headers=H(PROMOTER_TOK)))
     assert _forbidden_role(await client.get("/v1/snapshots", headers=H(FILER_TOK)))

@@ -6,6 +6,7 @@ All notable changes to alt-agi are documented here.
 
 ### Added
 
+- **`GET /v1/analytics/levers` + MCP `get_lever_registry`** — AI lever registry: every alt-agi lever on ALT-ORB-01 entries with its bound, observed mode and a per-lever value verdict (COLLECTING / HELPS / HURTS / NO_DETECTABLE_EFFECT / NOT_MEASURABLE) from the worker's recorded `lever_effects`; the intelligence-gate check now reads the `doubtful_sizing` lever (applied vs off) from 0079+ records
 - **`TradeSignal` typed output** — entry price, stop loss, target, max position fraction, signal expiry; use `typed_output_type: "TradeSignal"` to publish actionable signals consumable by any execution engine
 - **`PositionSizeRecommendation` typed output** — per-symbol suggested allocation, max allocation, risk budget consumed, methodology
 - **`GET /v1/risk/status`** — kill switch / halt signal; strategy engines should poll this before entering positions; set `ALT_AGI_TRADING_HALTED=true` to activate
