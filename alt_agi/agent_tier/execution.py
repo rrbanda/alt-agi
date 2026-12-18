@@ -18,6 +18,7 @@ from alt_agi.config import settings
 from alt_agi.services.agent_runs import agent_tier_state as state
 from alt_agi.storage.agent_runs import AgentRunRepo, run_tokens
 from alt_agi.storage.duckdb_database import get_duck
+import contextlib
 
 logger = logging.getLogger(__name__)
 
@@ -92,30 +93,41 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         # Recorded like an orphan (status error + "shutdown:") so the scheduled slot is
         # retried after the restart instead of being lost for the day.
         st.active = None
-        from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
-
-        try:
-            produced = await asyncio.shield(repo.produced_records(run_id))
-        except BaseException:
-            produced = []
-        try:
-            await asyncio.shield(
-                repo.finish(
-                    run_id,
-                    status="error",
-                    verified=False,
-                    produced_record_ids=produced,
-                    error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
-                )
-            )
-        except BaseException:
-            pass
+        await _record_shutdown(repo, run_id)
         raise
     except Exception as exc:  # never let a run crash the loop
         logger.error("agent_tier: run %s crashed: %s", run_id, exc, exc_info=True)
         fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
     finally:
         st.active = None  # writes after this point are refused (run no longer active)
+    await _record_finished(repo, run_id, skill, args, fields)
+
+
+async def _record_shutdown(repo: AgentRunRepo, run_id: str) -> None:
+    """Best effort, shielded from the cancellation in progress: store the run as ended by
+    shutdown, with the records it produced so far."""
+    from alt_agi.storage.agent_runs import SHUTDOWN_PREFIX  # noqa: PLC0415
+
+    try:
+        produced = await asyncio.shield(repo.produced_records(run_id))
+    except BaseException:
+        produced = []
+    with contextlib.suppress(BaseException):
+        await asyncio.shield(
+            repo.finish(
+                run_id,
+                status="error",
+                verified=False,
+                produced_record_ids=produced,
+                error=f"{SHUTDOWN_PREFIX} alt-agi shut down while the run was active (gateway run stop requested)",
+            )
+        )
+
+
+async def _record_finished(
+    repo: AgentRunRepo, run_id: str, skill: str, args: dict[str, Any], fields: dict[str, Any]
+) -> None:
+    """Store the verified result, count it and announce it (SSE + log)."""
     _account_tokens(run_id, skill, fields)
     try:
         await repo.finish(run_id, **fields)
@@ -161,10 +173,8 @@ def _account_tokens(run_id: str, skill: str, fields: dict[str, Any]) -> None:
 
 
 def _publish(event: str, payload: dict[str, Any]) -> None:
-    try:
+    with contextlib.suppress(Exception):
         event_bus.publish_nowait(event, payload, strategy_id=settings.AGENT_SCHEDULE_STRATEGY_ID)
-    except Exception:
-        pass
 
 
 async def stop_orphans() -> int:

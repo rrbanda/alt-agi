@@ -1,10 +1,10 @@
-# Import-layering contracts (refactoring plan S5), RATCHET mode.
+# Import-layering contracts (refactoring plan S5), STRICT.
 # Target layering:  contracts (domain) -> storage / adapters / analytics -> services
 #                   -> pipeline / agent_tier / ops -> api / mcp_server -> main / cli
 # Only direct imports are checked (allow_indirect_imports) — the rule is "no upward
 # import", not "no transitive path"; function-local imports count too.
-# `ignored_imports` lists TODAY's violations so the contracts pass now and block any
-# new upward import. Remove an entry when its import is fixed; never add one.
+# No exceptions: `ignore_imports` is not allowed in any contract — scripts/quality_gate.py
+# (gate `imports`) fails if one appears. Fix the import instead.
 # Run: uv run lint-imports   (also part of scripts/quality_gate.py)
 
 [importlinter]

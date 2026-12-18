@@ -5,9 +5,6 @@
     "alt_agi/contracts/experiments.py": 16.02
   },
   "functions_cc_ge_threshold": {
-    "alt_agi/adapters/agent_harness.py::_RunObserver.handle": 20,
-    "alt_agi/adapters/agent_harness.py::_poll_until_terminal": 15,
-    "alt_agi/adapters/agent_harness.py::run_skill": 22,
     "alt_agi/adapters/data_errors.py::finalize": 17,
     "alt_agi/adapters/econ_calendar.py::parse_fed_calendar_json": 16,
     "alt_agi/adapters/econ_calendar.py::parse_ics": 16,
@@ -30,8 +27,6 @@
     "alt_agi/extractors/pipeline_hook.py::annotate_catalysts": 21,
     "alt_agi/extractors/sanitize.py::validate_citations": 19,
     "alt_agi/extractors/tasks.py::build_input": 23,
-    "alt_agi/main.py::_agent_tier_problems": 27,
-    "alt_agi/main.py::_validate_startup_config": 40,
     "alt_agi/ops/alerts.py::ingest_alertmanager": 16,
     "alt_agi/ops/freshness.py::evaluate": 36,
     "alt_agi/pipeline/catalyst_veto.py::assess": 29,
