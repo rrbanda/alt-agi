@@ -278,7 +278,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_EXTRACTOR_MODEL` | str | `""` | extractors |
 | `ALT_AGI_EXTRACTOR_TIMEOUT` | float | `8.0` | extractors |
 | `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | str | `json_schema` | extractors |
-| `ALT_AGI_EXTRACTOR_SEED` | Union | `7` | extractors |
+| `ALT_AGI_EXTRACTOR_SEED` | int \| None | `7` | extractors |
 | `ALT_AGI_EXTRACTOR_MAX_TOKENS` | int | `600` | extractors |
 | `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | float | `20.0` | extractors |
 | `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | int | `4` | extractors |
