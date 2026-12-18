@@ -49,10 +49,13 @@ def build_extractor(settings: Any, recorder: RunRecorder | None) -> Extractor:
     )
 
 
-def build_pipeline_extractor(base_url: str, token: str, settings: Any | None = None) -> Extractor | None:
+def build_pipeline_extractor(
+    base_url: str, token: str, settings: Any | None = None, recorder: RunRecorder | None = None
+) -> Extractor | None:
     """Extractor for the in-process pipeline, or None when disabled/misconfigured.
 
-    Misconfiguration is logged and disables the feature (fail open): the deterministic
+    ``recorder`` defaults to ``HttpRunRecorder`` (the pipeline passes the one matching
+    ``PIPELINE_TRANSPORT``). Misconfiguration is logged and disables the feature (fail open): the deterministic
     pipeline must never stop because the shadow LLM tier is mis-set.
     """
     if settings is None:
@@ -62,7 +65,7 @@ def build_pipeline_extractor(base_url: str, token: str, settings: Any | None = N
     if not settings.EXTRACTOR_ENABLED:
         return None
     try:
-        return build_extractor(settings, HttpRunRecorder(base_url, token))
+        return build_extractor(settings, recorder or HttpRunRecorder(base_url, token))
     except ExtractorConfigError as exc:
         logger.error("extractor: disabled — %s", exc)
         return None

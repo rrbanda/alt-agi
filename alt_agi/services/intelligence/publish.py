@@ -19,6 +19,7 @@ from alt_agi.services.provenance import (
     provenance_errors,
 )
 from alt_agi.storage.digests import intelligence_digest
+from alt_agi.storage.repos.intelligence import intelligence_conflict
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     MARKET_WIDE_TYPED_OUTPUT_TYPES,
@@ -336,8 +337,11 @@ async def _authorise(cmd: PublishIntelligence) -> tuple[dict[str, Any], bool, Pr
     return body, market_wide, producer
 
 
-async def publish_intelligence(cmd: PublishIntelligence) -> PublishOutcome:
-    """POST /v1/intelligence. Raises domain errors (422 / 403 / 409 / 503)."""
+async def _replay_or_check(
+    cmd: PublishIntelligence,
+) -> tuple[PublishOutcome | None, dict[str, Any], bool, Producer, dict[str, Any], IntelligenceRepo, str | None]:
+    """Steps 1-6 (read-only): the idempotent-replay outcome, or None once the record has
+    passed every pre-insert rule (with what the insert needs)."""
     body, market_wide, producer = await _authorise(cmd)
     record_id = body["intelligence_id"]
     row = intelligence_row(body, body.get("input_snapshot_ids", []), producer.name)
@@ -347,9 +351,39 @@ async def publish_intelligence(cmd: PublishIntelligence) -> PublishOutcome:
     # ownership rule: replaying a record that already exists changes nothing.
     stored_digest = await repo.get_content_digest(record_id)
     if stored_digest is not None and stored_digest == intelligence_digest(row):
-        return PublishOutcome(False, record_id, await repo.get_by_id(record_id))
+        return (
+            PublishOutcome(False, record_id, await repo.get_by_id(record_id)),
+            body,
+            market_wide,
+            producer,
+            row,
+            repo,
+            stored_digest,
+        )
 
     await check_supersession(repo, body, producer)
+    return None, body, market_wide, producer, row, repo, stored_digest
+
+
+async def preflight_intelligence(cmd: PublishIntelligence) -> PublishOutcome:
+    """What ``publish_intelligence`` would do now, without writing anything: the same
+    domain errors for every pre-insert rule, 409 when the id exists with other content,
+    else the outcome (``created=False`` for an idempotent replay). Used by the pipeline's
+    shadow transport to compare the in-process path with an HTTP publish."""
+    replay, body, _mw, _producer, _row, _repo, stored_digest = await _replay_or_check(cmd)
+    if replay is not None:
+        return replay
+    if stored_digest is not None:
+        raise intelligence_conflict(body["intelligence_id"])
+    return PublishOutcome(True, body["intelligence_id"])
+
+
+async def publish_intelligence(cmd: PublishIntelligence) -> PublishOutcome:
+    """POST /v1/intelligence. Raises domain errors (422 / 403 / 409 / 503)."""
+    replay, body, market_wide, producer, row, repo, _digest = await _replay_or_check(cmd)
+    if replay is not None:
+        return replay
+    record_id = body["intelligence_id"]
     result = await repo.insert(row)  # ConflictError -> 409 (alt_agi.api.errors)
     if result == "exists":
         return PublishOutcome(False, record_id, await repo.get_by_id(record_id))

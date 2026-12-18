@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import Literal
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -130,6 +131,14 @@ class Settings(BaseSettings):
     # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
     # occupy the default executor used by API request handlers.
     PIPELINE_EXECUTOR_WORKERS: int = 4
+    # How the pipeline reaches alt-agi's own use cases (refactoring plan step 16):
+    #   http      — REST over API_URL with the pipeline token (historical behaviour, default)
+    #   inprocess — the same services called directly as the pipeline principal (no hop)
+    #   both      — shadow: HTTP stays authoritative; every read / analytics call is
+    #               mirrored in-process and every intelligence publish is preflighted
+    #               in-process (no second write); differences are logged and counted in
+    #               altagi_pipeline_transport_mismatches_total.
+    PIPELINE_TRANSPORT: Literal["http", "inprocess", "both"] = "http"
     # Trading environments whose CANDIDATES snapshots the pipeline polls (comma list of
     # paper|live). Must match the pipeline principal's token environments — a principal
     # restricted to ["paper"] gets 403 on every live poll otherwise.

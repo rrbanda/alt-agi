@@ -10,7 +10,7 @@
     "alt_agi/contracts/experiments.py": 16.02,
     "alt_agi/mcp_server/server.py": 0.0,
     "alt_agi/pipeline/deterministic.py": 0.0,
-    "alt_agi/pipeline/runner.py": 17.22,
+    "alt_agi/pipeline/runner.py": 17.26,
     "alt_agi/storage/experiment_loop.py": 13.62
   },
   "functions_cc_ge_threshold": {

@@ -164,6 +164,13 @@ BACKEND_DECISION_IMPORTS = _get_or_create(
     "(stored, exists, empty, unavailable, error)",
     ("outcome",),
 )
+PIPELINE_TRANSPORT_MISMATCHES = _get_or_create(
+    Counter,
+    "altagi_pipeline_transport_mismatches",
+    "PIPELINE_TRANSPORT=both: calls whose in-process result differed from the "
+    "authoritative HTTP result, by method and route template",
+    ("method", "route"),
+)
 AGENT_OVER_TOKEN_CAP = _get_or_create(
     Counter,
     "altagi_agent_runs_over_token_cap",

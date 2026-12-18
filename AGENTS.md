@@ -237,6 +237,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | `90` | circuit breaker per CANDIDATES chain |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | `pipeline-runner-01` | |
 | `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `4` | dedicated thread pool |
+| `ALT_AGI_PIPELINE_TRANSPORT` | `http` | how the pipeline calls alt-agi's own use cases: `http` (REST over `API_URL`), `inprocess` (services called directly as the pipeline principal, same rules), `both` (HTTP authoritative + in-process shadow comparison, `altagi_pipeline_transport_mismatches_total`) |
 | `ALT_AGI_PIPELINE_ENVIRONMENTS` | `paper` | comma list of paper\|live polled for CANDIDATES (must fit the pipeline token's environments) |
 | `ALT_AGI_PIPELINE_NEMOTRON_URL` | `""` | optional Nemotron Decision classifier; keyword fallback |
 | `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `0.75` | |

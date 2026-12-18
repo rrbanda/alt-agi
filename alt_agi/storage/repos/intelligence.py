@@ -61,6 +61,16 @@ _INTEL_COLS = [
 _INTEL_JSON_FIELDS = ("input_snapshot_ids", "evidence", "findings", "metrics", "typed_output", "limitations")
 
 
+def intelligence_conflict(intel_id: str) -> ConflictError:
+    """The 409 for an existing intelligence id with different content."""
+    return ConflictError(
+        intel_id,
+        f"Intelligence record {intel_id!r} already exists with different content "
+        "(intelligence records are immutable; publish a new intelligence_id "
+        "with supersedes_id to revise it)",
+    )
+
+
 class IntelligenceRepo:
     def __init__(self, db: DuckDatabase) -> None:
         self._db = db
@@ -122,12 +132,7 @@ class IntelligenceRepo:
                 db,
                 lookup=("SELECT content_digest FROM intelligence WHERE intelligence_id=?", intel_id),
                 is_same=lambda digest: digest == content_digest,
-                conflict=lambda: ConflictError(
-                    intel_id,
-                    f"Intelligence record {intel_id!r} already exists with different content "
-                    "(intelligence records are immutable; publish a new intelligence_id "
-                    "with supersedes_id to revise it)",
-                ),
+                conflict=lambda: intelligence_conflict(intel_id),
                 insert=_insert,
             )
 

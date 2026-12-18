@@ -28,10 +28,11 @@ from datetime import datetime, UTC
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-import httpx
+import httpx  # noqa: F401  (tests patch runner.httpx.AsyncClient)
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
+from alt_agi.pipeline.transport import HTTP_OK, api_get
 
 # Environment label for PUBLIC_OBSERVATION records that are not tied to an account
 PUBLIC_DATA_ENVIRONMENT = "public"
@@ -195,40 +196,41 @@ async def _run_premarket_scan_if_needed(today: str, base: str, token: str) -> No
 
     # Quick idempotency check via API — avoid re-running if another process already published
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(
-                f"{base}/v1/intelligence",
-                params={
-                    "typed_output_type": "PremktScanResult",
-                    "strategy_id": MARKET_WIDE_STRATEGY_ID,
-                    "environment": PUBLIC_DATA_ENVIRONMENT,  # same context the scan is written under
-                    "session_date": today,
-                    "exclude_expired": "true",
-                    "limit": "1",
-                },
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            items = r.json().get("items") if r.status_code == 200 else None
-            if items:
-                from alt_agi.adapters.tradingview_screener import scan_filters_look_broken  # noqa: PLC0415
+        status, data = await api_get(
+            base,
+            {"Authorization": f"Bearer {token}"},
+            "/v1/intelligence",
+            {
+                "typed_output_type": "PremktScanResult",
+                "strategy_id": MARKET_WIDE_STRATEGY_ID,
+                "environment": PUBLIC_DATA_ENVIRONMENT,  # same context the scan is written under
+                "session_date": today,
+                "exclude_expired": "true",
+                "limit": "1",
+            },
+            10,
+        )
+        items = data.get("items") if status == HTTP_OK else None
+        if items:
+            from alt_agi.adapters.tradingview_screener import scan_filters_look_broken  # noqa: PLC0415
 
-                prev = items[0]
-                prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
-                prev_min_price = float((prev.get("metrics") or {}).get("min_price") or 5.0)
-                prev_slot = (prev.get("metrics") or {}).get("scan_slot", "early")
-                if (
-                    prev.get("status") == "COMPLETE"
-                    and not scan_filters_look_broken(
-                        prev_candidates,
-                        min_price=prev_min_price,
-                    )
-                    and (slot == "early" or prev_slot == "late")
-                ):
-                    _last_premarket_scan_date = f"{today}:{prev_slot}"
-                    logger.debug("pipeline: premarket-scan already published session=%s", today)
-                    return
-                # Existing record fails the quality gate — fall through; the
-                # runner supersedes it with a fresh scan.
+            prev = items[0]
+            prev_candidates = (prev.get("typed_output") or {}).get("candidates", [])
+            prev_min_price = float((prev.get("metrics") or {}).get("min_price") or 5.0)
+            prev_slot = (prev.get("metrics") or {}).get("scan_slot", "early")
+            if (
+                prev.get("status") == "COMPLETE"
+                and not scan_filters_look_broken(
+                    prev_candidates,
+                    min_price=prev_min_price,
+                )
+                and (slot == "early" or prev_slot == "late")
+            ):
+                _last_premarket_scan_date = f"{today}:{prev_slot}"
+                logger.debug("pipeline: premarket-scan already published session=%s", today)
+                return
+            # Existing record fails the quality gate — fall through; the
+            # runner supersedes it with a fresh scan.
     except Exception:
         pass  # network error — proceed and let the runner's idempotency check handle it
 
@@ -560,28 +562,29 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
     """CANDIDATES snapshots for a session across the configured environments (fixtures excluded)."""
     snapshots: list[dict] = []
     seen: set[str] = set()
-    async with httpx.AsyncClient(timeout=15) as client:
-        for env in settings.pipeline_environments:
-            resp = await client.get(
-                f"{base}/v1/snapshots",
-                params={
-                    "snapshot_type": "CANDIDATES",
-                    "session_date": session_date,
-                    "environment": env,
-                    "limit": "10",
-                    # producer filter in SQL (before limit): untrusted rows cannot
-                    # crowd trusted ones out of the page
-                    "trusted_candidate_producers": "true",
-                },
-                headers=headers,
-            )
-            if resp.status_code != 200:
-                raise RuntimeError(f"snapshots list returned HTTP {resp.status_code}")
-            for snap in resp.json().get("items", []):
-                # PUBLIC_OBSERVATION snapshots appear under every environment — keep once
-                if snap.get("snapshot_id") not in seen:
-                    seen.add(snap.get("snapshot_id"))
-                    snapshots.append(snap)
+    for env in settings.pipeline_environments:
+        status, data = await api_get(
+            base,
+            headers,
+            "/v1/snapshots",
+            {
+                "snapshot_type": "CANDIDATES",
+                "session_date": session_date,
+                "environment": env,
+                "limit": "10",
+                # producer filter in SQL (before limit): untrusted rows cannot
+                # crowd trusted ones out of the page
+                "trusted_candidate_producers": "true",
+            },
+            15,
+        )
+        if status != HTTP_OK:
+            raise RuntimeError(f"snapshots list returned HTTP {status}")
+        for snap in data.get("items", []):
+            # PUBLIC_OBSERVATION snapshots appear under every environment — keep once
+            if snap.get("snapshot_id") not in seen:
+                seen.add(snap.get("snapshot_id"))
+                snapshots.append(snap)
     return await _trusted_candidates(snapshots)
 
 
@@ -741,22 +744,23 @@ async def _ranking_exists(snap: dict[str, Any], base: str, headers: dict[str, st
     snap_id = snap.get("snapshot_id", "")
     content_digest = snap.get("content_digest", "")
     snap_ctx = snap.get("context") or {}
-    async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(
-            f"{base}/v1/intelligence",
-            params={
-                "typed_output_type": "CandidateRanking",
-                "strategy_id": snap_ctx.get("strategy_id", ""),
-                "environment": snap_ctx.get("environment", settings.ENVIRONMENT),
-                "session_date": session_date,
-                "exclude_expired": "false",
-                "limit": "200",
-            },
-            headers=headers,
-        )
-    if r.status_code != 200:
-        raise RuntimeError(f"intelligence list returned HTTP {r.status_code}")
-    items = r.json().get("items", [])
+    status, data = await api_get(
+        base,
+        headers,
+        "/v1/intelligence",
+        {
+            "typed_output_type": "CandidateRanking",
+            "strategy_id": snap_ctx.get("strategy_id", ""),
+            "environment": snap_ctx.get("environment", settings.ENVIRONMENT),
+            "session_date": session_date,
+            "exclude_expired": "false",
+            "limit": "200",
+        },
+        10,
+    )
+    if status != HTTP_OK:
+        raise RuntimeError(f"intelligence list returned HTTP {status}")
+    items = data.get("items", [])
     if len(items) >= 200:
         logger.warning(
             "pipeline: ranking lookup returned 200 records for session=%s — list may be "

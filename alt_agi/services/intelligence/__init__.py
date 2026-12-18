@@ -25,6 +25,7 @@ from alt_agi.services.intelligence.publish import (
     check_supersession,
     intelligence_row,
     may_supersede,
+    preflight_intelligence,
     publish_intelligence,
     stamp_market_wide,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "normalized_record",
     "parse_known_at",
     "parse_ts",
+    "preflight_intelligence",
     "premarket_scan",
     "publish_intelligence",
     "skill_coverage",

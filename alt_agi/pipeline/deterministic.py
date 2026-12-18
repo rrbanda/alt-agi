@@ -28,6 +28,7 @@ import httpx
 
 from alt_agi.contracts.core import SourceType
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
+from alt_agi.pipeline.transport import Transport, build_transport, run_recorder
 
 logger = logging.getLogger(__name__)
 
@@ -607,27 +608,26 @@ class DeterministicSkillRunner:
         nemotron_confidence_threshold: float = 0.75,
         deadline: float | None = None,
         extractor: Any | None = _EXTRACTOR_FROM_SETTINGS,
+        transport: Transport | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
         # time.monotonic() instant after which nothing may be published (circuit breaker).
         self._deadline = deadline
         self._cancelled = threading.Event()
-        self._headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        }
         self._ctx = strategy_context
         self._session_date = session_date
         self._timeout = timeout
         self._nemotron = nemotron
         self._nemotron_threshold = nemotron_confidence_threshold
+        # REST-shaped calls into alt-agi: HTTP, in-process or both (ALT_AGI_PIPELINE_TRANSPORT).
+        self._transport: Transport = transport or build_transport(base_url, token, timeout)
         # ── LLM extractor hook (shadow only; alt_agi/extractors) ──────────────
         # Default: built from settings (None unless ALT_AGI_EXTRACTOR_ENABLED=true).
         # Pass extractor=None to force-disable, or an Extractor instance in tests.
         if extractor is _EXTRACTOR_FROM_SETTINGS:
             from alt_agi.extractors.factory import build_pipeline_extractor  # noqa: PLC0415
 
-            extractor = build_pipeline_extractor(base_url, token)
+            extractor = build_pipeline_extractor(base_url, token, recorder=run_recorder(base_url, token))
         self._extractor = extractor
 
     # Read paths that apply environment isolation server-side. Without an
@@ -636,15 +636,12 @@ class DeterministicSkillRunner:
     _ISOLATED_READ_PATHS = ("/v1/intelligence", "/v1/snapshots")
 
     def _get(self, path: str, params: dict | None = None) -> dict[str, Any]:
-        url = f"{self._base}{path}"
         params = dict(params or {})
         if path in self._ISOLATED_READ_PATHS and "environment" not in params:
             env = self._ctx.get("environment")
             if env:
                 params["environment"] = env
-        resp = httpx.get(url, headers=self._headers, params=params, timeout=self._timeout)
-        resp.raise_for_status()
-        return resp.json()
+        return self._transport.get(path, params)
 
     def _supersedable(self, prev: dict[str, Any], skill_name: str) -> bool:
         """alt-agi only accepts supersession within one (strategy, environment, skill)
@@ -708,12 +705,7 @@ class DeterministicSkillRunner:
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         self._check_publish_allowed(path)
-        url = f"{self._base}{path}"
-        resp = httpx.post(url, headers=self._headers, json=body, timeout=self._timeout)
-        if not resp.is_success:
-            logger.error("pipeline: POST %s failed %d: %s", path, resp.status_code, resp.text[:500])
-        resp.raise_for_status()
-        return resp.json()
+        return self._transport.post(path, body)
 
     def _publish_fixed_id(self, record: dict[str, Any]) -> dict[str, Any]:
         """POST a record whose intelligence_id is fixed per session (regime, catalysts).
