@@ -15,7 +15,8 @@ from typing import Any
 
 from alt_agi.storage.duckdb_database import DuckDatabase
 
-logger = logging.getLogger(__name__)
+# Kept on the historical logger name (the query used to run in the router).
+logger = logging.getLogger("alt_agi.api.quarantine")
 
 
 @dataclass(frozen=True)

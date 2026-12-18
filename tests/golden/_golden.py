@@ -12,7 +12,7 @@ written deliberately.
 
 Normalisation is deliberately minimal. The golden harness freezes every clock the
 code under test reads (``pipeline.deterministic._now_utc``,
-``storage.duckdb_repositories._now_utc`` — which assigns ``recorded_at`` —,
+``storage.repos.common.now_utc`` — which assigns ``recorded_at`` —,
 ``pipeline.catalyst_veto.datetime``), so server timestamps are deterministic too.
 Only the values below are replaced with a placeholder:
 """

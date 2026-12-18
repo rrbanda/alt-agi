@@ -12,7 +12,7 @@ upstream providers are replaced by fixed recorded-shape responses:
   2026-12-16 payloads)
 
 Every clock is frozen per step (``pipeline.deterministic._now_utc`` and
-``storage.duckdb_repositories._now_utc``, which assigns ``recorded_at``), so record
+``storage.repos.common.now_utc``, which assigns ``recorded_at``), so record
 ids, ``recorded_at`` and content digests are reproducible.
 """
 from __future__ import annotations
@@ -104,7 +104,7 @@ def frozen(at: datetime) -> Iterator[None]:
     _SQL_NOW[0] = at
     try:
         with patch("alt_agi.pipeline.deterministic._now_utc", return_value=at), \
-             patch("alt_agi.storage.duckdb_repositories._now_utc", return_value=at):
+             patch("alt_agi.storage.repos.common.now_utc", return_value=at):
             yield
     finally:
         _SQL_NOW[0] = None
