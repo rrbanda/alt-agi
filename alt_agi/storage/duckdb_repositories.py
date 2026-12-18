@@ -19,6 +19,7 @@ from typing import Any, cast
 import duckdb
 
 from alt_agi.contracts.core import MARKET_WIDE_TYPED_OUTPUT_TYPES
+from alt_agi.contracts.errors import Conflict
 from alt_agi.storage.digests import (
     experiment_digest,
     experiment_result_digest,
@@ -28,12 +29,15 @@ from alt_agi.storage.digests import (
 from alt_agi.storage.duckdb_database import DuckDatabase
 
 
-class ConflictError(Exception):
-    """Raised when a record with the same ID but different content already exists."""
+class ConflictError(Conflict):
+    """Raised when a record with the same ID but different content already exists.
+
+    A domain ``Conflict``: an uncaught one becomes HTTP 409 ``{"detail": str(exc)}``
+    (alt_agi.api.errors)."""
 
     def __init__(self, record_id: str, message: str | None = None):
         self.record_id = record_id
-        super().__init__(message or f"Conflicting record identity: {record_id}")
+        super().__init__(detail=message or f"Conflicting record identity: {record_id}")
 
 
 # ── Environment isolation ─────────────────────────────────────────────────────

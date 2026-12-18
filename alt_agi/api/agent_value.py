@@ -23,6 +23,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier.value import agent_value
 from alt_agi.api.agent_runs import principal_environments
 from alt_agi.api.auth import enforce_record_access, require_token
@@ -179,7 +180,7 @@ async def _finding_for_filer(finding_id: str, principal) -> dict:
     _require_issue_filer(principal)
     row = await AgentFindingsRepo(get_duck()).get(finding_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     _enforce_finding(principal, row)
     return row
 
@@ -226,7 +227,7 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
     )
     if issue is None:
         await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 404)
-        raise HTTPException(status_code=404, detail=f"no issue recorded for finding {finding_id!r}")
+        raise NotFound(detail=f"no issue recorded for finding {finding_id!r}")
     await _audit(request, principal, {"finding_id": finding_id, **body.model_dump()}, 200)
     return {"issue": issue, "finding": await AgentFindingsRepo(get_duck()).get(finding_id)}
 
@@ -235,7 +236,7 @@ async def issue_state(finding_id: str, body: IssueState, request: Request, princ
 async def get_finding(finding_id: str, _auth=Depends(require_token)) -> dict:
     row = await AgentFindingsRepo(get_duck()).get(finding_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     _enforce_finding(_auth, row)
     row["issue"] = await AgentFindingsRepo(get_duck()).get_issue(finding_id)
     return row
@@ -259,7 +260,7 @@ async def review_finding(finding_id: str, body: FindingReview, principal=Depends
         actioned_ref=(body.actioned_ref or "").strip() or None,
     )
     if row is None:
-        raise HTTPException(status_code=404, detail=f"finding {finding_id!r} not found")
+        raise NotFound(detail=f"finding {finding_id!r} not found")
     return row
 
 

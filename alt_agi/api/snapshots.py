@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import ValidationError
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.api.provenance import (
     evidence_source_error,
@@ -19,7 +20,6 @@ from alt_agi.contracts.core import SnapshotType, SourceSnapshot
 from alt_agi.storage.duckdb_database import SESSION_DATE_INFERRED_TYPES, get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
-    ConflictError,
     SnapshotRepo,
     isolation_description,
 )
@@ -213,10 +213,7 @@ async def create_snapshot(
     row["produced_by"] = getattr(_auth, "name", None)
 
     repo = _repo()
-    try:
-        result = await repo.insert(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await repo.insert(row)  # ConflictError -> 409 (alt_agi.api.errors)
 
     stored = await repo.get_by_id(snapshot_id)
     if result == "exists":
@@ -307,7 +304,7 @@ async def get_snapshot(snapshot_id: str, _auth=Depends(require_token)) -> dict:
     repo = _repo()
     row = await repo.get_by_id(snapshot_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
+        raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     return row

@@ -11,13 +11,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from pydantic import BaseModel, ValidationError
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import enforce_record_access, require_token
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, EvidenceEntry, IntelligenceRecord
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import (
     ENVIRONMENT_BOUND_SOURCE_TYPES,
     MARKET_WIDE_TYPED_OUTPUT_TYPES,
-    ConflictError,
     IntelligenceRepo,
     SnapshotRepo,
     is_market_wide,
@@ -637,10 +637,7 @@ async def create_intelligence(
         if sup_errors:
             raise HTTPException(status_code=422, detail={"errors": sup_errors})
 
-    try:
-        result = await intel_repo.insert(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await intel_repo.insert(row)  # ConflictError -> 409 (alt_agi.api.errors)
 
     if result == "exists":
         existing = await intel_repo.get_by_id(body["intelligence_id"])
@@ -865,7 +862,7 @@ async def get_intelligence(intelligence_id: str, _auth=Depends(require_token)) -
     repo = _intel_repo()
     row = await repo.get_by_id(intelligence_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"Intelligence record {intelligence_id!r} not found")
+        raise NotFound(detail=f"Intelligence record {intelligence_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(_auth, ctx.get("source_type"), ctx.get("environment"))
     from alt_agi.api.copilot import copilot_answer_readable  # noqa: PLC0415

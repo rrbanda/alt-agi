@@ -38,6 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier import copilot, service
 from alt_agi.api import ratelimit
 from alt_agi.api.auth import Principal, enforce_environment, require_token
@@ -291,7 +292,7 @@ async def _answer(run_id: str) -> dict[str, Any] | None:
 async def get_copilot_request(request_id: str, principal: Principal = Depends(require_token)) -> dict:
     row = await AgentRunRepo(get_duck()).get_by_request(trigger=service.COPILOT_TRIGGER, request_id=request_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"copilot request {request_id!r} not found")
+        raise NotFound(detail=f"copilot request {request_id!r} not found")
     if not _may_read(principal, row):
         raise _forbidden(principal, "only the requester, ALT_AGI_COPILOT_PRINCIPALS or admin may read copilot requests")
     args = args_raw if isinstance(args_raw := row.get("args"), dict) else {}

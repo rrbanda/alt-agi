@@ -86,6 +86,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from alt_agi.config import KNOWN_DEFAULT_TOKENS, settings
+from alt_agi.contracts.errors import Forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -410,10 +411,7 @@ async def _audit_params(request: Request) -> dict[str, Any]:
 
 def _enforce(request: Request, principal: Principal, scope: str) -> None:
     if not principal.has(scope):
-        raise HTTPException(
-            status_code=403,
-            detail={"error": "INSUFFICIENT_SCOPE", "required_scope": scope, "principal": principal.name},
-        )
+        raise Forbidden({"error": "INSUFFICIENT_SCOPE", "required_scope": scope, "principal": principal.name})
 
 
 def _environment_forbidden(principal: Principal, what: str) -> HTTPException:

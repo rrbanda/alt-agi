@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.api.auth import require_scope
 from alt_agi.api.provenance import forbid_agent_principal
-from alt_agi.extractors.store import ExtractorRunConflict, ExtractorRunRepo
+from alt_agi.extractors.store import ExtractorRunRepo
 from alt_agi.extractors.tasks import TASKS
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -65,10 +65,7 @@ async def record_run(body: ExtractorRunIn, _p=Depends(require_scope("write"))) -
         raise HTTPException(422, detail="valid runs must include parsed output")
     if not body.valid and not body.error:
         raise HTTPException(422, detail="invalid runs must include an error")
-    try:
-        result = await ExtractorRunRepo(get_duck()).insert(row)
-    except ExtractorRunConflict as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
+    result = await ExtractorRunRepo(get_duck()).insert(row)  # ExtractorRunConflict -> 409 (alt_agi.api.errors)
     return {"run_id": body.run_id, "created": result == "created"}
 
 

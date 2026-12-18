@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as _Request
 
+from alt_agi.api.errors import register_exception_handlers
 from alt_agi.config import settings
 
 # ---------------------------------------------------------------------------
@@ -416,6 +417,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
 )
+
+# Domain exceptions (ConflictError, Forbidden, ...) -> HTTP, in one place.
+register_exception_handlers(app)
 
 # Rate limiting — per-principal limits on upstream-provider fan-out endpoints only.
 # Applied as router dependencies below (see alt_agi/api/ratelimit.py).

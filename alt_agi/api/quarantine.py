@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.api.auth import require_token
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -120,7 +121,7 @@ async def quarantine_snapshot(
 
     orig = await db.run_async(_get_source_type)
     if orig is None:
-        raise HTTPException(status_code=404, detail=f"Snapshot {snapshot_id!r} not found")
+        raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
 
     outcome = await _quarantine_record(snapshot_id, "snapshot", reason, orig, note)
     return {

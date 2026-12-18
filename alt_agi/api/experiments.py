@@ -39,6 +39,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from alt_agi.contracts.errors import EnvironmentForbidden, NotFound
 from alt_agi.analytics.experiment_eval import (
     build_evaluation_plan,
     changed_params,
@@ -83,11 +84,10 @@ from alt_agi.contracts.experiments import (
     reference_corner,
 )
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.duckdb_repositories import ConflictError, ExperimentRepo
+from alt_agi.storage.duckdb_repositories import ExperimentRepo
 from alt_agi.storage.experiment_loop import (
     CatalogChanged,
     ExperimentLoopRepo,
-    LifecycleError,
     QueueFull,
     RunLimit,
 )
@@ -244,10 +244,7 @@ async def put_catalog(body: dict[str, Any], principal=Depends(require_token)) ->
         catalog = ExperimentCatalog.model_validate(body)
     except ValidationError as exc:
         raise _validation_422(exc) from None
-    try:
-        out = await _loop().put_catalog(catalog.model_dump(mode="json"), name)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    out = await _loop().put_catalog(catalog.model_dump(mode="json"), name)  # ConflictError -> 409
     return JSONResponse(status_code=201 if out["created"] else 200, content=out)
 
 
@@ -381,9 +378,7 @@ async def create_experiment(body: dict[str, Any], _auth=Depends(require_token)):
             enforce_agent_limits=is_agent_principal(producer),
             max_queued=settings.EXPERIMENT_MAX_QUEUED,
             max_per_run=_max_per_run(body.get("producer_run_id")),
-        )
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        )  # ConflictError -> 409 (alt_agi.api.errors)
     except QueueFull as exc:
         raise HTTPException(
             status_code=409,
@@ -705,7 +700,7 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         raise _validation_422(exc) from None
     exp = await _loop().get(experiment_id, include_claim=True)
     if exp is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     phase = exp.get("phase") or "primary"
     if posted.phase is not None and posted.phase.value != phase:
         raise HTTPException(
@@ -753,27 +748,24 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal=Depe
         fidelity=fidelity,
         name=name,
     )
-    try:
-        out = await _loop().record_result(
-            experiment_id,
-            claim_id=posted.claim_id,
-            phase=phase,
-            result=result,
-            verdict=evaluation["verdict"],
-            provisional_gaps=provisional_reasons or None,
-            replication_blockers=replication_blockers or None,
-            mode_verdicts=ev["mode_verdicts"],
-            plan_pins={
-                "primary_engine_ref": posted.engine_ref,
-                "baseline_digest": posted.baseline_digest,
-                "primary_engine_digest": posted.engine_digest if engine_digest_ok else None,
-            }
-            if phase == "primary"
-            else None,
-            sensitivity=ev["sensitivity"],
-        )
-    except (ConflictError, LifecycleError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    out = await _loop().record_result(
+        experiment_id,
+        claim_id=posted.claim_id,
+        phase=phase,
+        result=result,
+        verdict=evaluation["verdict"],
+        provisional_gaps=provisional_reasons or None,
+        replication_blockers=replication_blockers or None,
+        mode_verdicts=ev["mode_verdicts"],
+        plan_pins={
+            "primary_engine_ref": posted.engine_ref,
+            "baseline_digest": posted.baseline_digest,
+            "primary_engine_digest": posted.engine_digest if engine_digest_ok else None,
+        }
+        if phase == "primary"
+        else None,
+        sensitivity=ev["sensitivity"],
+    )  # ConflictError / LifecycleError -> 409 (alt_agi.api.errors)
     payload = {
         "created": out["created"],
         "result_id": result["result_id"],
@@ -869,18 +861,15 @@ async def _forward_result(experiment_id: str, exp: dict[str, Any], posted: Runne
         name=name,
     )
     result["acceptance_met"] = transition == "FORWARD_CONFIRMED"
-    try:
-        out = await _loop().record_forward_result(
-            experiment_id,
-            claim_id=posted.claim_id,
-            result=result,
-            verdict=evaluation["verdict"],
-            mode_verdicts=ev["mode_verdicts"],
-            transition=transition,
-            days=days,
-        )
-    except (ConflictError, LifecycleError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    out = await _loop().record_forward_result(
+        experiment_id,
+        claim_id=posted.claim_id,
+        result=result,
+        verdict=evaluation["verdict"],
+        mode_verdicts=ev["mode_verdicts"],
+        transition=transition,
+        days=days,
+    )  # ConflictError / LifecycleError -> 409 (alt_agi.api.errors)
     payload = {
         "created": out["created"],
         "result_id": result["result_id"],
@@ -905,13 +894,9 @@ async def runner_failure(experiment_id: str, body: dict[str, Any], principal=Dep
     except ValidationError as exc:
         raise _validation_422(exc) from None
     if await _loop().get(experiment_id) is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
-    try:
-        return await _loop().record_failure(
-            experiment_id, posted.claim_id, posted.error, settings.EXPERIMENT_MAX_ATTEMPTS
-        )
-    except LifecycleError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
+    # LifecycleError -> 409 (alt_agi.api.errors)
+    return await _loop().record_failure(experiment_id, posted.claim_id, posted.error, settings.EXPERIMENT_MAX_ATTEMPTS)
 
 
 # ── promotion ────────────────────────────────────────────────────────────────
@@ -993,9 +978,8 @@ async def _transition(coro):
     try:
         return await coro
     except KeyError:
-        raise HTTPException(status_code=404, detail="Experiment not found") from None
-    except LifecycleError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise NotFound(detail="Experiment not found") from None
+    # LifecycleError -> 409 (alt_agi.api.errors)
 
 
 @router.post("/{experiment_id}/promotion-pr")
@@ -1071,7 +1055,7 @@ async def add_experiment_result(experiment_id: str, body: dict[str, Any], _auth=
     repo = _repo()
     spec = await repo.get_spec(experiment_id)
     if spec is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
 
     result_id = body.get("result_id")
     if not result_id:
@@ -1090,9 +1074,8 @@ async def add_experiment_result(experiment_id: str, body: dict[str, Any], _auth=
     if source_type not in valid_source_types:
         errors.append(f"source_type must be one of {sorted(valid_source_types)}, got {source_type!r}")
     elif not _result_visible(_auth, source_type):
-        raise HTTPException(
-            status_code=403,
-            detail={
+        raise EnvironmentForbidden(
+            {
                 "error": "ENVIRONMENT_FORBIDDEN",
                 "principal": getattr(_auth, "name", None),
                 "detail": f"{source_type} results are outside this principal's environments",
@@ -1156,10 +1139,7 @@ async def add_experiment_result(experiment_id: str, body: dict[str, Any], _auth=
         "source_type": source_type,
         "result": result,
     }
-    try:
-        status = await repo.insert_result(row)
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    status = await repo.insert_result(row)  # ConflictError -> 409
     return {"created": status == "created", "result_id": result_id, "comparison": comparison}
 
 
@@ -1244,7 +1224,7 @@ async def get_experiment_proof(
     loop = _loop()
     exp = await loop.get(experiment_id)
     if exp is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     ids = [exp.get("primary_result_id"), exp.get("replication_result_id"), *forward_result_ids(exp)]
     results = {
         rid: r
@@ -1269,6 +1249,6 @@ async def get_experiment_proof(
 async def get_experiment(experiment_id: str, _auth=Depends(require_token)) -> dict:
     spec = await _loop().get(experiment_id)
     if spec is None:
-        raise HTTPException(status_code=404, detail=f"Experiment {experiment_id!r} not found")
+        raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     results = [r for r in await _repo().list_results(experiment_id) if _result_visible(_auth, r.get("source_type"))]
     return {"spec": spec, "results": results}

@@ -14,6 +14,8 @@ from typing import Any, cast
 
 import duckdb
 
+from alt_agi.contracts.errors import Conflict
+
 EXTRACTOR_RUNS_DDL = [
     """
     CREATE TABLE IF NOT EXISTS extractor_runs (
@@ -63,8 +65,8 @@ _COLUMNS = (
 _HEAVY = ("input", "raw_response", "params")
 
 
-class ExtractorRunConflict(Exception):
-    pass
+class ExtractorRunConflict(Conflict):
+    """Same run_id, different content: uncaught it becomes HTTP 409 (alt_agi.api.errors)."""
 
 
 def migration_6_extractor_runs(conn: duckdb.DuckDBPyConnection) -> None:

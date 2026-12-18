@@ -37,6 +37,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from alt_agi.config import settings
+from alt_agi.contracts.errors import AgentWriteForbidden
 
 # Typed outputs an agent principal may publish. Everything else (MarketRegimeAssessment,
 # CatalystAssessment, CandidateRanking, PremktScanResult, TradeSignal,
@@ -92,9 +93,8 @@ def forbid_agent_principal(principal: Any, what: str) -> None:
     """403 when an agent principal attempts an observation write (rule 5)."""
     name = getattr(principal, "name", None)
     if is_agent_principal(name):
-        raise HTTPException(
-            status_code=403,
-            detail={
+        raise AgentWriteForbidden(
+            {
                 "error": "AGENT_WRITE_FORBIDDEN",
                 "principal": name,
                 "detail": f"agent principals may not write {what}; agents publish advisory "

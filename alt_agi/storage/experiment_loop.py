@@ -44,6 +44,7 @@ from alt_agi.contracts.experiments import (
 from alt_agi.market_calendar import ET, next_trading_day, previous_trading_day, session_close_et
 from alt_agi.storage.digests import experiment_digest, experiment_result_digest
 from alt_agi.storage.duckdb_database import DuckDatabase
+from alt_agi.contracts.errors import Conflict
 from alt_agi.storage.duckdb_repositories import ConflictError
 
 ACTIVE_STATUSES = ("QUEUED", "RUNNING")
@@ -208,8 +209,9 @@ class CatalogChanged(Exception):
     pass
 
 
-class LifecycleError(Exception):
-    """Invalid transition (→ 409) — message says why."""
+class LifecycleError(Conflict):
+    """Invalid transition — message says why. A domain ``Conflict``: uncaught it becomes
+    HTTP 409 ``{"detail": str(exc)}`` (alt_agi.api.errors)."""
 
 
 def _now() -> datetime:

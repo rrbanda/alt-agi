@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from alt_agi.contracts.errors import NotFound
 from alt_agi.agent_tier import service
 from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
@@ -101,7 +102,7 @@ async def list_agent_runs(
 async def get_agent_run(run_id: str, _auth=Depends(require_token)) -> dict:
     row = await AgentRunRepo(get_duck()).get(run_id)
     if row is None:
-        raise HTTPException(status_code=404, detail=f"agent run {run_id!r} not found")
+        raise NotFound(detail=f"agent run {run_id!r} not found")
     enforce_environment(_auth, run_environment(row))
     from alt_agi.agent_tier.copilot import redact_run  # noqa: PLC0415
 
