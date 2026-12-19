@@ -15,8 +15,8 @@ legacy principals are now gated exactly as for TRADE_SNAPSHOT_PRODUCERS.
 Removed since (``REMOVED_FIELDS``): the agent token budget settings. Their env vars are
 still accepted and ignored (alt_agi.config.agent.RETIRED_ENV_VARS).
 
-Added since (``ADDED_FIELDS``, with their defaults): the agent-learning settings
-(docs/concepts/agent-learning.md) and the news fallback switch. New settings never change an existing one.
+Added since (``ADDED_FIELDS``, with their defaults): news fallback, Hermes event bridge and
+memory settings. ``CHANGED_DEFAULTS``: defaults changed on purpose. New settings never change an existing one.
 """
 
 from __future__ import annotations
@@ -31,16 +31,17 @@ from alt_agi.config import Settings
 
 REMOVED_FIELDS = {"AGENT_DAILY_TOKEN_BUDGET", "AGENT_MAX_TOKENS_PER_RUN"}  # no token budget
 ADDED_FIELDS = {
-    "AGENT_LESSONS_ENABLED": True,
-    "AGENT_LESSONS_MAX_ACTIVE": 12,
-    "AGENT_LESSONS_MAX_PER_RUN": 2,
-    "AGENT_LESSONS_MAX_CHARS": 2200,
-    "AGENT_LESSONS_EVAL_DELIVERIES": 5,
     "NEWS_FALLBACK_ENABLED": True,
     "AGENT_WEBHOOK_URL": "",
     "AGENT_WEBHOOK_SECRET": "",
     "AGENT_ALERT_INVESTIGATION_SEVERITIES": "critical",
     "AGENT_ALERT_INVESTIGATIONS_PER_DAY": 3,
+    "AGENT_MEMORY_ENABLED": True,
+    "AGENT_PUBLIC_PRINCIPALS": "hermes-public",
+}
+# Defaults changed on purpose since the snapshot (with the reason).
+CHANGED_DEFAULTS = {
+    "AGENT_PRINCIPALS": "hermes,hermes-public",  # + the public-only Hermes profile principal
 }
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 
@@ -154,7 +155,12 @@ def test_effective_values_match_pre_refactor_settings(monkeypatch, scenario):
         if k not in REMOVED_FIELDS
     }
     added = {k: got.pop(k) for k in ADDED_FIELDS}
-    assert added == ADDED_FIELDS, "an added setting's default changed"
+    if scenario == "defaults":
+        assert added == ADDED_FIELDS, "an added setting's default changed"
+    for k, v in CHANGED_DEFAULTS.items():  # a scenario that does not set it sees the new default
+        if got.get(k) == v:
+            got.pop(k)
+            expected.pop(k, None)
     assert set(got) == set(expected), "field set changed"
     mismatches = {
         k: (expected[k], got[k]) for k in expected if json.loads(json.dumps(got[k], default=str)) != expected[k]

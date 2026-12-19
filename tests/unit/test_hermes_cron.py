@@ -19,6 +19,8 @@ def test_repo_job_file_is_valid_and_spaced():
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and event.body()["paused"] is True
     assert "subject=" in event.prompt
+    public = {j.skills[0] for j in all_jobs if j.profile == "altagi-public"}
+    assert public == {"premarket-check", "regime-review", "catalyst-review"}
     assert all(j.skills[1] == "altagi-context" and j.timezone == "America/New_York" for j in jobs)
     assert all("begin_run" in j.prompt and "end_run" in j.prompt for j in jobs)
     minutes = sorted(int(j.schedule.split()[1]) * 60 + int(j.schedule.split()[0]) for j in jobs)
@@ -77,3 +79,6 @@ def test_export_hermes_config_writes_profile_and_skills(tmp_path: Path):
     out = hc.export_hermes_config(tmp_path / "hermes")
     assert (tmp_path / "hermes" / "config.yaml").read_text() == hc.PROFILE_FILE.read_text()
     assert "pipeline-audit" in out["skills"] and (tmp_path / "hermes" / "skills" / "altagi-context" / "SKILL.md").is_file()
+    assert out["profiles"] == ["altagi-public"]
+    public = (tmp_path / "hermes" / "profiles" / "altagi-public" / "config.yaml").read_text()
+    assert "ALT_AGI_HERMES_PUBLIC_TOKEN" in public and "routes:" not in public

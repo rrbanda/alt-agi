@@ -138,15 +138,6 @@ class RunEnded(BaseModel):
     problems: str | None = None
 
 
-class LessonAccepted(BaseModel):
-    accepted: bool
-    lesson_id: str
-    tool: str
-    error_class: str
-    data_scope: str  # public | account — which later runs receive it
-    producer_run_id: str
-
-
 class ExperimentCreated(BaseModel):
     created: bool
     experiment_id: str

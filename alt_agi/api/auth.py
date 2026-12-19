@@ -22,8 +22,7 @@ modules only need ``Depends(require_token)``:
 
 - admin: POST /v1/db/{purge,checkpoint,backup}, /v1/quarantine/*,
   /v1/pipeline/trigger, /v1/risk/{halt,reinstate}, /v1/import/*, POST /v1/agent/runs,
-  POST /v1/agent/findings/{id}/review, POST /v1/agent/lessons/{id}/retire,
-  POST /v1/experiments/{id}/promotion, and reads of
+  POST /v1/agent/findings/{id}/review, POST /v1/experiments/{id}/promotion, and reads of
   the admin audit log / backup listing.
 - write (+ endpoint check: ISSUE_FILER_PRINCIPALS or admin, audited explicitly):
   POST /v1/agent/findings/{id}/issue-filed and /issue-state.
@@ -143,8 +142,7 @@ _ADMIN_POST_PREFIX = (
     "/v1/quarantine/",
     "/v1/import/",
     "/v1/agent/findings/",
-    "/v1/agent/lessons/",
-)  # finding reviews grade the agent and lesson retirement edits its hints: humans only
+)  # finding reviews grade the agent: humans only
 _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")
 # POST /v1/experiments/{id}/promotion — admin override (REJECTED). The runner and promoter
 # endpoints (/catalog, /claim, /runner-*, /promotion-pr, /promotion-status) are write scope

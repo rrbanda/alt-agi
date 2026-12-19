@@ -34,7 +34,7 @@ import statistics
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
-from alt_agi.agent_tier.learning import learning_summary, refresh_lesson_gauges
+from alt_agi.agent_tier.tool_failures import failure_summary
 from alt_agi.storage.agent_findings import KINDS, STATUSES
 from alt_agi.storage.agent_runs import run_tokens
 from alt_agi.storage.duckdb_database import get_duck
@@ -202,7 +202,7 @@ async def agent_value(
     finding_stats = _finding_stats(findings, backlog)
     assessment = _assessment(window_days, run_stats["runs"], finding_stats)
     learning_envs = frozenset({environment}) if environment else environments
-    learning = await learning_summary(since, frozenset(learning_envs) if learning_envs is not None else None)
+    tool_failures = await failure_summary(since, frozenset(learning_envs) if learning_envs is not None else None)
     return {
         "window_days": window_days,
         "since": since.isoformat(),
@@ -214,7 +214,7 @@ async def agent_value(
         "tokens": run_stats["tokens"],
         "findings": finding_stats,
         "experiments": _experiment_stats(exps),
-        "learning": learning,
+        "tool_failures": tool_failures,
         "assessment": assessment,
     }
 
@@ -317,7 +317,6 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     await _refresh_finding_gauges(obs, repo)
     await _refresh_verdict_gauges(obs)
     await _refresh_escalation_gauges(obs, repo)
-    await refresh_lesson_gauges()
 
     try:
         state = await service.schedule_state(now_et)

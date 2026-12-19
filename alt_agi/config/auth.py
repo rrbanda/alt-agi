@@ -27,7 +27,7 @@ class AuthSettings(BaseModel):
     DETERMINISTIC_PRODUCERS: CsvNames = "pipeline,legacy-api-token,anonymous-test"
     # Principals (from ALT_AGI_API_TOKENS) that are LLM agents. Their writes must carry the
     # producer_run_id of an active alt-agi agent run and are limited to advisory typed outputs.
-    AGENT_PRINCIPALS: CsvNames = "hermes"
+    AGENT_PRINCIPALS: CsvNames = "hermes,hermes-public"
     # Strategy Copilot requesters (plus admin-scoped principals); agent, role and
     # deterministic principals never.
     COPILOT_PRINCIPALS: CsvNames = "alt-ui"
