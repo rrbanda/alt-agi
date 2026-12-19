@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -14,7 +13,7 @@ import uvicorn
 from alt_agi.config import settings
 from alt_agi.ops import issue_filer
 from alt_agi.ops.artifacts import export_alert_rules, export_issue_filer
-from alt_agi.ops.hermes_cron import INSTANCES, export_hermes_config, export_skills, gateway_client, sync
+from alt_agi.ops.hermes_cron import export_hermes_config, export_skills, gateway_client, sync
 
 
 @click.group()
@@ -120,26 +119,9 @@ def db_restore(backup_path: str, target: str):
 
 
 _NO_AGENT_URL = "ALT_AGI_AGENT_URL is not set"
-_NO_ENGINEER_URL = "the engineer gateway URL is not set (--url or ALT_AGI_ENGINEER_AGENT_URL)"
-# The engineer gateway is deploy tooling, not an alt-agi runtime dependency: plain env vars,
-# no Settings fields (docs/concepts/agent-engineer.md).
-ENGINEER_URL_ENV = "ALT_AGI_ENGINEER_AGENT_URL"
-ENGINEER_KEY_ENV = "ALT_AGI_ENGINEER_AGENT_API_KEY"
-_INSTANCE_OPTION = click.option(
-    "--instance",
-    type=click.Choice(sorted(INSTANCES)),
-    default="trading",
-    show_default=True,
-    help="Which Hermes gateway: trading (alt-agi agent tier) or engineer (fix / skill-graduation PRs)",
-)
 
 
-def _gateway(instance: str, url: str | None) -> tuple[str, str]:
-    if instance == "engineer":
-        base = url or os.environ.get(ENGINEER_URL_ENV, "")
-        if not base:
-            raise click.ClickException(_NO_ENGINEER_URL)
-        return base, os.environ.get(ENGINEER_KEY_ENV, "")
+def _gateway(url: str | None) -> tuple[str, str]:
     base = url or settings.AGENT_URL
     if not base:
         raise click.ClickException(_NO_AGENT_URL)
@@ -148,15 +130,13 @@ def _gateway(instance: str, url: str | None) -> tuple[str, str]:
 
 @cli.command("hermes-cron-sync")
 @click.option("--apply", is_flag=True, help="Execute the plan (default: print it only)")
-@click.option("--prune", is_flag=True, help="Disable this instance's jobs that are no longer in its file")
-@_INSTANCE_OPTION
-@click.option("--url", default=None, help="Gateway base URL (default: ALT_AGI_AGENT_URL / ALT_AGI_ENGINEER_AGENT_URL)")
-def hermes_cron_sync(apply: bool, prune: bool, instance: str, url: str | None):
-    """Apply an instance's cron-jobs.yaml (agent-profiles/hermes/altagi[-engineer]/) to its
-    Hermes gateway (/api/jobs)."""
-    base, key = _gateway(instance, url)
+@click.option("--prune", is_flag=True, help="Disable altagi-* jobs that are no longer in the file")
+@click.option("--url", default=None, help="Gateway base URL (default: ALT_AGI_AGENT_URL)")
+def hermes_cron_sync(apply: bool, prune: bool, url: str | None):
+    """Apply agent-profiles/hermes/altagi/cron-jobs.yaml to the Hermes gateway (/api/jobs)."""
+    base, key = _gateway(url)
     with gateway_client(key) as client:
-        actions = sync(base, client, prune=prune, apply=apply, instance=INSTANCES[instance])
+        actions = sync(base, client, prune=prune, apply=apply)
     for profile, action, ref, body in actions:
         click.echo(f"{'applied' if apply else 'plan'}: [{profile or 'default'}] {action} {ref} {sorted(body)}")
     if not actions:
@@ -173,11 +153,10 @@ def export_skills_cmd(dest: str):
 
 @cli.command("export-hermes-config")
 @click.argument("dest", type=click.Path(file_okay=False))
-@_INSTANCE_OPTION
-def export_hermes_config_cmd(dest: str, instance: str):
+def export_hermes_config_cmd(dest: str):
     """Write the Hermes profile (DEST/config.yaml) and the reviewed skills (DEST/skills/) of
     this release — the deploy mounts them read-only into the Hermes pod."""
-    out = export_hermes_config(Path(dest), instance=INSTANCES[instance])
+    out = export_hermes_config(Path(dest))
     click.echo(
         f"exported profile {out['config']}, profiles {out['profiles']} and {len(out['skills'])} skills to {dest}"
     )
