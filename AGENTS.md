@@ -188,12 +188,13 @@ alt_agi/
     ├── freshness.py      # expected-record freshness + 60 s monitor loop (gauges, stale-alert sweep)
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
-    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config
+    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config (--instance trading|engineer)
     └── purge.py          # retention purge (manual + daily scheduled)
 
 contracts/v1/              # 25 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
+agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs
 scripts/file_agent_issues.py  # HOST-side issue filer (gh CLI) for auto-escalated findings
 scripts/smoke_test.sh, scripts/clean-start.sh
 scripts/gen_docs.py           # regenerates the GENERATED sections of this file (CI: tests/contract/test_docs_generated.py)
@@ -722,6 +723,22 @@ and `altagi_write` (write tools + `begin_run`/`end_run`); `delegation.inherit_mc
 (pipeline-audit, premarket-check) `delegate_task` one reviewer per `blocker`/`high` defect with `toolsets=["altagi"]`
 to try to refute it before publishing (REFUTED → drop/downgrade, UPHELD → note, UNSURE → at most `medium`). Hermes
 never gives a child memory or delegation; its reads land in the parent run's evidence ledger.
+
+**Engineer agent** (second Hermes instance, `docs/concepts/agent-engineer.md`). Its own pod, gateway and
+profile (`agent-profiles/hermes/altagi-engineer/`: terminal + file + skills + memory + session_search, no MCP
+servers, no alt-agi token). Two skills of its own, there and not under `skills/` (not AGENT_SKILLS): `fix-pr`
+(weekdays 18:30 ET; open issues labelled `agent-finding` **and** the human-applied `agent-fix` → one PR with a
+regression test) and `skill-graduation` (Saturdays 10:00 ET; a skill the `altagi-public` profile wrote itself —
+not in `.bundled_manifest`, curator-ledger actor `agent` — folded into the reviewed skill it refines or filed as
+`docs/proposed-skills/<name>.md`). Output: PRs on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, one per
+run; it never merges. Guards: the `protect-main` ruleset (PR only, no force push/deletion), profile
+`approvals.deny` globs (merge / review / auto-merge / GraphQL / push to main / refs / repo admin / other repos /
+printing env or credentials), public inputs only (alt-agi is a public repo; account-profile skills are never
+mounted), the PAT as read-only credential files (`/opt/engineer-secrets`, never env). The owner's own PAT can
+technically merge — see the concept doc's residual risk. Tooling: `alt-agi export-hermes-config DEST --instance
+engineer` (DEST/config.yaml, DEST/gitconfig, DEST/skills/) and `alt-agi hermes-cron-sync --instance engineer`
+(`--url` or `ALT_AGI_ENGINEER_AGENT_URL`, key `ALT_AGI_ENGINEER_AGENT_API_KEY`; not Settings fields). In the image
+use `python -m alt_agi …` (no console script).
 
 **Liveness.** `GET /v1/agent/status` (config, cached gateway probe, today's schedule slots, token
 usage (`budget`, limits constant `unlimited`), post-close import). `/health.agent_tier` shows the cached probe only; alt-agi's liveness never depends on

@@ -17,12 +17,15 @@ All notable changes to alt-agi are documented here.
 
 ### Added
 
+- **Engineer agent** (`agent-profiles/hermes/altagi-engineer/`, `docs/concepts/agent-engineer.md`): a second Hermes instance with its own profile, skills `fix-pr` (a fix PR for each `agent-finding` issue a human labels `agent-fix`) and `skill-graduation` (proposes the public profile's self-written skills as reviewed skills), and cron jobs. Output is PRs labelled `agent-pr` (≤ 2 open, one per run, never merged by the agent); no alt-agi access; guarded by the `protect-main` ruleset and the profile's `approvals.deny` globs. `export-hermes-config` and `hermes-cron-sync` take `--instance engineer`; `python -m alt_agi` runs the CLI without the console script
 - **Skip-lever counterfactuals**: `POST /v1/analytics/levers/skip-replays` is open only to the `EXPERIMENT_RUNNER_PRINCIPALS` and the runner role. It stores the alt-backend drift monitor's nightly BAR_MODELED replay of breakouts that `catalyst_veto` / `eligibility_exclusion` vetoed, as a SKIP_REPLAY snapshot (paper, SHADOW_SIMULATION, deterministic id). The lever registry turns these into value verdicts for the skip levers (`value_source: replay`; effect = minus the simulated gross P&L), replacing NOT_MEASURABLE once replays exist
 - **SIGNALS import**: the best-effort post-close import (deterministic id, bounded retries, alongside DECISION) stores alt-backend's SIGNALS snapshot, which has every breakout with its refusal reason and the levers on sizing refusals. The lever registry reports `n_blocked_entries` (entries a lever took below the minimum size) and `n_skipped_signals` (catalyst veto / eligibility exclusion). The Operator Copilot answers "why skipped" from it
 - **Lever guard alert**: the `experiment-promoter` role may POST `/v1/ops/alerts/worker` (also needs `ALT_AGI_WORKER_ALERT_PRINCIPALS`)
 
 ### Fixed
 
+- `python -m alt_agi.cli` ran the CLI before the Hermes commands were registered (the `__main__` guard sat mid-file)
+- Docs: the monitoring page linked the alert rules outside the docs tree (`mkdocs build --strict` failed)
 - **Catalyst veto**: 8-K item 3.01 (`DELISTING`) is observe-only too, because voluntary exchange transfers and debt-series notices file it
 - **Debrief on no-fill days** does not wait for a TRADE_OUTCOME the worker never publishes. The TRADE_OUTCOME lookup now accepts account-sourced rows only
 - **Operator Copilot is read-only server-side**: in an operator-copilot run every MCP write tool except `publish_advisory_analysis` is refused, and REST provenance refuses any write citing the run except its AdvisoryAnalysis COPILOT_ANSWER. This includes NOT_RUNNABLE experiments, which the per-run cap did not count

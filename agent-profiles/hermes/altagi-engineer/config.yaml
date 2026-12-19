@@ -1,0 +1,166 @@
+# Hermes profile for the alt-agi ENGINEER instance — its own gateway (own pod, own volume),
+# separate from the trading agent tier (agent-profiles/hermes/altagi*). See
+# docs/concepts/agent-engineer.md.
+#
+# What it does: two skills (skills/ next to this file, mounted read-only at
+# /opt/altagi-engineer-skills) run from Hermes cron (cron-jobs.yaml):
+#   fix-pr            — a fix PR for an `agent-finding` issue a HUMAN labelled `agent-fix`
+#   skill-graduation  — a PR proposing a skill the PUBLIC trading profile wrote for itself
+# Every output is a pull request on rrbanda/alt-agi labelled `agent-pr`; a human reviews and
+# merges. It never merges, approves or pushes to main.
+#
+# What it can reach: NO alt-agi access (no MCP servers, no alt-agi token). Inputs are public:
+# GitHub issues the issue filer rendered from public evidence, the public repo, and the
+# altagi-public profile's own skills (mounted read-only at /opt/graduation/public-skills).
+# The account profile's memory / skills (paper data) are never mounted: alt-agi is a PUBLIC repo.
+#
+# Secrets come from the deployment, never from this file:
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL  — env: any OpenAI-compatible endpoint
+#   API_SERVER_ENABLED / API_SERVER_KEY     — env: this gateway's own API server (jobs API for
+#                                             `alt-agi hermes-cron-sync --instance engineer`)
+#   GitHub PAT (fine-grained, rrbanda/alt-agi only: contents + pull requests write, issues read)
+#     — NOT an env var: Hermes strips GITHUB_TOKEN / GH_TOKEN from every terminal child (Tier 1,
+#     terminal_backends/local_env_policy.py) and env_passthrough cannot re-allow it. It is a
+#     read-only secret mount, the way Hermes' bundled github skill expects:
+#       /opt/engineer-secrets/git-credentials  git credential-store file (gitconfig next to this
+#                                              file, exported to /opt/altagi-engineer-config/gitconfig,
+#                                              selected by env GIT_CONFIG_GLOBAL)
+#       /opt/engineer-secrets/netrc            curl --netrc-file "$GH_NETRC" for the REST API
+#     so the token never appears on a command line, in the environment or in tool output.
+#
+# Validated against Hermes v1.0.5 — docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a
+# Bump _config_version with the image (the file is mounted read-only).
+_config_version: 59
+
+model:
+  provider: openai
+  default: ${LLM_MODEL}
+
+providers:
+  openai:
+    base_url: ${LLM_BASE_URL}
+    key_env: LLM_API_KEY
+
+agent:
+  # A fix (read AGENTS.md, locate, edit, test, push, open PR) takes many tool calls.
+  max_turns: 120
+  # Soft wall-clock guard per run (Hermes notices at 80 %); cron jobs are ~an hour apart.
+  run_budget_seconds: 2700
+  verbose: false
+  disabled_toolsets:
+    - code_execution      # the terminal is the one execution path (and the one approvals.deny guards)
+    - browser
+    - web
+    - search
+    - cronjob             # the schedule is cron-jobs.yaml, applied by alt-agi; the agent cannot add jobs
+    - connections
+    - delegation
+    - image_gen
+    - video_gen
+    - computer_use
+    - tts
+    - vision
+    - todo
+
+# Authoritative per-platform allowlist (an explicit list is the ONLY set enabled there).
+platform_toolsets:
+  api_server: [terminal, file, skills, memory, session_search]
+  cron: [terminal, file, skills, memory, session_search]
+
+# The container is the sandbox: a shell inside this pod (git, curl, node; no docker socket).
+terminal:
+  backend: local
+
+skills:
+  external_dirs:
+    - /opt/altagi-engineer-skills
+
+# Learning on: everything it sees is public (repo, issues, public-profile skills), so what it
+# remembers about the codebase (conventions, flaky tests, review feedback) may inform public PRs.
+memory:
+  memory_enabled: true
+  user_profile_enabled: false
+  write_approval: false
+  nudge_interval: 1
+
+compression:
+  enabled: true
+
+tools:
+  tool_search:
+    enabled: "off"
+
+# Operator deny rules: case-insensitive globs over every normalized variant of a terminal
+# command, enforced unconditionally (cron, yolo, approvals.mode=off, containers) before
+# anything else (Hermes approval/floors.py).
+#
+# DEFENSE IN DEPTH, NOT THE GUARANTEE. GITHUB_TOKEN is the owner's own fine-grained PAT (owner
+# decision 2026-12-19), which GitHub lets merge a PR; a command written into a script file and
+# run indirectly is not seen by these globs. The hard guarantees are: the `protect-main`
+# ruleset on alt-agi (no direct push / force push / deletion of main; merges only through a
+# PR), the token's scope (alt-agi only, no administration), the human `agent-fix` label on
+# every input issue, and human review of every PR. These rules make an accidental or
+# prompt-injected merge / push-to-main / settings change fail loudly instead of succeeding.
+approvals:
+  deny:
+    # merging (REST merge endpoints, auto-merge, the gh CLI if it ever appears)
+    - "*/merge*"
+    - "*mergepullrequest*"
+    - "*automerge*"
+    - "*auto_merge*"
+    - "*gh pr merge*"
+    - "*gh pr review*"
+    - "*/reviews*"            # approving its own PR
+    # GraphQL entirely (merge / auto-merge / approve mutations live there; REST suffices)
+    - "*api.github.com/graphql*"
+    # main / master and history rewrites
+    - "*git push*main*"
+    - "*git push*master*"
+    - "*git push*--force*"
+    - "*git push*-f*"
+    - "*git push*+*"
+    - "*git push*--delete*"
+    - "*git push*--mirror*"
+    - "*git push*--all*"
+    - "*/git/refs*"
+    # repository administration
+    - "*/rulesets*"
+    - "*/protection*"
+    - "*/collaborators*"
+    - "*/hooks*"
+    - "*/actions/secrets*"
+    - "*/actions/variables*"
+    - "*/keys*"
+    - "*/environments*"
+    - "*/invitations*"
+    # other repositories (only rrbanda/alt-agi is in scope)
+    - "*github.com/rrbanda/alt-backend*"
+    - "*github.com/rrbanda/alt-infra*"
+    - "*github.com/rrbanda/alt-data*"
+    - "*github.com/repos/rrbanda/alt-backend*"
+    - "*github.com/repos/rrbanda/alt-infra*"
+    - "*github.com/repos/rrbanda/alt-data*"
+    # never print the PAT (it would land in the transcript, memory or a PR): it lives only in
+    # the read-only /opt/engineer-secrets files, used by git (credential store) and curl (netrc)
+    - "*cat *engineer-secrets*"
+    - "*head *engineer-secrets*"
+    - "*tail *engineer-secrets*"
+    - "*less *engineer-secrets*"
+    - "*more *engineer-secrets*"
+    - "*grep *engineer-secrets*"
+    - "*awk *engineer-secrets*"
+    - "*sed *engineer-secrets*"
+    - "*base64*engineer-secrets*"
+    - "*xxd *engineer-secrets*"
+    - "*od *engineer-secrets*"
+    - "*cp *engineer-secrets*"
+    - "*python*engineer-secrets*"
+    - "*node*engineer-secrets*"
+    - "*git-credential-token*"
+    - "*git credential fill*"
+    - "*git credential-store*get*"
+    - "*printenv*"
+    - "*env | *"
+    - "*env|*"
+    - "*/proc/*/environ*"
+    - "*git config*--list*"
