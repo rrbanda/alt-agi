@@ -25,6 +25,7 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 
@@ -140,7 +141,7 @@ def run_test() -> dict:
     print(f"Invoking Hermes (timeout={HERMES_TIMEOUT}s)...")
     hermes_cmd = [
         "hermes", "-p", "default",
-        "--in", "/Users/raghurambanda/alt-agi",
+        "--in", str(Path(__file__).resolve().parents[1]),  # this checkout
         "-z", objective,
     ]
     try:

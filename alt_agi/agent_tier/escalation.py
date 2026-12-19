@@ -18,7 +18,7 @@ server-side (``select_escalations``), whatever the filer asks for:
 * at most one escalation per (record_id, check) per ET day — a second defect on the same
   record and check (e.g. a reworded restatement) waits, even if today's cap has room.
 
-alt-agi holds no GitHub credentials. The host-side ``scripts/file_agent_issues.py``
+alt-agi holds no GitHub credentials. The host-side issue filer (``alt_agi/ops/issue_filer.py``)
 (``gh`` CLI, already authenticated on the host) reads ``GET /v1/agent/findings/escalations``,
 creates each issue with the title/body/labels rendered here, and posts the result back
 (``POST /v1/agent/findings/{id}/issue-filed``) as an ``ISSUE_FILER_PRINCIPALS`` principal.

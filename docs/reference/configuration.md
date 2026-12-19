@@ -289,6 +289,6 @@ ALT_AGI_API_URL=https://agi.your-domain.example.com
 
 ## Next steps
 
-- [Production Deployment](../deployment/production.md) — Podman Compose runbook with TLS and volume setup
+- [Production Deployment](../deployment/production.md) — where production lives (rrbanda/alt-infra) and the runtime constraints
 - [Error Codes](error-codes.md) — HTTP status codes and validation error formats
 - [Monitoring](../deployment/monitoring.md) — Prometheus scrape config uses the API token for authentication

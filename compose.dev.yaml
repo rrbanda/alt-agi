@@ -1,112 +1,41 @@
-# Altoguarda Intelligence Stack — Local Development / Fresh Start
+# alt-agi — local development only (never a production run path).
 #
-# Starts everything from scratch. All passwords are set here.
-# No existing secrets required.
+# Production is deployed exclusively from rrbanda/alt-infra (pinned image digests, vault
+# secrets, Ansible). This file only runs alt-agi from a local or published image for
+# development, with the optional Hermes agent tier. The ORB worker, PostgreSQL and the
+# alt-backend reader belong to alt-backend / alt-infra and are not started here: the
+# post-close backend import is simply "not configured" in this stack.
 #
 # Usage:
-#   podman compose -f compose.dev.yaml up -d
-#   # First run: wait ~30s for postgres + migrations before reader is healthy
-#
-# Check status:
-#   podman compose -f compose.dev.yaml ps
+#   podman compose -f compose.dev.yaml up -d                      # alt-agi
+#   podman compose -f compose.dev.yaml --profile agent up -d agent # + Hermes (needs LLM_* env)
 #   curl -s http://127.0.0.1:8090/health
 
 services:
 
-  # ── 1. PostgreSQL ────────────────────────────────────────────────────────────
-  postgres:
-    image: postgres:16-alpine
-    container_name: altagi-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: observer
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-altagi-admin-dev}
-      POSTGRES_EXECUTOR_PASSWORD: ${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}
-      POSTGRES_READER_PASSWORD: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./postgres-init:/docker-entrypoint-initdb.d:ro
-    expose:
-      - "5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d observer"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 5s
-
-  # ── 2. Run alembic migrations ────────────────────────────────────────────────
-  migrate:
-    image: ghcr.io/rrbanda/alt-backend-reader:latest
-    container_name: altagi-migrate
-    restart: "no"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      POSTGRES_HOST: postgres
-      POSTGRES_DB: observer
-      POSTGRES_USER: alt_paper_executor
-      POSTGRES_PASSWORD: ${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}
-    command:
-      - sh
-      - -c
-      - |
-        alembic upgrade head
-        echo "Migrations done. Granting reader access..."
-        python3 -c "
-        import asyncio
-        from sqlalchemy.ext.asyncio import create_async_engine
-        from sqlalchemy import text
-
-        async def grant():
-            url = 'postgresql+asyncpg://alt_paper_executor:${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}@postgres/observer'
-            engine = create_async_engine(url)
-            async with engine.begin() as conn:
-                await conn.execute(text('GRANT SELECT ON ALL TABLES IN SCHEMA public TO alt_paper_reader'))
-                await conn.execute(text('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO alt_paper_reader'))
-            await engine.dispose()
-            print('Reader grants applied.')
-
-        asyncio.run(grant())
-        "
-
-  # ── 3. alt-agi intelligence service ─────────────────────────────────────────
   alt-agi:
-    image: ghcr.io/rrbanda/alt-agi:latest
-    container_name: alt-agi
+    image: ${ALT_AGI_IMAGE:-ghcr.io/rrbanda/alt-agi:latest}
+    container_name: alt-agi-dev
     restart: unless-stopped
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
       - alt-agi-data:/data
     environment:
-      # Dev stack runs as "development": the convenience default token and CORS "*"
-      # below are refused when ALT_AGI_ENVIRONMENT=production.
+      # "development": the convenience tokens and CORS "*" below are refused in production.
       ALT_AGI_ENVIRONMENT: ${ALT_AGI_ENVIRONMENT:-development}
       ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
       # Write-scoped principal for the agent's MCP connection (dev default; refused in production).
       ALT_AGI_API_TOKENS: '[{"name":"hermes","token":"${ALT_AGI_HERMES_TOKEN:-altagi-dev-hermes-token}","scopes":["write"]}]'
       ALT_AGI_DB_PATH: /data/intelligence.duckdb
-      ALT_AGI_BACKEND_BASE_URL: http://alt-backend:8000
-      ALT_AGI_BACKEND_READ_TOKEN: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
       ALT_AGI_LOG_LEVEL: INFO
       ALT_AGI_CORS_ORIGINS: ${ALT_AGI_CORS_ORIGINS:-*}
       ALT_AGI_PIPELINE_ENABLED: ${ALT_AGI_PIPELINE_ENABLED:-false}
-      ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS: ${ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS:-30}
-      ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS: ${ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS:-90}
       # Set ALT_AGI_AGENT_URL=http://agent:8642 when the agent profile runs.
       ALT_AGI_AGENT_URL: ${ALT_AGI_AGENT_URL:-}
       ALT_AGI_AGENT_API_KEY: ${HERMES_API_SERVER_KEY:-altagi-dev-hermes-gateway-key}
-      ALT_AGI_AGENT_MODEL: ${ALT_AGI_AGENT_MODEL:-}   # empty = agent profile model (not an alias)
-      # Unset/empty → /mcp served only when ALT_AGI_AGENT_URL is set; true/false forces it.
+      ALT_AGI_AGENT_SCHEDULE: ${ALT_AGI_AGENT_SCHEDULE:-}
       ALT_AGI_MCP_ENABLED: ${ALT_AGI_MCP_ENABLED:-}
-      ALT_AGI_PIPELINE_INSTALLATION_ID: ${ALT_AGI_PIPELINE_INSTALLATION_ID:-pipeline-runner-01}
-      ALT_AGI_INTEL_RETENTION_DAYS: ${ALT_AGI_INTEL_RETENTION_DAYS:-90}
-      ALT_AGI_SNAPSHOT_RETENTION_DAYS: ${ALT_AGI_SNAPSHOT_RETENTION_DAYS:-90}
-      ALT_AGI_FIXTURE_RETENTION_DAYS: ${ALT_AGI_FIXTURE_RETENTION_DAYS:-7}
-      ALT_AGI_DB_ALERT_ROW_THRESHOLD: ${ALT_AGI_DB_ALERT_ROW_THRESHOLD:-100000}
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
@@ -114,114 +43,21 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
 
-  # ── 4. alt-backend reader ────────────────────────────────────────────────────
-  alt-backend:
-    image: ghcr.io/rrbanda/alt-backend-reader:latest
-    container_name: alt-backend
-    restart: unless-stopped
-    expose:
-      - "8000"
-    environment:
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: observer
-      POSTGRES_USER: alt_paper_reader
-      POSTGRES_PASSWORD: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
-      ENVIRONMENT: paper
-      INSTALLATION_ID: local-strategy-shadow
-      ALTOGUARDA_PAPER_ACCOUNT_ID: ${ALTOGUARDA_PAPER_ACCOUNT_ID:-00000000-0000-0000-0000-000000000000}
-      AGENT_API_KEY: ${POSTGRES_READER_PASSWORD:-altagi-reader-dev}
-      BOT_MODE: DISABLED
-      PAPER_SERVICE_KEY_DIR: /tmp
-    healthcheck:
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/intelligence-export/capabilities')"]
-      interval: 15s
-      timeout: 5s
-      start_period: 25s
-      retries: 5
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-
-  # ── 5. ORB strategy worker ──────────────────────────────────────────────────
-  # The actual Paper trading engine. Runs the ALT-ORB-01 breakout strategy.
-  # Needs Alpaca API credentials — see .env.example for required vars.
-  # ALTOGUARDA_PAPER_AUTONOMOUS_APPROVED=true enables actual order submission.
-  # Set to false (default) to start the worker in a dry-run / no-trade mode.
-  orb-worker:
-    image: ${PAPER_IMAGE:-ghcr.io/rrbanda/alt-backend-paper:latest}
-    container_name: orb-worker
-    entrypoint: ["python", "-IB", "/ops/runtime.py"]
-    command: ["orb-worker"]
-    restart: unless-stopped
-    read_only: true
-    tmpfs: ["/tmp"]
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    environment:
-      ENVIRONMENT: paper
-      TRADING_MODE: PAPER
-      BOT_MODE: PAPER
-      INSTALLATION_ID: local-strategy-shadow
-      OWNER_SUBJECT: local-shadow-owner
-      POSTGRES_HOST: postgres
-      POSTGRES_DB: observer
-      POSTGRES_USER: alt_paper_executor
-      POSTGRES_PASSWORD: ${POSTGRES_EXECUTOR_PASSWORD:-altagi-executor-dev}
-      ALPACA_BASE_URL: https://paper-api.alpaca.markets
-      ALPACA_KEY_ID: ${ALPACA_KEY_ID}
-      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY}
-      ALPACA_EXPECTED_ACCOUNT_NUMBER: ${ALPACA_EXPECTED_ACCOUNT_NUMBER:-}
-      ALTOGUARDA_PAPER_AUTONOMOUS_APPROVED: ${ALTOGUARDA_PAPER_AUTONOMOUS_APPROVED:-false}
-      ALTOGUARDA_PAPER_ACCOUNT_ID: ${ALTOGUARDA_PAPER_ACCOUNT_ID}
-      ALTOGUARDA_PAPER_STRATEGY: ALT-ORB-01
-      ALTOGUARDA_PAPER_MAX_ALLOCATED_CAPITAL_USD: ${ALTOGUARDA_PAPER_MAX_ALLOCATED_CAPITAL_USD:-ACCOUNT_EQUITY}
-      ALTOGUARDA_PAPER_MARKET_DATA_FEED: ${ALTOGUARDA_PAPER_MARKET_DATA_FEED:-auto}
-      ALTOGUARDA_PAPER_SMOKE_TEST_ENABLED: "false"
-      ALTOGUARDA_LIVE_EXECUTION_ENABLED: "false"
-      ALTOGUARDA_LIVE_AUTONOMOUS_APPROVED: "false"
-      # Intelligence integration — connects to alt-agi
-      ALT_AGI_API_URL: http://alt-agi:8090
-      ALT_AGI_API_TOKEN: ${ALT_AGI_API_TOKEN:-altagi-dev-token}
-      ALT_AGI_CONSUMER_MODE: ${ALT_AGI_CONSUMER_MODE:-shadow}
-      ALT_AGI_REQUEST_TIMEOUT_SECONDS: "5"
-      ALT_AGI_CACHE_MAX_SECONDS: "300"
-    healthcheck:
-      test: ["CMD", "python", "-c",
-             "import os,time; assert 0 <= time.time()-os.stat('/tmp/runtime-health').st_mtime < 120"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    profiles: ["worker"]    # opt-in: podman compose --profile worker up
-
-  # ── 6. Agent tier (Hermes API server) ───────────────────────────────────────
-  # Advisory agent, OFF the order path (post-close debrief + on-demand analysis).
-  # alt-agi → POST http://agent:8642/v1/runs; agent → alt-agi MCP tools at
-  # http://alt-agi:8090/mcp with the write-scoped `hermes` principal (not the admin token).
-  # Requires LLM_BASE_URL / LLM_API_KEY / LLM_MODEL, and ALT_AGI_AGENT_URL=http://agent:8642
-  # on alt-agi. Start: podman compose -f compose.dev.yaml --profile agent up -d agent
+  # Agent tier (Hermes API server), advisory and off the order path. The profile and the
+  # reviewed skills come from this checkout (read-only), as alt-infra mounts them from the image.
   agent:
     image: docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a  # v1.0.5 (profile _config_version 59)
-    container_name: agent
+    container_name: agent-dev
     restart: unless-stopped
     command: ["gateway", "run"]     # image ENTRYPOINT (s6 dispatcher) is kept
     expose:
       - "8642"
     volumes:
       - agent-data:/opt/data
-      - ./skills:/workspace/skills:ro
+      - ./skills:/opt/altagi-skills:ro
       - ./agent-profiles/hermes/altagi/config.yaml:/opt/data/config.yaml:ro
     environment:
-      HERMES_UID: ${HERMES_UID:-1000}
-      HERMES_GID: ${HERMES_GID:-1000}
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: 0.0.0.0
       API_SERVER_PORT: "8642"
@@ -234,16 +70,12 @@ services:
     depends_on:
       alt-agi:
         condition: service_healthy
-    profiles: ["agent"]         # opt-in: podman compose -f compose.dev.yaml --profile agent up -d agent
+    profiles: ["agent"]
 
 volumes:
-  postgres-data:
-    driver: local
   alt-agi-data:
-    driver: local
   agent-data:
-    driver: local
 
 networks:
   default:
-    name: altoguarda-dev
+    name: alt-agi-dev

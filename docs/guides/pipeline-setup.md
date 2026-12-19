@@ -120,11 +120,12 @@ deterministic records are never touched.
 
 ## Step 5 — Set up the agent harness (Hermes reference implementation)
 
-`compose.yaml` runs Hermes with the API server enabled and the checked-in profile:
+In production, rrbanda/alt-infra runs Hermes (`kube/hermes.yaml`) with the profile and skills
+exported from the pinned alt-agi image. For local development, `compose.dev.yaml` runs it with
+the API server enabled and the checked-in profile:
 
 ```bash
 # .env: HERMES_API_SERVER_KEY, ALT_AGI_HERMES_TOKEN, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
-podman-compose up -d hermes                            # production compose (mandatory tier)
 podman compose -f compose.dev.yaml --profile agent up -d agent   # dev stack
 ```
 

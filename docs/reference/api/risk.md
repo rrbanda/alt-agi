@@ -128,4 +128,4 @@ curl "http://localhost:8090/v1/risk/position-size?symbol=NVDA&account_equity=500
 ## Next steps
 
 - [Strategy Integration Guide](../../guides/strategy-integration.md) — wiring the kill switch into your execution loop
-- [Production Deployment](../../deployment/production.md) — container restart behavior and halt state persistence
+- [Production Deployment](../../deployment/production.md) — runtime constraints (the halt state persists in DuckDB)

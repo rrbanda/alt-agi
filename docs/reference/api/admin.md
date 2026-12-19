@@ -158,6 +158,6 @@ Trigger an import from the alt-backend intelligence-export API. Requires `ALT_AG
 
 ## Next steps
 
-- [Production Deployment](../../deployment/production.md) — checkpoint and backup procedure
+- [Backup and restore](../../deployment/backup-restore.md) — backup format and the `db-restore` CLI
 - [Configuration Reference](../configuration.md) — retention window settings, `DB_ALERT_ROW_THRESHOLD`
 - [Source Isolation](../../concepts/source-isolation.md) — `QUARANTINED_FIXTURE` behavior

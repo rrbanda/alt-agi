@@ -148,7 +148,7 @@ jobs:
 
       # Signed SLSA build provenance (Sigstore) for the pushed digest, so deployers can
       # `gh attestation verify oci://ghcr.io/rrbanda/alt-agi@sha256:… --repo rrbanda/alt-agi`
-      # (alt-backend ansible/deploy.yml: verify_agi_provenance).
+      # (rrbanda/alt-infra ansible/tasks/verify_provenance.yml).
       - name: Attest build provenance
         if: github.event_name != 'pull_request'
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0 (same pin as alt-backend)

@@ -68,7 +68,7 @@ class AgentSettings(BaseModel):
     # Automatic escalation of agent findings (no human in the loop). A PIPELINE_AUDIT
     # defect of one of these severities from a verified run becomes eligible for a GitHub
     # issue (GET /v1/agent/findings/escalations). Empty disables escalation. alt-agi holds
-    # no GitHub token: the host-side scripts/file_agent_issues.py (gh CLI) files the issue
+    # no GitHub token: the host-side issue filer alt_agi/ops/issue_filer.py (gh CLI) files the issue
     # and posts it back as an ISSUE_FILER principal.
     AGENT_AUTO_ESCALATE_SEVERITIES: CsvNames = "blocker,high"
     # Finding environments that may be filed (the tracker may be a PUBLIC repo): default
