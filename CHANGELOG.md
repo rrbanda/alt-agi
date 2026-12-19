@@ -6,7 +6,9 @@ All notable changes to alt-agi are documented here.
 
 - Pi engineer: the engineer agent's engine moves to the Pi coding-agent harness (image
   `ghcr.io/rrbanda/alt-agi-engineer`, stdlib runner `alt_agi/engineer/`, deploy contract). The
-  safety envelope is unchanged, and the Hermes engineer stays until cutover plus a week of clean runs.
+  safety envelope is unchanged.
+- Removed the Hermes ENGINEER instance (`agent-profiles/hermes/altagi-engineer/`, `export-hermes-config --instance engineer`,
+  `hermes-cron-sync --instance engineer`, `ALT_AGI_ENGINEER_AGENT_*`) right away, to avoid two engineers in the repo.
 
 ### Changed
 

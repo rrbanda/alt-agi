@@ -188,7 +188,7 @@ alt_agi/
     ├── freshness.py      # expected-record freshness + 60 s monitor loop (gauges, stale-alert sweep)
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
-    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config (--instance trading|engineer)
+    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config
     ├── purge.py          # retention purge (manual + daily scheduled)
     ├── issue_filer.py    # HOST-side GitHub issue filer (stdlib + gh; `file-agent-issues`, exported by `export-issue-filer`)
     └── artifacts.py      # image-shipped ops artifacts alt-infra exports: alert rules, issue filer
@@ -198,7 +198,6 @@ contracts/deploy-contract.json  # what the image needs from / offers to a deploy
                            # export commands, health); scripts/gen_deploy_contract.py; alt-infra validates against it
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
-agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs (being replaced by the Pi engineer)
 alt_agi/engineer/          # Pi engineer runner (stdlib only): GitHub allowlist client, git, Pi, tasks, scheduler, token mint
 engineer/                  # Pi pin (package.json + lock), prompts/, schedule.toml, git configs (image ghcr.io/rrbanda/alt-agi-engineer)
 Containerfile.engineer     # the engineer image; contracts/engineer-deploy-contract.json is its deploy contract
@@ -729,21 +728,16 @@ and `altagi_write` (write tools + `begin_run`/`end_run`); `delegation.inherit_mc
 to try to refute it before publishing (REFUTED → drop/downgrade, UPHELD → note, UNSURE → at most `medium`). Hermes
 never gives a child memory or delegation; its reads land in the parent run's evidence ledger.
 
-**Engineer agent** (second Hermes instance, `docs/concepts/agent-engineer.md`). Its own pod, gateway and
-profile (`agent-profiles/hermes/altagi-engineer/`: terminal + file + skills + memory + session_search, no MCP
-servers, no alt-agi token). Two skills of its own, there and not under `skills/` (not AGENT_SKILLS): `fix-pr`
-(weekdays 18:30 ET; open issues labelled `agent-finding` **and** the human-applied `agent-fix` → one PR with a
-regression test) and `skill-graduation` (Saturdays 10:00 ET; a skill the `altagi-public` profile wrote itself —
-not in `.bundled_manifest`, curator-ledger actor `agent` — folded into the reviewed skill it refines or filed as
-`docs/proposed-skills/<name>.md`). Output: PRs on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, one per
-run; it never merges. Guards: the `protect-main` ruleset (PR only, no force push/deletion), profile
-`approvals.deny` globs (merge / review / auto-merge / GraphQL / push to main / refs / repo admin / other repos /
-printing env or credentials), public inputs only (alt-agi is a public repo; account-profile skills are never
-mounted), the GitHub App `altoguarda-engineer` (alt-agi only, not an admin, so it cannot merge; 1-hour tokens as
-read-only credential files in `/opt/engineer-secrets`, never env), an isolated network (alt-infra firewall). Tooling: `alt-agi export-hermes-config DEST --instance
-engineer` (DEST/config.yaml, DEST/gitconfig, DEST/skills/) and `alt-agi hermes-cron-sync --instance engineer`
-(`--url` or `ALT_AGI_ENGINEER_AGENT_URL`, key `ALT_AGI_ENGINEER_AGENT_API_KEY`; not Settings fields). In the image
-use `python -m alt_agi …` (no console script).
+**Engineer agent** (Pi coding agent, `docs/concepts/agent-engineer.md`). Image `ghcr.io/rrbanda/alt-agi-engineer`
+(`Containerfile.engineer`): pinned Pi (`engineer/package.json` + lock) driven by the stdlib runner `alt_agi/engineer/`,
+schedule baked in (`engineer/schedule.toml`: `fix-pr` weekdays 18:30 ET, `skill-graduation` Saturdays 10:00 ET), prompts
+in `engineer/prompts/`. `fix-pr`: open issues labelled `agent-finding` **and** the human-applied `agent-fix` → one PR
+with a regression test; `skill-graduation`: a skill the `altagi-public` Hermes profile wrote itself → one PR. Output: PRs
+on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, daily cap, never merged. Guards: the runner's GitHub allowlist
+(no merge/review/approve), pushes only `agent/*`, Pi has no push credentials, `protect-main`, public inputs only, the
+GitHub App `altoguarda-engineer` (alt-agi only, not an admin, 1-hour tokens in `/opt/engineer-secrets`, never env), an
+isolated network (alt-infra firewall). Entrypoints `python -m alt_agi.engineer scheduler|run|mint-once|mint-loop|models-json|next-runs`;
+contract `contracts/engineer-deploy-contract.json` (`scripts/gen_engineer_contract.py`).
 
 **Liveness.** `GET /v1/agent/status` (config, cached gateway probe, today's schedule slots, token
 usage (`budget`, limits constant `unlimited`), post-close import). `/health.agent_tier` shows the cached probe only; alt-agi's liveness never depends on
@@ -1226,8 +1220,8 @@ startup; consumers treat any non-200 as HALTED.
 **Deployment.** alt-agi is **source code only**; everything about running it lives in the private ops
 repository **rrbanda/alt-infra** (pinned image digests with provenance verification, a boot test of the
 exact digest with the rendered config, deploys refused during market hours 07:30–16:15 ET weekdays,
-vault secrets, the Hermes / hermes-engineer pods, host jobs). alt-infra consumes app-owned content from
-the PINNED image, never a hand copy: `python -m alt_agi export-hermes-config DEST [--instance engineer]`,
+vault secrets, the Hermes / engineer pods, host jobs). alt-infra consumes app-owned content from
+the PINNED image, never a hand copy: `python -m alt_agi export-hermes-config DEST`,
 `export-alert-rules DEST` (DEST/alt-agi.rules.yml), `export-issue-filer DEST` (DEST/file_agent_issues.py,
 stdlib + the host's gh) and `hermes-cron-sync`. A guard test (`tests/contract/test_source_only.py`)
 keeps deploy files out of this repo. Local development stack, smoke test and deployment docs: rrbanda/alt-infra

@@ -232,15 +232,6 @@
       "source": "settings",
       "default": true
     },
-    "ALT_AGI_ENGINEER_AGENT_API_KEY": {
-      "source": "direct",
-      "read_in": "alt_agi/cli.py",
-      "secret": true
-    },
-    "ALT_AGI_ENGINEER_AGENT_URL": {
-      "source": "direct",
-      "read_in": "alt_agi/cli.py"
-    },
     "ALT_AGI_ENVIRONMENT": {
       "source": "settings",
       "default": "development"

@@ -56,7 +56,7 @@ def _skill_text(instance: hc.Instance, name: str) -> str:
     raise AssertionError(f"skill {name} not found for instance {instance.name}")
 
 
-JOBS = [(inst, job) for inst in (hc.TRADING, hc.ENGINEER) for job in hc.load_jobs(instance=inst)]
+JOBS = [(hc.TRADING, job) for job in hc.load_jobs(instance=hc.TRADING)]
 
 
 @pytest.mark.parametrize(("inst", "job"), JOBS, ids=[f"{i.name}:{j.name}" for i, j in JOBS])
