@@ -215,3 +215,27 @@ forbidden_modules =
     alt_agi.config
     alt_agi.main
 allow_indirect_imports = True
+
+[importlinter:contract:engineer-standalone]
+name = engineer (the Pi coding-agent image's stdlib runner) depends on no other alt_agi layer
+type = forbidden
+source_modules =
+    alt_agi.engineer
+forbidden_modules =
+    alt_agi.api
+    alt_agi.services
+    alt_agi.storage
+    alt_agi.pipeline
+    alt_agi.agent_tier
+    alt_agi.mcp_server
+    alt_agi.analytics
+    alt_agi.adapters
+    alt_agi.ops
+    alt_agi.events
+    alt_agi.observability
+    alt_agi.client
+    alt_agi.main
+    alt_agi.cli
+    alt_agi.config
+    alt_agi.contracts
+allow_indirect_imports = True

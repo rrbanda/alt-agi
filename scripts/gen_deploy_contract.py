@@ -134,6 +134,8 @@ def direct_env() -> dict[str, dict[str, Any]]:
     """os.environ.get / os.getenv reads outside Settings (host-side tools shipped in the image)."""
     env: dict[str, dict[str, Any]] = {}
     for path in sorted((ROOT / "alt_agi").rglob("*.py")):
+        if "engineer" in path.relative_to(ROOT / "alt_agi").parts:
+            continue  # the engineer image has its own contract (contracts/engineer-deploy-contract.json)
         tree = _parse(path)
         consts = _module_str_constants(tree)
         rel = str(path.relative_to(ROOT))

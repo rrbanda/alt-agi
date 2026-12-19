@@ -1,0 +1,14 @@
+# alt-agi engineer schedule (America/New_York). The in-image scheduler (python -m alt_agi.engineer
+# scheduler) runs each task at its time; ENGINEER_PAUSED=1 or a file $ENGINEER_WORK_DIR/PAUSED
+# pauses everything. Missed runs (container down) are skipped, never caught up.
+timezone = "America/New_York"
+
+[[job]]
+task = "fix-pr"            # after the agent tier's post-close runs and the host issue filer
+days = ["mon", "tue", "wed", "thu", "fri"]
+at = "18:30"
+
+[[job]]
+task = "skill-graduation"  # weekly
+days = ["sat"]
+at = "10:00"

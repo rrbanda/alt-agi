@@ -1,0 +1,8 @@
+# git config for the Pi process: NO credential helper, so Pi can inspect and test but cannot push.
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = false
+[user]
+	name = alt-agi engineer agent (Pi)
+	email = engineer-agent@altoguarda.invalid

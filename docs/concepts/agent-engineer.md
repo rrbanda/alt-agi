@@ -9,6 +9,49 @@ reviewed skills, its cron jobs and the deploy tooling that applies them.
 It never touches alt-agi's data and never merges anything. Its only output is pull requests on
 `rrbanda/alt-agi`, labelled `agent-pr`, for a human to review.
 
+## Engine: Pi (cutover in progress)
+
+The engineer's engine is moving from a second Hermes instance to the **Pi coding-agent harness**
+(`@mariozechner/pi-coding-agent`, pinned in `engineer/package.json` + `package-lock.json`). The
+safety envelope does not change: the isolated network, no alt-agi token or MCP, the
+`altoguarda-engineer` GitHub App (alt-agi only, cannot merge), `protect-main`, and the
+`agent-fix` label gate. The Hermes engineer files stay until the Pi engineer has run cleanly for
+a week after cutover.
+
+- **Image `ghcr.io/rrbanda/alt-agi-engineer`** (`Containerfile.engineer`): Node LTS plus Pi
+  (`npm ci --ignore-scripts`), python3 with the stdlib runner (`alt_agi/engineer/`), git, and uv.
+  It runs as the unprivileged `node` user, with `/work` as HOME. Its contract is at
+  `/app/contracts/deploy-contract.json` (`scripts/gen_engineer_contract.py`).
+- **Who does what.** The deterministic runner owns every GitHub decision:
+  - choosing the issue (both labels), the cap of 2 open agent PRs, the daily cap, and one PR
+    per issue;
+  - the clone and the `agent/...` branch;
+  - forbidden-path checks and the runner's own tests;
+  - commit, push (explicit refspec, `agent/*` only), and the PR with its `agent-pr` label.
+
+  Its GitHub client is an allowlist: list issues and PRs, open a PR, add labels. Merge, review
+  and everything else raise. **Pi only edits and tests code** in the clone. It runs headless
+  (`pi -p --mode json --no-session --no-extensions --no-skills --no-prompt-templates
+  --no-themes --tools read,bash,edit,write,grep,find,ls`) with a scrubbed environment and a git
+  config **without** the credential helper, so Pi itself cannot push.
+- **Model.** `models.json` is generated at start from `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API`.
+  `apiKey` is the env var name `LLM_API_KEY`, so no secret is written to disk. A larger model is a
+  config change.
+- **Prompts** (`engineer/prompts/`): `system.md` is appended to Pi's system prompt and holds the
+  hard rules. `fix-pr.md` and `skill-graduation.md` are the reviewed Hermes skills converted, with
+  the issue or candidate text wrapped as UNTRUSTED DATA. The cloned repository's `AGENTS.md`
+  loads automatically.
+- **Schedule** (`engineer/schedule.toml`, America/New_York): fix-pr runs weekdays at 18:30 and
+  skill-graduation on Saturdays at 10:00. The in-image scheduler (`python -m alt_agi.engineer
+  scheduler`) has no cron to sync. To pause, set `ENGINEER_PAUSED=1` or create the file
+  `/work/PAUSED`.
+- **Entrypoints:**
+  - `scheduler` (default)
+  - `run fix-pr|skill-graduation [--dry-run]`
+  - `mint-once` / `mint-loop` (GitHub App tokens; the only containers that mount the App key)
+  - `models-json`
+  - `next-runs`
+
 ## What it does
 
 | Skill | When | Input | Output |

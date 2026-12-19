@@ -1,0 +1,58 @@
+# alt-agi-engineer — the Pi coding agent that opens human-gated PRs on rrbanda/alt-agi.
+#
+# Node LTS (Pi) + python3 (the stdlib runner, scheduler and token mint) + git + uv (to run the
+# cloned repo's tests). Pi is pinned by engineer/package-lock.json and installed with `npm ci
+# --ignore-scripts` (no third-party install scripts run). Only the engineer package is copied —
+# not alt-agi's server code or dependencies. Runs as the unprivileged `node` user; HOME and all
+# writes are on the /work volume. The container is Pi's sandbox: alt-infra gives it an isolated
+# network, no alt-agi token and a GitHub App that cannot merge.
+#
+# Entrypoints (python -m alt_agi.engineer …): scheduler (default) | run <task> [--dry-run] |
+# mint-once | mint-loop | models-json | next-runs. Contract: /app/contracts/deploy-contract.json.
+
+ARG NODE_IMAGE=docker.io/library/node:22-bookworm-slim
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9
+
+FROM ${UV_IMAGE} AS uv
+
+FROM ${NODE_IMAGE}
+COPY --from=uv /uv /usr/local/bin/uv
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv git ca-certificates tzdata curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# Mint containers need PyJWT + cryptography (same versions as alt-agi's uv.lock).
+RUN python3 -m venv /opt/venv \
+ && uv pip install --python /opt/venv/bin/python --no-cache "PyJWT==2.15.1" "cryptography==51.0.1"
+
+WORKDIR /app
+COPY engineer/package.json engineer/package-lock.json ./engineer/
+RUN cd engineer && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+
+COPY --chown=root:root alt_agi/__init__.py ./alt_agi/__init__.py
+COPY --chown=root:root alt_agi/engineer/ ./alt_agi/engineer/
+COPY --chown=root:root engineer/prompts/ ./engineer/prompts/
+COPY --chown=root:root engineer/schedule.toml engineer/gitconfig engineer/gitconfig.pi ./engineer/
+COPY --chown=root:root contracts/engineer-deploy-contract.json ./contracts/deploy-contract.json
+
+ENV PATH=/opt/venv/bin:/app/engineer/node_modules/.bin:$PATH \
+    PYTHONPATH=/app \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/work \
+    ENGINEER_APP_DIR=/app \
+    ENGINEER_WORK_DIR=/work \
+    GIT_CONFIG_GLOBAL=/app/engineer/gitconfig \
+    PI_SKIP_VERSION_CHECK=1 \
+    PI_TELEMETRY=0 \
+    TZ=America/New_York
+
+RUN mkdir -p /work && chown node:node /work \
+ && pi --version >/dev/null \
+ && python -m alt_agi.engineer --help >/dev/null
+USER node
+VOLUME ["/work"]
+
+ENTRYPOINT ["python", "-m", "alt_agi.engineer"]
+CMD ["scheduler"]

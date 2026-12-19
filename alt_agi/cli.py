@@ -207,5 +207,17 @@ def file_agent_issues_cmd(args: tuple[str, ...]):
     sys.exit(issue_filer.main(list(args)))
 
 
+@cli.command(
+    "engineer",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True, "help_option_names": []},
+)
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+def engineer_cmd(args: tuple[str, ...]):
+    """The Pi engineer agent (run fix-pr|skill-graduation, scheduler, ...); args pass through."""
+    from alt_agi.engineer.cli import main as engineer_main  # noqa: PLC0415 — stdlib-only, lazy
+
+    sys.exit(engineer_main(list(args)))
+
+
 if __name__ == "__main__":
     cli()
