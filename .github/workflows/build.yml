@@ -156,3 +156,97 @@ jobs:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+
+  build-engineer:
+    # ghcr.io/rrbanda/alt-agi-engineer: the Pi coding agent (Containerfile.engineer). Same gates as
+    # the main image; smoke-tested before push; build provenance attested like the main image.
+    needs: [lint, quality-ratchet, test, dependency-audit]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build amd64 engineer image for smoke tests (not pushed)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Containerfile.engineer
+          load: true
+          push: false
+          tags: alt-agi-engineer:smoke
+          platforms: linux/amd64
+          cache-from: type=gha,scope=engineer
+          cache-to: type=gha,mode=max,scope=engineer
+
+      - name: Smoke (Pi version, CLI, models.json without the secret)
+        run: |
+          docker run --rm --network none --entrypoint pi alt-agi-engineer:smoke --version
+          docker run --rm --network none alt-agi-engineer:smoke --help
+          docker run --rm --network none alt-agi-engineer:smoke next-runs
+          docker run --rm --network none -e LLM_BASE_URL=https://llm.invalid/v1 -e LLM_MODEL=m \
+            -e LLM_API_KEY=SMOKE-SENTINEL-0123456789 --entrypoint sh alt-agi-engineer:smoke -c \
+            'python -m alt_agi.engineer models-json >/dev/null && ! grep -q SMOKE-SENTINEL /work/.pi/agent/models.json'
+          docker run --rm --network none --entrypoint cat alt-agi-engineer:smoke /app/contracts/deploy-contract.json \
+            | python3 -c "import json,sys; assert json.load(sys.stdin)['images'] == ['alt-agi-engineer']"
+
+      - name: Trivy image scan (report only for now)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: alt-agi-engineer:smoke
+          format: table
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.REGISTRY }}/rrbanda/alt-agi-engineer
+          tags: |
+            type=sha,prefix=,format=long
+            type=sha,prefix=,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push (multi-arch)
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Containerfile.engineer
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64,linux/arm64
+          provenance: true
+          cache-from: type=gha,scope=engineer
+          cache-to: type=gha,mode=max,scope=engineer
+
+      # `gh attestation verify oci://ghcr.io/rrbanda/alt-agi-engineer@sha256:… --repo rrbanda/alt-agi`
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/rrbanda/alt-agi-engineer
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+

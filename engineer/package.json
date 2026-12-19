@@ -1,0 +1,10 @@
+{
+  "name": "alt-agi-engineer",
+  "private": true,
+  "description": "Pinned Pi coding-agent harness for the alt-agi engineer image (npm ci from package-lock.json).",
+  "license": "MIT",
+  "engines": {"node": ">=20.6.0"},
+  "dependencies": {
+    "@mariozechner/pi-coding-agent": "0.73.1"
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "repo": "rrbanda/alt-agi",
+  "images": [
+    "alt-agi-engineer"
+  ],
+  "path_in_image": "/app/contracts/deploy-contract.json",
+  "roles": [
+    "engineer",
+    "mint"
+  ],
+  "env": {
+    "ENGINEER_APP_DIR": {
+      "source": "direct",
+      "description": "where engineer/ (prompts, schedule, git configs) lives in the image",
+      "default": "/app"
+    },
+    "ENGINEER_APP_KEY_DIR": {
+      "source": "direct",
+      "description": "mint containers: GitHub App app-id, installation-id, private-key",
+      "default": "/opt/app-key"
+    },
+    "ENGINEER_DAILY_PR_CAP": {
+      "source": "direct",
+      "description": "max PRs per task per ET day",
+      "default": "1"
+    },
+    "ENGINEER_PAUSED": {
+      "source": "direct",
+      "description": "1 = the scheduler runs nothing (also: file $ENGINEER_WORK_DIR/PAUSED)",
+      "default": "0"
+    },
+    "ENGINEER_PI_TIMEOUT_SECONDS": {
+      "source": "direct",
+      "description": "wall-clock limit for one Pi run",
+      "default": "1800"
+    },
+    "ENGINEER_SECRETS_DIR": {
+      "source": "direct",
+      "description": "mint containers write git-credentials + netrc here",
+      "default": "/opt/engineer-secrets"
+    },
+    "ENGINEER_WORK_DIR": {
+      "source": "direct",
+      "description": "work volume: clones, Pi agent dir, state",
+      "default": "/work"
+    },
+    "GH_NETRC": {
+      "source": "direct",
+      "description": "netrc with the 1-hour GitHub App token (mint sidecar)",
+      "default": "/opt/engineer-secrets/netrc"
+    },
+    "GIT_CONFIG_GLOBAL": {
+      "source": "direct",
+      "description": "git config with the credential store helper",
+      "default": "/app/engineer/gitconfig"
+    },
+    "LLM_API": {
+      "source": "direct",
+      "description": "Pi api type: openai-completions | openai-responses",
+      "default": "openai-completions"
+    },
+    "LLM_API_KEY": {
+      "source": "direct",
+      "description": "API key; models.json references the variable NAME, never the value",
+      "secret": true
+    },
+    "LLM_BASE_URL": {
+      "source": "direct",
+      "description": "OpenAI-compatible endpoint for Pi (written into models.json)",
+      "required": true
+    },
+    "LLM_MODEL": {
+      "source": "direct",
+      "description": "model id served by LLM_BASE_URL",
+      "required": true
+    },
+    "PI_SKIP_VERSION_CHECK": {
+      "source": "direct",
+      "description": "Pi: no update check",
+      "default": "1"
+    },
+    "PI_TELEMETRY": {
+      "source": "direct",
+      "description": "Pi: no install telemetry",
+      "default": "0"
+    }
+  },
+  "secret_env": {},
+  "setup_secret_files": [],
+  "metrics": [],
+  "mounts": {
+    "/work": {
+      "mode": "rw",
+      "written_by": "volume",
+      "description": "clones, Pi agent dir (models.json, APPEND_SYSTEM.md), state; HOME"
+    },
+    "/opt/engineer-secrets": {
+      "mode": "ro (agent) / rw (mint)",
+      "written_by": "mint containers",
+      "description": "git-credentials + netrc, 1-hour App token"
+    },
+    "/opt/app-key": {
+      "mode": "ro, mint containers only",
+      "written_by": "secret",
+      "description": "GitHub App app-id, installation-id, private-key"
+    },
+    "/opt/graduation/public-skills": {
+      "mode": "ro",
+      "written_by": "trading hermes-data subPath",
+      "description": "public profile skills (graduation)"
+    }
+  },
+  "entrypoints": {
+    "scheduler": "default: run the tasks on engineer/schedule.toml (ET), honouring the pause switch",
+    "run fix-pr|skill-graduation [--dry-run]": "one task now",
+    "mint-once": "mint one App installation token into /opt/engineer-secrets (init container)",
+    "mint-loop": "re-mint every 30 min (sidecar)",
+    "models-json": "write $ENGINEER_WORK_DIR/.pi/agent/models.json from env (no secrets) and exit"
+  },
+  "schedule": {
+    "timezone": "America/New_York",
+    "jobs": [
+      {
+        "task": "fix-pr",
+        "days": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ],
+        "at": "18:30"
+      },
+      {
+        "task": "skill-graduation",
+        "days": [
+          "sat"
+        ],
+        "at": "10:00"
+      }
+    ]
+  },
+  "pi": {
+    "package": "@mariozechner/pi-coding-agent",
+    "version": "0.73.1"
+  },
+  "github": {
+    "repo": "rrbanda/alt-agi",
+    "branch_prefix": "agent/",
+    "pr_label": "agent-pr",
+    "issue_labels": [
+      "agent-finding",
+      "agent-fix"
+    ],
+    "max_open_agent_prs": 2
+  }
+}

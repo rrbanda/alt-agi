@@ -1,0 +1,10 @@
+# git config of the alt-agi engineer RUNNER (GIT_CONFIG_GLOBAL). The 1-hour GitHub App credential
+# is in the read-only credential-store file written by the mint sidecar; never in env or argv.
+[credential "https://github.com"]
+	helper = store --file=/opt/engineer-secrets/git-credentials
+[push]
+	default = current
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = false

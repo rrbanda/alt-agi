@@ -880,6 +880,7 @@
   ],
   "export_commands": [
     "db-restore",
+    "engineer",
     "export-alert-rules",
     "export-hermes-config",
     "export-issue-filer",

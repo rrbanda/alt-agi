@@ -198,7 +198,10 @@ contracts/deploy-contract.json  # what the image needs from / offers to a deploy
                            # export commands, health); scripts/gen_deploy_contract.py; alt-infra validates against it
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
-agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs
+agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs (being replaced by the Pi engineer)
+alt_agi/engineer/          # Pi engineer runner (stdlib only): GitHub allowlist client, git, Pi, tasks, scheduler, token mint
+engineer/                  # Pi pin (package.json + lock), prompts/, schedule.toml, git configs (image ghcr.io/rrbanda/alt-agi-engineer)
+Containerfile.engineer     # the engineer image; contracts/engineer-deploy-contract.json is its deploy contract
 scripts/gen_docs.py           # regenerates the GENERATED sections of this file (CI: tests/contract/test_docs_generated.py)
 scripts/quality_gate.py       # ratchet gates + hard caps for new code (docs/engineering/quality.md)
 deploy/alerts/alt-agi.rules.yml  # Prometheus alert rules (shipped in the image; `export-alert-rules`)

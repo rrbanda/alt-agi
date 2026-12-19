@@ -4,6 +4,10 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Pi engineer: the engineer agent's engine moves to the Pi coding-agent harness (image
+  `ghcr.io/rrbanda/alt-agi-engineer`, stdlib runner `alt_agi/engineer/`, deploy contract). The
+  safety envelope is unchanged, and the Hermes engineer stays until cutover plus a week of clean runs.
+
 ### Changed
 
 - **Agent runs**: the reviewed skill text now travels in the Hermes `/v1/runs` `instructions` field (after alt-agi's system instructions, in a delimited `<alt_agi_skill>` block); `input` carries only the task and the run arguments. The dead `skill_view` fallback is removed; a run whose SKILL.md is missing is refused before the gateway is called
