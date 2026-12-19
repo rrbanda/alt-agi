@@ -69,7 +69,6 @@ def test_ranking_records_failed_regime_and_missing_catalysts():
 @pytest.mark.asyncio
 async def test_run_entry_reflects_upstream_failure(monkeypatch):
     monkeypatch.setattr(settings, "AGENT_URL", "")
-    monkeypatch.setattr(settings, "PIPELINE_NEMOTRON_URL", "")
     runner_mod.shutdown_executor()
     seen: dict = {}
 

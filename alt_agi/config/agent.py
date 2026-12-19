@@ -14,13 +14,6 @@ from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 
 from alt_agi.config._types import CsvNames, HHMMRange, OptionalDate, OptionalUrl
 
-# Env vars of removed settings: still accepted (ignored) so existing deployments keep
-# starting; startup logs a note when one is set (main._validate_startup_config).
-RETIRED_ENV_VARS: tuple[str, ...] = (
-    "ALT_AGI_AGENT_DAILY_TOKEN_BUDGET",  # daily token budget — removed (no budget)
-    "ALT_AGI_AGENT_MAX_TOKENS_PER_RUN",  # per-run over_token_cap flag — removed
-)
-
 
 class AgentSettings(BaseModel):
     # OWNER MANDATE: the agent tier is ON in every deployment (advisory, off the order
@@ -60,7 +53,7 @@ class AgentSettings(BaseModel):
     # No token budget (owner decision: cost is not a concern). Token usage is always
     # measured and reported (agent_runs, /v1/agent/value, metrics). The retired
     # ALT_AGI_AGENT_DAILY_TOKEN_BUDGET / ALT_AGI_AGENT_MAX_TOKENS_PER_RUN env vars are
-    # ignored (startup logs a note when set) — see RETIRED_ENV_VARS.
+    # ignored (startup logs a note when set) — see config.retired.RETIRED_ENV_VARS.
     # Gateway reachability probe (GET {AGENT_URL}/v1/models with the key) — cached so
     # /v1/agent/status and the metrics loop never hammer the gateway. alt-agi's own
     # liveness (/health) never depends on it.

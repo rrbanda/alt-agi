@@ -16,7 +16,6 @@ SECRETS = {
     "BACKEND_READ_TOKEN": "reader-secret-value-0004",
     "MARKETAUX_API_TOKEN": "marketaux-secret-value-0005",
     "AGENT_API_KEY": "gateway-secret-value-0006",
-    "EXTRACTOR_API_KEY": "extractor-secret-value-0007",
     "AGENT_WEBHOOK_SECRET": "webhook-secret-value-0008",
 }
 
@@ -72,7 +71,7 @@ def test_time_of_day_settings_are_validated(field):
             _settings(**{field: bad})
 
 
-@pytest.mark.parametrize("field", ["AGENT_URL", "BACKEND_BASE_URL", "PIPELINE_NEMOTRON_URL", "EXTRACTOR_URL", "API_URL"])
+@pytest.mark.parametrize("field", ["AGENT_URL", "BACKEND_BASE_URL", "API_URL"])
 def test_urls_are_empty_or_absolute_http(field):
     assert getattr(_settings(**{field: "http://hermes:8642"}), field) == "http://hermes:8642"
     assert getattr(_settings(**{field: "https://x.example/v1"}), field) == "https://x.example/v1"

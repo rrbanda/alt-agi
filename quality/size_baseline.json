@@ -3,7 +3,7 @@
   "files_sloc_gt_limit": {
     "alt_agi/adapters/yahoo_finance.py": 652,
     "alt_agi/contracts/core.py": 784,
-    "alt_agi/pipeline/runner.py": 824,
+    "alt_agi/pipeline/runner.py": 812,
     "alt_agi/storage/experiment_loop.py": 900
   },
   "function_lines_limit": 80,
@@ -18,13 +18,10 @@
     "alt_agi/api/session.py::session_history": 100,
     "alt_agi/api/session.py::session_stream": 115,
     "alt_agi/api/session.py::session_today": 161,
-    "alt_agi/extractors/evaluation.py::build_report": 135,
-    "alt_agi/extractors/extractor.py::Extractor.run": 99,
-    "alt_agi/extractors/pipeline_hook.py::annotate_catalysts": 92,
     "alt_agi/ops/freshness.py::evaluate": 93,
     "alt_agi/pipeline/event_risk.py::build_eligibility": 153,
     "alt_agi/pipeline/event_risk.py::build_event_calendar": 157,
-    "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 358,
+    "alt_agi/pipeline/runner.py::_run_pipeline_for_snapshot": 344,
     "alt_agi/pipeline/runner.py::_run_premarket_scan_if_needed": 93,
     "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.create": 117,
     "alt_agi/storage/experiment_loop.py::ExperimentLoopRepo.create._do": 97,

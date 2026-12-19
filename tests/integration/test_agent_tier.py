@@ -227,15 +227,6 @@ async def test_agent_cannot_write_snapshots(client):
     assert r.status_code == 201, r.text
 
 
-async def test_agent_cannot_record_extractor_runs(client):
-    from tests.integration.test_extractor_runs_api import _row
-    r = await client.post("/v1/extractors/runs", json=_row("xr-agent"), headers=H(HERMES_TOK))
-    assert r.status_code == 403
-    assert r.json()["detail"]["error"] == "AGENT_WRITE_FORBIDDEN"
-    r = await client.post("/v1/extractors/runs", json=_row("xr-pipe"), headers=H(PIPE_TOK))
-    assert r.status_code == 201, r.text
-
-
 async def test_agent_experiment_requires_active_run(client):
     exp = {"experiment_id": "exp-x", "hypothesis": "h", "baseline_strategy_id": "ALT-ORB-01",
            "created_at": "2026-12-15T21:00:00Z", "model_id": "agent:hermes-agent"}

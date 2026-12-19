@@ -51,7 +51,6 @@ async def test_circuit_breaker_discards_late_results(monkeypatch):
     """A skill that outlives the deadline must not publish, and the run is marked timeout."""
     monkeypatch.setattr(settings, "PIPELINE_MAX_RUNTIME_SECONDS", 1)
     monkeypatch.setattr(settings, "AGENT_URL", "")
-    monkeypatch.setattr(settings, "PIPELINE_NEMOTRON_URL", "")
     runner_mod.shutdown_executor()
     thread_names: list[str] = []
     published: list[str] = []

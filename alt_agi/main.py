@@ -19,7 +19,7 @@ from starlette.requests import Request as _Request
 
 from alt_agi.api.errors import register_exception_handlers
 from alt_agi.config import settings
-from alt_agi.config.agent import RETIRED_ENV_VARS
+from alt_agi.config.retired import RETIRED_ENV_VARS
 
 # ---------------------------------------------------------------------------
 # Structlog — configure once at import time.
@@ -58,7 +58,6 @@ from alt_agi.api.session import router as session_router
 from alt_agi.api.risk import router as risk_router, load_halt_state
 from alt_agi.api.audit import router as audit_router, AdminAuditMiddleware
 from alt_agi.api.backup import router as backup_router
-from alt_agi.api.extractors import router as extractors_router
 from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
@@ -214,7 +213,7 @@ def _note_retired_env_vars() -> None:
     """Retired settings are accepted and ignored (deployments keep starting); say so once."""
     retired = [name for name in RETIRED_ENV_VARS if os.environ.get(name)]
     if retired:
-        logger.info("config: %s set but retired — ignored (the agent tier has no token budget)", ", ".join(retired))
+        logger.info("config: %s set but retired — ignored", ", ".join(retired))
 
 
 def _validate_startup_config() -> None:
@@ -482,7 +481,6 @@ app.include_router(pipeline_router)
 app.include_router(session_router)
 app.include_router(risk_router)
 app.include_router(audit_router)
-app.include_router(extractors_router)
 app.include_router(backup_router)
 app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)

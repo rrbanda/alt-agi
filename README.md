@@ -27,7 +27,8 @@ runtime parameters, so other strategies can use it.
 - **Fail-open, reduce-only.** If alt-agi is down, late or wrong, the strategy trades its baseline.
   Intelligence can skip a symbol or shrink a size. It never adds a trade or increases risk.
 - **Deterministic decisions of record.** No LLM sits on the decision path. The worker consumes only
-  records produced by the deterministic pipeline.
+  records produced by the deterministic pipeline. alt-agi itself makes no direct LLM calls: all
+  LLM work runs in the agent harness (Hermes) through alt-agi's typed MCP tools.
 - **Auditable by construction.** Records are immutable, cite their source snapshots and carry
   server-assigned time. `known_at` reads return exactly what a consumer could have seen at that
   moment.
@@ -50,7 +51,7 @@ runtime parameters, so other strategies can use it.
 | Market regime | Direction, structure, volatility and tail scenarios, premarket and refreshed at the open | `MarketRegimeAssessment` |
 | Event calendar | FOMC, CPI, PPI, NFP, GDP, PCE, OPEX / triple witching, early closes, earnings timing | `EventCalendar`, `GET /v1/market-data/event-calendar` |
 | Eligibility | Per-symbol hard exclusions (halts, splits within 2 sessions, price, liquidity), with halts re-checked every 5 minutes | `EligibilityAssessment`, `GET /v1/market-data/eligibility` |
-| Catalyst research | 8-K and news catalysts classified by keyword, with an optional Nemotron classifier | `CatalystAssessment` |
+| Catalyst research | 8-K and news catalysts classified by deterministic keyword / 8-K item rules (LLM review is the agent's `catalyst-review`) | `CatalystAssessment` |
 | Candidate ranking | `approved` / `doubtful` tiers with predicted return, still published (marked degraded) when an input fails | `CandidateRanking` |
 | Intraday catalyst veto | SEC-filing veto on the order path: 8-K 4.02 / 1.03, S-1 / F-1 and NT filings veto. 424B prospectuses, 8-K 3.01 / 3.02 and Form 25 are observe-only. Skip-only, and a symbol that cannot be checked is not vetoed | `GET /v1/market-data/catalyst-vetoes` |
 | Point-in-time reads | Any read replayed as of an instant, including supersession and quarantine | `known_at=` on intelligence, snapshot and scan reads |
@@ -93,7 +94,6 @@ runtime parameters, so other strategies can use it.
 | Market-data proxies | 13 endpoints (daily / intraday bars, regime inputs, SEC filings, news (Marketaux, else a relevance-filtered Yahoo headline RSS fallback), ETF flow, gap scanner, sector breadth, earnings and economic calendars, event calendar, eligibility, catalyst vetoes), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
 | Deterministic analytics | Market, ranking, portfolio, execution and performance metrics (win rate, expectancy, drawdown, Sortino, VaR, Calmar) | `POST /v1/analytics/*` |
 | Snapshots | Observation records (candidates, executions, performance, trade outcomes, decisions) with provenance | `/v1/snapshots` |
-| LLM extractors (optional) | Schema-constrained 8-K / headline classification, recorded as shadow features only | `/v1/extractors/*` |
 
 ### Operations
 
@@ -185,7 +185,7 @@ internet-reachable hosts).
 **Tests** (in-memory DuckDB and a fake Hermes gateway, no external services):
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/golden -q
 ```
 
 **Quality gates.** Lint, format, mypy (0 errors), strict import boundaries, complexity and size caps,
@@ -214,7 +214,6 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Agent value](docs/concepts/agent-value.md) | How the agent tier must prove value |
 | [Agent learning](docs/concepts/agent-learning.md) | Hermes-native memory and skills, scoped by profile |
 | [Strategy and Operator Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests and operator questions |
-| [Extractors](docs/concepts/extractors.md) | LLM extractors as shadow features |
 | [Strategy integration](docs/guides/strategy-integration.md) | Wiring a strategy to alt-agi |
 | [Dashboard integration](docs/guides/dashboard-integration.md) | SSE stream and session endpoints |
 | [Pipeline setup](docs/guides/pipeline-setup.md) | Enabling the deterministic pipeline |

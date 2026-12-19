@@ -103,7 +103,7 @@ def test_retired_budget_env_vars_are_ignored(monkeypatch, caplog):
 
     from alt_agi import main
     from alt_agi.config import Settings
-    from alt_agi.config.agent import RETIRED_ENV_VARS
+    from alt_agi.config.retired import RETIRED_ENV_VARS
 
     for name in RETIRED_ENV_VARS:
         monkeypatch.setenv(name, "400000")

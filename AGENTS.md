@@ -48,9 +48,10 @@ alt_agi/
 │                      # CORS, X-Request-ID, body-limit and admin-audit middleware; /metrics
 ├── config/            # Settings (pydantic-settings, ALT_AGI_* prefix, .env) — every field in the table below;
 │                      # one flat Settings composed of grouped, validated sections (server, auth, storage, ops,
-│                      # providers, extractors, pipeline, agent, experiments); secrets are SecretStr; roles.py is
+│                      # providers, pipeline, agent, experiments); secrets are SecretStr; roles.py is
 │                      # the single principal → role registry (role lists, confinement, startup conflicts)
-├── cli.py             # `alt-agi` click CLI: serve, health, skills, fixture-import, db-restore, extractor-eval
+├── cli.py             # `alt-agi` click CLI: serve, health, skills, fixture-import, db-restore, hermes-cron-sync,
+│                      # export-skills, export-hermes-config
 ├── client.py          # IntelligenceClient — Python HTTP client used by the CLI
 ├── runtime.py         # AppRuntime — per-process mutable state as typed slots (get_runtime().slot(Cls));
 │                      # modules use accessors (runner.state(), service.state(), events.bus(), ...), no globals
@@ -90,7 +91,6 @@ alt_agi/
 │   ├── agent_runs.py     # GET /v1/agent/runs[/{id}], /v1/agent/status, POST /v1/agent/runs (admin)
 │   ├── copilot.py        # Strategy Copilot: POST /v1/copilot/requests, GET /v1/copilot/requests/{id}
 │   ├── agent_value.py    # /v1/agent/findings[...], escalations + issue callbacks, /v1/agent/value
-│   ├── extractors.py     # /v1/extractors/{runs,tasks} — LLM extractor provenance
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   ├── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — dashboard + SSE
 │   ├── ops.py            # GET /v1/ops/freshness; ops alerts: POST /v1/ops/alerts/{webhook,worker}, GET /v1/ops/alerts
@@ -148,15 +148,13 @@ alt_agi/
 ├── adapters/             # agent_harness (Hermes /v1/runs + SSE), backend (alt-backend export API), econ_calendar
 │                         # (Fed/BLS/BEA/Census), nasdaq_public (earnings, splits, halts RSS), yahoo_finance,
 │                         # yahoo_events, sec_edgar, marketaux, yahoo_news (headline RSS fallback), tickertrace, tradingview_screener (vendored),
-│                         # polymarket (log-only odds), nemotron_decision, public_http (fetch + TTL cache),
+│                         # polymarket (log-only odds), public_http (fetch + TTL cache),
 │                         # data_errors (typed provider errors), fixture
-├── extractors/           # optional schema-constrained LLM classification of 8-K/headline text, recorded as SHADOW
-│                         # features on catalyst items (never changes status/boost); extractor_runs provenance
 ├── analytics/            # pure deterministic math: technical, market, performance, portfolio, execution, ranking,
 │                         # research, risk (position sizing, halt signals), experiment_eval (verdicts, paired t-test),
 │                         # proof_card (experiment proof card: readiness, digest, PR-body markdown)
 │                         # intel_gate_value (does the intelligence gate help? verdict + seeded bootstrap)
-│                         # catalyst_classify (keyword / 8-K item catalyst classifier + optional Nemotron)
+│                         # catalyst_classify (keyword / 8-K item catalyst classifier; no LLM)
 ├── contracts/
 │   ├── core.py           # Pydantic v2 models (see "Models")
 │   ├── advisory.py       # AdvisoryAnalysis (advisory_only: true; checks/defects for PIPELINE_AUDIT)
@@ -170,7 +168,7 @@ alt_agi/
 │   ├── repos/                # ALL SQL lives under storage/ (guard: tests/unit/test_storage_boundary.py):
 │   │                         # isolation.py (isolation_clause, strategy_clause, pit_relation), common.py
 │   │                         # (ConflictError, now_utc, insert_once, in_transaction), snapshots / intelligence /
-│   │                         # experiments / purge / quarantine repos, extractor_runs, freshness, agent_value,
+│   │                         # experiments / purge / quarantine repos, freshness, agent_value,
 │   │                         # agent_records, account_evidence (query objects for agent_tier / analytics / ops)
 │   ├── duckdb_repositories.py # re-export facade over repos/ (existing imports keep working)
 │   ├── digests.py            # canonical SHA-256 content digests (idempotency / conflict detection)
@@ -204,7 +202,7 @@ deploy/alerts/alt-agi.rules.yml  # Prometheus alert rules
 docs/                      # mkdocs site (concepts, guides, deployment, reference)
 postgres-init/             # PostgreSQL role init scripts for compose.dev.yaml fresh starts
 vendor/                    # vendored tradingview-screener (on pytest's pythonpath)
-tests/{unit,contract,integration,workflows,eval}  # default suite (in-memory DuckDB, fake Hermes in tests/fakes)
+tests/{unit,contract,integration,workflows,golden}# default suite (in-memory DuckDB, fake Hermes in tests/fakes)
 tests/agent/               # needs a live Hermes gateway; not in the default run
 ```
 
@@ -216,7 +214,7 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 
 <!-- BEGIN GENERATED: config -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-132 settings (`alt_agi/config/<section>.py`; each field's comment there is its description, `docs/reference/configuration.md` has the narrative). Retired, accepted and ignored (startup logs a note): `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET`, `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`.
+117 settings (`alt_agi/config/<section>.py`; each field's comment there is its description, `docs/reference/configuration.md` has the narrative). Retired, accepted and ignored (startup logs a note): `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET`, `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`, `ALT_AGI_EXTRACTOR_ENABLED`, `ALT_AGI_EXTRACTOR_PROVIDER`, `ALT_AGI_EXTRACTOR_URL`, `ALT_AGI_EXTRACTOR_API_KEY`, `ALT_AGI_EXTRACTOR_MODEL`, `ALT_AGI_EXTRACTOR_TIMEOUT`, `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT`, `ALT_AGI_EXTRACTOR_SEED`, `ALT_AGI_EXTRACTOR_MAX_TOKENS`, `ALT_AGI_EXTRACTOR_BUDGET_SECONDS`, `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY`, `ALT_AGI_EXTRACTOR_PIPELINE_TASKS`, `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS`, `ALT_AGI_PIPELINE_NEMOTRON_URL`, `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD`.
 
 | Variable | Type | Default | Section |
 |---|---|---|---|
@@ -278,25 +276,10 @@ All variables use the `ALT_AGI_` prefix (environment or `.env`). Booleans accept
 | `ALT_AGI_NEWS_FALLBACK_ENABLED` | bool | `true` | providers |
 | `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` | int | `300` | providers |
 | `ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS` | int | `60` | providers |
-| `ALT_AGI_EXTRACTOR_ENABLED` | bool | `false` | extractors |
-| `ALT_AGI_EXTRACTOR_PROVIDER` | str | `openai` | extractors |
-| `ALT_AGI_EXTRACTOR_URL` | str | `""` | extractors |
-| `ALT_AGI_EXTRACTOR_API_KEY` | SecretStr | `""` (secret) | extractors |
-| `ALT_AGI_EXTRACTOR_MODEL` | str | `""` | extractors |
-| `ALT_AGI_EXTRACTOR_TIMEOUT` | float | `8.0` | extractors |
-| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | str | `json_schema` | extractors |
-| `ALT_AGI_EXTRACTOR_SEED` | int \| None | `7` | extractors |
-| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | int | `600` | extractors |
-| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | float | `20.0` | extractors |
-| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | int | `4` | extractors |
-| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | str | `catalyst_classification,dilution_detection` | extractors |
-| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | int | `43200` | extractors |
 | `ALT_AGI_PIPELINE_ENABLED` | bool | `false` | pipeline |
 | `ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS` | int | `30` | pipeline |
 | `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS` | int | `90` | pipeline |
 | `ALT_AGI_PIPELINE_INSTALLATION_ID` | str | `pipeline-runner-01` | pipeline |
-| `ALT_AGI_PIPELINE_NEMOTRON_URL` | str | `""` | pipeline |
-| `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | float | `0.75` | pipeline |
 | `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | int | `4` | pipeline |
 | `ALT_AGI_PIPELINE_TRANSPORT` | typing.Literal['http', 'inprocess', 'both'] | `http` | pipeline |
 | `ALT_AGI_PIPELINE_ENVIRONMENTS` | str | `paper` | pipeline |
@@ -410,7 +393,7 @@ constant time against every configured digest. `required_scope(method, path)`:
 - **Agent principals** (`AGENT_PRINCIPALS`, default `hermes`, write scope, never admin): writes must
   cite the producer_run_id of the **active** alt-agi agent run, may publish only
   `ADVISORY_TYPED_OUTPUTS` (AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation,
-  ExperimentSpecification, ExperimentResult), never `POST /v1/snapshots` or `POST /v1/extractors/runs`
+  ExperimentSpecification, ExperimentResult), never `POST /v1/snapshots`
   (403 `AGENT_WRITE_FORBIDDEN`), and must be grounded in the run's evidence ledger (below). A non-agent
   principal may not cite an agent run id (`agr_…` or the active run) as producer_run_id (422). In
   production only agent principals may connect to `/mcp`.
@@ -476,7 +459,7 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
 2. Agent principals must cite an active agent run (queued/running); the MCP server stamps it.
 3. Agent principals publish advisory typed outputs only.
 4. Operational typed outputs only from deterministic producers (403).
-5. Agent principals never write snapshots or extractor runs (403).
+5. Agent principals never write snapshots (403).
 6. Only agent principals may cite agent run ids.
 7. **Evidence grounding + run scope** (`agent_tier/evidence/`): evidence is cited only by the
    server-minted ids of the run's own ledger; unknown / other-run ids, claims with empty
@@ -522,9 +505,8 @@ If regime or catalysts fail, the ranking still publishes with `REGIME_UNAVAILABL
 `CATALYST_UNAVAILABLE` limitations and `metrics.degraded_inputs`, and the run is `degraded`. Fixed ids
 re-run after expiry are re-published as `<id>-r<unix_ts>` superseding the old record. Features use
 `before=<session date>` (prior-session bars only); only opening gap / intraday structure use session
-prices. Optional: Nemotron Decision classifier for catalyst type and the 8-K earnings gate
-(`PIPELINE_NEMOTRON_URL`, confidence ≥ threshold else keyword fallback; never blocks), and LLM
-extractors as shadow features (`EXTRACTOR_ENABLED`). News: the catalyst decision uses Marketaux only; without it
+prices. No LLM is called: catalyst type comes from deterministic keyword / 8-K item rules (LLM
+judgment on catalysts is the agent tier's catalyst-review; alt-agi makes no direct LLM calls). News: the catalyst decision uses Marketaux only; without it
 (not configured / failed) catalyst research fetches the Yahoo headline RSS through `GET /v1/market-data/news?provider=yahoo`
 and records `news_shadow_*` features per item (provider, article count, the type the keyword classifier would give,
 `news_shadow_differs`, up to 3 headlines; articles from the 24 h before the session up to the run's clock), never
@@ -863,7 +845,7 @@ allows one OS process; inside it a single-thread executor serializes all DB work
 one uvicorn worker.**
 
 **Tables:** `metadata`, `snapshots`, `intelligence`, `experiments`, `experiment_results`,
-`quarantine_log` (v1 schema); `extractor_runs` (6); `agent_runs` (7); `agent_evidence` (9);
+`quarantine_log` (v1 schema); `extractor_runs` (6, historical: no writer since the LLM extractors were removed); `agent_runs` (7); `agent_evidence` (9);
 `agent_findings` (10, rebuilt in 12); `agent_finding_issues` (13); `experiment_catalogs`,
 `experiment_lifecycle` (14); `ops_alerts`, `ops_alert_events`, `ops_monitoring_heartbeat` (18);
 `agent_tool_failures`, `agent_lessons`, `agent_lesson_deliveries` (19); ops tables created at connect (`storage/ops_store.py`): `risk_halt_state`
@@ -1026,7 +1008,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 
 <!-- BEGIN GENERATED: endpoints -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-100 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
+96 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
 
 | Method | Path | Scope | Roles | Summary |
 |---|---|---|---|---|
@@ -1079,10 +1061,6 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 | POST | `/v1/experiments/{experiment_id}/reversal-status` | write | experiment-promoter | Promoter only: revert PR merged → REVERTED; closed unmerged → MONITORING resumes. |
 | POST | `/v1/experiments/{experiment_id}/runner-failure` | write | experiment-runner |  |
 | POST | `/v1/experiments/{experiment_id}/runner-result` | write | experiment-runner |  |
-| GET | `/v1/extractors/runs` | read |  |  |
-| POST | `/v1/extractors/runs` | write |  |  |
-| GET | `/v1/extractors/runs/{run_id}` | read |  |  |
-| GET | `/v1/extractors/tasks` | read |  | Registered extractor tasks. |
 | POST | `/v1/import/backend` | admin |  | Import snapshots from the configured backend intelligence export interface. |
 | GET | `/v1/intelligence` | read |  | Current intelligence for a scope (isolation, expiry and supersession applied). |
 | POST | `/v1/intelligence` | write |  |  |
@@ -1243,7 +1221,7 @@ Local / compose: `podman compose -f compose.dev.yaml up -d` (fresh stack; `--pro
 ## Running tests
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/golden -q
 # (vendor/ is on pytest's pythonpath via pyproject; tests/agent needs a live Hermes gateway)
 ```
 

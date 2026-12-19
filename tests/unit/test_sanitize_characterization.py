@@ -12,9 +12,10 @@ import pytest
 
 from alt_agi.agent_tier.copilot import sanitize_request_text
 from alt_agi.agent_tier.escalation import neutralise
-from alt_agi.extractors.sanitize import _normalize, redact_instructions
+from alt_agi.contracts.sanitize import normalize_untrusted as _normalize
+from alt_agi.contracts.sanitize import redact_instructions
 
-# (input, extractors _normalize(limit=300), redact_instructions(normalized),
+# (input, normalize_untrusted(limit=300), redact_instructions(normalized),
 #  copilot sanitize_request_text, escalation neutralise)
 CASES = [
     ("", "", ("", False), "", ""),

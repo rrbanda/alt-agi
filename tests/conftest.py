@@ -20,7 +20,6 @@ _TEST_ENV = {
     "ALT_AGI_AGENT_REQUIRED": "",
     "ALT_AGI_MCP_ENABLED": "",
     "ALT_AGI_PIPELINE_ENVIRONMENTS": "paper",
-    "ALT_AGI_EXTRACTOR_ENABLED": "false",
     # No live Yahoo RSS in tests: tests of the news fallback enable it and fake the feed.
     "ALT_AGI_NEWS_FALLBACK_ENABLED": "false",
     # Exposure from reads only (tests of the Hermes-memory exposure rule switch it on).

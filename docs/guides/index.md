@@ -27,7 +27,7 @@ Build a monitoring UI on top of alt-agi. Covers the single-call session dashboar
 
 ### [Pipeline Setup](pipeline-setup.md)
 
-Enable and configure the autonomous three-skill pipeline. Covers shadow mode vs active mode, the deterministic 3-skill chain, the agent tier configuration, Nemotron catalyst classification, circuit breaker tuning, and monitoring pipeline runs.
+Enable and configure the autonomous three-skill pipeline. Covers shadow mode vs active mode, the deterministic 3-skill chain, the agent tier configuration, circuit breaker tuning, and monitoring pipeline runs.
 
 **Use this if:** You want intelligence published automatically on each session, with or without the advisory agent tier.
 

@@ -26,7 +26,6 @@ forbidden_modules =
     alt_agi.analytics
     alt_agi.adapters
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.events
     alt_agi.observability
     alt_agi.client
@@ -35,7 +34,7 @@ forbidden_modules =
 allow_indirect_imports = True
 
 [importlinter:contract:storage-below-services]
-name = storage does not import api / agent_tier / analytics / pipeline / mcp_server / adapters / ops / extractors
+name = storage does not import api / agent_tier / analytics / pipeline / mcp_server / adapters / ops
 type = forbidden
 source_modules =
     alt_agi.storage
@@ -48,7 +47,6 @@ forbidden_modules =
     alt_agi.mcp_server
     alt_agi.adapters
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
@@ -67,7 +65,6 @@ forbidden_modules =
     alt_agi.mcp_server
     alt_agi.adapters
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
@@ -86,7 +83,6 @@ forbidden_modules =
     alt_agi.mcp_server
     alt_agi.analytics
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.main
     alt_agi.cli
 allow_indirect_imports = True
@@ -130,27 +126,16 @@ forbidden_modules =
     alt_agi.cli
 allow_indirect_imports = True
 
-[importlinter:contract:ops-extractors-below-interfaces]
-name = ops / extractors do not import api / mcp_server / main
+[importlinter:contract:ops-below-interfaces]
+name = ops does not import api / mcp_server / main
 type = forbidden
 source_modules =
     alt_agi.ops
-    alt_agi.extractors
 forbidden_modules =
     alt_agi.api
     alt_agi.mcp_server
     alt_agi.main
     alt_agi.cli
-allow_indirect_imports = True
-
-[importlinter:contract:extractors-standalone]
-name = extractors do not import pipeline / agent_tier
-type = forbidden
-source_modules =
-    alt_agi.extractors
-forbidden_modules =
-    alt_agi.pipeline
-    alt_agi.agent_tier
 allow_indirect_imports = True
 
 [importlinter:contract:api-mcp-siblings]
@@ -175,7 +160,6 @@ source_modules =
     alt_agi.analytics
     alt_agi.adapters
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.contracts
     alt_agi.events
     alt_agi.observability
@@ -201,7 +185,6 @@ source_modules =
     alt_agi.pipeline
     alt_agi.agent_tier
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.api
     alt_agi.mcp_server
     alt_agi.events
@@ -225,7 +208,6 @@ forbidden_modules =
     alt_agi.pipeline
     alt_agi.agent_tier
     alt_agi.ops
-    alt_agi.extractors
     alt_agi.api
     alt_agi.mcp_server
     alt_agi.events

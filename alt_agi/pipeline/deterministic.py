@@ -8,11 +8,11 @@ The skills live in ``alt_agi.pipeline.skills`` (one module per skill, each
 ``fetch → compute (pure) → publish``). ``DeterministicSkillRunner`` keeps its public
 methods and owns the runtime the skills call back into: scope, clock (``now`` →
 ``_now_utc``, which tests freeze), transport (``_get`` / ``_post``: HTTP or in-process,
-``ALT_AGI_PIPELINE_TRANSPORT``), the circuit breaker and the optional Nemotron / extractor.
+``ALT_AGI_PIPELINE_TRANSPORT``) and the circuit breaker. No LLM is called anywhere here.
 Every write goes through the same validation, provenance, idempotency, isolation and
 supersession rules as any other producer's.
 
-The module-level names below are re-exported for back-compat (tests, extractors).
+The module-level names below are re-exported for back-compat (tests).
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ from alt_agi.pipeline.skills.regime import prior_close as _prior_close
 from alt_agi.pipeline.skills.regime import regime_timing_note as _regime_timing_note
 from alt_agi.pipeline.skills.regime import tail_scenarios as _tail_scenarios
 from alt_agi.pipeline.skills.regime import volatility_rule as _volatility_rule
-from alt_agi.pipeline.transport import Transport, build_transport, run_recorder
+from alt_agi.pipeline.transport import Transport, build_transport
 
 __all__ = [
     "CATALYST_BOOST_BY_TYPE",
@@ -123,9 +123,6 @@ def _now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-_EXTRACTOR_FROM_SETTINGS = object()  # sentinel: build the extractor from settings
-
-
 class DeterministicSkillRunner:
     """Runs the deterministic skills for one scope (strategy context + session date)."""
 
@@ -136,10 +133,7 @@ class DeterministicSkillRunner:
         strategy_context: dict[str, Any],
         session_date: str,
         timeout: float = 30.0,
-        nemotron: Any | None = None,
-        nemotron_confidence_threshold: float = 0.75,
         deadline: float | None = None,
-        extractor: Any | None = _EXTRACTOR_FROM_SETTINGS,
         transport: Transport | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
@@ -149,18 +143,8 @@ class DeterministicSkillRunner:
         self._ctx = strategy_context
         self._session_date = session_date
         self._timeout = timeout
-        self._nemotron = nemotron
-        self._nemotron_threshold = nemotron_confidence_threshold
         # REST-shaped calls into alt-agi: HTTP, in-process or both (ALT_AGI_PIPELINE_TRANSPORT).
         self._transport: Transport = transport or build_transport(base_url, token, timeout)
-        # ── LLM extractor hook (shadow only; alt_agi/extractors) ──────────────
-        # Default: built from settings (None unless ALT_AGI_EXTRACTOR_ENABLED=true).
-        # Pass extractor=None to force-disable, or an Extractor instance in tests.
-        if extractor is _EXTRACTOR_FROM_SETTINGS:
-            from alt_agi.extractors.factory import build_pipeline_extractor  # noqa: PLC0415
-
-            extractor = build_pipeline_extractor(base_url, token, recorder=run_recorder(base_url, token))
-        self._extractor = extractor
 
     # ── runtime the skills call back into ─────────────────────────────────────
 
@@ -215,15 +199,6 @@ class DeterministicSkillRunner:
 
     def _source_evidence(self, skill: str, sources: list[dict[str, Any]], as_of: datetime) -> list[dict[str, Any]]:
         return _common.source_evidence(self._session_date, skill, sources, as_of)
-
-    def _annotate_with_extractor(
-        self,
-        catalysts: list[dict[str, Any]],
-        inputs: dict[str, tuple[list[dict], list[dict]]],
-        as_of: datetime,
-        intel_id: str,
-    ) -> dict[str, Any]:
-        return _catalyst.annotate_with_extractor(self, catalysts, inputs, as_of, intel_id)
 
     def _eligibility_scan_rows(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         return _eligibility.eligibility_scan_rows(self)

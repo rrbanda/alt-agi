@@ -45,7 +45,6 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from alt_agi.config import settings
 from alt_agi.contracts.errors import DomainError, Forbidden
 from alt_agi.services import analytics as analytics_svc
-from alt_agi.services import extractor_runs as extractor_runs_svc
 from alt_agi.services import intelligence as intel_svc
 from alt_agi.services import market_data as md_svc
 from alt_agi.services import ratelimit as ratelimit_svc
@@ -172,10 +171,6 @@ async def _ranking_analytics(body: dict[str, Any], _principal: Principal) -> dic
     return analytics_svc.rank(body)
 
 
-async def _record_extractor_run(body: extractor_runs_svc.ExtractorRunIn, principal: Principal) -> dict[str, Any]:
-    return await extractor_runs_svc.record_run(body, principal)
-
-
 @dataclass(frozen=True)
 class Route:
     method: str
@@ -208,14 +203,6 @@ ROUTES: dict[tuple[str, str], Route] = {
         Route("POST", "/v1/intelligence", "write", _publish_intelligence, status_code=201, large_body=True),
         Route("POST", "/v1/analytics/market", "read", _market_analytics),
         Route("POST", "/v1/analytics/ranking", "read", _ranking_analytics),
-        Route(
-            "POST",
-            "/v1/extractors/runs",
-            "write",
-            _record_extractor_run,
-            body_model=extractor_runs_svc.ExtractorRunIn,
-            status_code=201,
-        ),
     )
 }
 # GET /v1/intelligence/{intelligence_id}: the reserved sub-paths are other routes over HTTP.

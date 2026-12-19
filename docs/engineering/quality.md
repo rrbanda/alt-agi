@@ -40,7 +40,7 @@ limit and the listed residuals are frozen. **open** means the target is not reac
 |---|---|---|---|---|
 | S1 | File size ≤ 400 SLOC (600) | 18 files > 500 lines, 7 > 1,000, max 2,524 | 14 files > 400 SLOC, **4 > 600** (max 900) | cap |
 | S2 | Function size ≤ 40 lines (80) | 120 > 50, 27 > 100, max 500 | 132 > 40, **30 > 80** (max 360) | cap |
-| S3 | CC ≤ 10 (15); MI ≥ 20 | 113 functions CC ≥ 15 (max 95); 12 files MI < 20 | 122 CC > 10, **33 CC ≥ 15** (31 > 15, max 50); **1 file MI < 20**; average grade A (3.8) | cap |
+| S3 | CC ≤ 10 (15); MI ≥ 20 | 113 functions CC ≥ 15 (max 95); 12 files MI < 20 | 122 CC > 10, **26 CC ≥ 15** (24 > 15, max 50); **1 file MI < 20**; average grade A (3.8) | cap |
 | S4 | Parameters ≤ 5 (7) | 39 functions > 7 | 63 > 5, **30 > 7** (PLR0913) | open (ratchet) |
 | S5 | Layering, no cycles | 3 cycles (largest 23 modules); 278 function-local imports | 13 contracts, **0 ignores** (enforced). 3 cycles remain through function-local imports (sizes 2, 9, 19) | partly met |
 | S6 | SQL only in storage | 50 `execute` calls outside storage | **0** | met |
@@ -49,7 +49,7 @@ limit and the listed residuals are frozen. **open** means the target is not reac
 | S9 | No module-level runtime state | 20 `global` statements | **0** (enforced) | met |
 | S10 | Grouped settings, one role map | 123 flat settings | grouped `config/` package, one role registry | met |
 | S11 | Coverage ≥ 90 %, no flaky tests | 87 %, 1 flaky | **92 %** (statement), random order, 3 seeds green | met (overall) |
-| S12 | ~0 expanded-lint violations | 3,033 | **922** | open (ratchet) |
+| S12 | ~0 expanded-lint violations | 3,033 | **872** | open (ratchet) |
 | S13 | Frozen migrations | migrations imported feature code | one frozen module per migration | met |
 | S14 | Generated docs | 7 of 10 spot checks stale | generated + CI check | met |
 
@@ -98,13 +98,11 @@ shadow comparison as proof. It should not be folded into a lock-in PR.
 - `analytics/market.py`: `follow_through_day` and `distribution_day_count`.
   `analytics/performance.py::garch_vol_forecast`. These are numeric routines with golden
   values.
-- `extractors/`: `build_report`, `Extractor.run`, `annotate_catalysts` (shadow features).
 - `ops/freshness.py::evaluate`.
 
-### CC ≥ 15 (S3), 33 functions
+### CC ≥ 15 (S3), 26 functions
 
-The worst are `build_event_calendar` (50), `extractors/evaluation.build_report` (47),
-`migrate_sqlite.migrate` (45), `build_eligibility` (40),
+The worst are `build_event_calendar` (50), `migrate_sqlite.migrate` (45), `build_eligibility` (40),
 `contracts/experiments.CatalogParam._current_is_valid` (37), `ops/freshness.evaluate` (36),
 and the two scraper parsers (33). `quality/complexity_baseline.json` has the full list.
 Phase 8 removed every CC ≥ 15 function from `adapters/agent_harness.py` and `main.py`.
@@ -116,16 +114,16 @@ per parameter type. It should become a small validator table per type.
 
 ### Parameters, broad excepts, expanded lint (S4, S8, S12)
 
-The expanded set has 922 violations. The largest groups:
+The expanded set has 872 violations. The largest groups:
 
-- TRY003 (248): long messages in `raise`.
-- BLE001 (119): `except Exception`. Almost all of these are at IO or loop boundaries and
+- TRY003 (238): long messages in `raise`.
+- BLE001 (113): `except Exception`. Almost all of these are at IO or loop boundaries and
   are logged.
-- PLR2004 (105): magic numbers.
-- PLR0913/PLR0917 (63/32): too many arguments. The MCP tools and FastAPI endpoints mirror
+- PLR2004 (104): magic numbers.
+- PLR0913/PLR0917 (58/27): too many arguments. The MCP tools and FastAPI endpoints mirror
   their wire parameters.
 - RUF001/RUF002 (86): `—` and `×` in strings and docstrings.
-- UP042 (27): `str, Enum` → `StrEnum`. This changes `format()` output, so it needs a
+- UP042 (23): `str, Enum` → `StrEnum`. This changes `format()` output, so it needs a
   golden check before it can be done.
 
 These rules are ratcheted, not blocking. Phase 8 fixed B905 and SIM105 mechanically

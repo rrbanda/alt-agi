@@ -12,6 +12,7 @@ All notable changes to alt-agi are documented here.
 
 ### Removed
 
+- **Direct LLM calls**: alt-agi no longer calls any model itself (LLM work runs in the agent harness; catalyst judgment is the Hermes `catalyst-review` skill). Removed the shadow LLM extractors (`alt_agi/extractors/`, `/v1/extractors/{runs,tasks}`, `alt-agi extractor-eval`, the `llm_*` catalyst shadow fields and `llm_shadow_*` metrics) and the optional Nemotron Decision catalyst classifier (`model_id: nemotron-assisted`). Catalyst type is always the deterministic keyword / 8-K item classification; the `KEYWORD_MATCH` limitation text changed accordingly. `ALT_AGI_EXTRACTOR_*`, `ALT_AGI_PIPELINE_NEMOTRON_URL` and `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` are accepted and ignored (startup logs a note). The `extractor_runs` table is kept as history and still aged out by the `agent_audit` purge
 - **Agent token budget**: `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` / `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`, the 429 `AGENT_BUDGET_EXHAUSTED` refusal, budget skips, `runtime.over_token_cap`, the `altagi_agent_budget_*` / `altagi_agent_runs_over_token_cap` metrics and the `AltAgiAgentBudgetExhausted` alert. The old env vars are ignored (startup logs a note). Token usage is still recorded and reported; `/v1/agent/status` keeps its `budget` object with constant limit fields (`unlimited: true`)
 
 ### Added
