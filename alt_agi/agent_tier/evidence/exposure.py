@@ -17,6 +17,8 @@ from alt_agi.agent_tier.evidence.entries import (
     own_entries,
     ref_inputs,
 )
+from alt_agi.storage.agent_learning import AgentLearningRepo
+from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.contracts.core import SourceType
 
 _PUBLIC_TOOLS = frozenset({"get_market_data"})
@@ -217,7 +219,11 @@ async def run_exposure(run_id: str) -> RunExposure:
     forbidden: set[str] = set()
     for r in private:
         forbidden |= _entry_tokens(r)
-    return RunExposure(bool(private), forbidden - pub_tokens, any(not r.get("payload_kept") for r in private))
+    # A run that received an account-scope agent lesson (agent_tier/learning.py) is treated as
+    # having seen non-public data: the lesson was written in a run that read account data. Its
+    # text holds no ids or tickers (the lesson gate), so no forbidden tokens are added.
+    read_non_public = bool(private) or await AgentLearningRepo(get_duck()).received_account_lessons(run_id)
+    return RunExposure(read_non_public, forbidden - pub_tokens, any(not r.get("payload_kept") for r in private))
 
 
 def claim_texts(item: dict[str, Any]) -> list[str]:

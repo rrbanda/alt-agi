@@ -68,7 +68,11 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
     st = state()
     repo = _repo()
 
+    submitted = False
+
     async def _submitted(harness_run_id: str) -> None:
+        nonlocal submitted
+        submitted = True
         # Persist the gateway's run id immediately: a crash from here on still leaves a
         # stoppable id for the orphan sweep (H3).
         await repo.update(run_id, harness_run_id=harness_run_id)
@@ -76,8 +80,9 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
     lessons: list[dict[str, Any]] = []
     try:
         skill_text = require_skill_text(skill)  # never start a run without the reviewed procedure
-        lessons = await learning.lessons_for_run(skill, args.get("environment"))
+        lessons = await learning.lessons_for_run()
         lessons_text = learning.render_lessons(lessons)
+        await learning.record_delivery(lessons, run_id, skill)  # before submit: exposure reads it
         await repo.update(run_id, status="running")
         _publish("agent_run_started", {"run_id": run_id, "skill": skill, "environment": args.get("environment")})
         result = await agent_harness.run_skill(
@@ -93,11 +98,8 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
             lessons_text=lessons_text,
             on_submitted=_submitted,
         )
-        if result.run_id is None:
-            lessons = []  # never submitted: nothing was delivered
-        await learning.record_delivery(lessons, run_id, skill)
         fields = await _verify(run_id, result)
-        if lessons:
+        if lessons and submitted:
             fields.setdefault("runtime", {}).update(
                 lessons=[x["lesson_id"] for x in lessons],
                 lessons_sha256=hashlib.sha256(lessons_text.encode()).hexdigest(),
@@ -114,8 +116,11 @@ async def _execute(run_id: str, skill: str, args: dict[str, Any], *, timeout: fl
         fields = {"status": "error", "error": f"internal: {exc}", "verified": False}
     finally:
         st.active = None  # writes after this point are refused (run no longer active)
+        if lessons and not submitted:  # never reached the gateway: it received nothing
+            lessons = []
+            await asyncio.shield(learning.cancel_delivery(run_id))  # also during a shutdown
     await _record_finished(repo, run_id, skill, args, fields)
-    if lessons and fields.get("harness_run_id"):
+    if lessons:
         await learning.evaluate_lessons([x["lesson_id"] for x in lessons])
 
 

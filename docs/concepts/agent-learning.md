@@ -97,14 +97,22 @@ After its main output (so a lesson never costs the run its result), a run may ca
 
 ### 4. Scope
 
-A lesson is `public` when the proposing run had read no non-public evidence at that moment
-(the same `run_exposure` the escalation redaction uses), else `account`. Public lessons
-reach every run; account lessons reach only account-scope runs of the same environment.
+A lesson is `public` when the proposing run had seen no non-public data at that moment (the
+same `run_exposure` the escalation redaction uses), else `account`.
+
+Scope does not limit who receives a lesson — lesson text carries no data, so a restriction
+there would only stop a pipeline audit (which reads paper snapshots) from learning from its own
+mistakes. Scope instead protects public outputs: **a run that receives an account-scope lesson
+counts as having seen non-public data**. Every guard that keys on that — escalation redaction
+(no agent free text in the issue), the leak guard on public findings, the proof card's
+hypothesis disclosure, the scope of lessons that run proposes — treats it exactly like a run
+that read account data. The delivery is logged before the run is submitted so these checks
+see it while the run is live; a run that never reaches the gateway has its delivery undone.
 
 ### 5. Delivery
 
-Active lessons are appended to the run's `instructions` in an `<alt_agi_lessons>` block
-after the reviewed skill, oldest first, within `AGENT_LESSONS_MAX_CHARS` (2,200 — Hermes'
+Every active lesson is appended to every run's `instructions` in an `<alt_agi_lessons>`
+block after the reviewed skill, oldest first, within `AGENT_LESSONS_MAX_CHARS` (2,200 — Hermes'
 own `memory_char_limit` default). The block says they are agent-written hints that never
 override the skill, the tool schemas or the system rules, and are not evidence. The run row
 records `runtime.lessons` (ids) and `runtime.lessons_sha256`; `skill_sha256` still covers
@@ -112,7 +120,7 @@ the reviewed skill text only.
 
 ### 6. Evaluation
 
-After `AGENT_LESSONS_EVAL_DELIVERIES` finished runs received a lesson, alt-agi compares how
+After `AGENT_LESSONS_EVAL_DELIVERIES` finished runs that reached the gateway received a lesson, alt-agi compares how
 often its failure signature recurred in those runs with how often it recurred in runs of the
 same skills in the 30 days before the lesson existed. Lower → `effective` (kept); not lower →
 retired with `no_improvement: …`. Admins may retire any lesson (for example after folding an
@@ -124,6 +132,8 @@ effective lesson into the skill through review).
   re-sent contexts, more runs finishing inside their time budget.
 - A lesson cannot add data, change a record, reach the order path, unlock a tool or relax a
   check: every output is still grounded and verified exactly as before.
+- The gate checks what a lesson may contain, not whether its "why" is true: the first live
+  lesson gave the correct rule with an inaccurate reason. Only the rule's effect is measured.
 - Residual risk: wording the gate cannot recognise could still mislead a run. The block's
   framing, the no-override and no-other-write-tool rules, scope, caps, the automatic
   retirement and admin retirement bound it; the measured cost is a worse run, never a

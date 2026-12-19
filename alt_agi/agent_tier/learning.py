@@ -23,10 +23,12 @@ reusable procedural rules — under alt-agi's rules:
    tokenizer), no URLs, e-mail, markup or backticks; copilot runs cannot propose. At most
    AGENT_LESSONS_MAX_PER_RUN per run, AGENT_LESSONS_MAX_ACTIVE active (2 per tool), one active
    lesson per failure signature and per text.
-4. **Scope**: ``public`` when the proposing run had read no non-public evidence at that
-   moment (``run_exposure``), else ``account`` (delivered only to account-scope runs of the
-   same environment).
-5. **Delivery**: active lessons go into the run instructions in a delimited block after the
+4. **Scope**: ``public`` when the proposing run had seen no non-public data at that moment
+   (``run_exposure``), else ``account``.
+5. **Delivery**: every active lesson goes to every run (lessons carry no data); a run that
+   receives an account-scope lesson counts as having seen non-public data, so the public-output
+   guards (escalation redaction, proof-card hypothesis, leak guard) treat it like a run that
+   read account data. The lessons go into the run instructions in a delimited block after the
    reviewed skill, framed as hints that never override the skill, the schemas or the system
    rules (budget AGENT_LESSONS_MAX_CHARS — Hermes' own memory_char_limit default). Each run
    records the lesson ids and the block's sha256.
@@ -46,7 +48,6 @@ from typing import Any
 from alt_agi import observability as obs
 from alt_agi.agent_tier.evidence.exposure import run_exposure, text_tokens
 from alt_agi.agent_tier.scope import AgentToolRefused
-from alt_agi.agent_tier.skill_outputs import SKILL_SPECS
 from alt_agi.config import settings
 from alt_agi.services.agent_runs import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, ActiveRun
 from alt_agi.storage.agent_learning import AgentLearningRepo, LessonConflict, NewFailure
@@ -406,22 +407,16 @@ async def propose_lesson(run: ActiveRun, *, text: str, failure_ids: list[str]) -
 # ── delivery ─────────────────────────────────────────────────────────────────
 
 
-def _deliverable(lesson: dict[str, Any], skill: str, environment: str | None) -> bool:
-    if lesson["data_scope"] == "public":
-        return True
-    spec = SKILL_SPECS.get(skill)
-    return spec is not None and spec.scope == "account" and lesson.get("environment") == environment
-
-
-async def lessons_for_run(skill: str, environment: str | None) -> list[dict[str, Any]]:
-    """Active lessons this run may receive, oldest first, within the character budget."""
+async def lessons_for_run() -> list[dict[str, Any]]:
+    """Active lessons a run receives — every one, oldest first, within the character budget.
+    Lessons carry no data (the gate), so they are not filtered by scope or environment;
+    instead a run that receives an account-scope lesson counts as having seen non-public
+    data (``evidence.exposure.run_exposure``), which keeps public outputs clean."""
     if not settings.AGENT_LESSONS_ENABLED:
         return []
     out: list[dict[str, Any]] = []
     used = 0
     for lesson in await _repo().active_lessons():
-        if not _deliverable(lesson, skill, environment):
-            continue
         cost = len(lesson["text"]) + len(lesson["tool"]) + 8
         if used + cost > settings.AGENT_LESSONS_MAX_CHARS:
             continue
@@ -449,10 +444,17 @@ def render_lessons(lessons: list[dict[str, Any]]) -> str:
 
 
 async def record_delivery(lessons: list[dict[str, Any]], run_id: str, skill: str) -> None:
+    """Log the delivery BEFORE the run is submitted: exposure checks during the run read it.
+    Raises — a run must not receive lessons its exposure would not know about."""
+    await _repo().record_deliveries([x["lesson_id"] for x in lessons], run_id, skill)
+
+
+async def cancel_delivery(run_id: str) -> None:
+    """The run never reached the gateway: it received nothing."""
     try:
-        await _repo().record_deliveries([x["lesson_id"] for x in lessons], run_id, skill)
-    except Exception as exc:  # noqa: BLE001 — the run already received them; only the counters are lost
-        logger.warning("agent learning: could not record lesson deliveries for %s: %s", run_id, exc)
+        await _repo().delete_deliveries(run_id)
+    except Exception as exc:  # noqa: BLE001 — only the counters / log of an unsent run are left
+        logger.warning("agent learning: could not cancel lesson deliveries for %s: %s", run_id, exc)
 
 
 # ── evaluation ───────────────────────────────────────────────────────────────

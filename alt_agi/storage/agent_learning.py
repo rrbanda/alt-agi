@@ -341,6 +341,37 @@ class AgentLearningRepo:
 
         await self._db.run_async(_do)
 
+    async def delete_deliveries(self, run_id: str) -> None:
+        """Undo the delivery log of a run that never reached the gateway (counters included)."""
+
+        def _do():
+            conn = self._db._db
+
+            def _tx(c):
+                c.execute(
+                    "UPDATE agent_lessons SET deliveries = deliveries - 1 WHERE lesson_id IN "
+                    "(SELECT lesson_id FROM agent_lesson_deliveries WHERE run_id = ?)",
+                    [run_id],
+                )
+                c.execute("DELETE FROM agent_lesson_deliveries WHERE run_id = ?", [run_id])
+
+            in_transaction(conn, lambda: _tx(conn))
+
+        await self._db.run_async(_do)
+
+    async def received_account_lessons(self, run_id: str) -> bool:
+        """Did ``run_id`` receive an account-scope lesson? (counts as non-public exposure)"""
+
+        def _do():
+            row = self._db._db.execute(
+                "SELECT 1 FROM agent_lesson_deliveries d JOIN agent_lessons l ON l.lesson_id = d.lesson_id "
+                "WHERE d.run_id = ? AND l.data_scope = 'account' LIMIT 1",
+                [run_id],
+            ).fetchone()
+            return row is not None
+
+        return await self._db.run_async(_do)
+
     async def retire(self, lesson_id: str, *, by: str, reason: str) -> dict[str, Any] | None:
         """active → retired (idempotent: a retired lesson is returned unchanged)."""
 
@@ -372,7 +403,8 @@ class AgentLearningRepo:
         * before: finished runs of the skills that ever hit the signature, started in the
           ``before_days`` before the lesson was created / of those, runs with it."""
         sig = [lesson["tool"], lesson["error_class"]]
-        finished = "r.status NOT IN ('queued', 'running')"
+        # Finished runs that reached the gateway (a never-submitted run received nothing).
+        finished = "r.status NOT IN ('queued', 'running') AND r.harness_run_id IS NOT NULL"
 
         def _do():
             c = self._db._db
