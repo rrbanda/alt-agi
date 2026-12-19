@@ -64,6 +64,9 @@ SKILL_SPECS: dict[str, SkillSpec] = {
         # trades" with records present is a debrief observation, not a no-op.
         no_op_reads=(("list_intelligence", {}), ("list_snapshots", {"snapshot_type": "EXECUTIONS"})),
     ),
+    # Same-day premarket check (Hermes cron ~08:50 ET): always publishes (missing records
+    # are not_checked with their freshness status), never a no-op.
+    "premarket-check": SkillSpec(kinds=("PREMARKET_CHECK",), scope="public"),
     # Event-triggered (Hermes webhook → cron job): one note per alert, never a no-op.
     "alert-investigation": SkillSpec(kinds=("INCIDENT_NOTE",)),
     "regime-review": SkillSpec(

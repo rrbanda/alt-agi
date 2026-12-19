@@ -34,6 +34,12 @@ class AdvisoryKind(str, Enum):
     COPILOT_ANSWER = "COPILOT_ANSWER"
     # Event-triggered investigation of one ops alert (skills/alert-investigation).
     INCIDENT_NOTE = "INCIDENT_NOTE"
+    # Same-day check of the premarket records before the open (skills/premarket-check).
+    PREMARKET_CHECK = "PREMARKET_CHECK"
+
+
+# Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).
+AUDIT_KINDS = frozenset({AdvisoryKind.PIPELINE_AUDIT, AdvisoryKind.PREMARKET_CHECK})
 
 
 DefectSeverity = Literal["blocker", "high", "medium", "low"]
@@ -309,13 +315,15 @@ class AdvisoryAnalysis(BaseModel):
 
     @model_validator(mode="after")
     def _audit_shape(self):
-        if self.analysis_kind != AdvisoryKind.PIPELINE_AUDIT:
+        if self.analysis_kind not in AUDIT_KINDS:
             if self.checks or self.defects:
-                raise ValueError("checks / defects are only allowed on a PIPELINE_AUDIT analysis")
+                raise ValueError(
+                    "checks / defects are only allowed on an audit analysis (PIPELINE_AUDIT, PREMARKET_CHECK)"
+                )
             return self
         # An audit — even one with zero defects — must show that it actually checked something.
         if not any(c.outcome != "not_checked" for c in self.checks):
-            raise ValueError("a PIPELINE_AUDIT must list at least one performed check (outcome pass|defect)")
+            raise ValueError("an audit must list at least one performed check (outcome pass|defect)")
         reviewed = set(self.reviewed_record_ids)
         missing = sorted({r for item in [*self.checks, *self.defects] for r in item.record_ids} - reviewed)
         if missing:

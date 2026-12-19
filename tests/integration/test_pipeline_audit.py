@@ -60,7 +60,7 @@ def test_audit_contract_requires_performed_checks_and_listed_records():
                                                              "outcome": "not_checked", "note": "gap"}]})
     with pytest.raises(ValidationError, match="reviewed_record_ids"):
         AdvisoryAnalysis.model_validate({**ok, "reviewed_record_ids": []})
-    with pytest.raises(ValidationError, match="only allowed on a PIPELINE_AUDIT"):
+    with pytest.raises(ValidationError, match="only allowed on an audit analysis"):
         AdvisoryAnalysis.model_validate({"analysis_kind": "REGIME_REVIEW", "defects": [_defect()]})
     with pytest.raises(ValidationError):
         AdvisoryAnalysis.model_validate({**ok, "defects": [_defect(severity="critical")]})
@@ -150,7 +150,7 @@ async def test_audit_refuses_unread_records_ungrounded_numbers_and_wrong_kind(db
     await _activate("agr_audit0000003", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("publish_advisory_analysis", {"summary": "x", "defects": [_defect()]})
-        assert res.isError and "only accepted for analysis_kind PIPELINE_AUDIT" in res.content[0].text
+        assert res.isError and "only accepted for the audit kinds PIPELINE_AUDIT / PREMARKET_CHECK" in res.content[0].text
 
 
 async def test_list_intelligence_include_superseded_passthrough(db, client):
