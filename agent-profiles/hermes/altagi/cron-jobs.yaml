@@ -40,9 +40,10 @@ jobs:
   - name: altagi-weekly-review
     skill: weekly-review
     schedule: "45 17 * * 5"
-  # Event-only: paused (never fires on its schedule); the Hermes webhook route altagi-alert
-  # fires it per forwarded ops alert with the alert as trigger context.
+  # Event-only: fired per forwarded ops alert by the Hermes webhook route altagi-alert (alert =
+  # trigger context). It must be ENABLED (Hermes refuses to fire a paused job), so its schedule
+  # is a ~10-year interval (hermes_cron.EVENT_ONLY_SCHEDULE) and webhook runs are "extra fires"
+  # that leave that slot alone; a schedule given here is ignored.
   - name: altagi-alert-investigation
     skill: alert-investigation
-    schedule: "0 0 1 1 *"
     event_only: true

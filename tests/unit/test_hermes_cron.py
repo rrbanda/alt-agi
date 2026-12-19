@@ -13,11 +13,17 @@ def test_repo_job_file_is_valid_and_spaced():
     all_jobs = hc.load_jobs()
     jobs = [j for j in all_jobs if not j.event_only]
     assert {j.skills[0] for j in jobs} == {
-        "premarket-check", "session-debrief", "regime-review", "catalyst-review", "pipeline-audit",
-        "strategy-optimization", "weekly-review",
+        "premarket-check",
+        "session-debrief",
+        "regime-review",
+        "catalyst-review",
+        "pipeline-audit",
+        "strategy-optimization",
+        "weekly-review",
     }
     [event] = [j for j in all_jobs if j.event_only]
-    assert event.skills[0] == "alert-investigation" and event.body()["paused"] is True
+    assert event.skills[0] == "alert-investigation" and "paused" not in event.body()
+    assert event.schedule == hc.EVENT_ONLY_SCHEDULE
     assert "subject=" in event.prompt
     public = {j.skills[0] for j in all_jobs if j.profile == "altagi-public"}
     assert public == {"premarket-check", "regime-review", "catalyst-review"}
@@ -56,7 +62,7 @@ def test_plan_creates_updates_and_prunes():
 def test_plan_is_empty_when_up_to_date():
     desired = hc.load_jobs()
     live = [
-        {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": not j.event_only}
+        {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": True, "state": "scheduled"}
         for i, j in enumerate(desired)
     ]
     assert hc.plan(desired, live, prune=True) == []
@@ -70,16 +76,73 @@ def test_export_skills_copies_every_reviewed_skill(tmp_path: Path):
     ).read_text()
 
 
-def test_event_only_job_is_kept_paused():
+def test_event_only_job_stays_enabled_on_a_never_due_interval():
+    """Hermes refuses to fire a paused job from a webhook route (2026-12-19: the first alert
+    forward was refused), so the event-only job is enabled on a ~10-year interval."""
     event = next(j for j in hc.load_jobs() if j.event_only)
-    live = [{**event.body(), "id": "e1", "schedule_display": event.schedule, "enabled": True}]
-    assert hc.plan([event], live, prune=False) == [("update", "e1", {"enabled": False})]
+    assert event.body()["schedule"] == "every 5256000m"
+    # the old paused job (pause markers left) is converged through /resume, never a bare PATCH
+    live = [
+        {
+            **event.body(),
+            "id": "e1",
+            "schedule_display": "0 0 1 1 *",
+            "enabled": False,
+            "state": "paused",
+            "paused_reason": "event-only",
+        }
+    ]
+    assert hc.plan([event], live, prune=False) == [("update", "e1", {"schedule": "every 5256000m", hc.RESUME: True})]
+
+
+def test_sync_resumes_through_the_resume_endpoint():
+    import httpx  # noqa: PLC0415
+
+    event = next(j for j in hc.load_jobs() if j.event_only)
+    calls: list[tuple[str, str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json  # noqa: PLC0415
+
+        body = json.loads(request.content or b"{}")
+        calls.append((request.method, request.url.path, body))
+        if request.method == "GET":
+            jobs = (
+                []
+                if "/p/" in request.url.path
+                else [
+                    {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": True, "state": "scheduled"}
+                    for i, j in enumerate(hc.load_jobs())
+                    if j.profile is None and not j.event_only
+                ]
+                + [
+                    {
+                        **event.body(),
+                        "id": "e1",
+                        "schedule_display": "0 0 1 1 *",
+                        "enabled": False,
+                        "state": "paused",
+                        "paused_reason": "event-only",
+                    }
+                ]
+            )
+            return httpx.Response(200, json={"jobs": jobs})
+        return httpx.Response(200, json={})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    hc.sync("http://h", client, prune=False, apply=True)
+    writes = [(m, p, b) for m, p, b in calls if m != "GET" and "/p/" not in p]
+    assert ("PATCH", "/api/jobs/e1", {"schedule": "every 5256000m"}) in writes
+    assert ("POST", "/api/jobs/e1/resume", {}) in writes
+    assert not any(m == "PATCH" and "enabled" in b for m, p, b in writes)
 
 
 def test_export_hermes_config_writes_profile_and_skills(tmp_path: Path):
     out = hc.export_hermes_config(tmp_path / "hermes")
     assert (tmp_path / "hermes" / "config.yaml").read_text() == hc.PROFILE_FILE.read_text()
-    assert "pipeline-audit" in out["skills"] and (tmp_path / "hermes" / "skills" / "altagi-context" / "SKILL.md").is_file()
+    assert (
+        "pipeline-audit" in out["skills"] and (tmp_path / "hermes" / "skills" / "altagi-context" / "SKILL.md").is_file()
+    )
     assert out["profiles"] == ["altagi-public"]
     public = (tmp_path / "hermes" / "profiles" / "altagi-public" / "config.yaml").read_text()
     assert "ALT_AGI_HERMES_PUBLIC_TOKEN" in public and "routes:" not in public

@@ -562,8 +562,8 @@ migration alt-agi's own schedule below still works.
 once per fingerprint per ET day, ≤ `AGENT_ALERT_INVESTIGATIONS_PER_DAY`) to the Hermes webhook route
 `{AGENT_WEBHOOK_URL}/webhooks/altagi-alert`, signed the Hermes generic-V2 way (`X-Webhook-Timestamp`,
 `X-Webhook-Signature-V2` = hex HMAC-SHA256 of `<ts>.<body>` with `AGENT_WEBHOOK_SECRET`), fire-and-forget
-(`ops/agent_bridge.py`, metric `altagi_agent_alert_forwards_total{outcome}`). The route fires the paused,
-event-only cron job `altagi-alert-investigation` (skill `alert-investigation`, `begin_run(subject=<fingerprint>)`:
+(`ops/agent_bridge.py`, metric `altagi_agent_alert_forwards_total{outcome}`). The route fires the enabled,
+event-only cron job `altagi-alert-investigation` (on a ~10-year interval: Hermes refuses to fire a paused job; webhook runs are extra fires) (skill `alert-investigation`, `begin_run(subject=<fingerprint>)`:
 any day, deduplicated per subject) which publishes an `INCIDENT_NOTE` advisory.
 
 **Schedule** (`AGENT_SCHEDULE`, ET, NYSE trading days, sequential, deduplicated through `agent_runs`):
