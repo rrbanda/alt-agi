@@ -53,7 +53,7 @@ graph TB
     DET["Tier 1 — Deterministic Pipeline\nmarket-regime · catalyst-research\nopportunity-ranking\n~25s, always fires"]
     LLM["Agent tier (advisory)\nHermes API server\npost-close debrief · on demand"]
     DB[("DuckDB\nintelligence · snapshots\nexperiments · quarantine")]
-    MD["Market Data Proxies\nYahoo Finance · SEC EDGAR\nMarketaux · TickerTrace"]
+    MD["Market Data Proxies\nYahoo Finance · SEC EDGAR\nMarketaux / Yahoo RSS · TickerTrace"]
 
     SE -->|"POST /v1/snapshots"| AGI
     AGI -->|"GET /v1/intelligence"| SE

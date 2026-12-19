@@ -52,11 +52,12 @@ All settings use the `ALT_AGI_` prefix and can be set via environment variables 
 | `ALT_AGI_BACKEND_BASE_URL` | `str` | `""` | Base URL of the alt-backend intelligence-export API (`:8000`). Empty disables the import endpoint (returns 503). | Set when you have an alt-backend instance and want to import trading observations. |
 | `ALT_AGI_BACKEND_READ_TOKEN` | `str` | `""` | Bearer token for the alt-backend reader API. | Required when `BACKEND_BASE_URL` is set. |
 | `ALT_AGI_HTTP_TIMEOUT_SECONDS` | `float` | `15.0` | Timeout for all outbound HTTP requests (Marketaux, SEC EDGAR, backend). | Increase if SEC EDGAR or backend is slow. |
-| `ALT_AGI_MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key. The unprefixed `MARKETAUX_API_TOKEN` is also accepted. | Set to enable `GET /v1/market-data/news`. Without it, the endpoint returns empty results. |
+| `ALT_AGI_MARKETAUX_API_TOKEN` | `str` | `""` | Marketaux financial news API key (the primary news provider; entity tags + relevance). The unprefixed `MARKETAUX_API_TOKEN` is also accepted. | Recommended: without it news comes from the Yahoo headline RSS fallback (headlines only) and catalyst research classifies from SEC filings alone. |
 | `ALT_AGI_SEC_EDGAR_USER_AGENT` | `str` | `""` | User-Agent string for SEC EDGAR requests (required by SEC policy, e.g. `"MyApp contact@example.com"`). The unprefixed name is also accepted. | Always set. Without it, SEC EDGAR may throttle or block requests. |
 | `ALT_AGI_BLS_USER_AGENT` | `str` | `""` | Contact User-Agent for the BLS release-schedule iCal (CPI / PPI / employment dates in `EventCalendar`). Falls back to `SEC_EDGAR_USER_AGENT`; both empty → BLS source skipped. | Set in production. |
 | `ALT_AGI_POLYMARKET_MARKETS` | `str` | `""` | JSON list of fixed markets `[{"event_type": "FOMC_DECISION"\|"CPI", "date": "YYYY-MM-DD", "slug": "<gamma slug>"}]` → log-only `EventCalendar.event_odds`. Empty = disabled (no requests, no search). | Only to collect odds history. |
 | `ALT_AGI_YAHOO_TIMEOUT_SECONDS` | `float` | `10.0` | Per-request timeout for yfinance `history()` calls. | Raise only if Yahoo is consistently slow. |
+| `ALT_AGI_NEWS_FALLBACK_ENABLED` | `bool` | `true` | When Marketaux is not configured or fails, `GET /v1/market-data/news` reads the Yahoo headline RSS per symbol (relevance-filtered), and catalyst research records `news_shadow_*` features from it (never the decision). `false` = Marketaux only. | |
 
 ---
 

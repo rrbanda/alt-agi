@@ -90,7 +90,7 @@ class ValueCheckRequest:
 MARKET_SOURCE = {
     "daily": "yahoo-finance",
     "regime-inputs": "yahoo-finance",
-    "news": "marketaux",
+    "news": "market-news",  # Marketaux or the Yahoo RSS fallback — each article names its provider
     "sec-filings": "sec-edgar",
 }
 

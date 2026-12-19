@@ -90,7 +90,7 @@ runtime parameters, so other strategies can use it.
 
 | Feature | What you get | Where |
 |---|---|---|
-| Market-data proxies | 13 endpoints (daily / intraday bars, regime inputs, SEC filings, news, ETF flow, gap scanner, sector breadth, earnings and economic calendars, event calendar, eligibility, catalyst vetoes), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
+| Market-data proxies | 13 endpoints (daily / intraday bars, regime inputs, SEC filings, news (Marketaux, else a relevance-filtered Yahoo headline RSS fallback), ETF flow, gap scanner, sector breadth, earnings and economic calendars, event calendar, eligibility, catalyst vetoes), each reporting `data_errors` and `data_status`, so a provider failure is never mistaken for "no news" | `GET /v1/market-data/*` |
 | Deterministic analytics | Market, ranking, portfolio, execution and performance metrics (win rate, expectancy, drawdown, Sortino, VaR, Calmar) | `POST /v1/analytics/*` |
 | Snapshots | Observation records (candidates, executions, performance, trade outcomes, decisions) with provenance | `/v1/snapshots` |
 | LLM extractors (optional) | Schema-constrained 8-K / headline classification, recorded as shadow features only | `/v1/extractors/*` |

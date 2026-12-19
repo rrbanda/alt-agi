@@ -11,7 +11,7 @@ shareable across paper, live, and test environments.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query
 
@@ -20,6 +20,7 @@ from alt_agi.contracts.core import SourceType
 from alt_agi.adapters.data_errors import error_from_exception, finalize, with_errors
 from alt_agi.api.auth import require_token
 from alt_agi.services import market_data as md_svc
+from alt_agi.services.news import symbol_news
 
 router = APIRouter(prefix="/v1/market-data", tags=["market-data"])
 
@@ -127,19 +128,22 @@ async def sec_filings(
 async def financial_news(
     symbols: str = Query(..., description="Comma-separated ticker symbols"),
     max_articles: int = Query(10, ge=1, le=50),
+    provider: Literal["auto", "marketaux", "yahoo"] = Query(
+        "auto", description="auto: Marketaux, else the Yahoo headline RSS fallback; or one provider only"
+    ),
     _auth=Depends(require_token),
 ) -> dict:
-    """Financial news for symbols via Marketaux.
+    """Financial news for symbols: Marketaux when configured, else the Yahoo headline RSS fallback.
 
-    Requires MARKETAUX_API_TOKEN env var. Returns available=False with a
-    limitation note when the token is not configured — this is not an error.
-    Free tier: 100 requests/day, 3 results per request. Results cached 5 minutes.
+    ``provider`` names who answered; each article carries its own ``provider`` (Yahoo
+    articles also ``relevance``: ticker|name — items not naming the symbol or company are
+    dropped). Provider trouble is a ``data_errors`` entry, never "no news". Cached 5 minutes.
 
     Example:
         GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10
     """
     symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-    return finalize(await _marketaux.news_for_symbols(symbol_list, max_articles=max_articles))
+    return await symbol_news(symbol_list, max_articles=max_articles, provider=provider)
 
 
 @router.get("/etf-flow")

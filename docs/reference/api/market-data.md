@@ -1,6 +1,6 @@
 ---
 title: Market Data API
-description: Proxied market data with 5-minute caching — Yahoo Finance, SEC EDGAR, Marketaux, TickerTrace, TradingView.
+description: Proxied market data with 5-minute caching — Yahoo Finance, SEC EDGAR, Marketaux (+ Yahoo headline RSS fallback), TickerTrace, TradingView.
 ---
 
 # Market Data
@@ -78,7 +78,21 @@ curl "http://localhost:8090/v1/market-data/sec-filings?symbol=NVDA&forms=8-K&max
 
 ## `GET /v1/market-data/news`
 
-Marketaux financial news proxy. Requires `MARKETAUX_API_TOKEN` — returns `available: false` without it.
+Symbol news with a provider fallback (`services/news.py`):
+
+1. **Marketaux** (licensed, entity-tagged, relevance-scored) when `MARKETAUX_API_TOKEN` is set and it answers.
+2. **Yahoo headline RSS** otherwise (free, keyless): one request per symbol (a multi-symbol query mixes in
+   unrelated stories), each item kept only if it names the ticker (`$TSLA`, `(TSLA)`, `NASDAQ: TSLA`, or a bare
+   `TSLA` for 3+ letter tickers) or the registrant's name core from SEC (`Tesla, Inc.` → `tesla`). Headlines only:
+   no entity tags or sentiment. 5 s per request, 8 s per call; symbols not answered in time are `timeout` errors.
+
+`provider` in the response names who answered; every article carries its own `provider`, and Yahoo articles a
+`relevance` (`ticker`|`name`). A Marketaux that is simply not configured is not an error when Yahoo answers; a
+Marketaux that failed stays in `data_errors` (`partial`). Both down → `unavailable`, never "no news".
+`ALT_AGI_NEWS_FALLBACK_ENABLED=false` keeps Marketaux only.
+
+Catalyst research keeps classifying from Marketaux only; when it has no news it records what the Yahoo
+headlines would have classified as `news_shadow_*` fields on each catalyst item (never status, type or boost).
 
 **Auth required:** Yes
 
@@ -87,7 +101,8 @@ Marketaux financial news proxy. Requires `MARKETAUX_API_TOKEN` — returns `avai
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `symbols` | string | — | Comma-separated tickers. |
-| `max_articles` | integer | `10` | Maximum articles to return. |
+| `max_articles` | integer | `10` | Maximum articles to return (1–50). |
+| `provider` | string | `auto` | `auto` (Marketaux, else Yahoo), `marketaux` or `yahoo` only. |
 
 ---
 

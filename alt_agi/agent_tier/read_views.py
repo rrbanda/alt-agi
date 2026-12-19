@@ -173,7 +173,7 @@ def trim_daily_bars(data: Any, include_ohlcv: bool) -> Any:
 def trim_news(data: Any) -> Any:
     if not isinstance(data, dict) or not isinstance(data.get("articles"), list):
         return data
-    keep = ("title", "description", "published_at", "source", "url", "symbols")
+    keep = ("title", "description", "published_at", "source", "url", "symbols", "provider", "relevance")
     arts = [
         {k: _clip(a.get(k), _NEWS_TEXT) for k in keep if a.get(k) not in (None, "", [])}
         for a in data["articles"]

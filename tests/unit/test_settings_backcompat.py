@@ -16,7 +16,7 @@ Removed since (``REMOVED_FIELDS``): the agent token budget settings. Their env v
 still accepted and ignored (alt_agi.config.agent.RETIRED_ENV_VARS).
 
 Added since (``ADDED_FIELDS``, with their defaults): the agent-learning settings
-(docs/concepts/agent-learning.md). New settings never change an existing one.
+(docs/concepts/agent-learning.md) and the news fallback switch. New settings never change an existing one.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ ADDED_FIELDS = {
     "AGENT_LESSONS_MAX_PER_RUN": 2,
     "AGENT_LESSONS_MAX_CHARS": 2200,
     "AGENT_LESSONS_EVAL_DELIVERIES": 5,
+    "NEWS_FALLBACK_ENABLED": True,
 }
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 

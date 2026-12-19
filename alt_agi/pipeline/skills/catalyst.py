@@ -187,6 +187,83 @@ def fetch_news(symbols: list[str], session_dt: datetime) -> NewsLeg:
     return NewsLeg(available, failed, by_symbol, limitations)
 
 
+_SHADOW_CHUNK = 25  # the Yahoo adapter's symbol cap; each call is bounded (~12 s: names 4 s + headlines 8 s)
+_SHADOW_HEADLINES = 3
+NEWS_SHADOW_PROVIDER = "yahoo-rss"
+
+
+def fetch_shadow_news(
+    rt: DeterministicSkillRunner, symbols: list[str], session_dt: datetime, now: datetime
+) -> tuple[dict[str, list[dict]], list[str]] | None:
+    """Fallback headlines (Yahoo RSS through GET /v1/market-data/news?provider=yahoo) for
+    the news_shadow_* features — only when the decision news leg is not assessed or failed
+    and ALT_AGI_NEWS_FALLBACK_ENABLED. Articles from the 24 h before the session date up to
+    ``now`` (never later: no look-ahead). Returns (by_symbol, limitations) or None."""
+    from alt_agi.config import settings  # noqa: PLC0415
+
+    if not settings.NEWS_FALLBACK_ENABLED:
+        return None
+    since = session_dt - timedelta(hours=24)
+    by_symbol: dict[str, list[dict]] = {}
+    limitations: list[str] = []
+    for i in range(0, len(symbols), _SHADOW_CHUNK):  # one bounded call per 25 symbols
+        chunk = symbols[i : i + _SHADOW_CHUNK]
+        try:
+            data = rt._get(
+                "/v1/market-data/news", {"symbols": ",".join(chunk), "provider": "yahoo", "max_articles": "50"}
+            )
+        except Exception as exc:  # noqa: BLE001 — shadow features only: never fail the decision record
+            limitations.append(f"NEWS_SHADOW_ERROR: {','.join(chunk)}: {type(exc).__name__}")
+            continue
+        for err in data.get("data_errors") or []:
+            limitations.append(f"NEWS_SHADOW_DEGRADED: {err.get('symbol') or ''} {err.get('message')}".strip())
+        for article in data.get("articles") or []:
+            published = _parse_published(article.get("published_at"))
+            if published is None or not since <= published <= now:
+                continue
+            for sym in article.get("symbols") or []:
+                by_symbol.setdefault(sym, []).append(article)
+    return by_symbol, limitations
+
+
+def _parse_published(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def annotate_news_shadow(
+    run: CatalystRun, symbol_data: dict[str, dict[str, Any]], by_symbol: dict[str, list[dict]]
+) -> dict[str, int]:
+    """news_shadow_* features on every catalyst item: the catalyst type the keyword
+    classifier gives with the fallback headlines added to the symbol's filings, and whether
+    it differs from the decision record. Never alters status / catalyst_type /
+    catalyst_confidence (the ranking boost)."""
+    annotated = differs = 0
+    for item in run.catalysts:
+        sym = item["symbol"]
+        articles = by_symbol.get(sym, [])
+        filings = (symbol_data.get(sym) or {}).get("filings", [])
+        shadow_type, _conf = classify_catalyst_type(filings, articles, run.session_dt, symbol=sym)
+        decided = item.get("catalyst_type") or "NONE"
+        item.update(
+            {
+                "news_shadow_provider": NEWS_SHADOW_PROVIDER,
+                "news_shadow_articles": len(articles),
+                "news_shadow_catalyst_type": shadow_type,
+                "news_shadow_differs": shadow_type != decided,
+                "news_shadow_headlines": [a.get("title") for a in articles[:_SHADOW_HEADLINES] if a.get("title")],
+            }
+        )
+        annotated += 1
+        differs += shadow_type != decided
+    return {"annotated": annotated, "differs": differs}
+
+
 # ── compute (per symbol, pure) ───────────────────────────────────────────────
 
 
@@ -205,6 +282,7 @@ class CatalystRun:
     limitations: list[str] = field(default_factory=list)
     extractor_inputs: dict[str, tuple[list[dict], list[dict]]] = field(default_factory=dict)
     none_found_single_leg: list[str] = field(default_factory=list)
+    news_shadow: dict[str, int] | None = None  # annotated / differs counts (None = not run)
 
 
 @dataclass
@@ -466,6 +544,11 @@ def _catalyst_metrics(run: CatalystRun, spec: CatalystRecordSpec, counts: dict[s
             if shadow is not None
             else {}
         ),
+        **(
+            {"news_shadow_annotated": run.news_shadow["annotated"], "news_shadow_differs": run.news_shadow["differs"]}
+            if run.news_shadow is not None
+            else {}
+        ),
     }
 
 
@@ -558,6 +641,16 @@ def run_catalyst_research(rt: DeterministicSkillRunner, symbols: list[str]) -> d
     record_id = intel_id(
         "catalyst-research", rt._session_date, f"{strategy_tag(rt._ctx.get('strategy_id'))}-{symbols_digest}"
     )
+    if not news.available or news.failed:
+        shadow = fetch_shadow_news(rt, symbols, session_dt, now)
+        if shadow is not None:
+            by_symbol, shadow_limitations = shadow
+            run.news_shadow = annotate_news_shadow(run, symbol_data, by_symbol)
+            run.limitations.extend(shadow_limitations)
+            run.limitations.append(
+                "NEWS_SHADOW: news_shadow_* fields classify the Yahoo headline RSS fallback with the "
+                "filings; NOT used for status, catalyst_type or ranking boost until promoted"
+            )
     extractor_summary = rt._annotate_with_extractor(run.catalysts, run.extractor_inputs, now, record_id)
     run.limitations.extend(extractor_summary.get("limitations", []))
     spec = CatalystRecordSpec(
