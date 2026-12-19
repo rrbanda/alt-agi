@@ -52,7 +52,7 @@ SERVER_PID=$!
 sleep 2
 
 # Run the smoke test
-./scripts/smoke_test.sh
+# smoke test against a running deployment: rrbanda/alt-infra scripts/smoke_test.sh
 
 # Stop the server
 kill $SERVER_PID
@@ -228,6 +228,5 @@ alt_agi/
 skills/            Hermes SKILL.md files (filesystem, not DB)
 contracts/v1/      Exported JSON Schemas + index.json (committed)
 tests/             contract/ + unit/ + integration/
-scripts/           smoke_test.sh
 docs/              quickstart.md and other guides
 ```

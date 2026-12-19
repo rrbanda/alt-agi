@@ -52,9 +52,3 @@ def test_file_agent_issues_cli_passes_arguments_through(monkeypatch):
     assert result.exit_code == 0, result.output
     assert seen["argv"] == ["--repo", "rrbanda/alt-agi", "--dry-run"]
 
-
-def test_deprecated_script_path_still_runs():
-    run = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "file_agent_issues.py"), "--help"], capture_output=True, text=True
-    )
-    assert run.returncode == 0 and "--repo" in run.stdout

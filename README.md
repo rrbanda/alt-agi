@@ -198,8 +198,8 @@ repository **rrbanda/alt-infra**, which pins provenance-verified image digests
 (`ghcr.io/rrbanda/alt-agi`) and refuses to deploy during market hours. The image ships the
 content alt-infra consumes: the Hermes profiles and skills (`python -m alt_agi export-hermes-config`),
 the Prometheus rules (`export-alert-rules`) and the host-side issue filer (`export-issue-filer`).
-For local development, `podman compose -f compose.dev.yaml up -d` runs alt-agi alone
-(`--profile agent` adds Hermes). Run exactly **one** alt-agi process against a DuckDB file, and back
+For local development, rrbanda/alt-infra's `dev/alt-agi/` compose runs alt-agi from a source checkout or an image
+(its `agent` profile adds Hermes). Run exactly **one** alt-agi process against a DuckDB file, and back
 up with `POST /v1/db/backup`, never by copying the file.
 
 ---
@@ -225,9 +225,9 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Skill development](docs/guides/skill-development.md) | Writing agent skills |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Error codes](docs/reference/error-codes.md) | API error codes |
-| [Production](docs/deployment/production.md) | Runs from rrbanda/alt-infra; what the image provides; runtime constraints |
-| [Monitoring](docs/deployment/monitoring.md) | Metrics and alert rules |
-| [Backup and restore](docs/deployment/backup-restore.md) | `EXPORT DATABASE` backups, offline restore |
+| [Deployment](https://github.com/rrbanda/alt-infra) | Runs from rrbanda/alt-infra (private): pinned images, deploy, host jobs, monitoring wiring |
+| [Monitoring](docs/reference/metrics-and-alerts.md) | Metrics and alert rules |
+| [Backup and restore](docs/reference/backup-and-restore.md) | `EXPORT DATABASE` backups, offline restore |
 | [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
 ## License

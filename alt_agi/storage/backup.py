@@ -10,7 +10,7 @@ directory to ``<BACKUP_DIR>/alt-agi-<UTC timestamp>``. Old backups beyond
 
 ``restore_backup`` runs ``IMPORT DATABASE`` into a NEW database file (it refuses
 to overwrite an existing one) and verifies row counts against the manifest. It is
-used offline, with alt-agi stopped — see docs/deployment/backup-restore.md.
+used offline, with alt-agi stopped — see docs/reference/backup-and-restore.md.
 """
 
 from __future__ import annotations
