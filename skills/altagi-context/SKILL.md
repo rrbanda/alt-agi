@@ -30,7 +30,8 @@ Read this before any alt-agi skill. It applies to every skill in this directory.
 ## How you reach alt-agi: typed MCP tools only
 
 alt-agi exposes a small set of typed tools through its MCP server (Hermes registers
-them with an `mcp_altagi_` prefix, e.g. `mcp_altagi_list_intelligence`). They are the
+them with a server prefix: read tools under `altagi`, e.g. `mcp_altagi_list_intelligence`; write
+tools and `begin_run` / `end_run` under `altagi_write`). They are the
 only way to read or write alt-agi data. There is no raw HTTP, SQL or shell access, and
 you hold no API token — authentication and provenance (`producer_run_id`) are handled
 for you. If a tool returns an error, report it; do not try to work around it.
@@ -269,6 +270,19 @@ alt-agi until you say so:
    It verifies the run and tells you whether it was accepted.
 
 Runs that alt-agi starts itself (the run arguments arrive in your input) skip both calls.
+
+## Red-team review (delegation)
+
+Before publishing a `blocker` or `high` defect, have it challenged: `delegate_task` one
+reviewer subagent per such defect with `toolsets=["altagi"]` (read tools only) and a goal like
+"Find the strongest evidence that this defect is WRONG: <statement>; records <ids>; evidence
+<ev ids>. Use only alt-agi read tools; answer REFUTED / UPHELD / UNSURE with the evidence ids
+you read." Its reads are recorded in this run, so you may cite them.
+
+- REFUTED with evidence → drop the defect (or lower its severity and say why in the check's `note`).
+- UPHELD → publish; mention "red-team: upheld" in the check's `note`.
+- UNSURE or no answer in time → publish at most `medium`.
+A reviewer cannot publish, remember or delegate; it only reads.
 
 ## Memory and your own skills (Hermes)
 

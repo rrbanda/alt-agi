@@ -728,6 +728,12 @@ them); the skills toolset has no hub install. alt-agi keeps only tool-failure te
 (`agent_tier/tool_failures.py`, `agent_tool_failures`, `[failure_id: tf_…]` prefix, `/v1/agent/value`
 `tool_failures`). The earlier alt-agi lesson loop is retired; its migration-19 tables are historical.
 
+**Red-team review** (Hermes delegation). The profiles split the alt-agi MCP connection into `altagi` (read tools)
+and `altagi_write` (write tools + `begin_run`/`end_run`); `delegation.inherit_mcp_toolsets: false`. Audit skills
+(pipeline-audit, premarket-check) `delegate_task` one reviewer per `blocker`/`high` defect with `toolsets=["altagi"]`
+to try to refute it before publishing (REFUTED → drop/downgrade, UPHELD → note, UNSURE → at most `medium`). Hermes
+never gives a child memory or delegation; its reads land in the parent run's evidence ledger.
+
 **Liveness.** `GET /v1/agent/status` (config, cached gateway probe, today's schedule slots, token
 usage (`budget`, limits constant `unlimited`), post-close import). `/health.agent_tier` shows the cached probe only; alt-agi's liveness never depends on
 the gateway.

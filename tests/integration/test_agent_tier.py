@@ -1014,7 +1014,7 @@ def test_agent_profile_disables_skill_crud():
     # … but the reviewed alt-agi skills are a read-only mount the agent cannot edit, and no
     # shell / file / web / delegation tool is enabled
     assert (cfg.get("skills") or {}).get("external_dirs") == ["/opt/altagi-skills"]
-    assert {"terminal", "file", "web", "code_execution", "delegation"} <= set(cfg["agent"]["disabled_toolsets"])
+    assert {"terminal", "file", "web", "code_execution"} <= set(cfg["agent"]["disabled_toolsets"])
 
 
 def test_agent_profile_exposes_exactly_the_mcp_tools():
@@ -1025,9 +1025,12 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     from alt_agi.mcp_server.server import TOOL_NAMES
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
     altagi = cfg["mcp_servers"]["altagi"]
-    include = altagi["tools"]["include"]
+    reads, writes = altagi["tools"]["include"], cfg["mcp_servers"]["altagi_write"]["tools"]["include"]
+    include = reads + writes
     assert set(include) == set(TOOL_NAMES) and len(include) == len(set(include))   # drift is caught
-    assert "report_no_op" in include
+    assert "report_no_op" in writes and not any(t.startswith(("publish_", "create_", "begin_", "end_")) for t in reads)
+    # a delegated reviewer gets the read server only, no inherited MCP toolsets
+    assert cfg["delegation"]["inherit_mcp_toolsets"] is False
     assert cfg["_config_version"] == 59                       # Hermes v1.0.5
     assert "connect_timeout" not in altagi                    # deprecated in Hermes v1.0.5
     assert altagi["url"] == "${ALT_AGI_MCP_URL}" and "${ALT_AGI_HERMES_TOKEN}" in altagi["headers"]["Authorization"]

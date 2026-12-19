@@ -59,7 +59,6 @@ agent:
     - browser
     - web
     - search
-    - delegation
     - cronjob
     - connections
     - image_gen
@@ -88,14 +87,17 @@ skills:
 # advisory and provenance-stamped; `untrusted` would park each write in
 # waiting_for_approval, which alt-agi's harness denies.
 mcp_servers:
+  # Two entries for the same alt-agi /mcp endpoint and principal, split by kind, so a delegated
+  # subagent (red-team reviewer) can be given the READ tools only (delegate_task toolsets=["altagi"],
+  # delegation.inherit_mcp_toolsets: false). Together they must equal
+  # alt_agi.mcp_server.server.TOOL_NAMES (tests/integration/test_agent_tier.py).
   altagi:
     url: ${ALT_AGI_MCP_URL}
     headers:
       Authorization: "Bearer ${ALT_AGI_HERMES_PUBLIC_TOKEN}"
     trust: full
     timeout: 120
-    # Must equal alt_agi.mcp_server.server.TOOL_NAMES (tests/integration/test_agent_tier.py);
-    # alt-backend's kube/hermes-configmap.yaml mirrors this list.
+    # read tools (also what a delegated subagent gets)
     tools:
       include:
         - get_session_summary
@@ -112,15 +114,26 @@ mcp_servers:
         - get_experiment_proof
         - get_market_data
         - calc
+        - get_intelligence_gate_value
+        - get_lever_registry
+        - get_ops_status
+      resources: false
+      prompts: false
+  altagi_write:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_PUBLIC_TOKEN}"
+    trust: full
+    timeout: 120
+    # write tools + run registration (the parent run only)
+    tools:
+      include:
         - publish_advisory_analysis
         - publish_session_debrief
         - publish_execution_analysis
         - create_experiment
         - publish_experiment_result
         - report_no_op
-        - get_intelligence_gate_value
-        - get_lever_registry
-        - get_ops_status
         - begin_run
         - end_run
       resources: false
@@ -144,8 +157,8 @@ memory:
 # toolset recovery). Live check 2026-12-17 (v1.0.5): without it, disabling todo/vision
 # made Hermes fall back to native toolsets (mobile_device). `altagi` = the MCP server.
 platform_toolsets:
-  api_server: [altagi, memory, skills, session_search]
-  cron: [altagi, memory, skills, session_search]
+  api_server: [altagi, altagi_write, memory, skills, session_search, delegation]
+  cron: [altagi, altagi_write, memory, skills, session_search, delegation]
 
 # Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
 # terminal backend is `local` (shell inside the pod) and the API server warns about it. A
@@ -161,3 +174,12 @@ terminal:
 tools:
   tool_search:
     enabled: "off"
+
+# Red-team review (agentic-first step E): audit skills delegate each candidate defect to a
+# reviewer subagent with the READ tools only. Children never get memory or delegation
+# (Hermes DELEGATE_BLOCKED_TOOLS) and do not inherit MCP toolsets beyond what the parent passes.
+delegation:
+  inherit_mcp_toolsets: false
+  max_spawn_depth: 1
+  max_concurrent_children: 3
+  child_timeout_seconds: 240
