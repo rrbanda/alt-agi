@@ -97,6 +97,7 @@ _KNOWN_TOOL_LABELS = WRITE_TOOLS | frozenset(
         "calc",
         "get_intelligence_gate_value",
         "get_lever_registry",
+        "get_ops_status",
     }
 )
 # Failures of these tools cannot seed a lesson (a lesson about lessons, or about ending a run).

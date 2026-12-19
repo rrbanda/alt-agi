@@ -122,13 +122,25 @@ def _finite_abs(raw: str) -> Decimal | None:
     return abs(d) if d.is_finite() else None
 
 
+# Identifiers are not numbers: a SHA-256 digest ("929c4507…a61dced…") or a minted id
+# ("agr_23c6…", "ev_…_3_…") holds digit runs by chance, and those must never ground a claim
+# ("61%" grounded by the "61" in a content digest). Hex runs of 12+ characters that mix
+# letters and digits, and letter_prefixed ids, are blanked before numbers are extracted.
+_HEX_ID = re.compile(r"(?i)\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}\b")
+_PREFIXED_ID = re.compile(r"\b[A-Za-z]{2,}_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b")
+
+
+def _without_ids(v: str) -> str:
+    return _PREFIXED_ID.sub(" ", _HEX_ID.sub(" ", v))
+
+
 def _add_string(v: str, out: PayloadValues) -> None:
     if _FULL_NUM.fullmatch(v.strip()):
         d = _finite_abs(v.strip())
         if d is not None:
             out.exact.add(d)
             return
-    for m in _ANY_NUM.findall(v):
+    for m in _ANY_NUM.findall(_without_ids(v)):
         out.embedded.add(Decimal(m))
 
 

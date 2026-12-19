@@ -66,7 +66,7 @@ runtime parameters, so other strategies can use it.
 | Operator Copilot | Answers an operator question from recorded data only, citing every record (read-only) | `POST /v1/copilot/requests` (`mode: "ask"`) |
 | Value report | `COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, from automatic signals only | `GET /v1/agent/value` |
 | Governed learning | Every failed tool call is recorded; after its main output a run may propose a one-line rule, which a deterministic gate checks. Accepted rules are delivered to later runs and retired automatically if the failure keeps recurring | `GET /v1/agent/lessons`, MCP `propose_lesson` |
-| Typed MCP tools | 23 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and lessons | `/mcp` (streamable HTTP) |
+| Typed MCP tools | 24 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and lessons | `/mcp` (streamable HTTP) |
 
 ### Experiment loop (agent proposes, deterministic code decides)
 

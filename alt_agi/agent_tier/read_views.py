@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 from alt_agi.agent_tier.read_evidence import parse_ts
 
+_ET = ZoneInfo("America/New_York")
+
 
 def _as_dict(value: Any) -> dict[str, Any]:
     """``value`` if it is a dict, else a new empty dict."""
@@ -168,6 +170,70 @@ def trim_daily_bars(data: Any, include_ohlcv: bool) -> Any:
     if not include_ohlcv:
         out["omitted_columns"] = list(_DAILY_EXTRA_COLUMNS)
     return out
+
+
+def _bars_by_et_day(raw: list[Any]) -> dict[str, list[dict[str, Any]]]:
+    by_day: dict[str, list[dict[str, Any]]] = {}
+    for bar in raw:
+        ts = parse_ts(bar.get("t")) if isinstance(bar, dict) else None
+        if ts is not None:
+            local = ts.astimezone(_ET)
+            by_day.setdefault(local.date().isoformat(), []).append({**bar, "_et": local.strftime("%H:%M")})
+    return by_day
+
+
+def _bar_columns(bars: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    return {
+        "times_et": [b["_et"] for b in bars],
+        "opens": [_round_str(b.get("o"), 4) for b in bars],
+        "highs": [_round_str(b.get("h"), 4) for b in bars],
+        "lows": [_round_str(b.get("l"), 4) for b in bars],
+        "closes": [_round_str(b.get("c"), 4) for b in bars],
+        "volumes": [b.get("v") for b in bars],
+    }
+
+
+def trim_intraday(data: Any, session_date: str | None) -> Any:
+    """Intraday bars of ONE ET session as compact columns (times as ET HH:MM; prices 4 dp):
+    ``session_date`` (default: the latest session in the data). calc paths look like
+    ``payload.closes[0:3]``."""
+    if not isinstance(data, dict) or not isinstance(data.get("bars"), list):
+        return data
+    by_day = _bars_by_et_day(data["bars"])
+    day = session_date or (max(by_day) if by_day else None)
+    bars = by_day.get(day or "", [])
+    out = {k: v for k, v in data.items() if k != "bars"}
+    out.update(
+        {"session_date": day, "bar_count": len(bars), **_bar_columns(bars), "sessions_available": sorted(by_day)}
+    )
+    if not bars:
+        out["limitations"] = [*out.get("limitations", []), f"NO_BARS_FOR_SESSION: {day} not in the last 5 days"]
+    return out
+
+
+_PIPELINE_KEEP = ("enabled", "running", "last_check", "last_run_session", "last_run_result", "last_error")
+_ALERT_KEEP = ("alertname", "severity", "status", "source", "environment", "summary", "starts_at", "last_seen")
+
+
+def ops_status_view(pipeline: Any, freshness: Any, alerts: Any) -> dict[str, Any]:
+    """get_ops_status payload: pipeline summary (+ the last 5 runs), freshness checks and
+    the firing alerts — compact (the full REST bodies carry config and history)."""
+    pipe = pipeline if isinstance(pipeline, dict) else {}
+    fresh = freshness if isinstance(freshness, dict) else {}
+    alert_body = alerts if isinstance(alerts, dict) else {}
+    raw_recent = pipe.get("recent_runs")
+    recent: list[Any] = raw_recent if isinstance(raw_recent, list) else []
+    firing = [
+        {k: a.get(k) for k in _ALERT_KEEP if a.get(k) is not None}
+        for a in alert_body.get("alerts") or []
+        if isinstance(a, dict) and a.get("status") == "firing"
+    ]
+    return {
+        "pipeline": {**{k: pipe.get(k) for k in _PIPELINE_KEEP}, "recent_runs": recent[-5:]},
+        "freshness": {k: fresh.get(k) for k in ("session_date", "is_trading_day", "evaluated_at", "overall", "checks")},
+        "alerts_firing": firing,
+        "monitoring": alert_body.get("monitoring"),
+    }
 
 
 def trim_news(data: Any) -> Any:
