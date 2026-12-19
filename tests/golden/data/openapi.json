@@ -6562,7 +6562,7 @@
     },
     "/v1/market-data/news": {
       "get": {
-        "description": "Financial news for symbols via Marketaux.\n\nRequires MARKETAUX_API_TOKEN env var. Returns available=False with a\nlimitation note when the token is not configured — this is not an error.\nFree tier: 100 requests/day, 3 results per request. Results cached 5 minutes.\n\nExample:\n    GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10",
+        "description": "Financial news for symbols: Marketaux when configured, else the Yahoo headline RSS fallback.\n\n``provider`` names who answered; each article carries its own ``provider`` (Yahoo\narticles also ``relevance``: ticker|name — items not naming the symbol or company are\ndropped). Provider trouble is a ``data_errors`` entry, never \"no news\". Cached 5 minutes.\n\nExample:\n    GET /v1/market-data/news?symbols=NVDA,AMD&max_articles=10",
         "operationId": "financial_news_v1_market_data_news_get",
         "parameters": [
           {
@@ -6586,6 +6586,23 @@
               "minimum": 1,
               "title": "Max Articles",
               "type": "integer"
+            }
+          },
+          {
+            "description": "auto: Marketaux, else the Yahoo headline RSS fallback; or one provider only",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "description": "auto: Marketaux, else the Yahoo headline RSS fallback; or one provider only",
+              "enum": [
+                "auto",
+                "marketaux",
+                "yahoo"
+              ],
+              "title": "Provider",
+              "type": "string"
             }
           }
         ],

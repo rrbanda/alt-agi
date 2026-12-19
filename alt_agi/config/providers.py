@@ -29,6 +29,11 @@ class ProviderSettings(BaseModel):
     # "slug": "<gamma market slug>"}]. Empty (default) = disabled; no free-text search.
     POLYMARKET_MARKETS: str = ""
     YAHOO_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)  # per-request timeout for yfinance history() calls
+    # News fallback (services/news.py): when Marketaux is not configured or fails, read the
+    # free Yahoo headline RSS per symbol (relevance-filtered). false = Marketaux only. The
+    # deterministic catalyst classification keeps using Marketaux only; Yahoo-derived
+    # catalysts are recorded as news_shadow_* features until promoted.
+    NEWS_FALLBACK_ENABLED: bool = True
 
     # GET /v1/market-data/catalyst-vetoes: per-principal budget of symbols (not requests)
     # checked per rolling window — each uncached symbol costs up to two SEC EDGAR requests.

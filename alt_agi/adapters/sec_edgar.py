@@ -44,6 +44,19 @@ class EdgarClientState:
     throttle_lock: threading.Lock = field(default_factory=threading.Lock)
     # CIK lookup cache: symbol → (CIK, monotonic time cached); expires after CIK_CACHE_TTL_SECONDS
     cik_cache: dict[str, Any] = field(default_factory=dict)
+    # Registrant name per ticker from the same company_tickers.json download (news relevance).
+    company_names: dict[str, str] = field(default_factory=dict)
+
+
+def _remember_names(tickers_json: dict[str, Any]) -> None:
+    """Registrant names from company_tickers.json (for the news relevance filter)."""
+    edgar_state().company_names.update(
+        {
+            str(e["ticker"]).upper(): str(e["title"])
+            for e in tickers_json.values()
+            if isinstance(e, dict) and e.get("ticker") and e.get("title")
+        }
+    )
 
 
 def edgar_state() -> EdgarClientState:
@@ -141,6 +154,7 @@ class SecEdgarAdapter:
                     if t == sym and found is None:
                         found = c
             self._cik_cache[_TICKERS_LOADED_KEY] = ("", now)
+            _remember_names(data)
             if found:
                 self._cik_cache[sym] = (found, now)
                 return found, None
@@ -148,6 +162,12 @@ class SecEdgarAdapter:
             logger.debug("CIK lookup failed for %s: %s", symbol, exc)
             return None, error_from_exception("sec-edgar", exc, absence="filings", symbol=symbol)
         return None, None
+
+    async def company_name(self, symbol: str) -> str | None:
+        """Registrant name for a ticker (e.g. "Tesla, Inc."), from company_tickers.json;
+        None when unknown or EDGAR is unreachable."""
+        await self.lookup_cik(symbol)
+        return edgar_state().company_names.get(symbol.upper())
 
     async def cik_for_ticker(self, symbol: str) -> str | None:
         """Look up CIK for a ticker using EDGAR company tickers JSON (None on any failure)."""
