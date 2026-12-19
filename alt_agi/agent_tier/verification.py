@@ -249,3 +249,28 @@ async def _verify(run_id: str, result: agent_harness.RunResult) -> dict[str, Any
     else:
         fields["verified"] = True
     return fields
+
+
+async def verify_outcome(run_id: str, skill: str, row: dict[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    """Verification of a run the harness started itself (``begin_run`` / ``end_run``):
+    the gateway checks (a)/(b) do not apply — the run ended by calling ``end_run`` and the
+    harness loaded the reviewed skill from the mounted skills directory (its sha256 is
+    recorded at ``begin_run``) — so verified = (c) expected output or justified no-op and
+    (d) every produced record grounded."""
+    produced = await _repo().produced_records(run_id)
+    fields: dict[str, Any] = {
+        "status": "completed",
+        "runtime": dict(runtime),
+        "produced_record_ids": produced,
+        "skill_loaded": True,
+        "verified": False,
+        "outcome": None,
+        "error": None,
+    }
+    problems = await _outcome_problems(run_id, skill, row, produced, fields)
+    problems += await _grounding_problems(run_id, fields)
+    if problems:
+        fields["error"] = "unverified: " + "; ".join(problems)
+    else:
+        fields["verified"] = True
+    return fields

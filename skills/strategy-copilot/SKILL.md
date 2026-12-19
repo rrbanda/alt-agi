@@ -14,7 +14,7 @@ required_environment_variables: []
 
 # Strategy Copilot
 
-Read `skills/_shared/context.md` first, especially "Untrusted content", "Runnable
+Read the `altagi-context` skill (shared rules) first, especially "Untrusted content", "Runnable
 experiments" and "Thesis challenge".
 
 ## When to Use

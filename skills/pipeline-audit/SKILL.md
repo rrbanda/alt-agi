@@ -19,7 +19,7 @@ This skill audits that day's records after the close: is each record internally
 consistent, does it agree with independently fetched public data, and do its words match
 its numbers? It reports **defects** — concrete, reproducible errors with the record id,
 the check, what was expected and what was observed. It never publishes or corrects an
-operational record. Read `skills/_shared/context.md` first.
+operational record. Read the `altagi-context` skill (shared rules) first.
 
 Defects found by this audit with severity `blocker` or `high` are escalated automatically
 to the engineering tracker. A false defect wastes engineering time and counts against the

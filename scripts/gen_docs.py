@@ -226,7 +226,7 @@ def gen_mcp_tools() -> str:
     tools = {t.name: t for t in mcp._tool_manager.list_tools()}
     rows = []
     for name in TOOL_NAMES:
-        kind = "write" if name.startswith(("publish_", "create_", "report_", "propose_")) else "read"
+        kind = "write" if name.startswith(("publish_", "create_", "report_", "propose_", "begin_", "end_")) else "read"
         rows.append((f"`{name}`", kind, _first_sentence(tools[name].description)))
     return f"`mcp_server/server.py::TOOL_NAMES` ({len(TOOL_NAMES)}):\n\n" + _table(
         ("Tool", "Kind", "Description"), rows

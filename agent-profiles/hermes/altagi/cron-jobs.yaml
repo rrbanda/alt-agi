@@ -1,0 +1,29 @@
+# Hermes cron jobs for the alt-agi agent tier — Hermes owns WHEN agents run.
+#
+# Applied to the live gateway by `alt-agi hermes-cron-sync` (Hermes /api/jobs, idempotent by
+# name; run where the gateway is reachable — the alt-agi container). Each job loads the
+# reviewed alt-agi skill (mounted read-only from this release via `alt-agi export-skills`,
+# profile skills.external_dirs) plus the shared `altagi-context` skill. The job's first tool
+# call is begin_run (alt-agi registers the run, refuses non-trading days, busy and
+# duplicate runs) and its last is end_run (alt-agi verifies it). Weekdays only; NYSE
+# holidays are refused by begin_run.
+#
+# Spacing: ~16 min (the 870 s run budget + margin). Hermes fires jobs independently and
+# alt-agi keeps one active run, so an overlapping job would be refused as busy.
+timezone: America/New_York
+jobs:
+  - name: altagi-session-debrief
+    skill: session-debrief
+    schedule: "20 16 * * 1-5"
+  - name: altagi-regime-review
+    skill: regime-review
+    schedule: "36 16 * * 1-5"
+  - name: altagi-catalyst-review
+    skill: catalyst-review
+    schedule: "52 16 * * 1-5"
+  - name: altagi-pipeline-audit
+    skill: pipeline-audit
+    schedule: "8 17 * * 1-5"
+  - name: altagi-strategy-optimization
+    skill: strategy-optimization
+    schedule: "24 17 * * 1-5"

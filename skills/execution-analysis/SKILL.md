@@ -14,7 +14,7 @@ required_environment_variables: []
 
 # Execution Analysis
 
-Read `skills/_shared/context.md` first.
+Read the `altagi-context` skill (shared rules) first.
 
 ## When to Use
 

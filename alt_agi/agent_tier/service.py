@@ -514,6 +514,9 @@ async def experiment_claim_expiry_job() -> None:
 
 async def schedule_job() -> None:
     try:
+        from alt_agi.agent_tier.harness_runs import expire_abandoned  # noqa: PLC0415
+
+        await expire_abandoned()  # a harness run that never called end_run
         run_id = await maybe_start_scheduled()
         if run_id:
             logger.info("agent_tier: scheduled run started run=%s", run_id)

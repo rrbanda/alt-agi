@@ -139,9 +139,10 @@ def _agent_gateway_problems() -> list[str]:
         problems.append("MCP is disabled (ALT_AGI_MCP_ENABLED=false) — the agent has no tools")
     from alt_agi.agent_tier.service import parse_schedule  # noqa: PLC0415
 
+    # An empty AGENT_SCHEDULE is valid: Hermes cron owns the schedule (cron-jobs.yaml, applied
+    # by `alt-agi hermes-cron-sync`); only a malformed one is a problem.
     try:
-        if not parse_schedule():
-            problems.append("ALT_AGI_AGENT_SCHEDULE is empty — no post-close agent runs")
+        parse_schedule()
     except ValueError as exc:
         problems.append(str(exc))
     return problems

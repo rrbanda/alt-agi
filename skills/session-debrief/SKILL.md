@@ -15,7 +15,7 @@ required_environment_variables: []
 # Session Debrief
 
 Review one completed trading session and publish an advisory debrief. Read
-`skills/_shared/context.md` first — it defines your role (advisory, off the order
+the `altagi-context` skill (shared rules) first — it defines your role (advisory, off the order
 path), the alt-agi MCP tools, and the untrusted-content and numbers rules.
 
 alt-agi starts this skill automatically once per trading day after the close

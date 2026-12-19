@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from pathlib import Path
 
 import click
 import uvicorn
 
 from alt_agi.config import settings
+from alt_agi.ops.hermes_cron import export_skills, sync
 
 
 @click.group()
@@ -210,3 +212,28 @@ def extractor_eval(
 
 if __name__ == "__main__":
     cli()
+
+
+_NO_AGENT_URL = "ALT_AGI_AGENT_URL is not set"
+
+
+@cli.command("hermes-cron-sync")
+@click.option("--apply", is_flag=True, help="Execute the plan (default: print it only)")
+@click.option("--prune", is_flag=True, help="Disable altagi-* jobs that are no longer in the file")
+def hermes_cron_sync(apply: bool, prune: bool):
+    """Apply agent-profiles/hermes/altagi/cron-jobs.yaml to the Hermes gateway (/api/jobs)."""
+    if not settings.AGENT_URL:
+        raise click.ClickException(_NO_AGENT_URL)
+    actions = sync(settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), prune=prune, apply=apply)
+    for action, ref, body in actions:
+        click.echo(f"{'applied' if apply else 'plan'}: {action} {ref} {sorted(body)}")
+    if not actions:
+        click.echo("Hermes jobs are up to date")
+
+
+@cli.command("export-skills")
+@click.argument("dest", type=click.Path(file_okay=False))
+def export_skills_cmd(dest: str):
+    """Copy this release's reviewed skills into DEST (mounted read-only into Hermes)."""
+    names = export_skills(Path(dest))
+    click.echo(f"exported {len(names)} skills to {dest}: {', '.join(names)}")

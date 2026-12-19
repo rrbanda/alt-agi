@@ -23,9 +23,110 @@
     "get_intelligence_gate_value",
     "get_lever_registry",
     "propose_lesson",
-    "get_ops_status"
+    "get_ops_status",
+    "begin_run",
+    "end_run"
   ],
   "tools": [
+    {
+      "annotations": null,
+      "description": "FIRST call of a scheduled / event-triggered alt-agi job: register this run with alt-agi. skill = the alt-agi skill this job runs (e.g. pipeline-audit). session_date defaults to today's ET date (pass it when the trigger context names another). Returns run_id and the run's scope (session_date, strategy_id, environment, inputs). Refusals end the job: 'not a trading day', 'busy' (another run is active), 'duplicate' (already verified today). Every read is recorded as evidence and every write is checked against this run.",
+      "input_schema": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The harness job name (for the run log)",
+            "title": "Label"
+          },
+          "session_date": {
+            "anyOf": [
+              {
+                "description": "Session date YYYY-MM-DD (US/Eastern)",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Date"
+          },
+          "skill": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Skill",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill"
+        ],
+        "title": "begin_runArguments",
+        "type": "object"
+      },
+      "name": "begin_run",
+      "output_schema": {
+        "properties": {
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Inputs"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "session_date": {
+            "title": "Session Date",
+            "type": "string"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "skill_sha256": {
+            "title": "Skill Sha256",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "skill",
+          "session_date",
+          "strategy_id",
+          "environment",
+          "skill_sha256"
+        ],
+        "title": "RunBegun",
+        "type": "object"
+      }
+    },
     {
       "annotations": null,
       "description": "Safe arithmetic over recorded evidence: bind variables to evidence references ({\"ref\": \"ev_...\", \"path\": \"payload.returns[-20:]\"} resolved server-side from this run's evidence ledger; {\"given\": [...]} is accepted but recorded from=given and flagged as NOT derived) and evaluate an expression with + - * / // % ** (exponent <= 16), [i] / [a:b] on lists and abs, sqrt, round, len, sum, min, max, mean, median, stdev. No other syntax. The result is recorded as new evidence (cite its evidence_id); numeric constants other than unit constants (0, 1, 2, 100, 252, 365, 10000) are recorded as agent-given and flagged.",
@@ -475,6 +576,73 @@
           "producer_run_id"
         ],
         "title": "ExperimentCreated",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "LAST call of a job started with begin_run, after the skill's output is published (or report_no_op recorded): alt-agi verifies the run (expected output or justified no-op, every record grounded) and closes it. Returns verified + any problems.",
+      "input_schema": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional one-line wrap-up",
+            "title": "Note"
+          }
+        },
+        "title": "end_runArguments",
+        "type": "object"
+      },
+      "name": "end_run",
+      "output_schema": {
+        "properties": {
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outcome"
+          },
+          "problems": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Problems"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "verified"
+        ],
+        "title": "RunEnded",
         "type": "object"
       }
     },

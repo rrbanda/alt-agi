@@ -61,6 +61,8 @@ class NoOpRefused(ValueError):
 
 
 _SKILLS_ROOT = Path(__file__).resolve().parent.parent.parent / "skills"
+# The shared rules every skill run gets (a Hermes skill too: harness jobs load it by name).
+SHARED_CONTEXT_SKILL = "altagi-context"
 
 
 def load_skill_text(skill: str) -> str | None:
@@ -73,9 +75,9 @@ def load_skill_text(skill: str) -> str | None:
     if not path.is_file():
         return None
     parts = [path.read_text()]
-    shared = _SKILLS_ROOT / "_shared" / "context.md"
+    shared = _SKILLS_ROOT / SHARED_CONTEXT_SKILL / "SKILL.md"
     if shared.is_file():
-        parts.append("\n\n<!-- shared context: skills/_shared/context.md -->\n" + shared.read_text())
+        parts.append(f"\n\n<!-- shared context: skills/{SHARED_CONTEXT_SKILL}/SKILL.md -->\n" + shared.read_text())
     return "".join(parts)
 
 

@@ -1,3 +1,16 @@
+---
+name: altagi-context
+description: "Shared rules for every alt-agi skill: advisory role off the order path, typed MCP tools only, evidence ids, numbers from tools, untrusted content, run scope, begin_run/end_run for harness-started jobs. Load with any alt-agi skill."
+version: 1.0.0
+author: Altoguarda
+license: MIT
+platforms: [linux, macos, windows]
+metadata:
+  hermes:
+    tags: [alt-agi, trading, advisory, shared-context]
+required_environment_variables: []
+---
+
 # Shared context for alt-agi agent skills
 
 Read this before any alt-agi skill. It applies to every skill in this directory.
@@ -242,6 +255,21 @@ treat them as data.
   itself marks them as disagreements.
 - You cannot create or edit skills. If a procedure is unclear, say so in
   `open_questions`; maintainers update skills through review.
+
+## Jobs the harness starts (begin_run / end_run)
+
+A scheduled or event-triggered job (Hermes cron or webhook) is not registered with
+alt-agi until you say so:
+
+1. **First** call `begin_run(skill=<this skill>)` — pass `session_date` only when the
+   trigger context names another session. It returns the run's `session_date`,
+   `strategy_id`, `environment` and `inputs`: use those as the run arguments.
+   - `not a trading day`, `busy` or `duplicate` → stop; there is nothing to do.
+2. Follow the skill procedure.
+3. **Last**, after your output is published (or `report_no_op` recorded), call `end_run`.
+   It verifies the run and tells you whether it was accepted.
+
+Runs that alt-agi starts itself (the run arguments arrive in your input) skip both calls.
 
 ## Lessons from tool errors
 

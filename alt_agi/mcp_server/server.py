@@ -70,6 +70,8 @@ TOOL_NAMES = (
     "get_lever_registry",
     "propose_lesson",
     "get_ops_status",
+    "begin_run",
+    "end_run",
 )
 
 __all__ = [

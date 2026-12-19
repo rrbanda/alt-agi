@@ -17,7 +17,7 @@ required_environment_variables: []
 Replaces the retired `market-regime` agent skill. The market regime the ORB strategy
 uses is produced deterministically by alt-agi before the open; this skill explains
 that record and checks it against public data. It never publishes a
-`MarketRegimeAssessment`. Read `skills/_shared/context.md` first.
+`MarketRegimeAssessment`. Read the `altagi-context` skill (shared rules) first.
 
 ## When to Use
 
@@ -30,7 +30,7 @@ that record and checks it against public data. It never publishes a
 1. `list_intelligence(strategy_id, session_date=..., skill_name="market-regime",
    include_expired=true)`. If it returns zero items, call `report_no_op` with that
    read's evidence id and a one-line reason, and stop (a provider error is not zero
-   items — see Gaps in `_shared/context.md`).
+   items — see Gaps in the `altagi-context` skill).
 2. `get_intelligence(id)` for the latest record. Read `findings`, `metrics`,
    `limitations` and `typed_output` as written; the classification rules are the
    code's, not yours — do not restate thresholds.
