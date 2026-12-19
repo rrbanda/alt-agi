@@ -17,6 +17,7 @@ EXPECTED_SKILLS = [
     "pipeline-audit",
     "strategy-copilot",
     "alert-investigation",
+    "premarket-check",
 ]
 
 

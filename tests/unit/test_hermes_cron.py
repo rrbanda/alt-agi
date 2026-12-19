@@ -13,7 +13,8 @@ def test_repo_job_file_is_valid_and_spaced():
     all_jobs = hc.load_jobs()
     jobs = [j for j in all_jobs if not j.event_only]
     assert {j.skills[0] for j in jobs} == {
-        "session-debrief", "regime-review", "catalyst-review", "pipeline-audit", "strategy-optimization",
+        "premarket-check", "session-debrief", "regime-review", "catalyst-review", "pipeline-audit",
+        "strategy-optimization",
     }
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and event.body()["paused"] is True

@@ -1562,7 +1562,8 @@
               "STRATEGY_PROPOSAL",
               "PIPELINE_AUDIT",
               "COPILOT_ANSWER",
-              "INCIDENT_NOTE"
+              "INCIDENT_NOTE",
+              "PREMARKET_CHECK"
             ],
             "title": "AdvisoryKind",
             "type": "string"

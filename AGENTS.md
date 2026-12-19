@@ -28,9 +28,9 @@ Two producer tiers:
   **decision of record** the worker reads.
 - **Agent tier** (`alt_agi/agent_tier/`) — **mandatory (ON in every deployment) and off the order
   path**. A pluggable agent harness; the reference implementation is **Hermes** (NousResearch
-  `hermes-agent` v1.0.5, pinned by digest, API server on :8642). It runs a post-close schedule
-  (session-debrief, regime-review, catalyst-review, pipeline-audit, strategy-optimization) and
-  on-demand skills. Its outputs are advisory (`AdvisoryAnalysis`, `ExecutionAnalysis`,
+  `hermes-agent` v1.0.5, pinned by digest, API server on :8642). Hermes owns when it runs: cron jobs
+  (premarket-check ~08:50 ET; after the close session-debrief, regime-review, catalyst-review,
+  pipeline-audit, strategy-optimization), webhook-triggered alert-investigation, and on-demand skills. Its outputs are advisory (`AdvisoryAnalysis`, `ExecutionAnalysis`,
   experiments) and never supersede or replace deterministic records or affect sizing. Its purpose is
   to *prove* that agentic work adds value (findings → auto-filed issues, experiments → verdicts,
   measured by `GET /v1/agent/value`). The agent reaches alt-agi **only through the typed tools of
@@ -620,6 +620,7 @@ Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-r
 | `operator-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Operator Copilot: answer one plain-English operator question about the ALT-ORB-01 paper strategy (a session, a trade, a skipped symbol, an AI lever, the intelligence gate, an experiment) strictly from recorded data, citing every record, read-only |
 | `performance-evaluation` | on demand | account | PERFORMANCE_ANALYSIS | Evaluate strategy performance over one or more sessions from PERFORMANCE snapshots (win rate, expectancy, drawdown, risk ratios) and publish an advisory performance analysis |
 | `portfolio-analysis` | on demand | account | PORTFOLIO_ANALYSIS | Analyse account exposure and concentration from a PORTFOLIO snapshot and publish an advisory portfolio analysis |
+| `premarket-check` | on demand | public | PREMARKET_CHECK | Before the open on trading days: check the morning's deterministic records (premarket regime, premarket scan, event calendar, eligibility) for freshness, internal consistency and agreement with public data, and publish typed defects the same day — advisory only, the worker never reads it |
 | `quantitative-research` | on demand | account | RESEARCH | Turn an observed problem into a testable hypothesis and experiment proposal, or evaluate an existing experiment's results, using alt-agi records and analytics |
 | `strategy-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Strategy Copilot: turn one plain-English strategy question or idea from a human into at most three runnable experiments strictly from the backtest parameter catalog, and answer in plain language with what was proposed, what was not possible and why, and where each proof card is |
 <!-- END GENERATED: skills -->

@@ -36,7 +36,7 @@ from alt_agi.agent_tier.scope import (
     writable_run,
 )
 from alt_agi.agent_tier.state import ActiveRun
-from alt_agi.contracts.advisory import AdvisoryKind, AuditCheck, Defect
+from alt_agi.contracts.advisory import AUDIT_KINDS, AdvisoryKind, AuditCheck, Defect
 from alt_agi.contracts.core import SourceType
 
 _SOURCE_TYPE = {
@@ -258,10 +258,10 @@ def _resolve_kind(run: ActiveRun, requested: AdvisoryKind | None) -> str | None:
 
 
 def _check_kind_fields(kind: str | None, req: AdvisoryRequest) -> None:
-    if (req.checks or req.defects) and kind != AdvisoryKind.PIPELINE_AUDIT.value:
+    if (req.checks or req.defects) and kind not in {k.value for k in AUDIT_KINDS}:
         raise AgentToolRefused(
-            "checks / defects are only accepted for analysis_kind PIPELINE_AUDIT "
-            "(skill pipeline-audit); put other disagreements in `disagreements`"
+            "checks / defects are only accepted for the audit kinds PIPELINE_AUDIT / PREMARKET_CHECK "
+            "(skills pipeline-audit, premarket-check); put other disagreements in `disagreements`"
         )
     if req.trade_explanations and kind != AdvisoryKind.SESSION_DEBRIEF.value:
         raise AgentToolRefused(
@@ -303,7 +303,7 @@ def _advisory_typed(kind: str | None, req: AdvisoryRequest, copilot: dict[str, A
         "disagreements": [d.model_dump() for d in req.disagreements],
         "open_questions": req.open_questions,
     }
-    if kind == AdvisoryKind.PIPELINE_AUDIT.value:
+    if kind in {k.value for k in AUDIT_KINDS}:
         typed["checks"] = [c.model_dump() for c in req.checks]
         typed["defects"] = [d.model_dump() for d in req.defects]
     if req.trade_explanations:

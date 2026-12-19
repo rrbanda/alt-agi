@@ -8,6 +8,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from alt_agi.contracts.advisory import AUDIT_KINDS
 from alt_agi.agent_tier.evidence.entries import (
     RECORD_READ_TOOLS,
     Entries,
@@ -196,7 +197,7 @@ def _record_reads(item: dict[str, Any], entries: Entries, run_id: str) -> set[An
 def _typed_errors(tot: Any, typed: dict[str, Any], own: Entries, cited: list[str], run_id: str) -> list[str]:
     if tot == "ExecutionAnalysis":
         return execution_number_errors(typed, own, cited)
-    if tot == "AdvisoryAnalysis" and typed.get("analysis_kind") == "PIPELINE_AUDIT":
+    if tot == "AdvisoryAnalysis" and typed.get("analysis_kind") in {k.value for k in AUDIT_KINDS}:
         return audit_errors(typed, own, run_id)
     return []
 
