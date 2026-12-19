@@ -237,6 +237,7 @@ Learning is Hermes' own (memory, background review, agent-authored skills) in tw
 | `ALT_AGI_MONITORING_PRINCIPALS` | `str` | `monitoring` | Role principals for Alertmanager / Prometheus, confined to `POST /v1/ops/alerts/webhook` and `GET /metrics`; token must hold exactly `["write"]`. | Match the Alertmanager token name. |
 | `ALT_AGI_WORKER_ALERT_PRINCIPALS` | `str` | `orb-worker` | The only principals that may `POST /v1/ops/alerts/worker` (read scope suffices; never agent or role principals). An environment-restricted sender gets its single environment stamped. | Match the worker's token name. |
 | `ALT_AGI_WORKER_ALERT_TTL_MINUTES` | `int` | `60` | A worker alert auto-resolves this long after its last notification unless repeated (repeats inside it are deduplicated). | |
+| `ALT_AGI_INFRA_WORKER_ALERT_PRINCIPALS` | `str` | `db-maintenance` | Worker-alert senders whose alerts are infrastructure (`team=infra`): alt-infra's HolmesGPT investigates them and they are never forwarded to Hermes. Other worker alerts are `team=domain`. | |
 | `ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS` | `int` | `600` | Alertmanager `Watchdog` heartbeat older than this → `monitoring.status=stale`. | |
 | `ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS` | `int` | `14400` | Alertmanager route `repeat_interval`; a firing alert not re-notified within 3× this is resolved `stale`. | Match your Alertmanager route. |
 

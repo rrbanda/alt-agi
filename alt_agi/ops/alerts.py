@@ -264,6 +264,7 @@ async def ingest_worker(
     now = _now()
     ttl = timedelta(minutes=settings.WORKER_ALERT_TTL_MINUTES)
     labels: dict[str, Any] = {"event": payload.event, "severity": _severity(payload.severity), **fields}
+    labels["team"] = "infra" if received_by in settings.infra_worker_alert_principals else "domain"
     if env or payload.environment:
         labels["environment"] = env or payload.environment
     row = {
