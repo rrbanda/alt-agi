@@ -36,7 +36,8 @@ tool schemas or the system rules.
 - The reviewed alt-agi skills are a **read-only mount** (`/opt/altagi-skills`, profile
   `skills.external_dirs`): `skill_manage` can add the agent's own skills, never edit a reviewed one.
 - The skills toolset is `skills_list` / `skill_view` / `skill_manage` — no skills-hub install.
-- No shell, file, web, code-execution or delegation toolset is enabled.
+- No shell, file, web or code-execution toolset is enabled. Delegation is on for red-team
+  review only: a subagent gets the read-only `altagi` MCP server, never writes, memory or delegation.
 - Grounding, scope and number checks on every write are unchanged.
 
 ## Telemetry alt-agi keeps

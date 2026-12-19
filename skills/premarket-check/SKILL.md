@@ -49,10 +49,11 @@ tracker, exactly like pipeline-audit defects. Be precise, not prolific.
    eligibility assessment, halted / split symbols marked ineligible, event-calendar
    entries for today, the regime's words vs. its numbers, stated limitations vs. data
    errors.
-6. `publish_advisory_analysis(analysis_kind="PREMARKET_CHECK", summary=..., checks=[...],
+6. **Red-team** every `blocker` / `high` defect (the `altagi-context` skill, "Red-team review").
+7. `publish_advisory_analysis(analysis_kind="PREMARKET_CHECK", summary=..., checks=[...],
    defects=[...], limitations=[...])` — the summary leads with what a human should look at
    before 09:25 ET. A clean check publishes an empty `defects` list.
-7. `end_run()`.
+8. `end_run()`.
 
 ## Limitations
 

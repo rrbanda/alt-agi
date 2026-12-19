@@ -64,7 +64,9 @@ prolific.
    `record_ids`, `check`, `expected`, `observed`, `fix_area` and `grounded_in`. Every
    number in `statement`, `expected` and `observed` must appear in the evidence the defect
    cites (copy it, or compute it with `calc`).
-6. `publish_advisory_analysis(summary=..., checks=[...], defects=[...], limitations=[...])`.
+6. **Red-team** every `blocker` / `high` defect before publishing (the `altagi-context` skill,
+   "Red-team review"): a read-only reviewer subagent tries to refute it.
+7. `publish_advisory_analysis(summary=..., checks=[...], defects=[...], limitations=[...])`.
    alt-agi sets the kind (PIPELINE_AUDIT), session date, strategy and data scope, and adds
    the checked record ids to `reviewed_record_ids`. A clean audit is published with an
    empty `defects` list — its `checks` show what was verified.
