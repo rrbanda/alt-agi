@@ -27,6 +27,7 @@ JOB_PREFIX = "altagi-"
 _ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_JOBS_FILE = _ROOT / "agent-profiles" / "hermes" / "altagi" / "cron-jobs.yaml"
 SKILLS_DIR = _ROOT / "skills"
+PROFILE_FILE = _ROOT / "agent-profiles" / "hermes" / "altagi" / "config.yaml"
 SHARED_SKILL = "altagi-context"
 
 PROMPT = (
@@ -168,3 +169,12 @@ def export_skills(dest: Path) -> list[str]:
         shutil.copytree(skill_dir, target)
         copied.append(skill_dir.name)
     return copied
+
+
+def export_hermes_config(dest: Path) -> dict[str, Any]:
+    """Everything the Hermes pod needs from this release, so the deploy repo holds no agent
+    content: ``DEST/config.yaml`` (the profile, mounted read-only at /opt/data/config.yaml)
+    and ``DEST/skills/`` (the reviewed skills, mounted read-only at /opt/altagi-skills)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PROFILE_FILE, dest / "config.yaml")
+    return {"config": str(dest / "config.yaml"), "skills": export_skills(dest / "skills")}

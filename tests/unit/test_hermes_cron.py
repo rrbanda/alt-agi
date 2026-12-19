@@ -70,3 +70,9 @@ def test_event_only_job_is_kept_paused():
     event = next(j for j in hc.load_jobs() if j.event_only)
     live = [{**event.body(), "id": "e1", "schedule_display": event.schedule, "enabled": True}]
     assert hc.plan([event], live, prune=False) == [("update", "e1", {"enabled": False})]
+
+
+def test_export_hermes_config_writes_profile_and_skills(tmp_path: Path):
+    out = hc.export_hermes_config(tmp_path / "hermes")
+    assert (tmp_path / "hermes" / "config.yaml").read_text() == hc.PROFILE_FILE.read_text()
+    assert "pipeline-audit" in out["skills"] and (tmp_path / "hermes" / "skills" / "altagi-context" / "SKILL.md").is_file()

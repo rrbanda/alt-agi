@@ -191,7 +191,7 @@ alt_agi/
     ├── freshness.py      # expected-record freshness + 60 s monitor loop (gauges, stale-alert sweep)
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
-    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills
+    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config
     └── purge.py          # retention purge (manual + daily scheduled)
 
 contracts/v1/              # 25 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
@@ -570,8 +570,8 @@ nothing (`outcome=no_op`, re-checked against the ledger); (d) every produced rec
 **Who starts runs (agentic-first, migrating).** Hermes owns *when* the agent tier runs: its cron scheduler
 (`agent-profiles/hermes/altagi/cron-jobs.yaml`, applied with `alt-agi hermes-cron-sync [--apply] [--prune]`
 through Hermes `/api/jobs`, idempotent by name; weekdays ET, ~16 min apart) fires jobs that load the reviewed
-skill + `altagi-context` from this release's copy (`alt-agi export-skills DEST`, mounted read-only at
-`/opt/altagi-skills`, profile `skills.external_dirs`). A job's first tool call `begin_run(skill, session_date?,
+skill + `altagi-context` from this release's copy (`alt-agi export-hermes-config DEST` writes the profile `DEST/config.yaml` and the skills `DEST/skills/`;
+the deploy (rrbanda/alt-infra) mounts them read-only at `/opt/data/config.yaml` and `/opt/altagi-skills`). A job's first tool call `begin_run(skill, session_date?,
 label?)` registers the run (`trigger=harness`, the skill text's sha256, the single active run; refuses
 non-trading days, `busy`, a `duplicate` of a verified run from either path, non-agent principals, copilot
 skills) and its last, `end_run(note?)`, verifies it (expected output or justified no-op + grounding; the

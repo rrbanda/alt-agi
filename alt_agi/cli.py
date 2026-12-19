@@ -11,7 +11,7 @@ import click
 import uvicorn
 
 from alt_agi.config import settings
-from alt_agi.ops.hermes_cron import export_skills, sync
+from alt_agi.ops.hermes_cron import export_hermes_config, export_skills, sync
 
 
 @click.group()
@@ -237,3 +237,12 @@ def export_skills_cmd(dest: str):
     """Copy this release's reviewed skills into DEST (mounted read-only into Hermes)."""
     names = export_skills(Path(dest))
     click.echo(f"exported {len(names)} skills to {dest}: {', '.join(names)}")
+
+
+@cli.command("export-hermes-config")
+@click.argument("dest", type=click.Path(file_okay=False))
+def export_hermes_config_cmd(dest: str):
+    """Write the Hermes profile (DEST/config.yaml) and the reviewed skills (DEST/skills/) of
+    this release — the deploy mounts them read-only into the Hermes pod."""
+    out = export_hermes_config(Path(dest))
+    click.echo(f"exported profile {out['config']} and {len(out['skills'])} skills to {dest}/skills")
