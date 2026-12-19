@@ -12,6 +12,8 @@ import click
 import uvicorn
 
 from alt_agi.config import settings
+from alt_agi.ops import issue_filer
+from alt_agi.ops.artifacts import export_alert_rules, export_issue_filer
 from alt_agi.ops.hermes_cron import INSTANCES, export_hermes_config, export_skills, gateway_client, sync
 
 
@@ -179,6 +181,30 @@ def export_hermes_config_cmd(dest: str, instance: str):
     click.echo(
         f"exported profile {out['config']}, profiles {out['profiles']} and {len(out['skills'])} skills to {dest}"
     )
+
+
+@cli.command("export-alert-rules")
+@click.argument("dest", type=click.Path(file_okay=False))
+def export_alert_rules_cmd(dest: str):
+    """Write this release's Prometheus rules to DEST/alt-agi.rules.yml (alt-infra mounts them)."""
+    click.echo(f"exported alert rules to {export_alert_rules(Path(dest))}")
+
+
+@cli.command("export-issue-filer")
+@click.argument("dest", type=click.Path(file_okay=False))
+def export_issue_filer_cmd(dest: str):
+    """Write the stdlib-only host issue filer to DEST/file_agent_issues.py (run with the host's gh)."""
+    click.echo(f"exported issue filer to {export_issue_filer(Path(dest))}")
+
+
+@cli.command(
+    "file-agent-issues",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True, "help_option_names": []},
+)
+@click.argument("args", nargs=-1, type=click.UNPROCESSED)
+def file_agent_issues_cmd(args: tuple[str, ...]):
+    """File auto-escalated agent findings as GitHub issues (needs an authenticated gh); args pass through."""
+    sys.exit(issue_filer.main(list(args)))
 
 
 if __name__ == "__main__":

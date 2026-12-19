@@ -202,7 +202,7 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
     ),
     "issue-filer": (
         (frozenset({"GET"}), re.compile(r"/v1/agent/findings/escalations")),
-        # scripts/file_agent_issues.py state sync: list escalated findings, read one
+        # issue filer (alt_agi/ops/issue_filer.py) state sync: list escalated findings, read one
         (frozenset({"GET"}), re.compile(rf"/v1/agent/findings(/{_SEG})?")),
         (frozenset({"POST"}), re.compile(rf"/v1/agent/findings/{_SEG}/(issue-filed|issue-state)")),
     ),

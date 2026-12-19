@@ -52,6 +52,8 @@ COPY --chown=root:root skills/ ./skills/
 # Hermes profile + cron job definitions (alt-agi hermes-cron-sync, export-skills)
 COPY --chown=root:root agent-profiles/ ./agent-profiles/
 COPY --chown=root:root contracts/ ./contracts/
+# App-owned ops artifacts alt-infra exports from the pinned image (`python -m alt_agi export-alert-rules`).
+COPY --chown=root:root deploy/alerts/ ./deploy/alerts/
 # tradingview-screener vendored at v3.2.2 (removed from PyPI) — see vendor/*/PROVENANCE.md
 COPY --chown=root:root vendor/ ./vendor/
 RUN python -m compileall -q /app/alt_agi /app/vendor && \

@@ -38,6 +38,6 @@ Complete reference for every endpoint, configuration option, and error response.
 
 ## Deployment
 
-[Production deployment](deployment/production.md) covers Podman Compose, TLS termination, WAL checkpoint, backup, and the single-process DuckDB constraint. [Monitoring](deployment/monitoring.md) covers Prometheus scrape config and Grafana dashboards.
+[Production](deployment/production.md) explains that deployments run from rrbanda/alt-infra, what the image provides to operations, and the single-process DuckDB constraint. [Monitoring](deployment/monitoring.md) covers the metrics, freshness checks and the alert rules shipped in the image.
 
 [Browse deployment guides →](deployment/index.md)

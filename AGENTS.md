@@ -189,19 +189,21 @@ alt_agi/
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
     ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config (--instance trading|engineer)
-    └── purge.py          # retention purge (manual + daily scheduled)
+    ├── purge.py          # retention purge (manual + daily scheduled)
+    ├── issue_filer.py    # HOST-side GitHub issue filer (stdlib + gh; `file-agent-issues`, exported by `export-issue-filer`)
+    └── artifacts.py      # image-shipped ops artifacts alt-infra exports: alert rules, issue filer
 
 contracts/v1/              # 25 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
 agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs
-scripts/file_agent_issues.py  # HOST-side issue filer (gh CLI) for auto-escalated findings
-scripts/smoke_test.sh, scripts/clean-start.sh
+scripts/smoke_test.sh
 scripts/gen_docs.py           # regenerates the GENERATED sections of this file (CI: tests/contract/test_docs_generated.py)
 scripts/quality_gate.py       # ratchet gates + hard caps for new code (docs/engineering/quality.md)
-deploy/alerts/alt-agi.rules.yml  # Prometheus alert rules
+deploy/alerts/alt-agi.rules.yml  # Prometheus alert rules (shipped in the image; `export-alert-rules`)
+compose.dev.yaml           # local development only (alt-agi + optional Hermes); production: rrbanda/alt-infra
+scripts/file_agent_issues.py  # deprecated shim → alt_agi/ops/issue_filer.py (hosts fetching the old path)
 docs/                      # mkdocs site (concepts, guides, deployment, reference)
-postgres-init/             # PostgreSQL role init scripts for compose.dev.yaml fresh starts
 vendor/                    # vendored tradingview-screener (on pytest's pythonpath)
 tests/{unit,contract,integration,workflows,golden}# default suite (in-memory DuckDB, fake Hermes in tests/fakes)
 tests/agent/               # needs a live Hermes gateway; not in the default run
@@ -400,7 +402,7 @@ constant time against every configured digest. `required_scope(method, path)`:
   production only agent principals may connect to `/mcp`.
 - **Role principals** — `EXPERIMENT_RUNNER_PRINCIPALS` (alt-backend backtest runner),
   `EXPERIMENT_PROMOTER_PRINCIPALS` (host-side PR promoter), `ISSUE_FILER_PRINCIPALS` (host-side
-  `scripts/file_agent_issues.py`), `MONITORING_PRINCIPALS` (Alertmanager / Prometheus) — are confined to `ROLE_ALLOWLISTS` whatever their scopes; anything
+  `alt_agi/ops/issue_filer.py`, exported with `export-issue-filer`), `MONITORING_PRINCIPALS` (Alertmanager / Prometheus) — are confined to `ROLE_ALLOWLISTS` whatever their scopes; anything
   else → 403 `ROLE_PRINCIPAL_FORBIDDEN`:
   - `experiment-runner`: `PUT /v1/experiments/catalog`, `POST /v1/experiments/claim`,
     `POST /v1/experiments/{id}/runner-result|runner-failure`, `GET /v1/experiments[/...]`
@@ -684,7 +686,7 @@ ledgers; agent text is quoted, labelled and @-mention/HTML-comment neutralised; 
 that also read non-public data renders **no agent free text** (title = skill names + public record ids,
 body = public evidence + finding link), and is downgraded to the run's environment (never escalated)
 when its text names an id/ticker seen only in non-public evidence. alt-agi holds no GitHub token: the
-host-side `scripts/file_agent_issues.py` (gh CLI, `issue-filer` principal) creates the issue (marker
+host-side issue filer `alt_agi/ops/issue_filer.py` (stdlib + gh CLI, `issue-filer` principal; alt-infra runs the copy exported from the pinned image) creates the issue (marker
 `<!-- alt-agi-finding: fnd_… -->`, labels `agent-finding`, `severity:<s>`), posts `/issue-filed`
 (→ `escalated`) and later `/issue-state`: closed completed → `confirmed`, not planned / duplicate →
 `rejected`, reopened → `escalated`. Findings and issues are never purged.
@@ -1218,20 +1220,22 @@ pending / oldest pending age; ops alerts firing by severity, monitoring heartbea
 **Kill switch:** `/v1/risk/status|halt|reinstate|halt-events`, persisted in DuckDB and restored at
 startup; consumers treat any non-200 as HALTED.
 
-**Deployment.** Production is converged from alt-backend's Ansible playbook **`ansible/deploy.yml`**
-(rrbanda/alt-backend): pinned image digests with provenance verification, refuses to deploy during
-market hours (07:30–16:15 ET weekdays), pods `alt-agi`, `hermes` (bridge network only), `db`, `api`,
-`orb-worker`, `alt-backend-reader`, `db-maintenance`; scoped alt-agi tokens from the vault (alt-agi
-receives only digests; host-side runner / promoter / issue-filer launchd jobs get 0600 env files).
-Local / compose: `podman compose -f compose.dev.yaml up -d` (fresh stack; `--profile agent` for Hermes,
-`--profile worker` for the paper worker) or `podman compose up -d alt-agi hermes`. Images:
+**Deployment.** alt-agi is **source code only**; everything about running it lives in the private ops
+repository **rrbanda/alt-infra** (pinned image digests with provenance verification, a boot test of the
+exact digest with the rendered config, deploys refused during market hours 07:30–16:15 ET weekdays,
+vault secrets, the Hermes / hermes-engineer pods, host jobs). alt-infra consumes app-owned content from
+the PINNED image, never a hand copy: `python -m alt_agi export-hermes-config DEST [--instance engineer]`,
+`export-alert-rules DEST` (DEST/alt-agi.rules.yml), `export-issue-filer DEST` (DEST/file_agent_issues.py,
+stdlib + the host's gh) and `hermes-cron-sync`. A guard test (`tests/contract/test_source_only.py`)
+keeps deploy files out of this repo. Local development: `podman compose -f compose.dev.yaml up -d`
+(alt-agi only; `--profile agent` adds Hermes). Images:
 `ghcr.io/rrbanda/alt-agi`, `ghcr.io/rrbanda/alt-backend-reader`; Hermes
 `docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a`
 (v1.0.5; the profile's `_config_version: 59` matches — bump both together). Hermes env:
 `API_SERVER_ENABLED=true`, `API_SERVER_KEY` (= `ALT_AGI_AGENT_API_KEY`), `ALT_AGI_MCP_URL`,
 `ALT_AGI_HERMES_TOKEN` (plaintext of the `hermes` `["write"]` entry); profile mounted at
 `/opt/data/config.yaml` with terminal/code/file/web and skills toolsets disabled and the MCP server at
-`trust: full`. See `docs/deployment/production.md`.
+`trust: full`. Operations: rrbanda/alt-infra (`ops/DEPLOYMENT.md`).
 
 ---
 

@@ -43,47 +43,30 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:8090/v1/db/backups
 > [!IMPORTANT]
 > Backups sit on the same volume as the database, so they protect against
 > corruption, bad purges and bad upgrades, but **not** against losing the volume.
-> Copy the newest `alt-agi-*` directory off the host on a schedule, e.g.
-> `podman volume export alt-agi-data | gzip > alt-agi-data-$(date +%F).tar.gz`
-> run **after** the daily backup. The exported backup directories are consistent
-> even if the live `.duckdb` file inside the tarball is not.
+> Copying the newest `alt-agi-*` directory off the host is an operations task
+> (rrbanda/alt-infra). The backup directories are consistent even when the live
+> `.duckdb` file next to them is not.
 
 ## Restore procedure (offline)
 
 Restore always creates a **new** database file and verifies row counts against
 the manifest. It refuses to overwrite an existing file.
 
+The restore is the `db-restore` CLI of the **same image** as the running alt-agi
+(same DuckDB version), run while alt-agi is stopped, against the data volume:
+
 ```bash
-# 0. Pick the backup to restore
-podman volume inspect alt-agi-data --format '{{.Mountpoint}}'
-ls <mountpoint>/backups/
-
-# 1. Stop alt-agi. DuckDB's single-process lock requires this.
-podman pod stop alt-agi            # kube play deployment
-# podman compose stop alt-agi      # compose deployment
-
-# 2. Restore into a new file with the same image (same DuckDB version),
-#    using a one-off container that mounts the data volume
-podman run --rm --read-only --tmpfs /tmp \
-  -v alt-agi-data:/data \
-  ghcr.io/rrbanda/alt-agi:<same-sha-as-running> \
-  python -m alt_agi.cli db-restore \
-    --from /data/backups/alt-agi-20261216T213000000000Z \
-    --to   /data/intelligence.restored.duckdb
-#    -> prints {"verified": true, "tables": {...}}; exit code 1 on any mismatch
-
-# 3. Swap files. Keep the old file until you have checked the restore.
-podman run --rm -v alt-agi-data:/data docker.io/library/busybox sh -c '
-  mv /data/intelligence.duckdb     /data/intelligence.pre-restore.duckdb &&
-  { [ ! -f /data/intelligence.duckdb.wal ] || mv /data/intelligence.duckdb.wal /data/intelligence.pre-restore.duckdb.wal; } &&
-  mv /data/intelligence.restored.duckdb /data/intelligence.duckdb'
-
-# 4. Start alt-agi and verify
-podman pod start alt-agi
-curl -s http://127.0.0.1:8090/health
-curl -s -H "Authorization: Bearer $READ_TOKEN" http://127.0.0.1:8090/v1/db/stats
-curl -s -H "Authorization: Bearer $READ_TOKEN" http://127.0.0.1:8090/v1/risk/status
+python -m alt_agi db-restore \
+  --from /data/backups/alt-agi-20261216T213000000000Z \
+  --to   /data/intelligence.restored.duckdb
+# -> prints {"verified": true, "tables": {...}}; exit code 1 on any mismatch
 ```
+
+Then the restored file replaces `intelligence.duckdb` (keep the old file and its
+`.wal` until the restore is checked), alt-agi starts again, and `/health`,
+`/v1/db/stats` and `/v1/risk/status` are checked. The host-side procedure (stopping
+the pod, the one-off container, swapping files on the volume) lives in
+rrbanda/alt-infra `ops/DEPLOYMENT.md`.
 
 Notes:
 

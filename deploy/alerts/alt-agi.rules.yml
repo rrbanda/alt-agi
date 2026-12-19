@@ -261,7 +261,7 @@ groups:
           severity: warning
         annotations:
           summary: "Auto-escalated agent defects not filed as GitHub issues for more than 24h"
-          description: "altagi_agent_escalations_pending defects are eligible but no issue was recorded. The host-side scripts/file_agent_issues.py (gh CLI, issue-filer token) is not running or failing — without it defects are never confirmed and the value verdict cannot move."
+          description: "altagi_agent_escalations_pending defects are eligible but no issue was recorded. The host-side issue filer (python -m alt_agi file-agent-issues) (gh CLI, issue-filer token) is not running or failing — without it defects are never confirmed and the value verdict cannot move."
 
       - alert: AltAgiAgentNoValueYet
         expr: altagi_agent_value_verdict{verdict="NO_VALUE_YET"} == 1

@@ -128,7 +128,7 @@ a public repo), with no issue filed yet. Findings are unique per dedupe key, so 
 audit restates on later days is the same finding (its `occurrences` grows) and is never
 filed twice.
 
-alt-agi holds **no GitHub token**. The host-side `scripts/file_agent_issues.py` (stdlib +
+alt-agi holds **no GitHub token**. The host-side issue filer `alt_agi/ops/issue_filer.py` (stdlib +
 the host's authenticated `gh` CLI) does the filing with a write-scoped `issue-filer`
 principal (`ALT_AGI_ISSUE_FILER_PRINCIPALS`; admin also allowed, agent principals never):
 
@@ -170,7 +170,8 @@ script from cron / a systemd timer on the host, e.g. every 30 minutes from 16:45
 
 ```bash
 ALT_AGI_URL=http://localhost:8090 ALT_AGI_ISSUE_FILER_TOKEN=... \
-  python3 scripts/file_agent_issues.py --repo rrbanda/alt-agi   # --dry-run to preview
+  python -m alt_agi export-issue-filer /tmp/filer   # from the pinned image (alt-infra does this)
+  python3 /tmp/filer/file_agent_issues.py --repo rrbanda/alt-agi   # --dry-run to preview
 ```
 
 ### Automatic confirmation
