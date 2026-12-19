@@ -694,10 +694,12 @@ evidence). After its main output a run may call `propose_lesson(text, failure_id
 1–5 failures of this run with one tool + error class (not propose_lesson / report_no_op), one line of 24–280 chars
 and ≥ 4 words in plain text (no invisible / look-alike characters), no digits / tickers / ids / links / markup, no instruction-override wording, no write tool other than
 the failing one; refuses copilot runs; caps `AGENT_LESSONS_MAX_PER_RUN`, `AGENT_LESSONS_MAX_ACTIVE` (2 per tool), one
-active lesson per signature and per text. Scope: `public` if the run had read no non-public evidence at that moment
-(`run_exposure`), else `account` (only account-scope runs of the same environment receive it). Active lessons are
-delivered in an `<alt_agi_lessons>` block after the reviewed skill (budget `AGENT_LESSONS_MAX_CHARS`), framed as
-hints below the skill / schemas / system rules; the run row records `runtime.lessons` + `runtime.lessons_sha256`.
+active lesson per signature and per text. Scope: `public` if the run had seen no non-public data at that moment
+(`run_exposure`), else `account`. Every active lesson is delivered to every run in an `<alt_agi_lessons>` block after
+the reviewed skill (budget `AGENT_LESSONS_MAX_CHARS`), framed as hints below the skill / schemas / system rules; a run
+that receives an account-scope lesson counts as non-public in `run_exposure` (escalation redaction, leak guard,
+proof-card hypothesis, lesson scope). Deliveries are logged before submit (undone if the run never reaches the
+gateway); the run row records `runtime.lessons` + `runtime.lessons_sha256`.
 After `AGENT_LESSONS_EVAL_DELIVERIES` finished deliveries a lesson whose signature recurs at least as often as in the
 30 days before it is retired (`no_improvement`); admins retire via `POST /v1/agent/lessons/{id}/retire`. Reported in
 `/v1/agent/value` `learning`, never counted in the verdict.

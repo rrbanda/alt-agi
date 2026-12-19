@@ -172,8 +172,14 @@ async def test_failure_ids_are_never_evidence(db, client):
 def _capturing_run_skill(sent: list):
     from alt_agi.adapters.agent_harness import RunResult
 
-    async def _fake(agent_url, api_key, skill, args, *, session_ref, lessons_text="", **kw):
-        sent.append({"skill": skill, "lessons_text": lessons_text})
+    async def _fake(agent_url, api_key, skill, args, *, session_ref, lessons_text="", on_submitted=None, **kw):
+        from alt_agi.agent_tier.evidence import run_exposure
+
+        # what the run's exposure looks like while it runs (deliveries are logged before submit)
+        exposed = (await run_exposure(session_ref)).read_non_public
+        sent.append({"skill": skill, "lessons_text": lessons_text, "exposed": exposed})
+        if on_submitted is not None:
+            await on_submitted("run_fake1")
         return RunResult(run_id="run_fake1", status="completed", usage={"total_tokens": 10}, skill_loaded=True)
 
     return _fake
@@ -184,7 +190,7 @@ async def _lesson(run: str, skill: str, scope: str, text: str, tool: str = "get_
     await AgentRunRepo(get_duck()).create(
         run_id=run, skill=skill, trigger="test", args={}, session_date="2026-12-15", requested_by="t"
     )
-    await AgentRunRepo(get_duck()).update(run, status="completed")
+    await AgentRunRepo(get_duck()).update(run, status="completed", harness_run_id=f"run_{run[-6:]}")
     fid = await repo.record_failure(
         NewFailure(
             run_id=run,
@@ -216,30 +222,52 @@ async def _lesson(run: str, skill: str, scope: str, text: str, tool: str = "get_
     return stored["lesson_id"]
 
 
-async def test_later_runs_receive_lessons_scope_filtered(db, monkeypatch):
+async def test_every_run_receives_every_lesson_and_account_lessons_count_as_exposure(db, monkeypatch):
     pub = await _lesson("agr_seed0000pub1", "pipeline-audit", "public", LESSON)
-    acct = await _lesson(
-        "agr_seed0000acc1",
-        "session-debrief",
-        "account",
-        "Read the trade outcome snapshot before explaining a trade; the summary omits closed trades.",
-        tool="get_snapshot",
-    )
     sent: list = []
     monkeypatch.setattr(service.agent_harness, "run_skill", _capturing_run_skill(sent))
     monkeypatch.setattr(service.agent_harness, "get_run_status", _gw_completed)
 
-    run_a = await service.start_run("session-debrief", {}, trigger="on_demand", requested_by="op")  # account scope
-    row_a = await _wait_finished(run_a)
-    run_p = await service.start_run("pipeline-audit", {}, trigger="on_demand", requested_by="op")  # public scope
-    row_p = await _wait_finished(run_p)
+    # only a public lesson: a public-scope run receives it and stays public
+    run_1 = await service.start_run("pipeline-audit", {}, trigger="on_demand", requested_by="op")
+    row_1 = await _wait_finished(run_1)
+    assert LESSON in sent[0]["lessons_text"] and sent[0]["exposed"] is False
+    assert row_1["runtime"]["lessons"] == [pub] and len(row_1["runtime"]["lessons_sha256"]) == 64
 
-    assert LESSON in sent[0]["lessons_text"] and "trade outcome snapshot" in sent[0]["lessons_text"]
-    assert LESSON in sent[1]["lessons_text"] and "trade outcome snapshot" not in sent[1]["lessons_text"]
-    assert row_a["runtime"]["lessons"] == [pub, acct] and len(row_a["runtime"]["lessons_sha256"]) == 64
-    assert row_p["runtime"]["lessons"] == [pub]
+    acct = await _lesson(
+        "agr_seed0000acc1", "session-debrief", "account",
+        "Read the trade outcome snapshot before explaining a trade; the summary omits closed trades.",
+        tool="get_snapshot",
+    )
+    # an account lesson reaches public-scope runs too — and makes them count as non-public
+    run_2 = await service.start_run("pipeline-audit", {}, trigger="on_demand", requested_by="op")
+    row_2 = await _wait_finished(run_2)
+    assert "trade outcome snapshot" in sent[1]["lessons_text"] and sent[1]["exposed"] is True
+    assert row_2["runtime"]["lessons"] == [pub, acct]
+    from alt_agi.agent_tier.evidence import run_exposure
+
+    assert (await run_exposure(run_1)).read_non_public is False
+    assert (await run_exposure(run_2)).read_non_public is True
     repo = AgentLearningRepo(get_duck())
     assert (await repo.get_lesson(pub))["deliveries"] == 2 and (await repo.get_lesson(acct))["deliveries"] == 1
+
+
+async def test_a_run_that_never_reaches_the_gateway_received_nothing(db, monkeypatch):
+    from alt_agi.adapters.agent_harness import RunResult
+
+    pub = await _lesson("agr_seed0000pub1", "pipeline-audit", "public", LESSON)
+
+    async def _unsent(*a, **k):
+        return RunResult(run_id=None, status="error", error="gateway refused")
+
+    monkeypatch.setattr(service.agent_harness, "run_skill", _unsent)
+    run_id = await service.start_run("pipeline-audit", {}, trigger="on_demand", requested_by="op")
+    row = await _wait_finished(run_id)
+    assert "lessons" not in (row["runtime"] or {})
+    assert (await AgentLearningRepo(get_duck()).get_lesson(pub))["deliveries"] == 0
+    from alt_agi.agent_tier.evidence import run_exposure
+
+    assert (await run_exposure(run_id)).read_non_public is False
 
 
 async def test_lessons_are_delimited_after_the_reviewed_skill():
@@ -255,10 +283,10 @@ async def test_budget_and_disable_limit_delivery(db, monkeypatch):
     monkeypatch.setattr(settings, "AGENT_LESSONS_MAX_CHARS", 200)
     long_text = "Call the tool with the documented argument shape only; " * 4
     await _lesson("agr_seed0000pub2", "pipeline-audit", "public", long_text.strip()[:270], tool="calc")
-    got = await learning.lessons_for_run("pipeline-audit", "paper")
+    got = await learning.lessons_for_run()
     assert [x["text"] for x in got] == [LESSON]  # the second does not fit
     monkeypatch.setattr(settings, "AGENT_LESSONS_ENABLED", False)
-    assert await learning.lessons_for_run("pipeline-audit", "paper") == []
+    assert await learning.lessons_for_run() == []
 
 
 # ── evaluation ───────────────────────────────────────────────────────────────
@@ -269,7 +297,7 @@ async def _received(lesson_id: str, run: str, *, failed: bool, cls: str) -> None
     await AgentRunRepo(get_duck()).create(
         run_id=run, skill="pipeline-audit", trigger="test", args={}, session_date="2026-12-16", requested_by="t"
     )
-    await AgentRunRepo(get_duck()).update(run, status="completed")
+    await AgentRunRepo(get_duck()).update(run, status="completed", harness_run_id=f"run_{run[-6:]}")
     await repo.record_deliveries([lesson_id], run, "pipeline-audit")
     if failed:
         await repo.record_failure(
@@ -297,7 +325,7 @@ async def test_lesson_without_improvement_is_retired(db, monkeypatch):
     lesson = await AgentLearningRepo(get_duck()).get_lesson(lid)
     assert lesson["status"] == "retired" and lesson["retired_by"] == "alt-agi"
     assert lesson["retire_reason"].startswith("no_improvement")
-    assert await learning.lessons_for_run("pipeline-audit", "paper") == []
+    assert await learning.lessons_for_run() == []
 
 
 async def test_effective_lesson_stays_active(db, monkeypatch):
