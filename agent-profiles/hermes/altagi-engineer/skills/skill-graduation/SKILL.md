@@ -9,7 +9,7 @@ metadata:
   hermes:
     tags: [alt-agi, engineer, github, skills, learning]
     related_skills: [fix-pr, github]
-# The GitHub PAT is a read-only credential file, never an env var (see the profile).
+# The GitHub token (a 1-hour GitHub App token) is a read-only credential file, never an env var (see the profile).
 required_environment_variables: []
 ---
 
