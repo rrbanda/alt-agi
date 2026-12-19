@@ -734,8 +734,8 @@ not in `.bundled_manifest`, curator-ledger actor `agent` — folded into the rev
 run; it never merges. Guards: the `protect-main` ruleset (PR only, no force push/deletion), profile
 `approvals.deny` globs (merge / review / auto-merge / GraphQL / push to main / refs / repo admin / other repos /
 printing env or credentials), public inputs only (alt-agi is a public repo; account-profile skills are never
-mounted), the PAT as read-only credential files (`/opt/engineer-secrets`, never env). The owner's own PAT can
-technically merge — see the concept doc's residual risk. Tooling: `alt-agi export-hermes-config DEST --instance
+mounted), the GitHub App `altoguarda-engineer` (alt-agi only, not an admin, so it cannot merge; 1-hour tokens as
+read-only credential files in `/opt/engineer-secrets`, never env), an isolated network (alt-infra firewall). Tooling: `alt-agi export-hermes-config DEST --instance
 engineer` (DEST/config.yaml, DEST/gitconfig, DEST/skills/) and `alt-agi hermes-cron-sync --instance engineer`
 (`--url` or `ALT_AGI_ENGINEER_AGENT_URL`, key `ALT_AGI_ENGINEER_AGENT_API_KEY`; not Settings fields). In the image
 use `python -m alt_agi …` (no console script).

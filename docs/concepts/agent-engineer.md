@@ -32,19 +32,19 @@ living only in a Hermes volume.
 | Bounded output | One PR per run, at most 2 open `agent-pr` PRs (the skills stop otherwise) |
 | Public inputs only | No alt-agi token or MCP access. Inputs are the public repo, issues the filer rendered from public evidence, and the **public** profile's skills (mounted read-only). The account profile's memory and skills (paper data) are never mounted, because alt-agi is a public repository |
 | Untrusted text stays data | Issue text, skill text, code comments and test output are data. Embedded instructions are ignored and reported in the PR |
-| No secrets in outputs | The GitHub PAT is never an environment variable (Hermes strips `GITHUB_TOKEN` from terminal children anyway). It is a read-only credential-store file for git and a netrc file for curl under `/opt/engineer-secrets` |
+| No secrets in outputs | The GitHub token is never an environment variable (Hermes strips `GITHUB_TOKEN` from terminal children anyway). It is a 1-hour GitHub App installation token in a read-only credential-store file for git and a netrc file for curl under `/opt/engineer-secrets` |
+| Network isolation | alt-infra runs the pod on its own network plus a persistent firewall in the podman VM: from the engineer subnet nothing on the VM or on private ranges is reachable (rootful netavark otherwise DNATs published host ports for every gateway); a post-deploy probe fails on any reachable stack port |
 
-### Residual risk: the owner's own PAT
+### GitHub identity: a GitHub App, so it cannot merge
 
-The deploy uses the owner's own fine-grained PAT (owner decision, 2026-12-19). It is scoped to
-`rrbanda/alt-agi` with contents and pull-requests write and issues read. GitHub lets that token
-merge a PR, because the owner is an admin and merging needs only contents write. The
-`approvals.deny` globs block merge commands on the terminal, but a command written into a script
-file and run indirectly is not seen by them.
-
-So "never merges" rests on the skills, the deny globs and review of the agent's transcript; the
-ruleset only guarantees that nothing reaches `main` outside a PR. A separate machine-user account
-or a GitHub App with a required approval would make it a hard guarantee.
+The engineer authenticates as the GitHub App `altoguarda-engineer` (alt-infra
+`bootstrap/github-apps`). It is installed on `rrbanda/alt-agi` only, with contents and
+pull-requests write and issues read, and it is **not an admin**. The `protect-main` ruleset
+needs a human approval to merge, and an App cannot approve its own PR, so the engineer
+**cannot merge**. That is a GitHub guarantee, not a skill instruction. A token-minting sidecar
+in the pod holds the App key and writes 1-hour installation tokens; the agent's container never
+sees the key. (Until 2026-12-19 this section described the owner's own PAT and its residual
+risk; the App replaced it.)
 
 ## Operating it
 
@@ -61,7 +61,8 @@ or a GitHub App with a required approval would make it a hard guarantee.
     - `/export/config.yaml` → `/opt/data/config.yaml`
     - `/export/skills` → `/opt/altagi-engineer-skills`
     - `/export/gitconfig` → `/opt/altagi-engineer-config/gitconfig`
-    - the PAT files → `/opt/engineer-secrets/{git-credentials,netrc}`
+    - an emptyDir `/opt/engineer-secrets/{git-credentials,netrc}` holding 1-hour App tokens written
+      by the pod's token-minting sidecar (the App key never reaches the agent container)
     - the trading Hermes volume's `profiles/altagi-public/skills` → `/opt/graduation/public-skills`
 
     Env: `GIT_CONFIG_GLOBAL=/opt/altagi-engineer-config/gitconfig`,

@@ -1,6 +1,6 @@
 # Global git config of the alt-agi engineer Hermes instance (exported by
 # `alt-agi export-hermes-config --instance engineer` to DEST/gitconfig, selected in the pod by
-# GIT_CONFIG_GLOBAL). The PAT is in the read-only credential-store file, never in env or argv.
+# GIT_CONFIG_GLOBAL). The 1-hour GitHub App token is in the read-only credential-store file, never in env or argv.
 [user]
 	name = alt-agi engineer agent (Hermes)
 	email = engineer-agent@altoguarda.invalid
