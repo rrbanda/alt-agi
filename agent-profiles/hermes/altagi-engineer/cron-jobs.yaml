@@ -1,0 +1,18 @@
+# Hermes cron jobs for the alt-agi ENGINEER instance (its own gateway; see config.yaml and
+# docs/concepts/agent-engineer.md). Applied with
+#   alt-agi hermes-cron-sync --instance engineer [--apply] [--prune]
+# (Hermes /api/jobs of the engineer gateway, idempotent by name). No begin_run / end_run: this
+# instance has no alt-agi tools; its record is the pull requests it opens (label agent-pr).
+# To switch the engineer off without a deploy, pause the jobs (Hermes /api/jobs PATCH
+# {"enabled": false}) or remove the `agent-fix` labels.
+timezone: America/New_York
+jobs:
+  # After the trading agent tier's post-close runs (last job 17:45 ET on Fridays) and the
+  # host-side issue filer; a fix PR is ready for review the next morning.
+  - name: altagi-engineer-fix-pr
+    skill: fix-pr
+    schedule: "30 18 * * 1-5"
+  # Weekly: graduate at most one skill the public trading profile wrote for itself.
+  - name: altagi-engineer-skill-graduation
+    skill: skill-graduation
+    schedule: "0 10 * * 6"

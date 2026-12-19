@@ -67,6 +67,7 @@ runtime parameters, so other strategies can use it.
 | Operator Copilot | Answers an operator question from recorded data only, citing every record (read-only) | `POST /v1/copilot/requests` (`mode: "ask"`) |
 | Value report | `COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, from automatic signals only | `GET /v1/agent/value` |
 | Learning (Hermes-native) | Hermes memory, background review and its own skills, auto-applied, in an account profile and a public-only profile; alt-agi keeps public outputs clean (account-profile runs count as non-public) and tracks tool failures | `GET /v1/agent/value` (`tool_failures`) |
+| Engineer agent (second Hermes instance) | Human-gated PRs: a fix for each agent-finding issue a human labels `agent-fix`, and the public agent's self-written skills proposed as reviewed skills; never merges, no alt-agi access | PRs labelled `agent-pr` ([details](docs/concepts/agent-engineer.md)) |
 | Typed MCP tools | 25 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and run registration | `/mcp` (streamable HTTP) |
 
 ### Experiment loop (agent proposes, deterministic code decides)
@@ -213,6 +214,7 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Experiment loop](docs/concepts/experiment-loop.md) | Catalog, verdicts, replication, promotion, reversal |
 | [Agent value](docs/concepts/agent-value.md) | How the agent tier must prove value |
 | [Agent learning](docs/concepts/agent-learning.md) | Hermes-native memory and skills, scoped by profile |
+| [Engineer agent](docs/concepts/agent-engineer.md) | Human-gated fix and skill-graduation PRs from a second Hermes instance |
 | [Strategy and Operator Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests and operator questions |
 | [Strategy integration](docs/guides/strategy-integration.md) | Wiring a strategy to alt-agi |
 | [Dashboard integration](docs/guides/dashboard-integration.md) | SSE stream and session endpoints |

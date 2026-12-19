@@ -153,7 +153,7 @@ curl -s -H "Authorization: Bearer $READ_TOKEN" "http://localhost:8090/v1/ops/fre
 
 ### Alert rules file
 
-Ready-to-load rules live in [`deploy/alerts/alt-agi.rules.yml`](../../deploy/alerts/alt-agi.rules.yml):
+Ready-to-load rules live in [`deploy/alerts/alt-agi.rules.yml`](https://github.com/rrbanda/alt-agi/blob/main/deploy/alerts/alt-agi.rules.yml):
 
 ```yaml
 # prometheus.yml

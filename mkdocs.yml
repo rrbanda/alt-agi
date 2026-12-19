@@ -65,6 +65,8 @@ nav:
     - Typed Outputs: concepts/typed-outputs.md
     - Agent Value Measurement: concepts/agent-value.md
     - Agent Learning: concepts/agent-learning.md
+    - Engineer Agent: concepts/agent-engineer.md
+    - Proposed Skills: proposed-skills/index.md
     - Experiment Loop: concepts/experiment-loop.md
     - Strategy Copilot: concepts/strategy-copilot.md
   - Guides:
