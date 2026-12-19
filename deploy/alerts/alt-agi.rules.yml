@@ -26,6 +26,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: domain
         annotations:
           summary: "alt-agi snapshot skill chain failed {{ $value }} times in a row"
           description: "Regime/catalyst/ranking runs are erroring or tripping the circuit breaker. See GET /v1/pipeline/runs."
@@ -36,6 +37,7 @@ groups:
         for: 1m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "alt-agi pipeline job {{ $labels.task }} keeps failing"
           description: "{{ $value }} consecutive failures since the last success. Check provider errors and logs."
@@ -45,6 +47,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "alt-agi freshness monitor has not run for 5 minutes"
           description: "Missing-record alerts cannot fire while the monitor is stale."
@@ -59,6 +62,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: domain
         annotations:
           summary: "No premarket scan by 09:28 ET"
           description: "The ORB worker falls back to the ADV universe. Check TradingView provider errors and GET /v1/ops/freshness."
@@ -71,6 +75,7 @@ groups:
         for: 1m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "No late (09:15+) premarket re-scan by 09:28 ET"
 
@@ -82,6 +87,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: domain
         annotations:
           summary: "No premarket market regime by 08:55 ET"
           description: "The worker reads the regime at session start (~08:55 ET). Check Yahoo provider errors."
@@ -94,6 +100,7 @@ groups:
         for: 1m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "No EventCalendar by 09:00 ET"
 
@@ -104,6 +111,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: domain
         annotations:
           summary: "CandidateRanking missing >5 min after a CANDIDATES snapshot"
           description: "See GET /v1/ops/freshness (rankings[]) and GET /v1/pipeline/runs."
@@ -118,6 +126,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          team: domain
         annotations:
           summary: "No CandidateRanking for the session by 09:45 ET"
           description: "The 09:35–10:00 CANDIDATES import or the skill chain has not produced a ranking. Check GET /v1/ops/freshness, GET /v1/pipeline/runs, ALT_AGI_BACKEND_BASE_URL and alt-backend's intelligence-export API."
@@ -130,6 +139,7 @@ groups:
         for: 5m
         labels:
           severity: info
+          team: domain
         annotations:
           summary: "{{ $labels.type }} arrived late or only as INSUFFICIENT_DATA"
 
@@ -144,6 +154,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "Public data provider {{ $labels.provider }} failing for 1h"
 
@@ -154,6 +165,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "DuckDB table {{ $labels.table }} above ALT_AGI_DB_ALERT_ROW_THRESHOLD"
           description: "Preview a purge with POST /v1/db/purge?dry_run=true."
@@ -168,6 +180,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "alt-agi DuckDB volume nearly full (file > 80% of volume or < 10% free)"
           description: "Check GET /v1/db/stats and the scheduled purge (log 'purge: scheduled purge'); lower *_RETENTION_DAYS or grow the volume."
@@ -177,6 +190,7 @@ groups:
         for: 0m
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "alt-agi scheduled retention purge failed or was skipped (no backup today)"
           description: "Check logs for 'purge: scheduled purge failed|skipped' and the 16:30 ET backup; preview with POST /v1/db/purge?dry_run=true."
@@ -186,6 +200,7 @@ groups:
         for: 0m
         labels:
           severity: critical
+          team: infra
         annotations:
           summary: "alt-agi kill switch is HALTED — strategy engines must not enter positions"
           description: "Reinstate with POST /v1/risk/reinstate (admin) once the cause is resolved. History: GET /v1/risk/halt-events."
@@ -200,6 +215,7 @@ groups:
         for: 30m
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "alt-agi DuckDB backup older than 26h and the last scheduled backup did not complete"
           description: "Run POST /v1/db/backup (admin) and check logs for 'backup: scheduled backup failed'."
@@ -209,6 +225,7 @@ groups:
         for: 26h
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "Scheduled backups are enabled but no completed backup exists"
 
@@ -223,6 +240,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "Scheduled agent run {{ $labels.skill }} has not started today"
           description: "Check GET /v1/agent/status (gateway, schedule, usage) and the alt-agi logs. The tier is mandated ON."
@@ -232,6 +250,7 @@ groups:
         for: 1m
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "Today's scheduled agent run {{ $labels.skill }} did not finish verified"
           description: "Inspect GET /v1/agent/runs?skill={{ $labels.skill }} — status, error and grounding_problems."
@@ -241,6 +260,7 @@ groups:
         for: 15m
         labels:
           severity: critical
+          team: infra
         annotations:
           summary: "Agent gateway unreachable for 15 minutes"
           description: "GET {AGENT_URL}/v1/models has not answered 2xx. alt-agi itself stays healthy; agent runs cannot start. See GET /v1/agent/status?refresh=true."
@@ -250,6 +270,7 @@ groups:
         for: 1h
         labels:
           severity: warning
+          team: domain
         annotations:
           summary: "Agent findings unreviewed for more than 7 days"
           description: "Value cannot be demonstrated without reviews. GET /v1/agent/findings?status=open, then POST /v1/agent/findings/{id}/review (admin)."
@@ -259,6 +280,7 @@ groups:
         for: 30m
         labels:
           severity: warning
+          team: infra
         annotations:
           summary: "Auto-escalated agent defects not filed as GitHub issues for more than 24h"
           description: "altagi_agent_escalations_pending defects are eligible but no issue was recorded. The host-side issue filer (python -m alt_agi file-agent-issues) (gh CLI, issue-filer token) is not running or failing — without it defects are never confirmed and the value verdict cannot move."
@@ -268,6 +290,7 @@ groups:
         for: 1d
         labels:
           severity: info
+          team: domain
         annotations:
           summary: "Agent tier has shown no automatically confirmed value after the assessment window"
           description: "GET /v1/agent/value → verdict. Fewer than ALT_AGI_AGENT_VALUE_MIN_CONFIRMED confirmed defects / improved experiments, or verified-run rate < 80%. Owner decision: consider ALT_AGI_AGENT_REQUIRED=false (never changed automatically)."

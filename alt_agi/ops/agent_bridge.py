@@ -75,11 +75,21 @@ def event_body(alert: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def alert_team(alert: dict[str, Any]) -> str:
+    """Which agent investigates: ``team=infra`` → alt-infra's HolmesGPT, ``team=domain`` → Hermes
+    (alt-infra ops/TOPOLOGY.md). Unlabelled alerts stay domain (the pre-boundary behaviour)."""
+    labels = alert.get("labels") or {}
+    team = str(labels.get("team") or "domain").lower()
+    return team if team in ("infra", "domain") else "domain"
+
+
 def should_forward(alert: dict[str, Any], now: datetime | None = None) -> bool:
     """Firing, a configured severity, first time today for this fingerprint, under the cap."""
     if not (settings.AGENT_WEBHOOK_URL and settings.AGENT_WEBHOOK_SECRET.get_secret_value()):
         return False
     if alert.get("status") != "firing" or alert.get("severity") not in settings.alert_investigation_severities:
+        return False
+    if alert_team(alert) != "domain":  # infrastructure alerts are alt-infra HolmesGPT's, never Hermes'
         return False
     st = _state()
     day = (now or datetime.now(_ET)).astimezone(_ET).date().isoformat()
