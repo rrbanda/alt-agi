@@ -17,6 +17,7 @@ SECRETS = {
     "MARKETAUX_API_TOKEN": "marketaux-secret-value-0005",
     "AGENT_API_KEY": "gateway-secret-value-0006",
     "EXTRACTOR_API_KEY": "extractor-secret-value-0007",
+    "AGENT_WEBHOOK_SECRET": "webhook-secret-value-0008",
 }
 
 

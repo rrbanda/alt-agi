@@ -131,10 +131,26 @@ class AgentSettings(BaseModel):
     AGENT_LESSONS_MAX_CHARS: int = Field(default=2200, ge=200, le=8000)
     AGENT_LESSONS_EVAL_DELIVERIES: int = Field(default=5, ge=1, le=100)
 
+    # Ops alert → agent (ops/agent_bridge.py): newly firing alerts of these severities are
+    # forwarded, signed (Hermes generic HMAC V2), to the Hermes webhook route
+    # ``{AGENT_WEBHOOK_URL}/webhooks/altagi-alert``, which fires the event-only cron job
+    # altagi-alert-investigation. Once per fingerprint per ET day, at most
+    # AGENT_ALERT_INVESTIGATIONS_PER_DAY a day. Off unless URL and secret are set.
+    AGENT_WEBHOOK_URL: OptionalUrl = ""
+    AGENT_WEBHOOK_SECRET: SecretStr = SecretStr("")
+    AGENT_ALERT_INVESTIGATION_SEVERITIES: str = "critical"
+    AGENT_ALERT_INVESTIGATIONS_PER_DAY: int = Field(default=3, ge=0, le=50)
+
     @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
     def _empty_bool_is_unset(cls, v: object) -> object:
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def alert_investigation_severities(self) -> frozenset[str]:
+        return frozenset(
+            v.strip().lower() for v in (self.AGENT_ALERT_INVESTIGATION_SEVERITIES or "").split(",") if v.strip()
+        )
 
     @property
     def auto_escalate_severities(self) -> tuple[str, ...]:

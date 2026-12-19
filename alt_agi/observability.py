@@ -176,6 +176,12 @@ PIPELINE_TRANSPORT_MISMATCHES = _get_or_create(
     "authoritative HTTP result, by method and route template",
     ("method", "route"),
 )
+AGENT_ALERT_FORWARDS = _get_or_create(
+    Counter,
+    "altagi_agent_alert_forwards",
+    "Ops alerts forwarded to the Hermes webhook for an agent investigation, by outcome (sent|failed)",
+    ("outcome",),
+)
 AGENT_TOOL_FAILURES = _get_or_create(
     Counter,
     "altagi_agent_tool_failures",

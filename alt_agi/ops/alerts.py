@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from alt_agi import events as event_bus
 from alt_agi import observability
 from alt_agi.config import settings
+from alt_agi.ops import agent_bridge
 from alt_agi.storage.ops_alerts import OpsAlertRepo
 
 logger = logging.getLogger(__name__)
@@ -239,6 +240,7 @@ async def ingest_alertmanager(db, payload: AlertmanagerWebhook, *, received_by: 
     for r in results:
         if r["changed"]:
             _sse(r["alert"])
+            agent_bridge.maybe_forward(r["alert"])
     await refresh(db)
     return {
         "received": len(payload.alerts),
@@ -283,6 +285,7 @@ async def ingest_worker(
     )
     if result["changed"]:
         _sse(result["alert"])
+        agent_bridge.maybe_forward(result["alert"])
     await refresh(db)
     return {
         "fingerprint": fp,

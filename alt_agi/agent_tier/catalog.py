@@ -26,6 +26,7 @@ AGENT_SKILLS = frozenset(
         "pipeline-audit",
         "strategy-copilot",
         "operator-copilot",
+        "alert-investigation",
     }
 )
 

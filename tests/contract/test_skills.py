@@ -16,6 +16,7 @@ EXPECTED_SKILLS = [
     "session-debrief",
     "pipeline-audit",
     "strategy-copilot",
+    "alert-investigation",
 ]
 
 

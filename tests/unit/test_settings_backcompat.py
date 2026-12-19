@@ -37,6 +37,10 @@ ADDED_FIELDS = {
     "AGENT_LESSONS_MAX_CHARS": 2200,
     "AGENT_LESSONS_EVAL_DELIVERIES": 5,
     "NEWS_FALLBACK_ENABLED": True,
+    "AGENT_WEBHOOK_URL": "",
+    "AGENT_WEBHOOK_SECRET": "",
+    "AGENT_ALERT_INVESTIGATION_SEVERITIES": "critical",
+    "AGENT_ALERT_INVESTIGATIONS_PER_DAY": 3,
 }
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 
