@@ -13,7 +13,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from alt_agi.agent_tier.read_evidence import ReadEvidence, query_ref
-from alt_agi.agent_tier.read_queries import MARKET_SOURCE, MarketDataRequest, ValueCheckRequest
+from alt_agi.agent_tier.read_queries import MARKET_SOURCE, SESSION_KINDS, MarketDataRequest, ValueCheckRequest
 from alt_agi.agent_tier.read_views import (
     item_ids,
     mark_after_session,
@@ -21,6 +21,8 @@ from alt_agi.agent_tier.read_views import (
     summarize_experiment,
     summarize_items,
     trim_daily_bars,
+    ops_status_view,
+    trim_intraday,
     trim_news,
 )
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
@@ -267,20 +269,28 @@ async def get_experiment(ctx: Context, experiment_id: str = Field(max_length=200
         "A non-empty data_errors list (data_status partial/unavailable) means the provider failed: report it "
         "as a data gap, never as 'no news / no filings / no movers'. daily returns dates/closes/returns and "
         "summary stats for the last `days` sessions (default 10); include_ohlcv=true adds opens/highs/lows/"
-        "volumes."
+        "volumes. intraday (exactly one symbol): one session's bars as columns times_et/opens/highs/lows/"
+        "closes/volumes (session_date defaults to the run's; the last 5 trading days are available; interval "
+        "1m|5m|15m). event-calendar: the session's macro events, OPEX/early close and scan-symbol earnings. "
+        "eligibility: per-symbol tradability (halts, splits, liquidity) for the session."
     )
 )
 @_compact_result
 async def get_market_data(
     ctx: Context,
-    kind: Literal["daily", "regime-inputs", "news", "sec-filings"],
+    kind: Literal["daily", "regime-inputs", "news", "sec-filings", "intraday", "event-calendar", "eligibility"],
     symbols: list[Annotated[str, Field(pattern=r"^[A-Z.^-]{1,10}$")]] | None = Field(default=None, max_length=10),
     days: int = Field(default=10, ge=5, le=60),
     forms: str = Field(default="8-K,10-Q,10-K", max_length=64),
     max_results: int = Field(default=5, ge=1, le=20),
     include_ohlcv: bool = False,
+    session_date: DATE | None = None,
+    interval: Literal["1m", "5m", "15m"] = "5m",
 ) -> dict[str, Any]:
-    req = MarketDataRequest(kind, symbols, days, forms, max_results, include_ohlcv)
+    if kind in SESSION_KINDS and session_date is None:
+        run = _ledger_run(ctx)
+        session_date = run.session_date if run is not None else None
+    req = MarketDataRequest(kind, symbols, days, forms, max_results, include_ohlcv, session_date, interval)
     path, params = req.query()
     data = _trim_market_data(ctx, req, await _call(ctx, "GET", path, params=params))
     return await _record(
@@ -295,11 +305,43 @@ async def get_market_data(
     )
 
 
+@mcp.tool(
+    description=(
+        "Operational status of alt-agi for a session (read-only): the deterministic pipeline (enabled, "
+        "last run result / error, recent runs), record freshness against the ET deadlines (OK / LATE / "
+        "MISSING / DEGRADED per expected premarket record) and the ops alerts firing now (Alertmanager / "
+        "worker). session_date defaults to the run's. Use it to explain a missing or late record before "
+        "calling it a defect."
+    )
+)
+@_compact_result
+async def get_ops_status(ctx: Context, session_date: DATE | None = None) -> dict[str, Any]:
+    if session_date is None:
+        run = _ledger_run(ctx)
+        session_date = run.session_date if run is not None else None
+    pipeline = await _call(ctx, "GET", "/v1/pipeline/status")
+    freshness = await _call(ctx, "GET", "/v1/ops/freshness", params={"session_date": session_date})
+    alerts = await _call(ctx, "GET", "/v1/ops/alerts")
+    data = ops_status_view(pipeline, freshness, alerts)
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_ops_status",
+            {"session_date": session_date},
+            source="alt-agi:ops",
+            source_reference=f"ops:{session_date}",
+        ),
+    )
+
+
 def _trim_market_data(ctx: Context, req: MarketDataRequest, data: Any) -> Any:
     if req.kind == "daily":
         data = trim_daily_bars(data, req.include_ohlcv)
     elif req.kind == "news":
         data = trim_news(data)
+    elif req.kind == "intraday":
+        data = trim_intraday(data, req.session_date)
     if req.kind in ("news", "sec-filings"):
         run = _ledger_run(ctx)
         if run is not None and run.session_date:

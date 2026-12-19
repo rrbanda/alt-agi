@@ -47,12 +47,21 @@ def _calc_is_public(entry: dict[str, Any], entries: Entries, depth: int) -> bool
     return all(r in entries and entry_is_public(entries[r], entries, depth + 1) for r in refs)
 
 
+def _ops_is_public(entry: dict[str, Any]) -> bool:
+    """get_ops_status is public unless it shows an alert tagged paper / live."""
+    payload = entry.get("payload")
+    alerts = payload.get("alerts_firing") if isinstance(payload, dict) else None
+    return bool(entry.get("payload_kept")) and all(
+        (a or {}).get("environment") in (None, "public") for a in alerts or []
+    )
+
+
 def entry_is_public(entry: dict[str, Any], entries: Entries, _depth: int = 0) -> bool:
     """True when a ledger entry holds only public data (PUBLIC_OBSERVATION records,
     public market data, or a calc over public entries). Unknown → not public."""
     tool = entry.get("tool")
     payload = entry.get("payload")
-    if tool in _PUBLIC_TOOLS:
+    if tool in _PUBLIC_TOOLS or (tool == "get_ops_status" and _ops_is_public(entry)):
         return True
     if not entry.get("payload_kept") or not isinstance(payload, dict):
         return False

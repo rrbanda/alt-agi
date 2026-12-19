@@ -115,6 +115,7 @@ mcp_servers:
         - get_intelligence_gate_value
         - get_lever_registry
         - propose_lesson
+        - get_ops_status
       resources: false
       prompts: false
 

@@ -69,6 +69,7 @@ TOOL_NAMES = (
     "get_intelligence_gate_value",
     "get_lever_registry",
     "propose_lesson",
+    "get_ops_status",
 )
 
 __all__ = [

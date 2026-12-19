@@ -32,7 +32,8 @@ for you. If a tool returns an error, report it; do not try to work around it.
 | `get_portfolio_analytics` | Exposure / concentration from a PORTFOLIO snapshot id |
 | `get_intelligence_gate_value` | Deterministic check of whether the intelligence gate (approved / doubtful tiers) improved realized P&L vs trading without it; verdict COLLECTING / HELPS / HURTS / NO_DETECTABLE_EFFECT plus what data is missing |
 | `get_lever_registry` | The AI lever registry: each alt-agi lever on ORB entries (doubtful / regime / predicted-return sizing, model haircut, eligibility exclusion) with its bound, observed mode and per-lever value verdict from recorded lever_effects |
-| `get_market_data` | Public data proxies: `daily` (dates/closes/returns, 10 sessions by default; `include_ohlcv` for the rest), `regime-inputs`, `news`, `sec-filings` |
+| `get_market_data` | Public data proxies: `daily` (dates/closes/returns, 10 sessions by default; `include_ohlcv` for the rest), `regime-inputs`, `news`, `sec-filings`, `intraday` (one symbol, one session's bars as columns — the opening range and breakout bars), `event-calendar` and `eligibility` (the session's macro events / tradability) |
+| `get_ops_status` | Pipeline status, record freshness against the ET deadlines and firing ops alerts for a session — check it before calling a missing or late record a defect |
 | `list_experiments` / `get_experiment` | Experiments with lifecycle status, overrides, verdicts and queue state (filter by `status`); full plan and results |
 | `get_experiment_catalog` | The backtest parameter catalog (what a runnable variant may change) and the queue state |
 | `calc` | Safe arithmetic over evidence references (mean, stdev, sums, ratios) — the result is new evidence |
