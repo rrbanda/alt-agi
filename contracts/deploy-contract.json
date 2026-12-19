@@ -1,0 +1,903 @@
+{
+  "schema_version": 1,
+  "repo": "rrbanda/alt-agi",
+  "images": [
+    "alt-agi"
+  ],
+  "path_in_image": "/app/contracts/deploy-contract.json",
+  "roles": [
+    "alt-agi",
+    "issue-filer"
+  ],
+  "env": {
+    "ALT_AGI_AGENT_ALERT_INVESTIGATIONS_PER_DAY": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_AGENT_ALERT_INVESTIGATION_SEVERITIES": {
+      "source": "settings",
+      "default": "critical"
+    },
+    "ALT_AGI_AGENT_API_KEY": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_AGENT_AUDIT_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 90
+    },
+    "ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS": {
+      "source": "settings",
+      "default": "public"
+    },
+    "ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES": {
+      "source": "settings",
+      "default": "blocker,high"
+    },
+    "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT": {
+      "source": "settings",
+      "default": "paper",
+      "alias_of": "ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT"
+    },
+    "ALT_AGI_AGENT_DEBRIEF_STRATEGY_ID": {
+      "source": "settings",
+      "default": "ALT-ORB-01",
+      "alias_of": "ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID"
+    },
+    "ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS": {
+      "source": "settings",
+      "default": 5.0
+    },
+    "ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_AGENT_MEMORY_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_AGENT_MODEL": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_AGENT_POLL_INTERVAL_SECONDS": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_AGENT_PRINCIPALS": {
+      "source": "settings",
+      "default": "hermes,hermes-public"
+    },
+    "ALT_AGI_AGENT_PUBLIC_PRINCIPALS": {
+      "source": "settings",
+      "default": "hermes-public"
+    },
+    "ALT_AGI_AGENT_REQUIRED": {
+      "source": "settings",
+      "default": null
+    },
+    "ALT_AGI_AGENT_RUNS_PATH": {
+      "source": "settings",
+      "default": "/v1/runs"
+    },
+    "ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS": {
+      "source": "settings",
+      "default": 900.0
+    },
+    "ALT_AGI_AGENT_SCHEDULE": {
+      "source": "settings",
+      "default": "session-debrief@16:15,regime-review@16:20,catalyst-review@16:25,pipeline-audit@16:30,strategy-optimization@16:40"
+    },
+    "ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT": {
+      "source": "settings",
+      "default": "paper"
+    },
+    "ALT_AGI_AGENT_SCHEDULE_STRATEGY_ID": {
+      "source": "settings",
+      "default": "ALT-ORB-01"
+    },
+    "ALT_AGI_AGENT_URL": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_AGENT_VALUE_MIN_CONFIRMED": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_AGENT_VALUE_MIN_DAYS": {
+      "source": "settings",
+      "default": 28
+    },
+    "ALT_AGI_AGENT_VALUE_START_DATE": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_AGENT_WEBHOOK_SECRET": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_AGENT_WEBHOOK_URL": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_ALERTMANAGER_REPEAT_INTERVAL_SECONDS": {
+      "source": "settings",
+      "default": 14400
+    },
+    "ALT_AGI_ALERT_EVENT_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 30
+    },
+    "ALT_AGI_ALERT_RESOLVED_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 30
+    },
+    "ALT_AGI_API_TOKEN": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_API_TOKENS": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_API_URL": {
+      "source": "settings",
+      "default": "http://localhost:8090"
+    },
+    "ALT_AGI_BACKEND_BASE_URL": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_BACKEND_READ_TOKEN": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_BACKUP_DIR": {
+      "source": "settings",
+      "default": "/data/backups"
+    },
+    "ALT_AGI_BACKUP_RETENTION_COUNT": {
+      "source": "settings",
+      "default": 7
+    },
+    "ALT_AGI_BACKUP_SCHEDULE_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_BACKUP_SCHEDULE_TIME_ET": {
+      "source": "settings",
+      "default": "16:30"
+    },
+    "ALT_AGI_BLS_USER_AGENT": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS": {
+      "source": "settings",
+      "default": "pipeline"
+    },
+    "ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET": {
+      "source": "settings",
+      "default": 300
+    },
+    "ALT_AGI_COPILOT_BLACKOUT_ET": {
+      "source": "settings",
+      "default": "16:00-17:30"
+    },
+    "ALT_AGI_COPILOT_MAX_PROPOSALS": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_COPILOT_MAX_TEXT_CHARS": {
+      "source": "settings",
+      "default": 2000
+    },
+    "ALT_AGI_COPILOT_PRINCIPALS": {
+      "source": "settings",
+      "default": "alt-ui"
+    },
+    "ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS": {
+      "source": "settings",
+      "default": 600.0
+    },
+    "ALT_AGI_CORS_ORIGINS": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_DB_ALERT_ROW_THRESHOLD": {
+      "source": "settings",
+      "default": 100000
+    },
+    "ALT_AGI_DB_PATH": {
+      "source": "settings",
+      "default": "/data/intelligence.duckdb"
+    },
+    "ALT_AGI_DB_VOLUME_SIZE_BYTES": {
+      "source": "settings",
+      "default": 0
+    },
+    "ALT_AGI_DETERMINISTIC_PRODUCERS": {
+      "source": "settings",
+      "default": "pipeline,legacy-api-token,anonymous-test"
+    },
+    "ALT_AGI_DOCS_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_ENGINEER_AGENT_API_KEY": {
+      "source": "direct",
+      "read_in": "alt_agi/cli.py",
+      "secret": true
+    },
+    "ALT_AGI_ENGINEER_AGENT_URL": {
+      "source": "direct",
+      "read_in": "alt_agi/cli.py"
+    },
+    "ALT_AGI_ENVIRONMENT": {
+      "source": "settings",
+      "default": "development"
+    },
+    "ALT_AGI_EVIDENCE_MAX_ENTRIES_PER_RUN": {
+      "source": "settings",
+      "default": 2000
+    },
+    "ALT_AGI_EVIDENCE_MAX_PAYLOAD_BYTES": {
+      "source": "settings",
+      "default": 262144
+    },
+    "ALT_AGI_EVIDENCE_MAX_RUN_PAYLOAD_BYTES": {
+      "source": "settings",
+      "default": 10000000
+    },
+    "ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS": {
+      "source": "settings",
+      "default": 24.0
+    },
+    "ALT_AGI_EXPERIMENT_DUPLICATE_NO_OP_WINDOW_DAYS": {
+      "source": "settings",
+      "default": 7
+    },
+    "ALT_AGI_EXPERIMENT_FORWARD_CONFIRMED_EVERY_DAYS": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_EXPERIMENT_FORWARD_EVERY_DAYS": {
+      "source": "settings",
+      "default": 20
+    },
+    "ALT_AGI_EXPERIMENT_FORWARD_MIN_DAYS": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_EXPERIMENT_FORWARD_MIN_OOS_TRADES": {
+      "source": "settings",
+      "default": 50
+    },
+    "ALT_AGI_EXPERIMENT_FORWARD_MIN_TRADES": {
+      "source": "settings",
+      "default": 200
+    },
+    "ALT_AGI_EXPERIMENT_MAX_ATTEMPTS": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_EXPERIMENT_MAX_DD_WORSENING": {
+      "source": "settings",
+      "default": 0.02
+    },
+    "ALT_AGI_EXPERIMENT_MAX_DUPLICATE_NO_OPS": {
+      "source": "settings",
+      "default": 2
+    },
+    "ALT_AGI_EXPERIMENT_MAX_P": {
+      "source": "settings",
+      "default": 0.05
+    },
+    "ALT_AGI_EXPERIMENT_MAX_PER_RUN": {
+      "source": "settings",
+      "default": 1
+    },
+    "ALT_AGI_EXPERIMENT_MAX_QUEUED": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_EXPERIMENT_MIN_DELTA_R": {
+      "source": "settings",
+      "default": 0.02
+    },
+    "ALT_AGI_EXPERIMENT_MIN_OOS_TRADES": {
+      "source": "settings",
+      "default": 300
+    },
+    "ALT_AGI_EXPERIMENT_MIN_REPLICATION_DAYS": {
+      "source": "settings",
+      "default": 250
+    },
+    "ALT_AGI_EXPERIMENT_MIN_TRADES": {
+      "source": "settings",
+      "default": 1000
+    },
+    "ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS": {
+      "source": "settings",
+      "default": "experiment-promoter"
+    },
+    "ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS": {
+      "source": "settings",
+      "default": "experiment-runner"
+    },
+    "ALT_AGI_EXPERIMENT_SHARPE_TOLERANCE": {
+      "source": "settings",
+      "default": 0.05
+    },
+    "ALT_AGI_EXPERIMENT_SPLIT_FRACTION": {
+      "source": "settings",
+      "default": 0.7
+    },
+    "ALT_AGI_EXPERIMENT_WINDOW_YEARS": {
+      "source": "settings",
+      "default": 3
+    },
+    "ALT_AGI_FIXTURE_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 7
+    },
+    "ALT_AGI_GITHUB_ISSUES_REPO": {
+      "source": "direct",
+      "read_in": "alt_agi/ops/issue_filer.py"
+    },
+    "ALT_AGI_HOST": {
+      "source": "settings",
+      "default": "0.0.0.0"
+    },
+    "ALT_AGI_HTTP_TIMEOUT_SECONDS": {
+      "source": "settings",
+      "default": 15.0
+    },
+    "ALT_AGI_INFRA_WORKER_ALERT_PRINCIPALS": {
+      "source": "settings",
+      "default": "db-maintenance"
+    },
+    "ALT_AGI_INTEL_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 90
+    },
+    "ALT_AGI_ISSUE_FILER_PRINCIPALS": {
+      "source": "settings",
+      "default": "issue-filer"
+    },
+    "ALT_AGI_ISSUE_FILER_TOKEN": {
+      "source": "direct",
+      "read_in": "alt_agi/ops/issue_filer.py",
+      "secret": true
+    },
+    "ALT_AGI_LOG_LEVEL": {
+      "source": "settings",
+      "default": "INFO"
+    },
+    "ALT_AGI_MARKETAUX_API_TOKEN": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_MAX_LARGE_REQUEST_BODY_BYTES": {
+      "source": "settings",
+      "default": 33554432
+    },
+    "ALT_AGI_MAX_REQUEST_BODY_BYTES": {
+      "source": "settings",
+      "default": 2097152
+    },
+    "ALT_AGI_MCP_ENABLED": {
+      "source": "settings",
+      "default": null
+    },
+    "ALT_AGI_METRICS_PUBLIC": {
+      "source": "settings",
+      "default": false
+    },
+    "ALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS": {
+      "source": "settings",
+      "default": 600
+    },
+    "ALT_AGI_MONITORING_PRINCIPALS": {
+      "source": "settings",
+      "default": "monitoring"
+    },
+    "ALT_AGI_NEWS_FALLBACK_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_PIPELINE_API_TOKEN": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_PIPELINE_ENABLED": {
+      "source": "settings",
+      "default": false
+    },
+    "ALT_AGI_PIPELINE_ENVIRONMENTS": {
+      "source": "settings",
+      "default": "paper"
+    },
+    "ALT_AGI_PIPELINE_EXECUTOR_WORKERS": {
+      "source": "settings",
+      "default": 4
+    },
+    "ALT_AGI_PIPELINE_INSTALLATION_ID": {
+      "source": "settings",
+      "default": "pipeline-runner-01"
+    },
+    "ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS": {
+      "source": "settings",
+      "default": 90
+    },
+    "ALT_AGI_PIPELINE_POLL_INTERVAL_SECONDS": {
+      "source": "settings",
+      "default": 30
+    },
+    "ALT_AGI_PIPELINE_TRANSPORT": {
+      "source": "settings",
+      "default": "http"
+    },
+    "ALT_AGI_POLYMARKET_MARKETS": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_PORT": {
+      "source": "settings",
+      "default": 8090
+    },
+    "ALT_AGI_PURGE_SCHEDULE_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_PURGE_SCHEDULE_TIME_ET": {
+      "source": "settings",
+      "default": "16:45"
+    },
+    "ALT_AGI_RATE_LIMIT_COPILOT": {
+      "source": "settings",
+      "default": "10/hour"
+    },
+    "ALT_AGI_RATE_LIMIT_ENABLED": {
+      "source": "settings",
+      "default": true
+    },
+    "ALT_AGI_RATE_LIMIT_HEAVY_ANALYTICS": {
+      "source": "settings",
+      "default": "60/minute"
+    },
+    "ALT_AGI_RATE_LIMIT_MARKET_DATA": {
+      "source": "settings",
+      "default": "300/minute"
+    },
+    "ALT_AGI_RATE_LIMIT_MCP": {
+      "source": "settings",
+      "default": "300/minute"
+    },
+    "ALT_AGI_RATE_LIMIT_OPS_ALERTS": {
+      "source": "settings",
+      "default": "300/minute"
+    },
+    "ALT_AGI_SEC_EDGAR_USER_AGENT": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_SNAPSHOT_RETENTION_DAYS": {
+      "source": "settings",
+      "default": 90
+    },
+    "ALT_AGI_TRADE_SNAPSHOT_PRODUCERS": {
+      "source": "settings",
+      "default": "orb-worker"
+    },
+    "ALT_AGI_URL": {
+      "source": "direct",
+      "read_in": "alt_agi/ops/issue_filer.py"
+    },
+    "ALT_AGI_WORKER_ALERT_PRINCIPALS": {
+      "source": "settings",
+      "default": "orb-worker"
+    },
+    "ALT_AGI_WORKER_ALERT_TTL_MINUTES": {
+      "source": "settings",
+      "default": 60
+    },
+    "ALT_AGI_YAHOO_TIMEOUT_SECONDS": {
+      "source": "settings",
+      "default": 10.0
+    },
+    "MARKETAUX_API_TOKEN": {
+      "source": "settings",
+      "secret": true,
+      "alias_of": "ALT_AGI_MARKETAUX_API_TOKEN"
+    },
+    "SEC_EDGAR_USER_AGENT": {
+      "source": "settings",
+      "default": "",
+      "alias_of": "ALT_AGI_SEC_EDGAR_USER_AGENT"
+    }
+  },
+  "secret_env": {},
+  "setup_secret_files": [],
+  "retired_env": [
+    "ALT_AGI_AGENT_DAILY_TOKEN_BUDGET",
+    "ALT_AGI_AGENT_MAX_TOKENS_PER_RUN",
+    "ALT_AGI_EXTRACTOR_API_KEY",
+    "ALT_AGI_EXTRACTOR_BUDGET_SECONDS",
+    "ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS",
+    "ALT_AGI_EXTRACTOR_ENABLED",
+    "ALT_AGI_EXTRACTOR_MAX_CONCURRENCY",
+    "ALT_AGI_EXTRACTOR_MAX_TOKENS",
+    "ALT_AGI_EXTRACTOR_MODEL",
+    "ALT_AGI_EXTRACTOR_PIPELINE_TASKS",
+    "ALT_AGI_EXTRACTOR_PROVIDER",
+    "ALT_AGI_EXTRACTOR_RESPONSE_FORMAT",
+    "ALT_AGI_EXTRACTOR_SEED",
+    "ALT_AGI_EXTRACTOR_TIMEOUT",
+    "ALT_AGI_EXTRACTOR_URL",
+    "ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD",
+    "ALT_AGI_PIPELINE_NEMOTRON_URL"
+  ],
+  "metrics": [
+    {
+      "name": "altagi_agent_alert_forwards",
+      "type": "counter",
+      "samples": [
+        "altagi_agent_alert_forwards_total",
+        "altagi_agent_alert_forwards_created"
+      ]
+    },
+    {
+      "name": "altagi_agent_confirmed_defects",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_confirmed_defects"
+      ]
+    },
+    {
+      "name": "altagi_agent_escalations_oldest_pending_age_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_escalations_oldest_pending_age_seconds"
+      ]
+    },
+    {
+      "name": "altagi_agent_escalations_pending",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_escalations_pending"
+      ]
+    },
+    {
+      "name": "altagi_agent_findings_oldest_open_age_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_findings_oldest_open_age_seconds"
+      ]
+    },
+    {
+      "name": "altagi_agent_findings_total",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_findings_total"
+      ]
+    },
+    {
+      "name": "altagi_agent_gateway_up",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_gateway_up"
+      ]
+    },
+    {
+      "name": "altagi_agent_runs",
+      "type": "counter",
+      "samples": [
+        "altagi_agent_runs_total",
+        "altagi_agent_runs_created"
+      ]
+    },
+    {
+      "name": "altagi_agent_scheduled_run_failed",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_scheduled_run_failed"
+      ]
+    },
+    {
+      "name": "altagi_agent_scheduled_run_missing",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_scheduled_run_missing"
+      ]
+    },
+    {
+      "name": "altagi_agent_tier_required",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_tier_required"
+      ]
+    },
+    {
+      "name": "altagi_agent_tokens",
+      "type": "counter",
+      "samples": [
+        "altagi_agent_tokens_total",
+        "altagi_agent_tokens_created"
+      ]
+    },
+    {
+      "name": "altagi_agent_tool_failures",
+      "type": "counter",
+      "samples": [
+        "altagi_agent_tool_failures_total",
+        "altagi_agent_tool_failures_created"
+      ]
+    },
+    {
+      "name": "altagi_agent_value_verdict",
+      "type": "gauge",
+      "samples": [
+        "altagi_agent_value_verdict"
+      ]
+    },
+    {
+      "name": "altagi_backend_decision_imports",
+      "type": "counter",
+      "samples": [
+        "altagi_backend_decision_imports_total",
+        "altagi_backend_decision_imports_created"
+      ]
+    },
+    {
+      "name": "altagi_backup_configured",
+      "type": "gauge",
+      "samples": [
+        "altagi_backup_configured"
+      ]
+    },
+    {
+      "name": "altagi_backup_last_scheduled_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_backup_last_scheduled_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_backup_last_success_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_backup_last_success_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_db_file_size_bytes",
+      "type": "gauge",
+      "samples": [
+        "altagi_db_file_size_bytes"
+      ]
+    },
+    {
+      "name": "altagi_db_row_threshold",
+      "type": "gauge",
+      "samples": [
+        "altagi_db_row_threshold"
+      ]
+    },
+    {
+      "name": "altagi_db_table_rows",
+      "type": "gauge",
+      "samples": [
+        "altagi_db_table_rows"
+      ]
+    },
+    {
+      "name": "altagi_db_volume_free_bytes",
+      "type": "gauge",
+      "samples": [
+        "altagi_db_volume_free_bytes"
+      ]
+    },
+    {
+      "name": "altagi_db_volume_size_bytes",
+      "type": "gauge",
+      "samples": [
+        "altagi_db_volume_size_bytes"
+      ]
+    },
+    {
+      "name": "altagi_expected_record_late",
+      "type": "gauge",
+      "samples": [
+        "altagi_expected_record_late"
+      ]
+    },
+    {
+      "name": "altagi_expected_record_missing",
+      "type": "gauge",
+      "samples": [
+        "altagi_expected_record_missing"
+      ]
+    },
+    {
+      "name": "altagi_freshness_last_evaluation_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_freshness_last_evaluation_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_kill_switch_halted",
+      "type": "gauge",
+      "samples": [
+        "altagi_kill_switch_halted"
+      ]
+    },
+    {
+      "name": "altagi_monitoring_heartbeat_age_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_monitoring_heartbeat_age_seconds"
+      ]
+    },
+    {
+      "name": "altagi_ops_alerts_firing",
+      "type": "gauge",
+      "samples": [
+        "altagi_ops_alerts_firing"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_consecutive_errors",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_consecutive_errors"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_enabled",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_enabled"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_errors",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_errors"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_job_consecutive_failures",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_job_consecutive_failures"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_job_last_success_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_job_last_success_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_last_success_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_pipeline_last_success_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_pipeline_transport_mismatches",
+      "type": "counter",
+      "samples": [
+        "altagi_pipeline_transport_mismatches_total",
+        "altagi_pipeline_transport_mismatches_created"
+      ]
+    },
+    {
+      "name": "altagi_provider_requests",
+      "type": "counter",
+      "samples": [
+        "altagi_provider_requests_total",
+        "altagi_provider_requests_created"
+      ]
+    },
+    {
+      "name": "altagi_purge_deleted_rows",
+      "type": "counter",
+      "samples": [
+        "altagi_purge_deleted_rows_total",
+        "altagi_purge_deleted_rows_created"
+      ]
+    },
+    {
+      "name": "altagi_purge_last_success_timestamp_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_purge_last_success_timestamp_seconds"
+      ]
+    },
+    {
+      "name": "altagi_purge_runs",
+      "type": "counter",
+      "samples": [
+        "altagi_purge_runs_total",
+        "altagi_purge_runs_created"
+      ]
+    },
+    {
+      "name": "altagi_record_age_seconds",
+      "type": "gauge",
+      "samples": [
+        "altagi_record_age_seconds"
+      ]
+    },
+    {
+      "name": "altagi_trading_session_today",
+      "type": "gauge",
+      "samples": [
+        "altagi_trading_session_today"
+      ]
+    }
+  ],
+  "mcp_tools": [
+    "begin_run",
+    "calc",
+    "create_experiment",
+    "end_run",
+    "get_execution_analytics",
+    "get_experiment",
+    "get_experiment_catalog",
+    "get_experiment_proof",
+    "get_intelligence",
+    "get_intelligence_gate_value",
+    "get_lever_registry",
+    "get_market_data",
+    "get_ops_status",
+    "get_performance",
+    "get_portfolio_analytics",
+    "get_session_summary",
+    "get_snapshot",
+    "list_experiments",
+    "list_intelligence",
+    "list_snapshots",
+    "publish_advisory_analysis",
+    "publish_execution_analysis",
+    "publish_experiment_result",
+    "publish_session_debrief",
+    "report_no_op"
+  ],
+  "export_commands": [
+    "db-restore",
+    "export-alert-rules",
+    "export-hermes-config",
+    "export-issue-filer",
+    "export-skills",
+    "file-agent-issues",
+    "fixture-import",
+    "health",
+    "hermes-cron-sync",
+    "serve",
+    "skills"
+  ],
+  "health": {
+    "port": 8090,
+    "liveness": "/health",
+    "paths": [
+      "/health",
+      "/health/trading-ready"
+    ],
+    "metrics": "/metrics"
+  }
+}
