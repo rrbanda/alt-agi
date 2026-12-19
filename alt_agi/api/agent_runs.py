@@ -21,6 +21,7 @@ from alt_agi.api.auth import Principal, enforce_environment, require_token
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 
+EVAL_TRIGGER = "eval"
 router = APIRouter(prefix="/v1/agent", tags=["agent"])
 
 
@@ -116,11 +117,17 @@ async def trigger_agent_run(body: AgentRunRequest, principal=Depends(require_tok
         enforce_environment(principal, str(args["environment"]))
     if body.session_date:
         args.setdefault("session_date", body.session_date)
+    # Evaluation replay (args.eval=true): the run's records are SHADOW_SIMULATION — invisible
+    # to operational reads, no findings, excluded from the value report; GET /v1/agent/evals.
+    is_eval = bool(args.get("eval"))
+    if is_eval:
+        args["eval"] = True
+        args["label"] = str(args.get("label") or "eval")[:100]
     try:
         run_id = await service.start_run(
             body.skill,
             args,
-            trigger="on_demand",
+            trigger=EVAL_TRIGGER if is_eval else "on_demand",
             requested_by=getattr(principal, "name", "unknown"),
             session_date=body.session_date or args.get("session_date"),
         )

@@ -13,7 +13,7 @@ from alt_agi.agent_tier import publishing
 from alt_agi.agent_tier.harness_runs import begin_harness_run, end_harness_run
 from alt_agi.agent_tier.read_evidence import ReadEvidence
 from alt_agi.agent_tier.refs import InputRef
-from alt_agi.agent_tier.scope import writable_run
+from alt_agi.agent_tier.scope import run_scope, writable_run
 from alt_agi.contracts.advisory import AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation, TradeExplanation
 from alt_agi.mcp_server.core import (
     _principal_name,
@@ -287,6 +287,8 @@ async def create_experiment(
 
 async def _create_experiment(ctx: Context, proposal: publishing.ExperimentProposal) -> ExperimentCreated:
     run = writable_run("create_experiment")
+    if (await run_scope(run)).args.get("eval"):
+        raise EvalRunNoExperiments
     experiment_id, body = await publishing.experiment_body(run, proposal)
     status, res = await _call_raw(ctx, "POST", "/v1/experiments", body=body)
     queue_full = publishing.queue_full_detail(status, res)
@@ -380,6 +382,13 @@ async def publish_experiment_result(
         producer_run_id=run.run_id,
         comparison=res.get("comparison") or {},
     )
+
+
+class EvalRunNoExperiments(ToolError):
+    def __init__(self) -> None:
+        super().__init__(
+            "create_experiment is not available in an evaluation replay (args.eval): it would queue real backtests"
+        )
 
 
 class HarnessPrincipalOnly(ToolError):

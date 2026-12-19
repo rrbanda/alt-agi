@@ -56,7 +56,7 @@ class AgentValueQueries:
             # S608: composed from fixed internal SQL fragments; every value is bound.
             runs = c.execute(
                 "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "  # noqa: S608
-                f"WHERE started_at >= ?{run_where}",
+                f"WHERE started_at >= ? AND trigger <> 'eval'{run_where}",
                 [since, *run_params],
             ).fetchall()
             # S608: composed from fixed internal SQL fragments; every value is bound.
@@ -151,3 +151,48 @@ class AgentValueQueries:
             return runs, findings, exps
 
         return await db.run_async(_do)
+
+
+def _scorecard_sql(include_real: bool) -> str:
+    triggers = "" if include_real else " AND r.trigger = 'eval'"
+    # S608: fixed internal SQL; every value is bound.
+    return (
+        "SELECT r.skill, r.trigger, json_extract_string(r.args, '$.label') AS label, "  # noqa: S608
+        "json_extract_string(r.runtime, '$.skill_sha256') AS skill_sha256, COUNT(*) AS runs, "
+        "COUNT(*) FILTER (WHERE r.verified) AS verified, "
+        "COUNT(*) FILTER (WHERE r.outcome = 'no_op') AS no_ops, "
+        "AVG(TRY_CAST(json_extract_string(r.usage, '$.total_tokens') AS DOUBLE)) AS avg_tokens, "
+        "AVG((SELECT COUNT(*) FROM agent_tool_failures f WHERE f.run_id = r.run_id)) AS avg_tool_failures "
+        "FROM agent_runs r WHERE r.started_at >= ? AND r.status NOT IN ('queued', 'running', 'skipped')"
+        f"{triggers} AND (? IS NULL OR r.skill = ?) "
+        "GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3"
+    )
+
+
+async def eval_scorecard(db, since: Any, *, skill: str | None, include_real: bool) -> list[dict[str, Any]]:
+    """Finished runs grouped by skill / trigger / label / reviewed-skill digest: the agent's
+    quality per configuration (evaluation replays and, optionally, the real runs)."""
+    cols = (
+        "skill",
+        "trigger",
+        "label",
+        "skill_sha256",
+        "runs",
+        "verified",
+        "no_ops",
+        "avg_tokens",
+        "avg_tool_failures",
+    )
+
+    def _do():
+        rows = db._db.execute(_scorecard_sql(include_real), [since, skill, skill]).fetchall()
+        out = []
+        for row in rows:
+            item = dict(zip(cols, row, strict=True))
+            item["verified_rate"] = round(item["verified"] / item["runs"], 4) if item["runs"] else None
+            for k in ("avg_tokens", "avg_tool_failures"):
+                item[k] = round(float(item[k]), 2) if item[k] is not None else None
+            out.append(item)
+        return out
+
+    return await db.run_async(_do)

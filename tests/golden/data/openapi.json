@@ -2040,6 +2040,83 @@
         ]
       }
     },
+    "/v1/agent/evals": {
+      "get": {
+        "description": "Agent evaluation scorecard: finished runs grouped by skill, trigger, label and the\nreviewed skill's sha256 — verified rate, no-ops, average tokens and tool failures per run.\nEvaluation replays are POST /v1/agent/runs with ``args.eval=true`` (+ ``label``,\n``session_date`` of a past session): their records are SHADOW_SIMULATION (no findings, not\nin the value report).",
+        "operationId": "agent_evals_v1_agent_evals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skill",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Skill"
+            }
+          },
+          {
+            "description": "Also group the real (scheduled / harness / on-demand) runs",
+            "in": "query",
+            "name": "include_real",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Also group the real (scheduled / harness / on-demand) runs",
+              "title": "Include Real",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agent Evals V1 Agent Evals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent Evals",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/v1/agent/findings": {
       "get": {
         "description": "Findings visible to the caller: a token with an ``environments`` list sees only\nfindings from records in those environments or public ones.",
