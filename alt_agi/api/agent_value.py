@@ -276,3 +276,22 @@ async def value_report(
     except ValueError as exc:  # misconfigured AGENT_VALUE_START_DATE
         report["verdict"] = {"verdict": None, "error": str(exc)}
     return report
+
+
+@router.get("/evals")
+async def agent_evals(
+    window_days: int = Query(30, ge=1, le=365),
+    skill: str | None = Query(None, max_length=64),
+    include_real: bool = Query(True, description="Also group the real (scheduled / harness / on-demand) runs"),
+    _auth=Depends(require_token),
+) -> dict:
+    """Agent evaluation scorecard: finished runs grouped by skill, trigger, label and the
+    reviewed skill's sha256 — verified rate, no-ops, average tokens and tool failures per run.
+    Evaluation replays are POST /v1/agent/runs with ``args.eval=true`` (+ ``label``,
+    ``session_date`` of a past session): their records are SHADOW_SIMULATION (no findings, not
+    in the value report)."""
+    from alt_agi.storage.repos.agent_value import eval_scorecard  # noqa: PLC0415
+
+    since = datetime.now(UTC) - timedelta(days=window_days)
+    groups = await eval_scorecard(get_duck(), since, skill=skill, include_real=include_real)
+    return {"window_days": window_days, "groups": groups, "count": len(groups)}

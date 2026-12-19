@@ -149,7 +149,10 @@ def _context(scope: Any, environment: str, session_date: str | None) -> dict[str
         "config_digest": "",
         "session_date": session_date,
         "data_feed": "agent",
-        "source_type": _SOURCE_TYPE.get(environment, SourceType.PAPER_ACTUAL.value),
+        # An evaluation replay (run args.eval) publishes non-operational records only.
+        "source_type": SourceType.SHADOW_SIMULATION.value
+        if (getattr(scope, "args", None) or {}).get("eval")
+        else _SOURCE_TYPE.get(environment, SourceType.PAPER_ACTUAL.value),
     }
 
 

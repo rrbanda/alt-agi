@@ -22,6 +22,8 @@ async def record_agent_findings(body: dict[str, Any], producer: str) -> None:
     if not is_agent_principal(producer):
         return
     ctx = body.get("context") or {}
+    if ctx.get("source_type") == "SHADOW_SIMULATION":
+        return  # evaluation replays create no findings (never reviewed, escalated or counted)
     try:
         typed = body.get("typed_output") or {}
         # Each finding's environment comes from the evidence IT cites (a public-only defect
