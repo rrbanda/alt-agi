@@ -41,6 +41,9 @@ from alt_agi.storage.duckdb_database import get_duck
 logger = logging.getLogger(__name__)
 
 HARNESS_TRIGGER = "harness"
+# Event skills run on any day (alerts do not wait for a session) and are deduplicated per
+# subject (the alert fingerprint), not per session.
+EVENT_SKILLS = frozenset({"alert-investigation"})
 _ET = ZoneInfo("America/New_York")
 
 
@@ -52,6 +55,11 @@ class NotSchedulable(AgentToolRefused):
 class NotATradingDay(AgentToolRefused):
     def __init__(self, day: str) -> None:
         super().__init__(f"not a trading day: {day} is not an NYSE session — nothing to run, end here")
+
+
+class MissingSubject(AgentToolRefused):
+    def __init__(self, skill: str) -> None:
+        super().__init__(f"begin_run: {skill} needs subject=<the alert fingerprint from the trigger context>")
 
 
 class RunBusy(AgentToolRefused):
@@ -94,31 +102,41 @@ def _skill_sha256(skill: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-async def _refuse_duplicate(skill: str, session_date: str) -> None:
+async def _refuse_duplicate(skill: str, session_date: str, subject: str | None) -> None:
     # A verified run of this skill for this session from either path (Hermes cron or
     # alt-agi's own schedule, during the migration) means the slot is done.
     attempts = []
     for trigger in (HARNESS_TRIGGER, "schedule"):
         attempts += await _repo().attempts_for(skill=skill, trigger=trigger, session_date=session_date)
-    done = [a for a in attempts if a.get("verified")]
+    done = [
+        a
+        for a in attempts
+        if a.get("verified") and (subject is None or (a.get("args") or {}).get("subject") == subject)
+    ]
     if done:
         raise DuplicateRun(skill, session_date, done[-1]["run_id"])
 
 
-async def begin_harness_run(principal: str, skill: str, session_date: str | None, label: str | None) -> dict[str, Any]:
+async def begin_harness_run(
+    principal: str, skill: str, session_date: str | None, label: str | None, subject: str | None = None
+) -> dict[str, Any]:
     """Register a harness-initiated run as the active run; returns its scope."""
     st = agent_tier_state()
     if skill not in schedulable_skills():
         raise NotSchedulable(skill, schedulable_skills())
     day = session_date or datetime.now(_ET).date().isoformat()
-    if not is_trading_day(datetime.fromisoformat(day)):
+    if skill not in EVENT_SKILLS and not is_trading_day(datetime.fromisoformat(day)):
         raise NotATradingDay(day)
+    if skill in EVENT_SKILLS and not subject:
+        raise MissingSubject(skill)
     sha = _skill_sha256(skill)
     args = normalize_args(skill, scheduled_args(skill, day), day)
+    if subject:
+        args["subject"] = subject[:200]
     async with st.lock:
         if st.active is not None:
             raise RunBusy(st.active)
-        await _refuse_duplicate(skill, day)
+        await _refuse_duplicate(skill, day, args.get("subject"))
         run_id = f"agr_{uuid.uuid4().hex}"
         repo = _repo()
         await repo.create(

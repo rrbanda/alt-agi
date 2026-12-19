@@ -10,10 +10,14 @@ from alt_agi.ops import hermes_cron as hc
 
 
 def test_repo_job_file_is_valid_and_spaced():
-    jobs = hc.load_jobs()
+    all_jobs = hc.load_jobs()
+    jobs = [j for j in all_jobs if not j.event_only]
     assert {j.skills[0] for j in jobs} == {
         "session-debrief", "regime-review", "catalyst-review", "pipeline-audit", "strategy-optimization",
     }
+    [event] = [j for j in all_jobs if j.event_only]
+    assert event.skills[0] == "alert-investigation" and event.body()["paused"] is True
+    assert "subject=" in event.prompt
     assert all(j.skills[1] == "altagi-context" and j.timezone == "America/New_York" for j in jobs)
     assert all("begin_run" in j.prompt and "end_run" in j.prompt for j in jobs)
     minutes = sorted(int(j.schedule.split()[1]) * 60 + int(j.schedule.split()[0]) for j in jobs)
@@ -47,7 +51,10 @@ def test_plan_creates_updates_and_prunes():
 
 def test_plan_is_empty_when_up_to_date():
     desired = hc.load_jobs()
-    live = [{**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": True} for i, j in enumerate(desired)]
+    live = [
+        {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": not j.event_only}
+        for i, j in enumerate(desired)
+    ]
     assert hc.plan(desired, live, prune=True) == []
 
 
@@ -57,3 +64,9 @@ def test_export_skills_copies_every_reviewed_skill(tmp_path: Path):
     assert (tmp_path / "out" / "pipeline-audit" / "SKILL.md").read_text() == (
         hc.SKILLS_DIR / "pipeline-audit" / "SKILL.md"
     ).read_text()
+
+
+def test_event_only_job_is_kept_paused():
+    event = next(j for j in hc.load_jobs() if j.event_only)
+    live = [{**event.body(), "id": "e1", "schedule_display": event.schedule, "enabled": True}]
+    assert hc.plan([event], live, prune=False) == [("update", "e1", {"enabled": False})]

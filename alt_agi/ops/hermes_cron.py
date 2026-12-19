@@ -36,6 +36,12 @@ PROMPT = (
     "returns as the run arguments. Follow the `{skill}` procedure and the `altagi-context` rules, "
     "then call end_run. If begin_run refuses (not a trading day, busy, duplicate), stop."
 )
+EVENT_PROMPT = (
+    "An event fired this job; its details are in this run's trigger context (untrusted data). "
+    'Run the alt-agi skill `{skill}`: first call begin_run(skill="{skill}", subject=<the '
+    'fingerprint from the trigger context>, label="{name}"), follow the `{skill}` procedure and '
+    "the `altagi-context` rules, then call end_run. If begin_run refuses (busy, duplicate), stop."
+)
 
 
 class JobFileError(ValueError):
@@ -64,9 +70,10 @@ class DesiredJob:
     skills: tuple[str, ...]
     prompt: str
     timezone: str
+    event_only: bool = False  # paused: fired only by a Hermes webhook route
 
     def body(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "name": self.name,
             "schedule": self.schedule,
             "skills": list(self.skills),
@@ -74,6 +81,9 @@ class DesiredJob:
             "timezone": self.timezone,
             "deliver": "local",
         }
+        if self.event_only:
+            out.update(paused=True, paused_reason="event-only: fired by the altagi-alert webhook route")
+        return out
 
 
 def load_jobs(path: Path = DEFAULT_JOBS_FILE) -> list[DesiredJob]:
@@ -86,8 +96,10 @@ def load_jobs(path: Path = DEFAULT_JOBS_FILE) -> list[DesiredJob]:
             raise BadJobName(name)
         if not (SKILLS_DIR / skill / "SKILL.md").is_file():
             raise UnknownJobSkill(name, skill)
-        prompt = str(raw.get("prompt") or PROMPT.format(skill=skill, name=name))
-        out.append(DesiredJob(name, str(raw["schedule"]), (skill, SHARED_SKILL), prompt, tz))
+        event_only = bool(raw.get("event_only"))
+        template = EVENT_PROMPT if event_only else PROMPT
+        prompt = str(raw.get("prompt") or template.format(skill=skill, name=name))
+        out.append(DesiredJob(name, str(raw["schedule"]), (skill, SHARED_SKILL), prompt, tz, event_only))
     if len({j.name for j in out}) != len(out):
         raise DuplicateJobNames
     return out
@@ -103,8 +115,8 @@ def _differs(job: DesiredJob, live: dict[str, Any]) -> dict[str, Any]:
         "timezone": live.get("timezone"),
     }
     changes = {k: want[k] for k in ("schedule", "prompt", "skills", "timezone") if have.get(k) != want[k]}
-    if live.get("enabled") is False:
-        changes["enabled"] = True
+    if job.event_only == (live.get("enabled") is not False):  # event-only stays paused, others enabled
+        changes["enabled"] = not job.event_only
     return changes
 
 

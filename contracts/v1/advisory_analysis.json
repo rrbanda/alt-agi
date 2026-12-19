@@ -11,7 +11,8 @@
         "RESEARCH",
         "STRATEGY_PROPOSAL",
         "PIPELINE_AUDIT",
-        "COPILOT_ANSWER"
+        "COPILOT_ANSWER",
+        "INCIDENT_NOTE"
       ],
       "title": "AdvisoryKind",
       "type": "string"

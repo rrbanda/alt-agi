@@ -217,6 +217,17 @@ On-demand natural-language requests (`POST /v1/copilot/requests`, [Strategy Copi
 | `ALT_AGI_COPILOT_RUN_TIMEOUT_SECONDS` | `float` | `600` | Wall clock per copilot run (capped by `ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS`); on expiry the run is stopped. | |
 | `ALT_AGI_COPILOT_MAX_PROPOSALS` | `int` | `3` | Runnable experiments one copilot run may create (1–3; replaces `EXPERIMENT_MAX_PER_RUN` for that run; the `EXPERIMENT_MAX_QUEUED` queue cap still applies). | |
 
+### Agent event triggers
+
+Newly firing ops alerts are forwarded to the Hermes webhook route `altagi-alert`, which fires the event-only cron job `altagi-alert-investigation` ([Agent learning](../concepts/agent-learning.md) covers the run lifecycle; `alt_agi/ops/agent_bridge.py`).
+
+| Variable | Type | Default | Description | Production |
+|---|---|---|---|---|
+| `ALT_AGI_AGENT_WEBHOOK_URL` | `str` | `""` | Hermes webhook listener base URL (e.g. `http://hermes:8644`); events go to `/webhooks/altagi-alert`. Empty = no forwarding. | |
+| `ALT_AGI_AGENT_WEBHOOK_SECRET` | `str` (secret) | `""` | HMAC secret shared with Hermes (`WEBHOOK_SECRET`); signs each event the Hermes generic V2 way. | Required with the URL. |
+| `ALT_AGI_AGENT_ALERT_INVESTIGATION_SEVERITIES` | `str` | `critical` | Comma list of alert severities worth an agent investigation. | |
+| `ALT_AGI_AGENT_ALERT_INVESTIGATIONS_PER_DAY` | `int` | `3` | Daily cap of forwarded alerts (once per fingerprint per ET day). | |
+
 ### Agent learning
 
 Governed lessons from the agent's own tool errors ([Agent learning](../concepts/agent-learning.md)). Failed MCP tool calls of agent runs are always recorded; these settings govern what the agent may turn into lessons and what later runs receive.

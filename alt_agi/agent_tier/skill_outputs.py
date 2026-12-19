@@ -64,6 +64,8 @@ SKILL_SPECS: dict[str, SkillSpec] = {
         # trades" with records present is a debrief observation, not a no-op.
         no_op_reads=(("list_intelligence", {}), ("list_snapshots", {"snapshot_type": "EXECUTIONS"})),
     ),
+    # Event-triggered (Hermes webhook → cron job): one note per alert, never a no-op.
+    "alert-investigation": SkillSpec(kinds=("INCIDENT_NOTE",)),
     "regime-review": SkillSpec(
         kinds=("REGIME_REVIEW",), scope="public", no_op_reads=(("list_intelligence", {"skill_name": "market-regime"}),)
     ),

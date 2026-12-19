@@ -66,6 +66,20 @@
             "minLength": 1,
             "title": "Skill",
             "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Event skills: what the event is about (the alert fingerprint)",
+            "title": "Subject"
           }
         },
         "required": [
@@ -1547,7 +1561,8 @@
               "RESEARCH",
               "STRATEGY_PROPOSAL",
               "PIPELINE_AUDIT",
-              "COPILOT_ANSWER"
+              "COPILOT_ANSWER",
+              "INCIDENT_NOTE"
             ],
             "title": "AdvisoryKind",
             "type": "string"

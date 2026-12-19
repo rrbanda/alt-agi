@@ -27,3 +27,9 @@ jobs:
   - name: altagi-strategy-optimization
     skill: strategy-optimization
     schedule: "24 17 * * 1-5"
+  # Event-only: paused (never fires on its schedule); the Hermes webhook route altagi-alert
+  # fires it per forwarded ops alert with the alert as trigger context.
+  - name: altagi-alert-investigation
+    skill: alert-investigation
+    schedule: "0 0 1 1 *"
+    event_only: true

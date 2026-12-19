@@ -446,9 +446,12 @@ async def begin_run(
     skill: str = Field(min_length=1, max_length=64),
     session_date: DATE | None = None,
     label: str | None = Field(default=None, max_length=200, description="The harness job name (for the run log)"),
+    subject: str | None = Field(
+        default=None, max_length=200, description="Event skills: what the event is about (the alert fingerprint)"
+    ),
 ) -> RunBegun:
     principal = _agent_caller(ctx, "begin_run")
-    out = await begin_harness_run(principal, skill, session_date, label)
+    out = await begin_harness_run(principal, skill, session_date, label, subject)
     return RunBegun.model_validate({k: out.get(k) for k in RunBegun.model_fields})
 
 

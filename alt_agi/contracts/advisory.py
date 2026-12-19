@@ -32,6 +32,8 @@ class AdvisoryKind(str, Enum):
     # Strategy / Operator Copilot: the answer to one on-demand natural-language request
     # (skills/strategy-copilot, skills/operator-copilot; carries ``copilot_answer``).
     COPILOT_ANSWER = "COPILOT_ANSWER"
+    # Event-triggered investigation of one ops alert (skills/alert-investigation).
+    INCIDENT_NOTE = "INCIDENT_NOTE"
 
 
 DefectSeverity = Literal["blocker", "high", "medium", "low"]
