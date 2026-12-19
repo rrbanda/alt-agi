@@ -194,6 +194,8 @@ alt_agi/
     └── artifacts.py      # image-shipped ops artifacts alt-infra exports: alert rules, issue filer
 
 contracts/v1/              # 25 exported JSON Schemas + index.json (SHA-256 per schema); contracts/agent-harness-api.yaml
+contracts/deploy-contract.json  # what the image needs from / offers to a deployment (env, metrics, MCP tools,
+                           # export commands, health); scripts/gen_deploy_contract.py; alt-infra validates against it
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
 agent-profiles/hermes/altagi-engineer/    # second Hermes instance: profile, fix-pr / skill-graduation skills, cron jobs
