@@ -132,6 +132,12 @@ class DuplicateJobNames(JobFileError):
         super().__init__("cron-jobs.yaml: duplicate job names")
 
 
+# Event-only jobs are fired by a webhook route (Hermes cron_job). Hermes refuses to fire a paused
+# job (and self-disables one with pause markers left over), so the job stays ENABLED on an interval
+# that never comes due in practice (~10 years); webhook runs are extra fires that keep that slot.
+EVENT_ONLY_SCHEDULE = "every 5256000m"
+
+
 @dataclass(frozen=True)
 class DesiredJob:
     name: str
@@ -139,7 +145,7 @@ class DesiredJob:
     skills: tuple[str, ...]
     prompt: str
     timezone: str
-    event_only: bool = False  # paused: fired only by a Hermes webhook route
+    event_only: bool = False  # fired only by a Hermes webhook route (EVENT_ONLY_SCHEDULE)
     profile: str | None = None  # Hermes profile (None = the default / account profile)
 
     def body(self) -> dict[str, Any]:
@@ -151,8 +157,6 @@ class DesiredJob:
             "timezone": self.timezone,
             "deliver": "local",
         }
-        if self.event_only:
-            out.update(paused=True, paused_reason="event-only: fired by the altagi-alert webhook route")
         return out
 
 
@@ -171,7 +175,8 @@ def _job(raw: dict[str, Any], tz: str, inst: Instance) -> DesiredJob:
     if profile is not None and profile not in inst.named_profiles:
         raise UnknownJobProfile(name, str(profile), sorted(inst.named_profiles))
     skills = (skill, inst.shared_skill) if inst.shared_skill else (skill,)
-    return DesiredJob(name, str(raw["schedule"]), skills, prompt, tz, event_only, profile)
+    schedule = EVENT_ONLY_SCHEDULE if event_only else str(raw["schedule"])
+    return DesiredJob(name, schedule, skills, prompt, tz, event_only, profile)
 
 
 def load_jobs(path: Path | None = None, *, instance: Instance = TRADING) -> list[DesiredJob]:
@@ -193,9 +198,16 @@ def _differs(job: DesiredJob, live: dict[str, Any]) -> dict[str, Any]:
         "timezone": live.get("timezone"),
     }
     changes = {k: want[k] for k in ("schedule", "prompt", "skills", "timezone") if have.get(k) != want[k]}
-    if job.event_only == (live.get("enabled") is not False):  # event-only stays paused, others enabled
-        changes["enabled"] = not job.event_only
+    if _is_paused(live):  # every managed job runs (event-only ones too: see EVENT_ONLY_SCHEDULE)
+        changes[RESUME] = True
     return changes
+
+
+RESUME = "_resume"  # plan marker: un-pause through POST /resume (a PATCH enabled=true self-disables)
+
+
+def _is_paused(live: dict[str, Any]) -> bool:
+    return live.get("enabled") is False or live.get("state") == "paused" or bool(live.get("paused_reason"))
 
 
 def plan(
@@ -245,10 +257,20 @@ def sync(base_url: str, client: httpx.Client, *, prune: bool, apply: bool, insta
         actions = plan(mine, resp.json().get("jobs") or [], prune=prune, instance=instance)
         for action, ref, body in actions:
             if apply:
-                r = client.post(url, json=body) if action == "create" else client.patch(f"{url}/{ref}", json=body)
-                r.raise_for_status()
+                _apply(client, url, action, ref, body)
             out.append((profile, action, ref, body))
     return out
+
+
+def _apply(client: httpx.Client, url: str, action: str, ref: str, body: dict[str, Any]) -> None:
+    if action == "create":
+        client.post(url, json=body).raise_for_status()
+        return
+    patch = {k: v for k, v in body.items() if k != RESUME}
+    if patch:
+        client.patch(f"{url}/{ref}", json=patch).raise_for_status()
+    if body.get(RESUME):
+        client.post(f"{url}/{ref}/resume", json={}).raise_for_status()
 
 
 def export_skills(dest: Path, *, instance: Instance = TRADING) -> list[str]:
