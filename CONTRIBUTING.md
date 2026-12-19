@@ -15,7 +15,7 @@ No external services needed. Tests use in-memory DuckDB.
 ## Running tests
 
 ```bash
-uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden -q
+uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/golden -q
 uv run python scripts/quality_gate.py   # ratchets + hard caps for new code
 uv run python scripts/gen_docs.py       # after changing endpoints / settings / tools / skills / alerts
 ```
@@ -33,7 +33,6 @@ The main categories:
 | `tests/unit/` | Analytics math (ATR, RSI, MACD, Sortino, VaR, GARCH, FTD, event bus) |
 | `tests/integration/` | Full API lifecycle with in-memory DuckDB via ASGITransport |
 | `tests/workflows/` | End-to-end workflows: pre-session, post-session, backend consumption, intelligence lifecycle |
-| `tests/eval/` | Extractor evaluation harness against a labelled dataset |
 
 Run a specific category:
 

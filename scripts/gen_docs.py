@@ -160,7 +160,7 @@ def _env_names(name: str, field: Any) -> list[str]:
 
 def gen_config() -> str:
     from alt_agi.config import GROUPS, Settings
-    from alt_agi.config.agent import RETIRED_ENV_VARS
+    from alt_agi.config.retired import RETIRED_ENV_VARS
 
     fields = Settings.model_fields
     rows = []

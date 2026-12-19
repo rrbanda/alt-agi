@@ -66,8 +66,6 @@ def apply_settings(monkeypatch) -> None:
     monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes")
     monkeypatch.setattr(settings, "BACKEND_BASE_URL", "")
     monkeypatch.setattr(settings, "MARKETAUX_API_TOKEN", "")
-    monkeypatch.setattr(settings, "EXTRACTOR_ENABLED", False)
-    monkeypatch.setattr(settings, "PIPELINE_NEMOTRON_URL", "")
 
 
 _SQL_NOW: list[datetime | None] = [None]
@@ -254,7 +252,7 @@ def trade_outcome_snapshot() -> dict[str, Any]:
 
 def make_runner(client: TestClient, ctx: dict[str, Any], market: FakeMarketData) -> DeterministicSkillRunner:
     r = DeterministicSkillRunner(base_url="http://golden", token=PIPE_TOK, strategy_context=ctx,
-                                 session_date=SESSION, timeout=5.0, extractor=None)
+                                 session_date=SESSION, timeout=5.0)
 
     def _get(path: str, params: dict | None = None) -> dict[str, Any]:
         params = dict(params or {})

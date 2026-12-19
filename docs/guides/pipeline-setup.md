@@ -55,7 +55,7 @@ Add to your `.env` file or container environment and restart the service.
 The pipeline runs a 3-skill chain on each session date, in order:
 
 1. **market-regime** — fetches SPY/QQQ/VIX from Yahoo Finance via `/v1/market-data/regime-inputs`, runs `/v1/analytics/market`, publishes `MarketRegimeAssessment`
-2. **catalyst-research** — fetches SEC filings and news for top candidates, classifies catalysts (keyword-based by default, Nemotron Decision when configured), publishes `CatalystAssessment`
+2. **catalyst-research** — fetches SEC filings and news for top candidates, classifies catalysts (deterministic keyword / 8-K item rules; LLM review is the agent tier's catalyst-review skill), publishes `CatalystAssessment`
 3. **opportunity-ranking** — scores and ranks candidates using regime + catalyst context, publishes `CandidateRanking`
 
 Each skill writes an intelligence record immediately. If the circuit breaker fires (`MAX_RUNTIME_SECONDS` exceeded), the in-progress skill is abandoned and the pipeline logs the failure.
@@ -141,20 +141,7 @@ and start `hermes gateway run`.
 
 ---
 
-## Step 6 — Nemotron for catalyst classification (optional)
-
-The catalyst-research skill uses keyword matching by default. For higher-precision classification, enable Nemotron 3.5 Decision 8B:
-
-```bash
-ALT_AGI_PIPELINE_NEMOTRON_URL=http://nemotron:8080/v1
-ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD=0.75
-```
-
-When set, Nemotron classifies catalyst type (EARNINGS_SURPRISE, ANALYST_ACTION, REGULATORY_EVENT, etc.) with a confidence score. Classifications below the threshold fall back to keyword matching.
-
----
-
-## Step 7 — Monitor pipeline runs
+## Step 6 — Monitor pipeline runs
 
 ```bash
 # Latest pipeline status and config
@@ -190,7 +177,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8090/v1/pipeline/runs
 
 ---
 
-## Step 8 — Circuit breaker
+## Step 7 — Circuit breaker
 
 If a pipeline run exceeds `ALT_AGI_PIPELINE_MAX_RUNTIME_SECONDS`, the pipeline cancels the in-progress skill and logs the failure. The partially-completed skills remain in the database — the run is not rolled back. The agent tier is independent of the pipeline: each agent run has its own wall-clock budget (`ALT_AGI_AGENT_RUN_TIMEOUT_SECONDS`, default 900s) after which alt-agi stops it.
 

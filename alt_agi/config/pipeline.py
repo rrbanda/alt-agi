@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from alt_agi.config._types import CsvNames, OptionalUrl
+from alt_agi.config._types import CsvNames
 
 
 class PipelineSettings(BaseModel):
@@ -14,9 +14,6 @@ class PipelineSettings(BaseModel):
     PIPELINE_POLL_INTERVAL_SECONDS: int = Field(default=30, ge=1)  # how often to check for unprocessed snapshots
     PIPELINE_MAX_RUNTIME_SECONDS: int = Field(default=90, ge=1)  # circuit breaker — abort if skill chain exceeds this
     PIPELINE_INSTALLATION_ID: str = "pipeline-runner-01"  # installation_id for pipeline-published records
-    PIPELINE_NEMOTRON_URL: OptionalUrl = ""  # Nemotron 3.5 Decision base URL (ALT_AGI_PIPELINE_NEMOTRON_URL)
-    # minimum confidence to act on Decision result
-    PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD: float = Field(default=0.75, ge=0, le=1)
     # Dedicated thread pool for pipeline skill execution, so hung provider calls can never
     # occupy the default executor used by API request handlers.
     PIPELINE_EXECUTOR_WORKERS: int = Field(default=4, ge=1)

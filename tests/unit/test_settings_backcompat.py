@@ -12,8 +12,9 @@ One intended difference (refactoring plan step 24): the CANDIDATE_SNAPSHOT_PRODU
 default is ``pipeline`` (was ``pipeline,legacy-api-token,anonymous-test``); the test and
 legacy principals are now gated exactly as for TRADE_SNAPSHOT_PRODUCERS.
 
-Removed since (``REMOVED_FIELDS``): the agent token budget settings. Their env vars are
-still accepted and ignored (alt_agi.config.agent.RETIRED_ENV_VARS).
+Removed since (``REMOVED_FIELDS``): the agent token budget settings and the LLM extractor /
+Nemotron settings (no direct LLM calls). Their env vars are
+still accepted and ignored (alt_agi.config.retired.RETIRED_ENV_VARS).
 
 Added since (``ADDED_FIELDS``, with their defaults): news fallback, Hermes event bridge and
 memory settings. ``CHANGED_DEFAULTS``: defaults changed on purpose. New settings never change an existing one.
@@ -29,7 +30,26 @@ import pytest
 
 from alt_agi.config import Settings
 
-REMOVED_FIELDS = {"AGENT_DAILY_TOKEN_BUDGET", "AGENT_MAX_TOKENS_PER_RUN"}  # no token budget
+REMOVED_FIELDS = {
+    "AGENT_DAILY_TOKEN_BUDGET",  # no token budget
+    "AGENT_MAX_TOKENS_PER_RUN",
+    # no direct LLM calls from alt-agi (extractors + Nemotron removed)
+    "EXTRACTOR_ENABLED",
+    "EXTRACTOR_PROVIDER",
+    "EXTRACTOR_URL",
+    "EXTRACTOR_API_KEY",
+    "EXTRACTOR_MODEL",
+    "EXTRACTOR_TIMEOUT",
+    "EXTRACTOR_RESPONSE_FORMAT",
+    "EXTRACTOR_SEED",
+    "EXTRACTOR_MAX_TOKENS",
+    "EXTRACTOR_BUDGET_SECONDS",
+    "EXTRACTOR_MAX_CONCURRENCY",
+    "EXTRACTOR_PIPELINE_TASKS",
+    "EXTRACTOR_CACHE_TTL_SECONDS",
+    "PIPELINE_NEMOTRON_URL",
+    "PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD",
+}
 ADDED_FIELDS = {
     "NEWS_FALLBACK_ENABLED": True,
     "AGENT_WEBHOOK_URL": "",

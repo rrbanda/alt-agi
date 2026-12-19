@@ -112,7 +112,7 @@ def _inproc(loop, token=h.PIPE_TOK):
 def _factory(transport_for):
     def make(client, ctx, market):
         return DeterministicSkillRunner(base_url=BASE, token=h.PIPE_TOK, strategy_context=ctx,
-                                        session_date=h.SESSION, timeout=5.0, extractor=None,
+                                        session_date=h.SESSION, timeout=5.0,
                                         transport=transport_for(client))
     return make
 
@@ -235,7 +235,7 @@ def _both(monkeypatch, app_loop, scenario, **market):
 
 def _runner(transport, token=h.PIPE_TOK):
     return DeterministicSkillRunner(base_url=BASE, token=token, strategy_context=h.public_ctx(),
-                                    session_date=h.SESSION, timeout=5.0, extractor=None, transport=transport)
+                                    session_date=h.SESSION, timeout=5.0, transport=transport)
 
 
 def test_fixed_id_rerun_409_identical(golden_env, monkeypatch, app_loop):

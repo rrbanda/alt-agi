@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from alt_agi.main import app
 from alt_agi.pipeline import inprocess
 from alt_agi.pipeline.inprocess import CalledOnEventLoop, InProcessTimeout, InProcessTransport, NoEventLoop
-from alt_agi.pipeline.transport import HttpTransport, ShadowTransport, build_transport, run_recorder
+from alt_agi.pipeline.transport import HttpTransport, ShadowTransport, build_transport
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 from tests.golden import harness as h
 
@@ -148,7 +148,7 @@ def test_runner_skills_in_pool_threads_inprocess(env, app_loop, monkeypatch):
 
     def mk(c):
         return DeterministicSkillRunner(base_url="http://x", token=h.PIPE_TOK, strategy_context=c,
-                                        session_date=h.SESSION, timeout=10.0, extractor=None,
+                                        session_date=h.SESSION, timeout=10.0,
                                         transport=InProcessTransport(h.PIPE_TOK, loop=app_loop, timeout=10.0))
 
     pub, paper = mk({**ctx, "source_type": "PUBLIC_OBSERVATION"}), mk(ctx)
@@ -208,33 +208,14 @@ async def test_runner_reads_shadow_compares(env, monkeypatch):
 
 def test_build_transport_modes(monkeypatch, app_loop):
     from alt_agi.config import settings
-    from alt_agi.extractors.recorder import HttpRunRecorder, TransportRunRecorder
 
     assert isinstance(build_transport("http://a", "t"), HttpTransport)          # default: http
     assert settings.PIPELINE_TRANSPORT == "http"
     assert isinstance(build_transport("http://a", "t", mode="inprocess", loop=app_loop), InProcessTransport)
     assert isinstance(build_transport("http://a", "t", mode="both", loop=app_loop), ShadowTransport)
-    assert isinstance(run_recorder("http://a", "t"), HttpRunRecorder)
-    monkeypatch.setattr(settings, "PIPELINE_TRANSPORT", "inprocess")
-    assert isinstance(run_recorder("http://a", "t"), TransportRunRecorder)
     monkeypatch.setattr(settings, "PIPELINE_TRANSPORT", "bogus")
     with pytest.raises(ValueError, match="PIPELINE_TRANSPORT"):
         build_transport("http://a", "t")
-
-
-def test_extractor_run_recorder_inprocess(env, app_loop):
-    from alt_agi.extractors.recorder import TransportRunRecorder
-
-    rec = TransportRunRecorder(InProcessTransport(h.PIPE_TOK, loop=app_loop))
-    row = {"run_id": "run-0001", "task": "catalyst_classification", "task_version": "1", "prompt_sha256": "a" * 64,
-           "model": "m", "provider": "openai", "params": {}, "input_digest": "b" * 64, "input": {},
-           "raw_response": "{}", "parsed": {"x": 1}, "valid": True, "error": None, "latency_ms": 5,
-           "intelligence_id": None}
-    assert rec.record(row) is True
-    assert rec.record({**row, "parsed": {"x": 2}}) is False        # 409 conflict
-    assert rec.record({**row, "run_id": "x"}) is False             # 422 (run_id too short)
-    hermes = TransportRunRecorder(InProcessTransport(h.HERMES_TOK, loop=app_loop))
-    assert hermes.record({**row, "run_id": "run-0002"}) is False   # agents may not record runs
 
 
 # ── drift: in-process query models == the routers' Query(...) parameters ─────

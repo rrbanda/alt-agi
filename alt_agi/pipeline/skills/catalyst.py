@@ -1,14 +1,13 @@
 """catalyst-research: the strategy-scoped CatalystAssessment for a symbol set.
 
 fetch (existing record, SEC EDGAR filings per symbol, optional Marketaux news) →
-compute (per-symbol catalyst item, pure) → shadow LLM annotation (optional, fail open)
-→ publish (fixed per-session/symbol-set id, ``<id>-r<ts>`` on an expired conflict).
+compute (per-symbol catalyst item, pure, no LLM) → publish (fixed per-session/symbol-set
+id, ``<id>-r<ts>`` on an expired conflict).
 """
 
 from __future__ import annotations
 
 import hashlib
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -77,7 +76,7 @@ def catalyst_item(
         "status": status,
         "category": mapped_category,
         "catalyst_type": catalyst_type,
-        # confidence score from Nemotron Decision model (1.0 = keyword fallback, no discrimination)
+        # 1.0 = keyword classification (no discrimination); capped for single-leg NONE_FOUND
         "catalyst_confidence": round(catalyst_confidence, 4),
         "publication_time": None,
         "availability_time": None,
@@ -248,7 +247,7 @@ def annotate_news_shadow(
         sym = item["symbol"]
         articles = by_symbol.get(sym, [])
         filings = (symbol_data.get(sym) or {}).get("filings", [])
-        shadow_type, _conf = classify_catalyst_type(filings, articles, run.session_dt, symbol=sym)
+        shadow_type, _conf = classify_catalyst_type(filings, articles, run.session_dt)
         decided = item.get("catalyst_type") or "NONE"
         item.update(
             {
@@ -275,12 +274,9 @@ class CatalystRun:
     session_dt: datetime
     now: datetime
     news: NewsLeg
-    nemotron: Any = None
-    nemotron_threshold: float = 0.75
     evidence: list[dict] = field(default_factory=list)
     catalysts: list[dict] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
-    extractor_inputs: dict[str, tuple[list[dict], list[dict]]] = field(default_factory=dict)
     none_found_single_leg: list[str] = field(default_factory=list)
     news_shadow: dict[str, int] | None = None  # annotated / differs counts (None = not run)
 
@@ -329,15 +325,7 @@ def _findings(run: CatalystRun, sym: str, filings: list[dict], edgar_failed: boo
     articles = run.news.by_symbol.get(sym, [])
     post_earnings = _post_earnings_8ks(filings, run.session_dt, run.session_date)
     recent_filings = _recent_filings(filings, run.session_date)
-    # (type, confidence): 1.0 for keyword fallback, the Nemotron probability otherwise.
-    catalyst_type, confidence = classify_catalyst_type(
-        filings,
-        articles,
-        run.session_dt,
-        symbol=sym,
-        nemotron=run.nemotron,
-        confidence_threshold=run.nemotron_threshold,
-    )
+    catalyst_type, confidence = classify_catalyst_type(filings, articles, run.session_dt)
     ev_id = f"ev-edgar-{sym.lower()}-{run.session_date}"
     return SymbolFindings(sym, ev_id, articles, recent_filings, post_earnings, catalyst_type, confidence, edgar_failed)
 
@@ -393,8 +381,6 @@ def _negative_item(f: SymbolFindings) -> dict[str, Any]:
 
 def _positive_item(f: SymbolFindings) -> dict[str, Any]:
     desc_parts = [f"catalyst_type={f.catalyst_type}"]
-    if f.confidence < 1.0:
-        desc_parts.append(f"nemotron_confidence={f.confidence:.3f}")
     if f.recent_filings:
         rf = f.recent_filings[0]
         desc_parts.append(f"SEC {rf.get('form')} filed {rf.get('filed_at')} (accession {rf.get('accession_no')})")
@@ -463,7 +449,6 @@ def assess_symbol(run: CatalystRun, sym: str, data: dict[str, Any]) -> None:
     for err in data.get("data_errors") or []:
         run.limitations.append(f"{sym}: {err.get('message')}")
     sym_articles = run.news.by_symbol.get(sym, [])
-    run.extractor_inputs[sym] = (filings, sym_articles)
     if not data.get("available", False) and not sym_articles:
         run.limitations.append(
             f"{sym}: SEC EDGAR unavailable and no news — {data.get('limitations', ['unknown error'])}"
@@ -478,48 +463,6 @@ def assess_symbol(run: CatalystRun, sym: str, data: dict[str, Any]) -> None:
 # ── record ───────────────────────────────────────────────────────────────────
 
 
-def annotate_with_extractor(
-    rt: DeterministicSkillRunner,
-    catalysts: list[dict[str, Any]],
-    inputs: dict[str, tuple[list[dict], list[dict]]],
-    as_of: datetime,
-    record_id: str,
-) -> dict[str, Any]:
-    """Shadow LLM labels on catalyst items (adds llm_* keys only; fail open).
-
-    Never alters status/catalyst_type/catalyst_confidence, which drive the
-    deterministic ranking boost. Bounded by EXTRACTOR_BUDGET_SECONDS and the
-    pipeline circuit-breaker deadline.
-    """
-    if rt._extractor is None:
-        return {}
-    from alt_agi.config import settings as _settings  # noqa: PLC0415
-    from alt_agi.extractors.pipeline_hook import annotate_catalysts  # noqa: PLC0415
-
-    budget = _settings.EXTRACTOR_BUDGET_SECONDS
-    if rt._deadline is not None:
-        # Leave headroom to publish the deterministic record before the breaker trips.
-        budget = min(budget, max(0.0, rt._deadline - time.monotonic() - 5.0))
-    try:
-        return annotate_catalysts(
-            rt._extractor,
-            catalysts,
-            inputs,
-            as_of,
-            record_id,
-            task_names=[t.strip() for t in _settings.EXTRACTOR_PIPELINE_TASKS.split(",") if t.strip()],
-            budget_seconds=budget,
-            max_concurrency=_settings.EXTRACTOR_MAX_CONCURRENCY,
-        )
-    except Exception as exc:
-        logger.warning("pipeline: extractor annotation failed (deterministic unaffected): %s", exc)
-        return {
-            "limitations": [f"LLM_EXTRACTOR_ERROR: {type(exc).__name__} — shadow labels omitted"],
-            "annotated": 0,
-            "runs": 0,
-        }
-
-
 @dataclass
 class CatalystRecordSpec:
     """The record-level inputs besides the per-symbol output in ``CatalystRun``."""
@@ -528,22 +471,14 @@ class CatalystRecordSpec:
     symbols: list[str]
     context: dict[str, Any]
     supersedes_id: str | None
-    nemotron_used: bool
-    extractor_summary: dict[str, Any] | None  # None → no extractor configured
 
 
 def _catalyst_metrics(run: CatalystRun, spec: CatalystRecordSpec, counts: dict[str, int]) -> dict[str, Any]:
-    shadow = spec.extractor_summary
     return {
         "symbols_researched": len(spec.symbols),
         "confirmed": counts["CONFIRMED"],
         "conflicting": counts["CONFLICTING"],
         "none_found": counts["NONE_FOUND"],
-        **(
-            {"llm_shadow_annotated": shadow["annotated"], "llm_shadow_runs": shadow["runs"]}
-            if shadow is not None
-            else {}
-        ),
         **(
             {"news_shadow_annotated": run.news_shadow["annotated"], "news_shadow_differs": run.news_shadow["differs"]}
             if run.news_shadow is not None
@@ -552,19 +487,12 @@ def _catalyst_metrics(run: CatalystRun, spec: CatalystRecordSpec, counts: dict[s
     }
 
 
-def _catalyst_limitations(run: CatalystRun, nemotron_used: bool) -> list[str]:
+def _catalyst_limitations(run: CatalystRun) -> list[str]:
     return run.limitations + [
         "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
         "EARNINGS_PROXIMITY: 4-calendar-day window is conservative; actual earnings date may differ",
-        (
-            "NEMOTRON_DECISION: catalyst_type classified by Nemotron 3.5 Decision; "
-            "confidence scores in catalyst_confidence field"
-        )
-        if nemotron_used
-        else (
-            "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP; "
-            "set ALT_AGI_PIPELINE_NEMOTRON_URL for Decision model classification"
-        ),
+        "KEYWORD_MATCH: deterministic keyword / 8-K item classification "
+        "(LLM review is the agent tier's catalyst-review)",
         "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only",
     ]
 
@@ -579,7 +507,7 @@ def build_catalyst_record(run: CatalystRun, spec: CatalystRecordSpec) -> dict[st
         "producer_run_id": producer_run_id(run.session_date),
         "skill_name": "catalyst-research",
         "skill_version": "1.0.0",
-        "model_id": "nemotron-assisted" if spec.nemotron_used else "deterministic",
+        "model_id": "deterministic",
         "context": spec.context,
         "input_snapshot_ids": [],
         "as_of": isoformat(run.now),
@@ -604,7 +532,7 @@ def build_catalyst_record(run: CatalystRun, spec: CatalystRecordSpec) -> dict[st
             f"Source: SEC EDGAR 8-K/10-Q (past {FILING_WINDOW_SESSIONS} trading days). "
             f"Keyword classification (deterministic; agent-tier reviews are advisory only)."
         ),
-        "limitations": _catalyst_limitations(run, spec.nemotron_used),
+        "limitations": _catalyst_limitations(run),
     }
 
 
@@ -616,7 +544,7 @@ def run_catalyst_research(rt: DeterministicSkillRunner, symbols: list[str]) -> d
 
     8-K Item 2.02 accepted between the prior close and the open → CONFIRMED EARNINGS.
     Offering / bearish news → CONFLICTING. No LLM — classifies from filing items,
-    recency and keywords (Nemotron Decision when configured).
+    recency and keywords.
     """
     logger.info("pipeline: running catalyst-research symbols=%s session=%s", symbols, rt._session_date)
     now = rt.now()
@@ -626,9 +554,7 @@ def run_catalyst_research(rt: DeterministicSkillRunner, symbols: list[str]) -> d
     symbol_data = fetch_filings(rt, symbols)
     session_dt = datetime.strptime(rt._session_date, SESSION_DATE_FMT).replace(tzinfo=UTC)
     news = fetch_news(symbols, session_dt)
-    run = CatalystRun(
-        rt._session_date, session_dt, now, news, rt._nemotron, rt._nemotron_threshold, limitations=news.limitations
-    )
+    run = CatalystRun(rt._session_date, session_dt, now, news, limitations=news.limitations)
     for sym in symbols:
         assess_symbol(run, sym, symbol_data.get(sym, {}))
     if run.none_found_single_leg:
@@ -651,15 +577,11 @@ def run_catalyst_research(rt: DeterministicSkillRunner, symbols: list[str]) -> d
                 "NEWS_SHADOW: news_shadow_* fields classify the Yahoo headline RSS fallback with the "
                 "filings; NOT used for status, catalyst_type or ranking boost until promoted"
             )
-    extractor_summary = rt._annotate_with_extractor(run.catalysts, run.extractor_inputs, now, record_id)
-    run.limitations.extend(extractor_summary.get("limitations", []))
     spec = CatalystRecordSpec(
         record_id=record_id,
         symbols=symbols,
         context=rt._ctx,
         supersedes_id=supersedes_id,
-        nemotron_used=bool(rt._nemotron and rt._nemotron.available()),
-        extractor_summary=extractor_summary if rt._extractor is not None else None,
     )
     record = build_catalyst_record(run, spec)
     result = rt._publish_fixed_id(record)

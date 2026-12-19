@@ -32,7 +32,6 @@ import httpx
 
 from alt_agi import observability
 from alt_agi.config import settings
-from alt_agi.extractors.recorder import HttpRunRecorder, RunRecorder, TransportRunRecorder
 from alt_agi.pipeline.inprocess import InProcessTransport, Reply, route_template
 
 logger = logging.getLogger("alt_agi.pipeline.deterministic")
@@ -109,7 +108,7 @@ class ShadowTransport:
     * ``POST /v1/intelligence`` is never sent twice: the in-process *preflight*
       (every publish rule, no write) runs first and its predicted outcome (status,
       ``created``/``intelligence_id`` or the error body) is compared with HTTP's.
-    * Anything else (``POST /v1/extractors/runs``) goes over HTTP only.
+    * Any other POST goes over HTTP only.
     The shadow side can never fail or slow-fail the pipeline beyond its own timeout."""
 
     def __init__(self, primary: HttpTransport, shadow: InProcessTransport) -> None:
@@ -225,16 +224,6 @@ def build_transport(
     if mode == "inprocess":
         return inproc
     return ShadowTransport(HttpTransport(base_url, token, timeout), inproc)
-
-
-def run_recorder(base_url: str, token: str) -> RunRecorder:
-    """Where the pipeline's extractor records its runs (POST /v1/extractors/runs).
-
-    ``inprocess``: through the in-process transport. ``http`` and ``both``: over HTTP
-    (the recorder writes, so the shadow mode does not mirror it)."""
-    if transport_mode() == "inprocess":
-        return TransportRunRecorder(InProcessTransport(token, loop=_running_loop(), timeout=5.0))
-    return HttpRunRecorder(base_url, token)
 
 
 # ── async reads from the pipeline's own jobs (runner.py, on the event loop) ───────

@@ -102,7 +102,7 @@ See [Backup and restore](../deployment/backup-restore.md).
 | `ALT_AGI_INTEL_RETENTION_DAYS` | `int` | `90` | Intelligence records older than this are eligible for purge via `POST /v1/db/purge`. | Lower to reduce disk use; raise to extend history. |
 | `ALT_AGI_SNAPSHOT_RETENTION_DAYS` | `int` | `90` | Snapshots older than this are eligible for purge. | Same as intel retention in most deployments. |
 | `ALT_AGI_FIXTURE_RETENTION_DAYS` | `int` | `7` | `SYNTHETIC_FIXTURE` and `QUARANTINED_FIXTURE` records older than this are purged. | Leave at default; fixture data is cheap and short-lived. |
-| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `int` | `90` | Finished `agent_runs` (with their `agent_evidence`) and `extractor_runs` older than this are purged; runs cited by open/escalated findings are kept. `0` disables. | |
+| `ALT_AGI_AGENT_AUDIT_RETENTION_DAYS` | `int` | `90` | Finished `agent_runs` (with their `agent_evidence`) and historical `extractor_runs` older than this are purged; runs cited by open/escalated findings are kept. `0` disables. | |
 | `ALT_AGI_ALERT_EVENT_RETENTION_DAYS` | `int` | `30` | `ops_alert_events` (every alert notification) older than this are purged. `0` = keep. | |
 | `ALT_AGI_ALERT_RESOLVED_RETENTION_DAYS` | `int` | `30` | Resolved `ops_alerts` older than this are purged (firing alerts and the heartbeat never). `0` = keep. | |
 | `ALT_AGI_DB_VOLUME_SIZE_BYTES` | `int` | `0` | Size of the volume holding `DB_PATH` for `altagi_db_volume_size_bytes` and the "DB file > 80% of volume" alert. `0` = the filesystem's total size. | Set when the DB volume is a quota on a larger filesystem. |
@@ -121,30 +121,19 @@ See [Backup and restore](../deployment/backup-restore.md).
 | `ALT_AGI_PIPELINE_EXECUTOR_WORKERS` | `int` | `4` | Dedicated thread pool for pipeline skill execution (hung provider calls never block API handlers). | Rarely. |
 | `ALT_AGI_PIPELINE_TRANSPORT` | `http \| inprocess \| both` | `http` | How the pipeline reaches alt-agi's own use cases. `http`: REST over `ALT_AGI_API_URL` with the pipeline token. `inprocess`: the same services called directly as the principal the pipeline token authenticates to (same validation, provenance, isolation, supersession, digests, scope and rate-limit rules; no network hop). `both`: shadow — HTTP stays authoritative, reads/analytics are mirrored in-process and publishes are preflighted in-process (never written twice); differences are logged and counted in `altagi_pipeline_transport_mismatches_total`. | Run `both` for a few sessions; switch to `inprocess` once the mismatch counter stays 0. |
 | `ALT_AGI_PIPELINE_ENVIRONMENTS` | `str` | `paper` | Comma list (`paper`, `live`) of environments whose CANDIDATES snapshots the pipeline polls. | Add `live` only when the pipeline principal's token may read live. |
-| `ALT_AGI_PIPELINE_NEMOTRON_URL` | `str` | `""` | Base URL for Nemotron 3.5 Decision 8B model (catalyst classification). Empty = keyword fallback. | Set when you have a Nemotron inference endpoint available. |
-| `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD` | `float` | `0.75` | Minimum Nemotron confidence for its decision to override keyword classification. | Lower to prefer Nemotron; raise to prefer keyword matching. |
 
 ---
 
-## LLM extractors (shadow features)
+## Retired settings (accepted and ignored)
 
-Schema-constrained classification of point-in-time text, recorded as `llm_*` shadow fields on catalyst items. Never changes deterministic status, `catalyst_type` or ranking boost. See [Extractors](../concepts/extractors.md).
-
-| Variable | Type | Default | Description | When to set |
-|---|---|---|---|---|
-| `ALT_AGI_EXTRACTOR_ENABLED` | `bool` | `false` | Run extractors inside catalyst research. | Only after an evaluation report exists for the configured model + prompt hash. |
-| `ALT_AGI_EXTRACTOR_PROVIDER` | `str` | `openai` | `openai` (any OpenAI-compatible endpoint) or `nemotron` (Decision model). | |
-| `ALT_AGI_EXTRACTOR_URL` | `str` | `""` | Base URL (e.g. `https://host/v1`). `nemotron` falls back to `ALT_AGI_PIPELINE_NEMOTRON_URL`. | |
-| `ALT_AGI_EXTRACTOR_API_KEY` | `str` | `""` | Bearer token for the endpoint. Never logged or recorded. | |
-| `ALT_AGI_EXTRACTOR_MODEL` | `str` | `""` | Pinned model id/version. Avoid floating aliases. | |
-| `ALT_AGI_EXTRACTOR_TIMEOUT` | `float` | `8.0` | Hard wall-clock timeout per call (seconds). | |
-| `ALT_AGI_EXTRACTOR_RESPONSE_FORMAT` | `str` | `json_schema` | `json_schema` (strict), `json_object`, or `none` for endpoints without structured output. | |
-| `ALT_AGI_EXTRACTOR_SEED` | `int` | `7` | Fixed seed sent where supported. | |
-| `ALT_AGI_EXTRACTOR_MAX_TOKENS` | `int` | `600` | Reply token cap. | |
-| `ALT_AGI_EXTRACTOR_BUDGET_SECONDS` | `float` | `20.0` | Total wall-clock per catalyst-research run (also capped by the pipeline deadline). | |
-| `ALT_AGI_EXTRACTOR_MAX_CONCURRENCY` | `int` | `4` | Parallel extractor calls. | |
-| `ALT_AGI_EXTRACTOR_PIPELINE_TASKS` | `str` | `catalyst_classification,dilution_detection` | Tasks run per symbol. | |
-| `ALT_AGI_EXTRACTOR_CACHE_TTL_SECONDS` | `int` | `43200` | Reuse a valid result for byte-identical inputs. | |
+alt-agi makes no direct LLM calls: LLM work runs in the agent harness (Hermes; catalyst
+judgment is the `catalyst-review` skill). The former shadow LLM extractor settings
+(`ALT_AGI_EXTRACTOR_*`) and the Nemotron Decision catalyst classifier settings
+(`ALT_AGI_PIPELINE_NEMOTRON_URL`, `ALT_AGI_PIPELINE_NEMOTRON_CONFIDENCE_THRESHOLD`) were
+removed, as were `ALT_AGI_AGENT_DAILY_TOKEN_BUDGET` / `ALT_AGI_AGENT_MAX_TOKENS_PER_RUN`.
+They are still accepted so existing deployments keep starting; startup logs a note when
+one is set (`alt_agi/config/retired.py`). Historical `extractor_runs` rows are kept and
+aged out by the `agent_audit` purge category.
 
 ---
 

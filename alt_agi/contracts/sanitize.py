@@ -4,8 +4,7 @@ rendered somewhere it could be mistaken for structure or instructions.
 Pure functions (stdlib only), so every layer may use them:
 
 * ``normalize_untrusted`` — NFKC fold, drop control / zero-width / format characters,
-  collapse whitespace, truncate. Extractor inputs (news / filing text) before a model
-  sees them.
+  collapse whitespace, truncate (news / filing text before anything renders it).
 * ``redact_instructions`` — replace instruction-like spans (``ignore previous
   instructions``, role markers, fake delimiters, output-schema tokens) with
   ``REDACTION`` and report whether anything matched.
@@ -17,7 +16,7 @@ Pure functions (stdlib only), so every layer may use them:
   comment (or hidden marker) can be opened.
 
 Each function reproduces the exact output of the implementation it replaced
-(``extractors.sanitize._normalize`` / ``redact_instructions``,
+(the former extractor-input ``_normalize`` / ``redact_instructions``,
 ``services.copilot_requests.sanitize_request_text``, ``agent_tier.escalation.neutralise``);
 those names remain as thin wrappers. tests/unit/test_sanitize_characterization.py pins it.
 """

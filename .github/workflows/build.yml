@@ -54,7 +54,7 @@ jobs:
         run: uv sync --frozen
       - name: Run tests (random order, coverage floor from pyproject)
         run: >-
-          uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/eval tests/golden
+          uv run pytest tests/unit tests/contract tests/integration tests/workflows tests/golden
           -q -p randomly --cov=alt_agi --cov-report=term --cov-fail-under=89
         env:
           PYTHONPATH: vendor

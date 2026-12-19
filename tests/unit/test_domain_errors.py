@@ -18,7 +18,6 @@ from alt_agi.contracts.errors import (
     ServiceUnavailable,
     ValidationFailed,
 )
-from alt_agi.extractors.store import ExtractorRunConflict
 from alt_agi.storage.duckdb_repositories import ConflictError
 from alt_agi.storage.experiment_loop import LifecycleError
 
@@ -34,7 +33,6 @@ CASES = [
     (ConflictError("rid", "Snapshot 'rid' exists with different content"), 409),
     (ConflictError("rid"), 409),
     (LifecycleError("status is QUEUED, expected PR_OPENED"), 409),
-    (ExtractorRunConflict("run_id 'r' already recorded with different content"), 409),
 ]
 
 

@@ -90,7 +90,7 @@ def test_catalyst_research_rerun_after_expiry_supersedes_instead_of_409(client):
     ids = []
     for t in (t1, t2):
         r = DeterministicSkillRunner(base_url="http://test", token="t", strategy_context=_ctx(),
-                                     session_date=SESSION, extractor=None)
+                                     session_date=SESSION)
         _wire(r, client, other_get)
         with patch("alt_agi.pipeline.deterministic._now_utc", return_value=t), \
              patch("alt_agi.adapters.marketaux.MarketauxAdapter.news_for_symbols_sync",

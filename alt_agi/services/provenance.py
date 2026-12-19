@@ -14,8 +14,8 @@
    other principal (worker, researcher, agent, even admin) gets 403: these records are
    shared with every strategy / consumed by the ORB worker, so they must come from the
    pipeline's identity. Operators correct a bad record by quarantining it.
-5. Agent principals never write observations: POST /v1/snapshots and
-   POST /v1/extractors/runs return 403 for them (``forbid_agent_principal``). Agent
+5. Agent principals never write observations: POST /v1/snapshots returns 403 for
+   them (``forbid_agent_principal``). Agent
    inputs are read from snapshots the backend / pipeline recorded.
 6. Only agent principals may cite an alt-agi agent run id (``agr_…`` or the currently
    active run) as producer_run_id — another principal cannot borrow the agent's run.

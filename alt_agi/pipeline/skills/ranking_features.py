@@ -216,9 +216,8 @@ def catalyst_signals(
 ) -> tuple[dict[str, float], dict[str, str], dict[str, list[str]]]:
     """(boost, catalyst_type, evidence_ids) per symbol from the CatalystAssessment.
 
-    catalyst_confidence=1.0 for keyword-classified items (backward compatible);
-    Nemotron-classified items carry the actual probability. The base boost is multiplied,
-    so a 0.61-confidence EARNINGS_SURPRISE earns proportionally less than 0.998."""
+    catalyst_confidence is 1.0 for keyword-classified items (lower only for capped
+    single-leg NONE_FOUND items). The base boost is multiplied by it."""
     boosts: dict[str, float] = {}
     types: dict[str, str] = {}
     evidence_ids: dict[str, list[str]] = {}

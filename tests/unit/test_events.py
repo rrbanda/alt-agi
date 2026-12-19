@@ -216,7 +216,6 @@ async def test_pipeline_events_carry_snapshot_environment(monkeypatch):
     from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 
     monkeypatch.setattr(settings, "AGENT_URL", "")
-    monkeypatch.setattr(settings, "PIPELINE_NEMOTRON_URL", "")
     runner_mod.shutdown_executor()
     snap = {"snapshot_id": "snap-live-1", "content_digest": "abcdef0123456789",
             "context": {"strategy_id": "ALT-ORB-LIVE", "environment": "live", "source_type": "LIVE_ACTUAL"},

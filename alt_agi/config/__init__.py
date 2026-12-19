@@ -9,13 +9,12 @@ before the split. The groups only organise the definitions:
     storage      DuckDB file, backups, scheduled purge, retention windows
     ops          ops-alert lifecycle
     providers    alt-backend reader, Marketaux / SEC / BLS / Yahoo / Polymarket, vetoes
-    extractors   LLM extractors (shadow features)
     pipeline     deterministic pre-session pipeline
     agent        advisory agent tier, MCP, evidence ledger, escalation, value, copilot
     experiments  experiment-loop evaluation plan and limits
 
 Secrets (API_TOKEN, API_TOKENS, PIPELINE_API_TOKEN, BACKEND_READ_TOKEN, MARKETAUX_API_TOKEN,
-AGENT_API_KEY, EXTRACTOR_API_KEY) are ``SecretStr``: ``repr(settings)``, ``model_dump()``
+AGENT_API_KEY) are ``SecretStr``: ``repr(settings)``, ``model_dump()``
 and log lines show ``**********``; call sites read them with ``.get_secret_value()``.
 """
 
@@ -30,7 +29,6 @@ from alt_agi.config.agent import AgentSettings
 from alt_agi.config._types import secret_value
 from alt_agi.config.auth import AuthSettings
 from alt_agi.config.experiments import ExperimentSettings
-from alt_agi.config.extractors import ExtractorSettings
 from alt_agi.config.ops import OpsSettings
 from alt_agi.config.pipeline import PipelineSettings
 from alt_agi.config.providers import ProviderSettings
@@ -63,7 +61,6 @@ GROUPS: dict[str, type[BaseModel]] = {
     "storage": StorageSettings,
     "ops": OpsSettings,
     "providers": ProviderSettings,
-    "extractors": ExtractorSettings,
     "pipeline": PipelineSettings,
     "agent": AgentSettings,
     "experiments": ExperimentSettings,
@@ -76,7 +73,6 @@ class Settings(
     StorageSettings,
     OpsSettings,
     ProviderSettings,
-    ExtractorSettings,
     PipelineSettings,
     AgentSettings,
     ExperimentSettings,

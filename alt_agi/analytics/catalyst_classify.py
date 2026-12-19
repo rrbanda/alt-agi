@@ -1,8 +1,5 @@
-"""Catalyst classification (pure): SEC filing recency / item rules, the keyword
-taxonomy and the optional Nemotron Decision classifier (falls back to keywords).
-
-Used by the deterministic pipeline (pipeline/skills/catalyst.py) and by the extractor
-evaluation baseline (extractors/evaluation.py)."""
+"""Catalyst classification (pure): SEC filing recency / item rules and the keyword
+taxonomy. Used by the deterministic pipeline (pipeline/skills/catalyst.py)."""
 
 from __future__ import annotations
 
@@ -11,11 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import logging
 from zoneinfo import ZoneInfo
-
-# Logged under the deterministic pipeline's logger (where this classifier runs).
-logger = logging.getLogger("alt_agi.pipeline.deterministic")
 
 SESSION_DATE_FMT = "%Y-%m-%d"
 ET_TZ = ZoneInfo("America/New_York")
@@ -264,62 +257,6 @@ class FilingFlags:
         )
 
 
-def _filing_lines(filings: list[dict]) -> list[str]:
-    lines = []
-    for f in filings[:3]:
-        desc = f.get("description") or f.get("form", "?")
-        lines.append(f"- {f.get('form', '?')} filed {f.get('filed_at', '?')}: {desc[:300]}")
-    return lines
-
-
-def _article_lines(articles: list[dict]) -> list[str]:
-    lines = []
-    for a in articles[:5]:
-        title = (a.get("title") or "").strip()
-        desc = (a.get("description") or "").strip()[:200]
-        if title:
-            lines.append(f"- {title}: {desc}" if desc else f"- {title}")
-    return lines
-
-
-def _nemotron_state(filings: list[dict], articles: list[dict], symbol: str) -> str:
-    filing_lines, article_lines = _filing_lines(filings), _article_lines(articles)
-    state_parts = []
-    if symbol:
-        state_parts.append(f"Symbol: {symbol}")
-    if filing_lines:
-        state_parts.append("SEC filings (past 5 days):\n" + "\n".join(filing_lines))
-    if article_lines:
-        state_parts.append("News headlines (past 24h):\n" + "\n".join(article_lines))
-    return "\n\n".join(state_parts)
-
-
-def _nemotron_classify(
-    nemotron: Any, filings: list[dict], articles: list[dict], symbol: str, confidence_threshold: float
-) -> tuple[str, float] | None:
-    """The Decision model's label when it meets the threshold, else None (→ keywords)."""
-    answers = nemotron.decide(
-        _nemotron_state(filings, articles, symbol),
-        {
-            "catalyst_type": {
-                "instructions": "What type of catalyst is this?",
-                "criteria": dict.fromkeys(_CATALYST_TYPE_OPTIONS),
-            },
-        },
-    )
-    result = answers.get("catalyst_type") if answers else None
-    if result and result.meets_threshold(confidence_threshold) and result.label in _CATALYST_TYPE_OPTIONS:
-        logger.debug(
-            "nemotron-decision: catalyst_type=%s confidence=%.3f symbol=%s",
-            result.label,
-            result.confidence,
-            symbol,
-        )
-        return result.label, result.confidence
-    logger.debug("nemotron-decision: low confidence or no result — falling back to keywords symbol=%s", symbol)
-    return None
-
-
 def _negative_type(articles: list[dict], all_text: str) -> str | None:
     """Dilution or bearish news dominates any positive tag for a long-only gap-up strategy."""
     if articles and _kw_match(all_text, _OFFERING_KEYWORDS):
@@ -361,24 +298,13 @@ def classify_catalyst_type(
     filings: list[dict],
     articles: list[dict],
     session_dt: datetime,
-    symbol: str = "",
-    nemotron: Any | None = None,
-    confidence_threshold: float = 0.75,
 ) -> tuple[str, float]:
-    """Classify the catalyst type from SEC filings and news articles.
+    """Classify the catalyst type from SEC filings and news articles (keywords / 8-K items).
 
-    Returns (catalyst_type, confidence) where:
-    - catalyst_type: one of EARNINGS_SURPRISE, ANALYST_ACTION, REGULATORY_EVENT,
-                     SECTOR_CATALYST, FILING_ONLY, NEWS_ONLY, NONE
-    - confidence: Nemotron probability when model available and meets threshold;
-                  1.0 for keyword-matched results (no discrimination available)
-
-    Decision model (Nemotron) is tried first when configured. Falls back to keyword
-    matching on low confidence, timeout, or any error — never blocks the pipeline.
+    Returns (catalyst_type, confidence) where catalyst_type is one of
+    ``CATALYST_BOOST_BY_TYPE`` and confidence is always 1.0 (keyword match, no
+    discrimination available). LLM judgment on catalysts is the agent tier's
+    catalyst-review skill, never this deterministic path.
     """
     flags = FilingFlags.of(filings, session_dt)
-    if nemotron is not None and nemotron.available() and (filings or articles):
-        decided = _nemotron_classify(nemotron, filings, articles, symbol, confidence_threshold)
-        if decided is not None:
-            return decided
     return _keyword_classify(flags, articles), 1.0

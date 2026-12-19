@@ -1,9 +1,9 @@
 {
-  "content_digest": "56f8d1cb6a74174ba95fc7f277b94c46cdd975c24c586df61b535dc2513a3898",
+  "content_digest": "e19ac68545ccea3b1811ceb734edace2ff1463ea0f8b11999754e03e0e2624d7",
   "produced_by": "pipeline",
   "record": {
     "as_of": "2026-12-16T14:36:10+00:00",
-    "content_digest": "56f8d1cb6a74174ba95fc7f277b94c46cdd975c24c586df61b535dc2513a3898",
+    "content_digest": "e19ac68545ccea3b1811ceb734edace2ff1463ea0f8b11999754e03e0e2624d7",
     "context": {
       "account_ref": "PA-GOLDEN",
       "config_digest": "cfg-golden-0001",
@@ -54,7 +54,7 @@
       "NEWS_NOT_ASSESSED: NONE_FOUND for JBL rests on SEC EDGAR only (no news provider) — catalyst_confidence capped at 0.5",
       "DETERMINISTIC: SEC EDGAR + Marketaux news (if configured) — no LLM analysis of content",
       "EARNINGS_PROXIMITY: 4-calendar-day window is conservative; actual earnings date may differ",
-      "KEYWORD_MATCH: catalyst_type classification uses keyword matching, not semantic NLP; set ALT_AGI_PIPELINE_NEMOTRON_URL for Decision model classification",
+      "KEYWORD_MATCH: deterministic keyword / 8-K item classification (LLM review is the agent tier's catalyst-review)",
       "NEWS_OPTIONAL: Marketaux news requires ALT_AGI_MARKETAUX_API_TOKEN; absent → EDGAR only"
     ],
     "metrics": {
