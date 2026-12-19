@@ -36,6 +36,8 @@ class AdvisoryKind(str, Enum):
     INCIDENT_NOTE = "INCIDENT_NOTE"
     # Same-day check of the premarket records before the open (skills/premarket-check).
     PREMARKET_CHECK = "PREMARKET_CHECK"
+    # Friday review of the strategy's week (skills/weekly-review).
+    WEEKLY_REVIEW = "WEEKLY_REVIEW"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).

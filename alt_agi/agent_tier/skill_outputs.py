@@ -67,6 +67,8 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # Same-day premarket check (Hermes cron ~08:50 ET): always publishes (missing records
     # are not_checked with their freshness status), never a no-op.
     "premarket-check": SkillSpec(kinds=("PREMARKET_CHECK",), scope="public"),
+    # Friday review of the week (Hermes cron): always publishes, never a no-op.
+    "weekly-review": SkillSpec(kinds=("WEEKLY_REVIEW",)),
     # Event-triggered (Hermes webhook → cron job): one note per alert, never a no-op.
     "alert-investigation": SkillSpec(kinds=("INCIDENT_NOTE",)),
     "regime-review": SkillSpec(

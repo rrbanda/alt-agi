@@ -18,6 +18,7 @@ EXPECTED_SKILLS = [
     "strategy-copilot",
     "alert-investigation",
     "premarket-check",
+    "weekly-review",
 ]
 
 
