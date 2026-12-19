@@ -173,13 +173,22 @@ def _agent_environment_problem(writers) -> str | None:
     if env not in ("paper", "live"):
         return f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}"
     public = settings.agent_public_principals
+    return _public_principal_problem(writers, public) or _account_principal_problem(
+        [e for e in writers if e.name not in public], env
+    )
+
+
+def _public_principal_problem(writers, public: frozenset[str]) -> str | None:
     leaky = sorted(e.name for e in writers if e.name in public and e.environments != frozenset({"public"}))
-    if leaky:
-        return (
-            f"public agent principal(s) {leaky} (ALT_AGI_AGENT_PUBLIC_PRINCIPALS) must have "
-            'environments ["public"] — the public profile must never read account data'
-        )
-    account = [e for e in writers if e.name not in public]
+    if not leaky:
+        return None
+    return (
+        f"public agent principal(s) {leaky} (ALT_AGI_AGENT_PUBLIC_PRINCIPALS) must have "
+        'environments ["public"] — the public profile must never read account data'
+    )
+
+
+def _account_principal_problem(account, env: str) -> str | None:
     if not account:
         return (
             "no non-public agent principal with write scope — account runs (session-debrief, "
