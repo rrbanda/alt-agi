@@ -54,3 +54,19 @@ An earlier alt-agi-side lesson loop (`propose_lesson`, a deterministic gate, del
 instructions) was retired on 2026-12-19 in favour of Hermes' native learning. Its tables
 (`agent_lessons`, `agent_lesson_deliveries`, migration 19) stay for history and age out with the
 agent-audit purge.
+
+## Hermes cron scanner
+
+Hermes scans every cron job before running it. The job prompt gets a strict set of
+injection and exfiltration patterns. The assembled prompt, meaning the prompt plus every
+loaded skill body, gets the unambiguous injection directives only. A match blocks the run
+(`last_status: error`, "prompt matches threat pattern"). Skill text must therefore
+*describe* injection attempts without quoting the classic directive phrases. On
+2026-12-19 the first production cron run was blocked because `altagi-context` quoted one
+as an example.
+
+- `tests/unit/test_hermes_cron_scanner.py` checks every job and skill against a copy of
+  the pinned Hermes v1.0.5 patterns. Re-copy them when bumping the Hermes image.
+- Authoritative check: run Hermes' own `cron.prompt_scan._scan_cron_prompt` /
+  `_scan_cron_skill_assembled` inside the pinned image against
+  `alt-agi export-hermes-config` output.
