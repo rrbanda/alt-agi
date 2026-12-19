@@ -28,6 +28,8 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_JOBS_FILE = _ROOT / "agent-profiles" / "hermes" / "altagi" / "cron-jobs.yaml"
 SKILLS_DIR = _ROOT / "skills"
 PROFILE_FILE = _ROOT / "agent-profiles" / "hermes" / "altagi" / "config.yaml"
+# Named Hermes profiles shipped with this release (exported to DEST/profiles/<name>/config.yaml).
+NAMED_PROFILES = {"altagi-public": _ROOT / "agent-profiles" / "hermes" / "altagi-public" / "config.yaml"}
 SHARED_SKILL = "altagi-context"
 
 PROMPT = (
@@ -59,6 +61,11 @@ class UnknownJobSkill(JobFileError):
         super().__init__(f"cron-jobs.yaml: job {name!r}: no skills/{skill}/SKILL.md")
 
 
+class UnknownJobProfile(JobFileError):
+    def __init__(self, name: str, profile: str) -> None:
+        super().__init__(f"cron-jobs.yaml: job {name!r}: unknown Hermes profile {profile!r} {sorted(NAMED_PROFILES)}")
+
+
 class DuplicateJobNames(JobFileError):
     def __init__(self) -> None:
         super().__init__("cron-jobs.yaml: duplicate job names")
@@ -72,6 +79,7 @@ class DesiredJob:
     prompt: str
     timezone: str
     event_only: bool = False  # paused: fired only by a Hermes webhook route
+    profile: str | None = None  # Hermes profile (None = the default / account profile)
 
     def body(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -100,7 +108,10 @@ def load_jobs(path: Path = DEFAULT_JOBS_FILE) -> list[DesiredJob]:
         event_only = bool(raw.get("event_only"))
         template = EVENT_PROMPT if event_only else PROMPT
         prompt = str(raw.get("prompt") or template.format(skill=skill, name=name))
-        out.append(DesiredJob(name, str(raw["schedule"]), (skill, SHARED_SKILL), prompt, tz, event_only))
+        profile = raw.get("profile")
+        if profile is not None and profile not in NAMED_PROFILES:
+            raise UnknownJobProfile(name, str(profile))
+        out.append(DesiredJob(name, str(raw["schedule"]), (skill, SHARED_SKILL), prompt, tz, event_only, profile))
     if len({j.name for j in out}) != len(out):
         raise DuplicateJobNames
     return out
@@ -139,23 +150,31 @@ def plan(desired: list[DesiredJob], live: list[dict[str, Any]], *, prune: bool) 
     return actions
 
 
+def _jobs_url(base: str, profile: str | None) -> str:
+    """The gateway's /api/jobs for ``profile`` (Hermes ``/p/<profile>/`` prefix routing)."""
+    return f"{base}/p/{profile}/api/jobs" if profile else f"{base}/api/jobs"
+
+
 def sync(base_url: str, api_key: str, *, jobs_file: Path = DEFAULT_JOBS_FILE, prune: bool, apply: bool) -> list:
-    """Compute (and with ``apply`` execute) the plan against the gateway's /api/jobs."""
+    """Compute (and with ``apply`` execute) the plan per Hermes profile; returns
+    [(profile, action, ref, body)]."""
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     base = base_url.rstrip("/")
+    desired = load_jobs(jobs_file)
+    out: list[tuple[str | None, str, str, Any]] = []
     with httpx.Client(timeout=20.0, headers=headers) as client:
-        resp = client.get(f"{base}/api/jobs", params={"include_disabled": "true"})
-        resp.raise_for_status()
-        actions = plan(load_jobs(jobs_file), resp.json().get("jobs") or [], prune=prune)
-        if apply:
+        for profile in [None, *NAMED_PROFILES]:
+            url = _jobs_url(base, profile)
+            resp = client.get(url, params={"include_disabled": "true"})
+            resp.raise_for_status()
+            mine = [j for j in desired if j.profile == profile]
+            actions = plan(mine, resp.json().get("jobs") or [], prune=prune)
             for action, ref, body in actions:
-                r = (
-                    client.post(f"{base}/api/jobs", json=body)
-                    if action == "create"
-                    else client.patch(f"{base}/api/jobs/{ref}", json=body)
-                )
-                r.raise_for_status()
-    return actions
+                if apply:
+                    r = client.post(url, json=body) if action == "create" else client.patch(f"{url}/{ref}", json=body)
+                    r.raise_for_status()
+                out.append((profile, action, ref, body))
+    return out
 
 
 def export_skills(dest: Path) -> list[str]:
@@ -173,8 +192,15 @@ def export_skills(dest: Path) -> list[str]:
 
 def export_hermes_config(dest: Path) -> dict[str, Any]:
     """Everything the Hermes pod needs from this release, so the deploy repo holds no agent
-    content: ``DEST/config.yaml`` (the profile, mounted read-only at /opt/data/config.yaml)
-    and ``DEST/skills/`` (the reviewed skills, mounted read-only at /opt/altagi-skills)."""
+    content: ``DEST/config.yaml`` (the default/account profile, mounted read-only at
+    /opt/data/config.yaml), ``DEST/profiles/<name>/config.yaml`` (named profiles, mounted at
+    /opt/data/profiles/<name>/config.yaml) and ``DEST/skills/`` (the reviewed skills, mounted
+    read-only at /opt/altagi-skills)."""
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PROFILE_FILE, dest / "config.yaml")
-    return {"config": str(dest / "config.yaml"), "skills": export_skills(dest / "skills")}
+    profiles = []
+    for name, src in NAMED_PROFILES.items():
+        (dest / "profiles" / name).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest / "profiles" / name / "config.yaml")
+        profiles.append(name)
+    return {"config": str(dest / "config.yaml"), "profiles": profiles, "skills": export_skills(dest / "skills")}

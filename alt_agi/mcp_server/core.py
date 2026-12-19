@@ -17,7 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 
 from alt_agi.agent_tier import publishing
-from alt_agi.agent_tier.learning import record_tool_failure
+from alt_agi.agent_tier.tool_failures import record_tool_failure
 from alt_agi.agent_tier.read_evidence import ReadEvidence, record_read, resolve_refs
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import AgentToolRefused
@@ -42,8 +42,8 @@ INSTRUCTIONS = (
 class AltAgiMCP(FastMCP):
     """FastMCP whose every tool call outcome passes through alt-agi: a failed call of an
     active agent run (argument validation, an alt-agi refusal, an HTTP error behind the
-    tool) is recorded in the tool-failure ledger (agent_tier/learning.py) and the agent sees
-    the failure id in the error text, so it can later cite it in ``propose_lesson``."""
+    tool) is recorded in the tool-failure ledger (agent_tier/tool_failures.py) and the agent sees
+    the failure id in the error text (telemetry: agent_tier/tool_failures.py)."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         try:
@@ -111,6 +111,8 @@ async def _call_raw(
     if auth:
         headers["Authorization"] = auth
     clean = {k: v for k, v in (params or {}).items() if v is not None}
+    if method == "GET":
+        clean = _public_only_reads(ctx, clean)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://alt-agi.internal", timeout=60.0
     ) as client:
@@ -120,6 +122,23 @@ async def _call_raw(
     except ValueError:
         data = {"raw": resp.text[:2000]}
     return resp.status_code, data
+
+
+def _public_only_reads(ctx: Context, params: dict[str, Any]) -> dict[str, Any]:
+    """A caller whose token cannot read the requested account environment (the public-only
+    principal of the altagi-public Hermes profile) reads without it: alt-agi then answers
+    with public records only (fail closed), instead of a 403 on every default-paper read."""
+    env = params.get("environment")
+    if env not in ("paper", "live"):
+        return params
+    from alt_agi.api.auth import authenticate  # noqa: PLC0415
+
+    token = _token(ctx).removeprefix("Bearer ")
+    principal = authenticate(token) if token and token != _token(ctx) else None
+    allowed = getattr(principal, "environments", None)
+    if allowed is None or env in allowed:
+        return params
+    return {k: v for k, v in params.items() if k != "environment"}
 
 
 async def _call(ctx: Context, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> Any:

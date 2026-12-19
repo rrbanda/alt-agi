@@ -228,17 +228,14 @@ Newly firing ops alerts are forwarded to the Hermes webhook route `altagi-alert`
 | `ALT_AGI_AGENT_ALERT_INVESTIGATION_SEVERITIES` | `str` | `critical` | Comma list of alert severities worth an agent investigation. | |
 | `ALT_AGI_AGENT_ALERT_INVESTIGATIONS_PER_DAY` | `int` | `3` | Daily cap of forwarded alerts (once per fingerprint per ET day). | |
 
-### Agent learning
+### Hermes memory and profiles
 
-Governed lessons from the agent's own tool errors ([Agent learning](../concepts/agent-learning.md)). Failed MCP tool calls of agent runs are always recorded; these settings govern what the agent may turn into lessons and what later runs receive.
+Learning is Hermes' own (memory, background review, agent-authored skills) in two profiles: `altagi` (account, the `hermes` principal) and `altagi-public` (the public-only `hermes-public` principal). See [Agent learning](../concepts/agent-learning.md).
 
 | Variable | Type | Default | Description | Production |
 |---|---|---|---|---|
-| `ALT_AGI_AGENT_LESSONS_ENABLED` | `bool` | `true` | `false`: `propose_lesson` is refused (`LESSONS_DISABLED`) and no lesson is delivered; failures are still recorded. | |
-| `ALT_AGI_AGENT_LESSONS_MAX_ACTIVE` | `int` | `12` | Active lessons in total (1–50); a proposal beyond it is refused (`LESSON_CAPACITY`). At most 2 per tool and 1 per failure signature. | |
-| `ALT_AGI_AGENT_LESSONS_MAX_PER_RUN` | `int` | `2` | Lessons one run may propose (1–5; `LESSON_RUN_LIMIT`). | |
-| `ALT_AGI_AGENT_LESSONS_MAX_CHARS` | `int` | `2200` | Character budget of the lessons block in a run's instructions (200–8000; Hermes' own `memory_char_limit` default). Lessons that do not fit are not delivered to that run. | |
-| `ALT_AGI_AGENT_LESSONS_EVAL_DELIVERIES` | `int` | `5` | Finished runs that must receive a lesson before it is judged; a lesson whose failure signature recurs at least as often as in the 30 days before it is then retired (`no_improvement`). | |
+| `ALT_AGI_AGENT_MEMORY_ENABLED` | `bool` | `true` | The Hermes profiles run with memory on: every run not begun by a public-profile principal counts as having seen non-public data (escalation redaction, proof-card hypothesis, leak guard). `false` = exposure from reads only. | Keep `true` while the profiles have memory on. |
+| `ALT_AGI_AGENT_PUBLIC_PRINCIPALS` | `str` | `hermes-public` | Agent principals of the public-only profile; their `ALT_AGI_API_TOKENS` entry must have `environments: ["public"]` (reads without one are answered with public data only). | Issue the token with `["public"]`. |
 
 ---
 

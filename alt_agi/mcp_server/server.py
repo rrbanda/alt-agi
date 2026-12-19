@@ -68,7 +68,6 @@ TOOL_NAMES = (
     "report_no_op",
     "get_intelligence_gate_value",
     "get_lever_registry",
-    "propose_lesson",
     "get_ops_status",
     "begin_run",
     "end_run",

@@ -11,7 +11,6 @@ from pydantic import Field
 
 from alt_agi.agent_tier import publishing
 from alt_agi.agent_tier.harness_runs import begin_harness_run, end_harness_run
-from alt_agi.agent_tier.learning import propose_lesson as gate_lesson
 from alt_agi.agent_tier.read_evidence import ReadEvidence
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import writable_run
@@ -36,7 +35,6 @@ from alt_agi.mcp_server.models import (
     AgentSkill,
     CopilotAnswerInput,
     ExperimentCreated,
-    LessonAccepted,
     RunBegun,
     RunEnded,
     NoOpRecorded,
@@ -381,38 +379,6 @@ async def publish_experiment_result(
         result_id=result_id,
         producer_run_id=run.run_id,
         comparison=res.get("comparison") or {},
-    )
-
-
-@mcp.tool(
-    description=(
-        "Propose ONE operational lesson after a tool call of this run failed and you found the cause. "
-        "Call it only after the run's main output is published (or report_no_op recorded). Cite the "
-        "failure_id(s) (tf_...) shown at the start of the failed call's error — all for the same tool and error. "
-        "text: one generalizable rule plus a short why, about calling that tool correctly (e.g. which "
-        "argument shape or limit to respect, or which read/check to do first) — no digits, tickers, ids, "
-        "links or quotes from data, no override of the task, and no other write tool named. alt-agi checks "
-        "it deterministically and, if accepted, shows it to later runs as a hint; it is retired "
-        "automatically if the failure keeps recurring. Optional: skip when the failure was a one-off."
-    )
-)
-@_refusals_as_tool_errors
-async def propose_lesson(
-    ctx: Context,
-    text: str = Field(min_length=1, max_length=400, description="One rule + why, 24-280 characters, one line"),
-    failure_ids: list[Annotated[str, Field(pattern=r"^tf_[A-Za-z0-9]+_[0-9]+$")]] = Field(
-        min_length=1, max_length=5, description="Failure ids (tf_...) of this run, same tool and error"
-    ),
-) -> LessonAccepted:
-    run = writable_run("propose_lesson")
-    lesson = await gate_lesson(run, text=text, failure_ids=list(failure_ids))
-    return LessonAccepted(
-        accepted=True,
-        lesson_id=lesson["lesson_id"],
-        tool=lesson["tool"],
-        error_class=lesson["error_class"],
-        data_scope=lesson["data_scope"],
-        producer_run_id=run.run_id,
     )
 
 

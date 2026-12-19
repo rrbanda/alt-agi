@@ -1,0 +1,163 @@
+# Hermes profile `altagi-public` — the alt-agi agent tier's PUBLIC-scope runs
+# (premarket-check, regime-review, catalyst-review). Same hardening as the account profile
+# (agent-profiles/hermes/altagi/config.yaml); differences: the MCP token
+# (ALT_AGI_HERMES_PUBLIC_TOKEN = the public-only `hermes-public` principal) and no webhook routes.
+# Exported by `alt-agi export-hermes-config` to profiles/altagi-public/config.yaml.
+# Hermes profile for the alt-agi advisory agent tier.
+#
+# Mounted read-only as $HERMES_HOME/config.yaml (HERMES_HOME=/opt/data in the official
+# image) by compose.yaml / compose.dev.yaml. Secrets come from the container
+# environment, never from this file:
+#   LLM_BASE_URL / LLM_API_KEY / LLM_MODEL  — any OpenAI-compatible endpoint
+#   ALT_AGI_MCP_URL                         — e.g. http://alt-agi:8090/mcp
+#   ALT_AGI_HERMES_TOKEN                    — the write-scoped `hermes` principal from
+#                                             alt-agi's ALT_AGI_API_TOKENS (never admin)
+#   API_SERVER_ENABLED / API_SERVER_KEY / API_SERVER_HOST — Hermes API server (port 8642)
+#
+# The agent tier is MANDATORY in alt-agi production deployments (ALT_AGI_AGENT_REQUIRED)
+# and advisory only. Runs are bounded in wall-clock time (alt-agi's run timeout, with
+# agent.run_budget_seconds below as a second guard) and use compact, summarised MCP read
+# payloads; there is no token budget.
+#
+# The agent reaches alt-agi ONLY through the typed MCP tools below. It has no terminal,
+# code-execution, file, browser or web tools, so it never sees the alt-agi token and
+# cannot call alt-agi (or anything else) outside those tools.
+# Validated against Hermes v1.0.5 — docker.io/nousresearch/hermes-agent@sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a
+# (the digest compose.yaml / compose.dev.yaml pin). Bump _config_version with the image.
+_config_version: 59
+
+model:
+  provider: openai
+  default: ${LLM_MODEL}
+
+providers:
+  openai:
+    base_url: ${LLM_BASE_URL}
+    key_env: LLM_API_KEY
+
+agent:
+  # pipeline-audit reads ~6 list_intelligence + one get_intelligence/get_snapshot per
+  # judged record + calcs + the publish (~20-30 tool calls); 30 turns cut audits short.
+  # 60 leaves headroom. Nothing caps tokens per run: alt-agi's run timeout
+  # (AGENT_RUN_TIMEOUT_SECONDS, default 900) bounds wall-clock time.
+  # Mirror in alt-backend kube/hermes-configmap.yaml.
+  max_turns: 60
+  # Second wall-clock guard, just under alt-agi's AGENT_RUN_TIMEOUT_SECONDS (900): Hermes
+  # injects a one-time "wrap up and publish now" notice at 80 % (~696 s) and caps implicit
+  # provider stale timeouts at max(60, remaining x 0.5), so a run finishes (or fails)
+  # before alt-agi stops it. Soft: Hermes does not kill the run; alt-agi's timeout still
+  # does. Per turn (one alt-agi run = one turn). Hermes config key agent.run_budget_seconds
+  # (hermes_cli/config_defaults.py; default null = off).
+  run_budget_seconds: 870
+  verbose: false
+  # Toolset names: Hermes docs reference/toolsets-reference.md. Global disable applies
+  # after per-platform config (user-guide/configuration.mdx "Global Toolset Disable").
+  disabled_toolsets:
+    - terminal
+    - code_execution
+    - file
+    - browser
+    - web
+    - search
+    - delegation
+    - cronjob
+    - connections
+    - image_gen
+    - video_gen
+    - computer_use
+    - tts
+    # Live check (2026-12-17, v1.0.5): with the list above the api_server platform still
+    # enabled `todo` and `vision` (vision_analyze can fetch arbitrary URLs = an egress path).
+    - vision
+    - todo
+    # memory / session_search / skills are ON (agentic-first, user decision 2026-12-19): Hermes'
+    # own learning loop. The reviewed alt-agi skills are read-only mounts (external_dirs), so
+    # skill_manage can add the agent's own skills but never alter a reviewed one.
+
+# Skills: runs alt-agi submits get the reviewed skill inline (/v1/runs instructions); Hermes cron
+# jobs (cron-jobs.yaml) load the same reviewed skills by name from this release's copy, exported
+# by `alt-agi export-skills` and mounted read-only here.
+skills:
+  external_dirs:
+    - /opt/altagi-skills
+
+# alt-agi MCP server — streamable HTTP (the default transport for url-based servers;
+# Hermes docs reference/mcp-config-reference.md). ${VAR} is resolved from the
+# environment at connect time (user-guide/features/mcp.md "Runtime ${ENV_VAR}
+# substitution"). trust: full — alt-agi is our own server and every write tool is
+# advisory and provenance-stamped; `untrusted` would park each write in
+# waiting_for_approval, which alt-agi's harness denies.
+mcp_servers:
+  altagi:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_PUBLIC_TOKEN}"
+    trust: full
+    timeout: 120
+    # Must equal alt_agi.mcp_server.server.TOOL_NAMES (tests/integration/test_agent_tier.py);
+    # alt-backend's kube/hermes-configmap.yaml mirrors this list.
+    tools:
+      include:
+        - get_session_summary
+        - list_intelligence
+        - get_intelligence
+        - list_snapshots
+        - get_snapshot
+        - get_performance
+        - get_execution_analytics
+        - get_portfolio_analytics
+        - list_experiments
+        - get_experiment
+        - get_experiment_catalog
+        - get_experiment_proof
+        - get_market_data
+        - calc
+        - publish_advisory_analysis
+        - publish_session_debrief
+        - publish_execution_analysis
+        - create_experiment
+        - publish_experiment_result
+        - report_no_op
+        - get_intelligence_gate_value
+        - get_lever_registry
+        - get_ops_status
+        - begin_run
+        - end_run
+      resources: false
+      prompts: false
+
+compression:
+  enabled: true
+
+# Hermes learning (agentic-first), auto-applied. This is the PUBLIC profile: its MCP token is the
+# `hermes-public` principal, whose ALT_AGI_API_TOKENS entry has environments ["public"] — it can
+# read only public data, so its memory and skills can only ever hold public data, and its runs'
+# public findings keep their full text (ALT_AGI_AGENT_PUBLIC_PRINCIPALS).
+memory:
+  memory_enabled: true
+  user_profile_enabled: false
+  write_approval: false
+  nudge_interval: 1
+
+# Authoritative per-platform allowlist: runs arrive through the API server, and an
+# explicitly saved list is the ONLY set enabled there (no platform defaults, no native
+# toolset recovery). Live check 2026-12-17 (v1.0.5): without it, disabling todo/vision
+# made Hermes fall back to native toolsets (mobile_device). `altagi` = the MCP server.
+platform_toolsets:
+  api_server: [altagi, memory, skills, session_search]
+  cron: [altagi, memory, skills, session_search]
+
+# Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
+# terminal backend is `local` (shell inside the pod) and the API server warns about it. A
+# docker backend has no docker socket in the pod, so even a re-enabled terminal tool fails
+# closed instead of running shell commands.
+terminal:
+  backend: docker
+
+# Expose the ~19 altagi MCP tools directly. With Hermes' default "auto" tool search the
+# tools were hidden behind tool_search/tool_describe/tool_call; in a live session-debrief
+# (2026-12-17) the model batched calls through tool_call with malformed JSON 9 times
+# (990k tokens, 10 min) before publishing. Quoted: bare `off` is YAML false.
+tools:
+  tool_search:
+    enabled: "off"

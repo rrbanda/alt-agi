@@ -225,8 +225,8 @@ def hermes_cron_sync(apply: bool, prune: bool):
     if not settings.AGENT_URL:
         raise click.ClickException(_NO_AGENT_URL)
     actions = sync(settings.AGENT_URL, settings.AGENT_API_KEY.get_secret_value(), prune=prune, apply=apply)
-    for action, ref, body in actions:
-        click.echo(f"{'applied' if apply else 'plan'}: {action} {ref} {sorted(body)}")
+    for profile, action, ref, body in actions:
+        click.echo(f"{'applied' if apply else 'plan'}: [{profile or 'default'}] {action} {ref} {sorted(body)}")
     if not actions:
         click.echo("Hermes jobs are up to date")
 
@@ -245,4 +245,6 @@ def export_hermes_config_cmd(dest: str):
     """Write the Hermes profile (DEST/config.yaml) and the reviewed skills (DEST/skills/) of
     this release — the deploy mounts them read-only into the Hermes pod."""
     out = export_hermes_config(Path(dest))
-    click.echo(f"exported profile {out['config']} and {len(out['skills'])} skills to {dest}/skills")
+    click.echo(
+        f"exported profile {out['config']}, profiles {out['profiles']} and {len(out['skills'])} skills to {dest}"
+    )

@@ -21,9 +21,8 @@ logger = logging.getLogger("alt_agi.storage.duckdb_repositories")
 # names and predicates are fixed internal constants; the cutoff is always bound.
 _LEARNING_PREDICATES = {
     "agent_tool_failures": "recorded_at < ?",
-    "agent_lesson_deliveries": (
-        "delivered_at < ? AND lesson_id IN (SELECT lesson_id FROM agent_lessons WHERE status = 'retired')"
-    ),
+    # historical rows of the retired lesson loop (migration 19 tables stay; nothing writes them now)
+    "agent_lesson_deliveries": "delivered_at < ?",
 }
 
 
@@ -257,9 +256,8 @@ class PurgeRepo:
         return await self._db.run_async(_do)
 
     async def purge_agent_learning(self, *, retention_days: int | None = 90, dry_run: bool = True) -> dict[str, Any]:
-        """Agent-learning rows older than the agent-audit window: tool failures (lessons keep a
-        copy of the failures they cite) and the delivery log of retired lessons (an active
-        lesson's evaluation reads its log). Lessons themselves are never purged."""
+        """Tool-failure rows (and old lesson-delivery rows of the retired lesson loop) older
+        than the agent-audit window."""
         cutoff = self._cutoff(retention_days)
         suffix, total = ("eligible", "total_eligible") if dry_run else ("deleted", "total_deleted")
         if cutoff is None:

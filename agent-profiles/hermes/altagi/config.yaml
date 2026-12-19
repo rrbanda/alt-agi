@@ -57,8 +57,6 @@ agent:
     - delegation
     - cronjob
     - connections
-    - memory
-    - session_search
     - image_gen
     - video_gen
     - computer_use
@@ -67,11 +65,9 @@ agent:
     # enabled `todo` and `vision` (vision_analyze can fetch arbitrary URLs = an egress path).
     - vision
     - todo
-    # No skill CRUD: alt-agi delivers the reviewed skill text with each run (the
-    # /v1/runs `instructions` field). A live
-    # run showed the agent editing its own SKILL.md via skill_manage (same toolset as
-    # skill_view/skills_list), so the whole `skills` toolset is disabled.
-    - skills
+    # memory / session_search / skills are ON (agentic-first, user decision 2026-12-19): Hermes'
+    # own learning loop. The reviewed alt-agi skills are read-only mounts (external_dirs), so
+    # skill_manage can add the agent's own skills but never alter a reviewed one.
 
 # Skills: runs alt-agi submits get the reviewed skill inline (/v1/runs instructions); Hermes cron
 # jobs (cron-jobs.yaml) load the same reviewed skills by name from this release's copy, exported
@@ -119,7 +115,6 @@ mcp_servers:
         - report_no_op
         - get_intelligence_gate_value
         - get_lever_registry
-        - propose_lesson
         - get_ops_status
         - begin_run
         - end_run
@@ -129,25 +124,25 @@ mcp_servers:
 compression:
   enabled: true
 
-# Each alt-agi run uses a fresh session (session_id = alt-agi run id); no cross-run memory.
-# Hermes' own learning loop (MEMORY.md/USER.md, the post-turn background review, agent-
-# authored skills, session_search) stays off: the review fork inherits the run's toolsets, the
-# memory files are shared by every run of this profile (public-scope runs included), staged
-# writes can only be approved interactively, and alt-agi could not record what a run's
-# prompt contained. Learning is alt-agi's governed lesson loop instead: the agent proposes a
-# rule with the propose_lesson MCP tool, alt-agi gates, scopes, delivers (an <alt_agi_lessons>
-# block in the run instructions) and retires it (docs/concepts/agent-learning.md).
+# Hermes learning (agentic-first): MEMORY.md + the post-turn background review + agent-authored
+# skills, writes auto-applied (no write_approval). This is the ACCOUNT profile (paper data; the
+# `hermes` principal): alt-agi treats every run of it as having seen non-public data
+# (ALT_AGI_AGENT_MEMORY_ENABLED), so nothing it remembers can reach a public output. Public-only
+# skills run in the altagi-public profile (agent-profiles/hermes/altagi-public, public-only
+# token). nudge_interval 1: one alt-agi run is one user turn, so review after every run.
 memory:
-  memory_enabled: false
+  memory_enabled: true
   user_profile_enabled: false
+  write_approval: false
+  nudge_interval: 1
 
 # Authoritative per-platform allowlist: runs arrive through the API server, and an
 # explicitly saved list is the ONLY set enabled there (no platform defaults, no native
 # toolset recovery). Live check 2026-12-17 (v1.0.5): without it, disabling todo/vision
 # made Hermes fall back to native toolsets (mobile_device). `altagi` = the MCP server.
 platform_toolsets:
-  api_server:
-    - altagi
+  api_server: [altagi, memory, skills, session_search]
+  cron: [altagi, memory, skills, session_search]
 
 # Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
 # terminal backend is `local` (shell inside the pod) and the API server warns about it. A

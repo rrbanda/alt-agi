@@ -117,26 +117,20 @@ class AgentSettings(BaseModel):
     # last AGENT_SCHEDULE slot + 30 min. Inside it: 409 COPILOT_SCHEDULE_WINDOW + Retry-After.
     COPILOT_BLACKOUT_ET: HHMMRange = "16:00-17:30"
 
-    # Agent learning (docs/concepts/agent-learning.md): every failed MCP tool call of an agent
-    # run is recorded (tf_...); after its main output a run may propose_lesson — one short
-    # procedural rule citing its own failures. The deterministic gate accepts at most
-    # AGENT_LESSONS_MAX_PER_RUN per run, AGENT_LESSONS_MAX_ACTIVE active in total (2 per tool),
-    # one per failure signature. Active lessons are delivered with later runs (scope-filtered,
-    # within AGENT_LESSONS_MAX_CHARS); after AGENT_LESSONS_EVAL_DELIVERIES deliveries a lesson
-    # whose failure recurs as often as before is retired automatically. false = failures are
-    # still recorded, but no lesson is accepted or delivered.
-    AGENT_LESSONS_ENABLED: bool = True
-    AGENT_LESSONS_MAX_ACTIVE: int = Field(default=12, ge=1, le=50)
-    AGENT_LESSONS_MAX_PER_RUN: int = Field(default=2, ge=1, le=5)
-    AGENT_LESSONS_MAX_CHARS: int = Field(default=2200, ge=200, le=8000)
-    AGENT_LESSONS_EVAL_DELIVERIES: int = Field(default=5, ge=1, le=100)
-
     # Ops alert → agent (ops/agent_bridge.py): newly firing alerts of these severities are
     # forwarded, signed (Hermes generic HMAC V2), to the Hermes webhook route
     # ``{AGENT_WEBHOOK_URL}/webhooks/altagi-alert``, which fires the event-only cron job
     # altagi-alert-investigation. Once per fingerprint per ET day, at most
     # AGENT_ALERT_INVESTIGATIONS_PER_DAY a day. Off unless URL and secret are set.
     AGENT_WEBHOOK_URL: OptionalUrl = ""
+    # Hermes memory / skills (agentic-first): the profiles run with Hermes' own memory and
+    # skill learning on. alt-agi cannot see a profile's memory, so with this on every run
+    # NOT begun by a public-profile principal counts as having seen non-public data
+    # (run_exposure). AGENT_PUBLIC_PRINCIPALS (agent principals whose tokens read only public
+    # data; the altagi-public Hermes profile) are the exception: their memory can only hold
+    # public data. false = profiles without memory (exposure from reads only).
+    AGENT_MEMORY_ENABLED: bool = True
+    AGENT_PUBLIC_PRINCIPALS: CsvNames = "hermes-public"
     AGENT_WEBHOOK_SECRET: SecretStr = SecretStr("")
     AGENT_ALERT_INVESTIGATION_SEVERITIES: str = "critical"
     AGENT_ALERT_INVESTIGATIONS_PER_DAY: int = Field(default=3, ge=0, le=50)
@@ -145,6 +139,10 @@ class AgentSettings(BaseModel):
     @classmethod
     def _empty_bool_is_unset(cls, v: object) -> object:
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def agent_public_principals(self) -> frozenset[str]:
+        return frozenset(n.strip() for n in (self.AGENT_PUBLIC_PRINCIPALS or "").split(",") if n.strip())
 
     @property
     def alert_investigation_severities(self) -> frozenset[str]:

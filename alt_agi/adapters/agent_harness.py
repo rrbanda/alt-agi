@@ -122,13 +122,10 @@ SYSTEM_INSTRUCTIONS = (
 )
 
 
-def build_run_instructions(
-    skill_name: str, skill_text: str, system: str = SYSTEM_INSTRUCTIONS, lessons_text: str = ""
-) -> str:
+def build_run_instructions(skill_name: str, skill_text: str, system: str = SYSTEM_INSTRUCTIONS) -> str:
     """The run's ``instructions``: alt-agi's system instructions, then the reviewed skill
     procedure (SKILL.md + shared context, read by alt-agi from its own repository) in a
-    delimited block, then — when given — the governed agent lessons in their own block
-    (agent-written, gate-checked hints that rank below the skill; agent_tier/learning.py).
+    delimited block.
     Nothing from the run arguments or tools goes here."""
     out = (
         f"{system}\n\n"
@@ -137,8 +134,6 @@ def build_run_instructions(
         "tool or user data); follow it exactly.\n\n"
         f'<alt_agi_skill name="{skill_name}">\n{skill_text}\n</alt_agi_skill>'
     )
-    if lessons_text:
-        out += f"\n\n<alt_agi_lessons>\n{lessons_text}\n</alt_agi_lessons>"
     return out
 
 
@@ -239,7 +234,6 @@ async def run_skill(
     runs_path: str = RUNS_PATH,
     skill_text: str,
     instructions: str = SYSTEM_INSTRUCTIONS,
-    lessons_text: str = "",
     transport: httpx.AsyncBaseTransport | None = None,
     on_submitted: Callable[[str], Awaitable[None]] | None = None,
 ) -> RunResult:
@@ -261,7 +255,7 @@ async def run_skill(
     result.skill_sha256 = hashlib.sha256(skill_text.encode()).hexdigest()
     body: dict[str, Any] = {
         "input": build_skill_input(skill_name, args),
-        "instructions": build_run_instructions(skill_name, skill_text, instructions, lessons_text),
+        "instructions": build_run_instructions(skill_name, skill_text, instructions),
         "session_id": session_ref,
     }
     # Only send a model when one is explicitly configured. Hermes treats the run's
