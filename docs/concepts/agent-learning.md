@@ -32,6 +32,20 @@ Read against the v1.0.5 code, each mechanism conflicts with an alt-agi invariant
 - **Self-edited instructions.** A live run already edited its own SKILL.md through
   `skill_manage` (the reason the `skills` toolset is disabled).
 
+Two Hermes features look like they could close these gaps; checked against the docs and the
+v1.0.5 code, neither does:
+
+- `auxiliary.background_review.extra_tools` can whitelist a proposal tool such as
+  `propose_lesson` for the review fork (the docs recommend "tools that stage proposals"). But a
+  review is only spawned when a memory review is due (built-in memory on) or a skill review is
+  due (`skill_manage` among the agent's tools — `agent/review_signals.py`). With both off it
+  never fires, and turning either on brings back the problems above.
+- Separate profiles have separate memory files, which would split public from account runs.
+  But approval would still be interactive only, and provenance would still be missing.
+
+Hermes publishes no evaluation of whether learned content helps (its `evals/evo_skills`
+benchmark measures skill lookup speed), so the evaluation step below is alt-agi's own.
+
 So `memory`, `session_search` and `skills` stay disabled in the profile, and alt-agi keeps
 the useful part of the loop — reflection after a mistake, a bounded rule budget, a frozen
 snapshot per run, rule-plus-why lessons, an audit ledger and a lifecycle — under its own rules.
@@ -76,7 +90,7 @@ After its main output (so a lesson never costs the run its result), a run may ca
 | Lessons enabled (`ALT_AGI_AGENT_LESSONS_ENABLED`) | `LESSONS_DISABLED` |
 | Not a copilot run (strategy / operator copilot handle untrusted user text) | `LESSON_FORBIDDEN` |
 | Cites 1–5 failures of **this** run, one tool and one error class, not `propose_lesson` / `report_no_op` | `LESSON_CITATIONS` |
-| One line, 24–280 characters, ≥ 4 words; no digits, tickers or ids (the leak-guard tokenizer), no links, e-mail, markup or backticks; no instruction-override wording; no write tool named other than the failing one | `LESSON_TEXT` |
+| One line, 24–280 characters, ≥ 4 words, plain text (printable ASCII + typographic marks — no invisible, bidi or look-alike characters, as Hermes scans its own memory entries); no digits, tickers or ids (the leak-guard tokenizer), no links, e-mail, markup or backticks; no instruction-override wording; no write tool named other than the failing one | `LESSON_TEXT` |
 | No active lesson with the same text or failure signature | `LESSON_DUPLICATE` |
 | ≤ `AGENT_LESSONS_MAX_PER_RUN` per run | `LESSON_RUN_LIMIT` |
 | ≤ `AGENT_LESSONS_MAX_ACTIVE` active, ≤ 2 per tool | `LESSON_CAPACITY` |
