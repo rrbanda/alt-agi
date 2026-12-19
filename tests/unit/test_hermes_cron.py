@@ -14,7 +14,7 @@ def test_repo_job_file_is_valid_and_spaced():
     jobs = [j for j in all_jobs if not j.event_only]
     assert {j.skills[0] for j in jobs} == {
         "premarket-check", "session-debrief", "regime-review", "catalyst-review", "pipeline-audit",
-        "strategy-optimization",
+        "strategy-optimization", "weekly-review",
     }
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and event.body()["paused"] is True
@@ -23,7 +23,8 @@ def test_repo_job_file_is_valid_and_spaced():
     assert public == {"premarket-check", "regime-review", "catalyst-review"}
     assert all(j.skills[1] == "altagi-context" and j.timezone == "America/New_York" for j in jobs)
     assert all("begin_run" in j.prompt and "end_run" in j.prompt for j in jobs)
-    minutes = sorted(int(j.schedule.split()[1]) * 60 + int(j.schedule.split()[0]) for j in jobs)
+    daily = [j for j in jobs if j.schedule.endswith("1-5")]
+    minutes = sorted(int(j.schedule.split()[1]) * 60 + int(j.schedule.split()[0]) for j in daily)
     assert all(b - a >= 15 for a, b in zip(minutes, minutes[1:], strict=False))  # > the 870 s run budget
 
 

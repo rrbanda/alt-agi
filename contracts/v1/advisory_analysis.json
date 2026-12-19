@@ -13,7 +13,8 @@
         "PIPELINE_AUDIT",
         "COPILOT_ANSWER",
         "INCIDENT_NOTE",
-        "PREMARKET_CHECK"
+        "PREMARKET_CHECK",
+        "WEEKLY_REVIEW"
       ],
       "title": "AdvisoryKind",
       "type": "string"

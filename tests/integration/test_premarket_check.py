@@ -61,3 +61,17 @@ async def test_premarket_check_requires_a_performed_check(db, client):
                         "note": "not due", "grounded_in": [ev]}],
         })
         assert res.isError and "at least one performed check" in res.content[0].text
+
+
+async def test_weekly_review_run_publishes_and_verifies(db, client):
+    async with mcp_session(HERMES_TOK) as sess:
+        begun = await sess.call_tool("begin_run", {"skill": "weekly-review", "session_date": "2026-12-18"})
+        assert not begun.isError, begun.content
+        ev = (await sess.call_tool("get_lever_registry", {})).structuredContent["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "analysis_kind": "WEEKLY_REVIEW", "summary": "The levers are still collecting data.", "evidence_ids": [ev],
+        })
+        assert not res.isError, res.content
+        assert (await sess.call_tool("end_run", {})).structuredContent["verified"] is True
+    [job] = [j for j in load_jobs() if j.skills[0] == "weekly-review"]
+    assert job.schedule == "45 17 * * 5" and job.profile is None

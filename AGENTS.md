@@ -619,6 +619,7 @@ Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-r
 | `premarket-check` | on demand | public | PREMARKET_CHECK | Before the open on trading days: check the morning's deterministic records (premarket regime, premarket scan, event calendar, eligibility) for freshness, internal consistency and agreement with public data, and publish typed defects the same day — advisory only, the worker never reads it |
 | `quantitative-research` | on demand | account | RESEARCH | Turn an observed problem into a testable hypothesis and experiment proposal, or evaluate an existing experiment's results, using alt-agi records and analytics |
 | `strategy-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Strategy Copilot: turn one plain-English strategy question or idea from a human into at most three runnable experiments strictly from the backtest parameter catalog, and answer in plain language with what was proposed, what was not possible and why, and where each proof card is |
+| `weekly-review` | on demand | account | WEEKLY_REVIEW | Friday after the close: review the strategy's week — results, the AI levers and intelligence gate, experiments and their verdicts, the week's debriefs and audit defects — and publish one grounded weekly review with the few things worth a human's attention (advisory) |
 <!-- END GENERATED: skills -->
 
 **MCP tools**:

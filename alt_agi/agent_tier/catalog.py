@@ -28,6 +28,7 @@ AGENT_SKILLS = frozenset(
         "operator-copilot",
         "alert-investigation",
         "premarket-check",
+        "weekly-review",
     }
 )
 
