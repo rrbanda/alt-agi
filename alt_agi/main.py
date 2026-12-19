@@ -165,13 +165,29 @@ def _agent_principal_problems(tokens) -> list[str]:
 
 
 def _agent_environment_problem(writers) -> str | None:
-    """AGENT_SCHEDULE_ENVIRONMENT must be paper|live and inside the agent writers' environments."""
+    """AGENT_SCHEDULE_ENVIRONMENT must be paper|live and inside the ACCOUNT agent writers'
+    environments. Public agent principals (AGENT_PUBLIC_PRINCIPALS, the Hermes public profile)
+    are exempt — by design they read only public data — but must be restricted to ["public"],
+    and at least one non-public agent writer must remain for the account runs."""
     env = settings.AGENT_SCHEDULE_ENVIRONMENT
     if env not in ("paper", "live"):
         return f"ALT_AGI_AGENT_SCHEDULE_ENVIRONMENT must be paper or live, got {env!r}"
-    # Scheduled runs read and publish in this environment with the agent's token:
-    # outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
-    restricted = [e for e in writers if e.environments is not None and env not in e.environments]
+    public = settings.agent_public_principals
+    leaky = sorted(e.name for e in writers if e.name in public and e.environments != frozenset({"public"}))
+    if leaky:
+        return (
+            f"public agent principal(s) {leaky} (ALT_AGI_AGENT_PUBLIC_PRINCIPALS) must have "
+            'environments ["public"] — the public profile must never read account data'
+        )
+    account = [e for e in writers if e.name not in public]
+    if not account:
+        return (
+            "no non-public agent principal with write scope — account runs (session-debrief, "
+            "pipeline-audit, ...) could not run; public principals read only public data"
+        )
+    # Scheduled / harness account runs read and publish in this environment with the agent's
+    # token: outside its environments list every read/write would be ENVIRONMENT_FORBIDDEN.
+    restricted = [e for e in account if e.environments is not None and env not in e.environments]
     if not restricted:
         return None
     return (
