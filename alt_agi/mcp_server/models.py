@@ -121,6 +121,23 @@ class NoOpRecorded(BaseModel):
     outcome: str = "no_op"
 
 
+class RunBegun(BaseModel):
+    run_id: str
+    skill: str
+    session_date: str
+    strategy_id: str
+    environment: str
+    skill_sha256: str
+    inputs: dict[str, Any] | None = None
+
+
+class RunEnded(BaseModel):
+    run_id: str
+    verified: bool
+    outcome: str | None = None
+    problems: str | None = None
+
+
 class LessonAccepted(BaseModel):
     accepted: bool
     lesson_id: str

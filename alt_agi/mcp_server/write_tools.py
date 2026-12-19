@@ -10,12 +10,14 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from alt_agi.agent_tier import publishing
+from alt_agi.agent_tier.harness_runs import begin_harness_run, end_harness_run
 from alt_agi.agent_tier.learning import propose_lesson as gate_lesson
 from alt_agi.agent_tier.read_evidence import ReadEvidence
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import writable_run
 from alt_agi.contracts.advisory import AdvisoryKind, AuditCheck, Defect, Hypothesis, Observation, TradeExplanation
 from alt_agi.mcp_server.core import (
+    _principal_name,
     _call,
     _call_raw,
     _publish,
@@ -35,6 +37,8 @@ from alt_agi.mcp_server.models import (
     CopilotAnswerInput,
     ExperimentCreated,
     LessonAccepted,
+    RunBegun,
+    RunEnded,
     NoOpRecorded,
     PublishResult,
     ResultPublished,
@@ -410,3 +414,56 @@ async def propose_lesson(
         data_scope=lesson["data_scope"],
         producer_run_id=run.run_id,
     )
+
+
+class HarnessPrincipalOnly(ToolError):
+    def __init__(self, tool: str) -> None:
+        super().__init__(f"{tool} is for the agent harness principal only")
+
+
+def _agent_caller(ctx: Context, tool: str) -> str:
+    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
+
+    name = _principal_name(ctx)
+    if name is None or name not in agent_principals():
+        raise HarnessPrincipalOnly(tool)
+    return name
+
+
+@mcp.tool(
+    description=(
+        "FIRST call of a scheduled / event-triggered alt-agi job: register this run with alt-agi. "
+        "skill = the alt-agi skill this job runs (e.g. pipeline-audit). session_date defaults to "
+        "today's ET date (pass it when the trigger context names another). Returns run_id and the "
+        "run's scope (session_date, strategy_id, environment, inputs). Refusals end the job: "
+        "'not a trading day', 'busy' (another run is active), 'duplicate' (already verified today). "
+        "Every read is recorded as evidence and every write is checked against this run."
+    )
+)
+@_refusals_as_tool_errors
+async def begin_run(
+    ctx: Context,
+    skill: str = Field(min_length=1, max_length=64),
+    session_date: DATE | None = None,
+    label: str | None = Field(default=None, max_length=200, description="The harness job name (for the run log)"),
+) -> RunBegun:
+    principal = _agent_caller(ctx, "begin_run")
+    out = await begin_harness_run(principal, skill, session_date, label)
+    return RunBegun.model_validate({k: out.get(k) for k in RunBegun.model_fields})
+
+
+@mcp.tool(
+    description=(
+        "LAST call of a job started with begin_run, after the skill's output is published (or "
+        "report_no_op recorded): alt-agi verifies the run (expected output or justified no-op, "
+        "every record grounded) and closes it. Returns verified + any problems."
+    )
+)
+@_refusals_as_tool_errors
+async def end_run(
+    ctx: Context,
+    note: str | None = Field(default=None, max_length=500, description="Optional one-line wrap-up"),
+) -> RunEnded:
+    principal = _agent_caller(ctx, "end_run")
+    out = await end_harness_run(principal, note)
+    return RunEnded(**out)

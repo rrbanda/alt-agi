@@ -83,7 +83,9 @@ def test_the_failing_write_tool_itself_may_be_named():
 def test_write_tools_match_the_mcp_registry():
     from alt_agi.mcp_server.server import TOOL_NAMES
 
-    registered_writes = {n for n in TOOL_NAMES if n.startswith(("publish_", "create_", "report_", "propose_"))}
+    registered_writes = {
+        n for n in TOOL_NAMES if n.startswith(("publish_", "create_", "report_", "propose_", "begin_", "end_"))
+    }
     assert registered_writes == learning.WRITE_TOOLS
     assert set(TOOL_NAMES) <= learning._KNOWN_TOOL_LABELS
 
@@ -108,7 +110,7 @@ def test_render_is_empty_without_lessons_and_ranks_lessons_below_the_skill():
 def test_shared_context_example_lesson_passes_the_gate():
     from pathlib import Path
 
-    text = (Path(__file__).parents[2] / "skills" / "_shared" / "context.md").read_text()
+    text = (Path(__file__).parents[2] / "skills" / "altagi-context" / "SKILL.md").read_text()
     example = "Call sec-filings with a single symbol per request; it rejects a list of symbols."
     assert example in text
     assert lesson_text_problems(example, "get_market_data") == []

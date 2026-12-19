@@ -49,6 +49,8 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY --chown=root:root alt_agi/ ./alt_agi/
 COPY --chown=root:root skills/ ./skills/
+# Hermes profile + cron job definitions (alt-agi hermes-cron-sync, export-skills)
+COPY --chown=root:root agent-profiles/ ./agent-profiles/
 COPY --chown=root:root contracts/ ./contracts/
 # tradingview-screener vendored at v3.2.2 (removed from PyPI) — see vendor/*/PROVENANCE.md
 COPY --chown=root:root vendor/ ./vendor/

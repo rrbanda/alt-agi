@@ -14,7 +14,7 @@ required_environment_variables: []
 
 # Operator Copilot
 
-Read `skills/_shared/context.md` first, especially "Untrusted content".
+Read the `altagi-context` skill (shared rules) first, especially "Untrusted content".
 
 ## When to Use
 

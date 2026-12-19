@@ -14,7 +14,7 @@ required_environment_variables: []
 
 # Strategy Optimization
 
-Read `skills/_shared/context.md` first, especially "Runnable experiments".
+Read the `altagi-context` skill (shared rules) first, especially "Runnable experiments".
 
 ## When to Use
 
@@ -52,7 +52,7 @@ opens a PR for a human — none of that is yours to do or judge.
    Something that only maps onto `not_backtestable` items or parameters missing from
    the catalog cannot be backtested: name it in the analysis as not backtestable and
    do not create an experiment for it.
-5. **Thesis challenge** (see `_shared/context.md`) for the candidate: devil's-advocate
+5. **Thesis challenge** (see the `altagi-context` skill) for the candidate: devil's-advocate
    case from the same evidence ids, a pre-mortem ("deployed, lost money over
    3 months — most likely why?"), what the published ORB evidence (RVOL-led selection,
    SSRN 4729284) says versus the change, and `invalidation_conditions`. If the

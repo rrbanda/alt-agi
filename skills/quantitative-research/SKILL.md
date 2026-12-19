@@ -14,7 +14,7 @@ required_environment_variables: []
 
 # Quantitative Research
 
-Read `skills/_shared/context.md` first.
+Read the `altagi-context` skill (shared rules) first.
 
 ## When to Use
 
@@ -35,13 +35,13 @@ Read `skills/_shared/context.md` first.
    claim cites the `evidence_id`s those reads returned; mark observations vs
    inferences, write "cause unreported" when no news/filing record explains a move,
    and name data gaps as gaps.
-3. **Thesis challenge** (see `_shared/context.md`): devil's-advocate case from the
+3. **Thesis challenge** (see the `altagi-context` skill): devil's-advocate case from the
    same evidence ids, pre-mortem ("deployed, lost money over 3 months — most likely
    why?"), what consensus / the published ORB evidence (RVOL-led selection,
    SSRN 4729284) says versus the hypothesis, and `invalidation_conditions`. If the
    challenge wins, stop here and publish the analysis without an experiment.
 4. If the change maps onto 1–3 catalog parameters, `create_experiment` with a `variant`
-   (see "Runnable experiments" in `_shared/context.md`; the hypothesis states the
+   (see "Runnable experiments" in the `altagi-context` skill; the hypothesis states the
    expected direction of `expectancy_r`). If it does not, say it is not backtestable and
    publish the analysis without an experiment. Fields: `variant`, `hypothesis`, `observed_problem`, `proposed_change`,
    `expected_mechanism`, `evaluation_metrics`, `acceptance_criteria` (decided

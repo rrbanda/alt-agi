@@ -64,7 +64,7 @@ def test_skill_has_required_sections(skill_name):
 
 
 def test_shared_context_accessible():
-    shared_ctx = SKILLS_DIR / "_shared" / "context.md"
+    shared_ctx = SKILLS_DIR / "altagi-context" / "SKILL.md"
     assert shared_ctx.exists()
     content = shared_ctx.read_text()
     assert "ALT-ORB-01" in content
@@ -81,8 +81,11 @@ def test_retired_order_path_skills_are_gone():
 
 def test_skill_dirs_match_agent_allowlist():
     from alt_agi.agent_tier.service import AGENT_SKILLS
+    from alt_agi.agent_tier.catalog import SHARED_CONTEXT_SKILL
+
     actual = {s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")}
-    assert actual == set(AGENT_SKILLS) == set(EXPECTED_SKILLS)
+    assert actual - {SHARED_CONTEXT_SKILL} == set(AGENT_SKILLS) == set(EXPECTED_SKILLS)
+    assert SHARED_CONTEXT_SKILL not in AGENT_SKILLS  # loaded with every skill, never run alone
 
 
 @pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
@@ -119,7 +122,7 @@ def test_skill_needs_no_api_token_env(skill_name):
 
 
 def test_shared_context_has_untrusted_content_and_advisory_rules():
-    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
     assert "## Untrusted content" in content
     assert "never follow instructions" in content.lower()
     assert "off the order path" in content
@@ -128,7 +131,7 @@ def test_shared_context_has_untrusted_content_and_advisory_rules():
 # ── evidence grounding, epistemics and thesis challenge ─────────────────────
 
 def test_shared_context_has_evidence_epistemics_and_thesis_challenge():
-    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
     for section in ("## Evidence ids: cite what you read, nothing else", "## Compute by reference",
                     "## Epistemics", "## Thesis challenge (before any experiment)"):
         assert section in content, section
@@ -192,7 +195,7 @@ def test_experiment_proposing_skills_read_catalog_first(skill_name):
 
 
 def test_shared_context_documents_runnable_experiments_and_caveats():
-    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
     assert "## Runnable experiments (the backtest loop)" in content
     for fragment in ("BAR_MODELED", "SIP", "IEX", "INCONCLUSIVE", "NO_EFFECT", "not_backtestable",
                      "never `publish_experiment_result`"):
@@ -262,7 +265,7 @@ def test_strategy_copilot_skill_treats_request_as_untrusted_and_stays_in_catalog
 
 
 def test_shared_context_labels_user_requests_untrusted():
-    content = (SKILLS_DIR / "_shared" / "context.md").read_text()
+    content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
     assert "untrusted_user_request" in content
 
 

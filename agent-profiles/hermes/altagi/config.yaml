@@ -73,7 +73,12 @@ agent:
     # skill_view/skills_list), so the whole `skills` toolset is disabled.
     - skills
 
-# No skill discovery: skills are delivered by alt-agi with each run (see disabled_toolsets).
+# Skills: runs alt-agi submits get the reviewed skill inline (/v1/runs instructions); Hermes cron
+# jobs (cron-jobs.yaml) load the same reviewed skills by name from this release's copy, exported
+# by `alt-agi export-skills` and mounted read-only here.
+skills:
+  external_dirs:
+    - /opt/altagi-skills
 
 # alt-agi MCP server — streamable HTTP (the default transport for url-based servers;
 # Hermes docs reference/mcp-config-reference.md). ${VAR} is resolved from the
@@ -116,6 +121,8 @@ mcp_servers:
         - get_lever_registry
         - propose_lesson
         - get_ops_status
+        - begin_run
+        - end_run
       resources: false
       prompts: false
 

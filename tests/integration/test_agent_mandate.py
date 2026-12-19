@@ -81,7 +81,6 @@ def test_production_accepts_fully_configured_agent_tier(monkeypatch):
     ({"API_TOKENS": _tokens(hermes_scopes=("read",))}, "with write scope"),
     ({"API_TOKENS": _tokens(hermes_scopes=("admin",))}, "hold admin scope"),
     ({"AGENT_PRINCIPALS": "someone-else"}, "no ALT_AGI_AGENT_PRINCIPALS principal"),
-    ({"AGENT_SCHEDULE": ""}, "AGENT_SCHEDULE is empty"),
     ({"AGENT_SCHEDULE": "session-debrief@10:00"}, "before the 16:00 ET close"),
 ])
 def test_production_refuses_incomplete_agent_tier(monkeypatch, over, match):
@@ -90,6 +89,11 @@ def test_production_refuses_incomplete_agent_tier(monkeypatch, over, match):
         main_mod._validate_startup_config()
     assert "agent tier required" in str(exc.value)
     assert GATEWAY_KEY not in str(exc.value) and HERMES_TOK not in str(exc.value)
+
+
+def test_production_accepts_an_empty_schedule_when_hermes_cron_owns_it(monkeypatch):
+    _prod(monkeypatch, AGENT_SCHEDULE="")
+    main_mod._validate_startup_config()  # Hermes cron jobs (cron-jobs.yaml) schedule the tier
 
 
 def test_production_explicit_opt_out_warns_but_starts(monkeypatch, caplog):

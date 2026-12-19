@@ -76,6 +76,8 @@ WRITE_TOOLS = frozenset(
         "publish_experiment_result",
         "report_no_op",
         "propose_lesson",
+        "begin_run",
+        "end_run",
     }
 )
 # Metric label values (bounded cardinality: an unknown tool name is counted as "other").

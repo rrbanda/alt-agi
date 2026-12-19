@@ -1008,8 +1008,9 @@ def test_agent_profile_disables_skill_crud():
     import yaml
 
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
-    assert "skills" in cfg["agent"]["disabled_toolsets"]
-    assert "external_dirs" not in (cfg.get("skills") or {})
+    assert "skills" in cfg["agent"]["disabled_toolsets"]  # the agent cannot create or edit skills
+    # cron jobs load the reviewed skills of this release, mounted read-only (alt-agi export-skills)
+    assert (cfg.get("skills") or {}).get("external_dirs") == ["/opt/altagi-skills"]
 
 
 def test_agent_profile_exposes_exactly_the_mcp_tools():
