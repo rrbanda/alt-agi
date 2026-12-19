@@ -692,7 +692,7 @@ Instead: every failed MCP tool call of an active run is recorded (`agent_tool_fa
 `error_class`; the error text the agent sees starts with `[failure_id: tf_…]`; failure ids are never citable
 evidence). After its main output a run may call `propose_lesson(text, failure_ids)`; the deterministic gate requires
 1–5 failures of this run with one tool + error class (not propose_lesson / report_no_op), one line of 24–280 chars
-and ≥ 4 words, no digits / tickers / ids / links / markup, no instruction-override wording, no write tool other than
+and ≥ 4 words in plain text (no invisible / look-alike characters), no digits / tickers / ids / links / markup, no instruction-override wording, no write tool other than
 the failing one; refuses copilot runs; caps `AGENT_LESSONS_MAX_PER_RUN`, `AGENT_LESSONS_MAX_ACTIVE` (2 per tool), one
 active lesson per signature and per text. Scope: `public` if the run had read no non-public evidence at that moment
 (`run_exposure`), else `account` (only account-scope runs of the same environment receive it). Active lessons are

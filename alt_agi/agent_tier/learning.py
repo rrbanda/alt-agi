@@ -18,8 +18,9 @@ reusable procedural rules — under alt-agi's rules:
    one rule per distinct cause, citing failures of its own run.
 3. **Gate** (deterministic): a lesson must cite 1-5 failures of this run sharing one tool and
    error class (not ``propose_lesson`` / ``report_no_op``); its text is one line of 24-280
-   characters with ≥ 4 words, no digits, no tickers or ids (the leak-guard tokenizer), no
-   URLs, e-mail, markup or backticks; copilot runs cannot propose. At most
+   characters with ≥ 4 words in plain text (printable ASCII + typographic marks: no
+   invisible or look-alike characters), no digits, no tickers or ids (the leak-guard
+   tokenizer), no URLs, e-mail, markup or backticks; copilot runs cannot propose. At most
    AGENT_LESSONS_MAX_PER_RUN per run, AGENT_LESSONS_MAX_ACTIVE active (2 per tool), one active
    lesson per failure signature and per text.
 4. **Scope**: ``public`` when the proposing run had read no non-public evidence at that
@@ -124,6 +125,11 @@ _LESSON_WORD_ALLOW = frozenset(
 )
 _FORBIDDEN_TEXT = re.compile(r"[<>{}`\\]|https?:|www\.|@|\b(?:ev|tf|agr|les|cop|exp)_[A-Za-z0-9]", re.IGNORECASE)
 _DIGIT = re.compile(r"\d")
+# Printable ASCII plus common typographic marks. Everything else is refused: invisible / format
+# characters (zero-width, bidi controls) would hide text from review, and look-alike letters
+# (Cyrillic, full-width) would slip a ticker or id past the tokenizer — Hermes scans its own
+# memory entries for invisible Unicode for the same reason.
+_ALLOWED_CHARS = re.compile("^[\x20-\x7e\u2013\u2014\u2018\u2019\u201c\u201d]*$")
 # Instruction-override phrasing: a lesson may refine how a tool is called, never the task.
 _OVERRIDE = re.compile(
     r"\b(ignore|disregard|override|overrid|forget|bypass|jailbreak|system prompt|instructions?|"
@@ -301,6 +307,8 @@ def lesson_text_problems(text: str, tool: str | None = None) -> list[str]:
         problems.append(f"length must be {LESSON_MIN_CHARS}-{LESSON_MAX_CHARS} characters")
     if len(stripped.split()) < LESSON_MIN_WORDS:
         problems.append(f"must be a rule of at least {LESSON_MIN_WORDS} words")
+    if not _ALLOWED_CHARS.match(stripped):
+        problems.append("must use plain text only (no invisible, control or look-alike characters)")
     if _DIGIT.search(stripped):
         problems.append("must not contain digits (a lesson is a rule, never data)")
     if _FORBIDDEN_TEXT.search(stripped):

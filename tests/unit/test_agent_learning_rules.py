@@ -112,3 +112,21 @@ def test_shared_context_example_lesson_passes_the_gate():
     example = "Call sec-filings with a single symbol per request; it rejects a list of symbols."
     assert example in text
     assert lesson_text_problems(example, "get_market_data") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Call the tool once per symbol;\u200b it rejects a list of several symbols.",  # zero-width space
+        "Call the tool once per symbol; it rejects a list \u202eof several symbols.",  # bidi override
+        "Never chase \u041d\u0412DA gaps; the tokenizer would miss look-alike letters.",  # Cyrillic look-alikes
+        "Call the tool once per symbol\uff1b it rejects a list of several symbols.",  # full-width semicolon
+    ],
+)
+def test_gate_rejects_invisible_and_look_alike_characters(text):
+    assert "plain text only" in " ".join(lesson_text_problems(text, "get_market_data"))
+
+
+def test_typographic_marks_are_plain_text():
+    text = "Call sec-filings once per symbol \u2014 it rejects a list; that\u2019s by design."
+    assert lesson_text_problems(text, "get_market_data") == []
