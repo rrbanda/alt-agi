@@ -79,6 +79,8 @@ nav:
     - Overview: reference/index.md
     - Configuration: reference/configuration.md
     - Error Codes: reference/error-codes.md
+    - Metrics and alerts: reference/metrics-and-alerts.md
+    - Backup and restore: reference/backup-and-restore.md
     - API:
       - Intelligence: reference/api/intelligence.md
       - Analytics: reference/api/analytics.md
@@ -89,11 +91,6 @@ nav:
       - Snapshots: reference/api/snapshots.md
       - Experiments: reference/api/experiments.md
       - Admin: reference/api/admin.md
-  - Deployment:
-    - Overview: deployment/index.md
-    - Production: deployment/production.md
-    - Backup and restore: deployment/backup-restore.md
-    - Monitoring: deployment/monitoring.md
   - Engineering:
     - Code quality: engineering/quality.md
 

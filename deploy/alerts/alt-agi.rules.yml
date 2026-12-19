@@ -1,5 +1,5 @@
 # Prometheus alerting rules for alt-agi.
-# Load via `rule_files: [deploy/alerts/alt-agi.rules.yml]`; see docs/deployment/monitoring.md.
+# Load via `rule_files: [deploy/alerts/alt-agi.rules.yml]`; see docs/reference/metrics-and-alerts.md.
 # Validate with: promtool check rules deploy/alerts/alt-agi.rules.yml
 #
 # Metric sources (all on GET /metrics):

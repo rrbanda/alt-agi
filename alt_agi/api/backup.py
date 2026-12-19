@@ -3,7 +3,7 @@
 POST /v1/db/backup   — EXPORT DATABASE to a timestamped dir under ALT_AGI_BACKUP_DIR
 GET  /v1/db/backups  — list existing backups (newest first)
 
-Restore is an offline operation — see docs/deployment/backup-restore.md.
+Restore is an offline operation — see docs/reference/backup-and-restore.md.
 """
 
 from __future__ import annotations

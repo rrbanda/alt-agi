@@ -46,7 +46,9 @@ def test_no_host_scripts_that_deploy_or_restart_the_stack():
     assert not offenders, f"host deploy/restart scripts belong in rrbanda/alt-infra: {offenders}"
 
 
-def test_dev_compose_is_dev_only():
-    text = (ROOT / "compose.dev.yaml").read_text()
-    assert "local development only" in text and "alt-infra" in text
-    assert "postgres-init" not in text
+def test_no_dev_or_deploy_runtime_files_in_the_app_repo():
+    """Dev compose, deployment docs, deployment smoke tests and host-job shims live in
+    rrbanda/alt-infra (dev/alt-agi/, ops/, scripts/smoke_test.sh, host/alt-agi/issue-filer/)."""
+    for rel in ("compose.yaml", "compose.dev.yaml", "docker-compose.yml", "docs/deployment",
+                "scripts/smoke_test.sh", "scripts/file_agent_issues.py", "postgres-init"):
+        assert not (ROOT / rel).exists(), rel

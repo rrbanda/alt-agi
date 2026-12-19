@@ -10,7 +10,7 @@ Part 2 (requires_hermes) drives a REAL Hermes API server end to end:
 
 Setup (once):
   1. Start Hermes with the checked-in profile and the API server enabled, e.g.
-       podman compose -f compose.dev.yaml --profile agent up -d agent, or locally:
+       rrbanda/alt-infra dev/alt-agi compose (--profile agent), or locally:
        HERMES_HOME=<dir with agent-profiles/hermes/altagi/config.yaml as config.yaml>
        API_SERVER_ENABLED=true API_SERVER_KEY=<key> ALT_AGI_HERMES_TOKEN=<hermes token> \
        ALT_AGI_MCP_URL=http://127.0.0.1:<ALT_AGI_EVAL_PORT>/mcp hermes gateway run

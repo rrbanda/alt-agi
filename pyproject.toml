@@ -16,7 +16,7 @@ dependencies = [
     "click>=8.1.0",
     "python-dotenv>=1.0.0",
     # Pinned exactly: the on-disk DuckDB file format must match the engine that
-    # wrote it. Upgrade deliberately (backup first, see docs/deployment/backup-restore.md).
+    # wrote it. Upgrade deliberately (backup first, see docs/reference/backup-and-restore.md).
     "duckdb==2.0.1",
     "yfinance>=0.2.40",
     # tradingview-screener removed from PyPI Dec 2026 — vendored at vendor/tradingview_screener/
