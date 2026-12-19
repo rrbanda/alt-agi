@@ -176,6 +176,18 @@ PIPELINE_TRANSPORT_MISMATCHES = _get_or_create(
     "authoritative HTTP result, by method and route template",
     ("method", "route"),
 )
+AGENT_TOOL_FAILURES = _get_or_create(
+    Counter,
+    "altagi_agent_tool_failures",
+    "Failed MCP tool calls recorded for active agent runs (the agent-learning signal), by tool",
+    ("tool",),
+)
+AGENT_LESSONS = _get_or_create(
+    Gauge,
+    "altagi_agent_lessons",
+    "Governed agent lessons by status (active|retired)",
+    ("status",),
+)
 AGENT_FINDINGS = _get_or_create(
     Gauge,
     "altagi_agent_findings_total",

@@ -1230,6 +1230,22 @@
         "title": "IssueState",
         "type": "object"
       },
+      "LessonRetire": {
+        "properties": {
+          "reason": {
+            "description": "Why — kept on the lesson and in the audit log",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "LessonRetire",
+        "type": "object"
+      },
       "Lever": {
         "additionalProperties": false,
         "properties": {
@@ -2413,6 +2429,171 @@
           }
         },
         "summary": "Review Finding",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/v1/agent/lessons": {
+      "get": {
+        "description": "Governed agent lessons visible to the caller, newest first, plus the gate settings.",
+        "operationId": "list_lessons_v1_agent_lessons_get",
+        "parameters": [
+          {
+            "description": "active | retired",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active | retired",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Lessons V1 Agent Lessons Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Lessons",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/v1/agent/lessons/{lesson_id}": {
+      "get": {
+        "operationId": "get_lesson_v1_agent_lessons__lesson_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Lesson V1 Agent Lessons  Lesson Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lesson",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/v1/agent/lessons/{lesson_id}/retire": {
+      "post": {
+        "description": "Admin: retire a lesson (idempotent; a retired lesson is returned unchanged).",
+        "operationId": "retire_lesson_v1_agent_lessons__lesson_id__retire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LessonRetire"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retire Lesson V1 Agent Lessons  Lesson Id  Retire Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Lesson",
         "tags": [
           "agent"
         ]

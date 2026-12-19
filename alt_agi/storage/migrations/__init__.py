@@ -41,6 +41,7 @@ from alt_agi.storage.migrations import (
     m0016_forward_confirmation,
     m0017_snapshot_produced_by,
     m0018_ops_alerts,
+    m0019_agent_learning,
 )
 from alt_agi.storage.migrations.m0001_base_schema import SCHEMA as BASE_SCHEMA
 
@@ -61,6 +62,7 @@ MODULES = (
     m0016_forward_confirmation,
     m0017_snapshot_produced_by,
     m0018_ops_alerts,
+    m0019_agent_learning,
 )
 
 # Ordered (version, description, apply).

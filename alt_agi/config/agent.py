@@ -117,6 +117,20 @@ class AgentSettings(BaseModel):
     # last AGENT_SCHEDULE slot + 30 min. Inside it: 409 COPILOT_SCHEDULE_WINDOW + Retry-After.
     COPILOT_BLACKOUT_ET: HHMMRange = "16:00-17:30"
 
+    # Agent learning (docs/concepts/agent-learning.md): every failed MCP tool call of an agent
+    # run is recorded (tf_...); after its main output a run may propose_lesson — one short
+    # procedural rule citing its own failures. The deterministic gate accepts at most
+    # AGENT_LESSONS_MAX_PER_RUN per run, AGENT_LESSONS_MAX_ACTIVE active in total (2 per tool),
+    # one per failure signature. Active lessons are delivered with later runs (scope-filtered,
+    # within AGENT_LESSONS_MAX_CHARS); after AGENT_LESSONS_EVAL_DELIVERIES deliveries a lesson
+    # whose failure recurs as often as before is retired automatically. false = failures are
+    # still recorded, but no lesson is accepted or delivered.
+    AGENT_LESSONS_ENABLED: bool = True
+    AGENT_LESSONS_MAX_ACTIVE: int = Field(default=12, ge=1, le=50)
+    AGENT_LESSONS_MAX_PER_RUN: int = Field(default=2, ge=1, le=5)
+    AGENT_LESSONS_MAX_CHARS: int = Field(default=2200, ge=200, le=8000)
+    AGENT_LESSONS_EVAL_DELIVERIES: int = Field(default=5, ge=1, le=100)
+
     @field_validator("MCP_ENABLED", "AGENT_REQUIRED", mode="before")
     @classmethod
     def _empty_bool_is_unset(cls, v: object) -> object:

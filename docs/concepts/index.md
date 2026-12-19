@@ -33,6 +33,12 @@ The agent tier is mandatory and advisory. How its claims become reviewable findi
 
 ---
 
+### [Agent Learning](agent-learning.md)
+
+What Hermes means by "the agent learns itself", why its native memory/skill loop stays off in alt-agi, and the governed replacement: failed tool calls are recorded, the agent proposes a one-line rule after its main output, a deterministic gate accepts or refuses it, later runs receive it scope-filtered, and it is retired automatically if the failure keeps recurring.
+
+---
+
 ### [Experiment Loop](experiment-loop.md)
 
 How an agent proposal becomes a deterministic backtest: the runner's parameter catalog, variant validation, the pre-registered evaluation plan, server-computed verdicts, automatic replication on an independent window, and the promotion PR a human merges. Includes the honest caveats (BAR_MODELED, SIP vs IEX, data window, many INCONCLUSIVE results).
