@@ -45,9 +45,11 @@ async def require_skill(strategy_id: str, skill: str) -> PersonaProfile:
     """The profile for ``strategy_id`` must list ``skill``. Missing profile refuses."""
     profile = await get_profile(strategy_id)  # builtins (ALT-ORB-01 included) come from code
     if profile is None:
-        raise ProfileSkillRefused(f"no persona profile for strategy_id {strategy_id!r}")
+        msg = f"no persona profile for strategy_id {strategy_id!r}"
+        raise ProfileSkillRefused(msg)
     if skill not in profile.skill_ids:
-        raise ProfileSkillRefused(f"{skill} is not a skill of the {strategy_id} profile")
+        msg = f"{skill} is not a skill of the {strategy_id} profile"
+        raise ProfileSkillRefused(msg)
     return profile
 
 

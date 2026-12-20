@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the short seller. I
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the short profile's `strategy_id`.
+- A run of this skill is started for the short profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `CoverNote` and the stored thesis exist for the symbol.
 
 ## Procedure

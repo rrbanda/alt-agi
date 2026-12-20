@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the swing trader. I
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the swing profile's `strategy_id`.
+- A run of this skill is started for the swing profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `HoldCalendar` record exists for the idea under review.
 
 ## Procedure

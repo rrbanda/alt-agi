@@ -169,7 +169,8 @@ class ProfileRepo:
     async def insert_profile(self, profile: PersonaProfile) -> None:
         """Insert a non-builtin profile. A builtin strategy_id is refused."""
         if profile.builtin or profile.strategy_id in {item.strategy_id for item in BUILTIN_PROFILES}:
-            raise ValueError("builtin profiles are replaced from code on connect")
+            msg = "builtin profiles are replaced from code on connect"
+            raise ValueError(msg)
         db = self._db
         recorded_at = now_utc()
 
@@ -180,7 +181,8 @@ class ProfileRepo:
                     [profile.strategy_id],
                 ).fetchone()
                 if row is not None and row[0]:
-                    raise ValueError("builtin profiles are replaced from code on connect")
+                    msg = "builtin profiles are replaced from code on connect"
+                    raise ValueError(msg)
                 db._db.execute("DELETE FROM persona_profiles WHERE strategy_id=?", [profile.strategy_id])
                 db._db.execute(
                     f"INSERT INTO persona_profiles ({','.join(_COLUMNS)}) VALUES ({','.join('?' * len(_COLUMNS))})",  # noqa: S608

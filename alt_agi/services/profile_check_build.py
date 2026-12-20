@@ -9,7 +9,11 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 from decimal import Decimal
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
+
+import httpx
 
 from alt_agi.analytics.allocation import build_allocation_drift
 from alt_agi.analytics.cover_note import build_cover_note
@@ -86,67 +90,21 @@ def _ids(research: dict[str, Any], book: dict[str, Any] | None) -> list[str]:
     return ids
 
 
-def _account_checks(
-    evidence: str,
-    payload: dict[str, Any],
-    book: dict[str, Any] | None,
-    research: dict[str, Any],
-    on: date,
-) -> dict[str, Any] | None:
-    if evidence == "PlanCheck":
-        return _plan(payload, book, research, on)
-    if evidence == "CoverNote":
-        return _cover(payload, book, research, on)
-    if evidence == "AllocationDrift":
-        return _allocation(payload, book, research, on)
-    if evidence == "FundamentalReview":
-        return _fundamental(payload, book, research, on)
-    if evidence == "IncomeReview":
-        return _income(payload, research, on)
-    if evidence == "HoldCalendar":
-        return _hold(payload, book, research, on)
-    return None
+@dataclass(frozen=True)
+class CheckRequest:
+    """Everything one profile check is built from (the stored research, the book, the day)."""
 
+    strategy_id: str
+    evidence: str
+    environment: str
+    on: date
+    bars: list[dict[str, Any]] | None
+    research: dict[str, Any]
+    book: dict[str, Any] | None
 
-async def _trader_checks(
-    strategy_id: str,
-    evidence: str,
-    environment: str,
-    on: date,
-    bars: list[dict[str, Any]] | None,
-    payload: dict[str, Any],
-    book: dict[str, Any] | None,
-    research: dict[str, Any],
-) -> dict[str, Any]:
-    if evidence == "TacticalSignal":
-        return await _tactical(payload, research, on, bars)
-    if evidence == "HouseholdReview":
-        return await _household(payload, research, environment, on)
-    if evidence == "SessionHazard":
-        return await _hazard(strategy_id, payload, book, research, on)
-    if evidence == "EventExposure":
-        return await _event(strategy_id, payload, book, research, on)
-    if evidence == "FuturesSession":
-        return await _futures(strategy_id, payload, book, research, on)
-    if evidence in {"OptionExposure", "PremiumCycle"}:
-        return await _options(strategy_id, evidence, payload, book, research, on)
-    return {"reason": "not_published_here"}
-
-
-async def _dispatch(
-    strategy_id: str,
-    evidence: str,
-    environment: str,
-    on: date,
-    bars: list[dict[str, Any]] | None,
-    research: dict[str, Any],
-    book: dict[str, Any] | None,
-) -> dict[str, Any]:
-    payload = research["payload"]
-    built = _account_checks(evidence, payload, book, research, on)
-    if built is not None:
-        return built
-    return await _trader_checks(strategy_id, evidence, environment, on, bars, payload, book, research)
+    @property
+    def payload(self) -> dict[str, Any]:
+        return self.research["payload"]
 
 
 def _plan(payload: dict[str, Any], book: dict[str, Any] | None, research: dict[str, Any], on: date) -> dict[str, Any]:
@@ -207,8 +165,6 @@ def _fundamental(payload: dict[str, Any], book: dict[str, Any] | None, research:
         book=parsed,
         marks=marks,
         facts=facts,
-        holding_result=thesis.holding_result,
-        benchmark_result=thesis.benchmark_result,
     )
     return _stored(book, research, on, typed)
 
@@ -259,16 +215,7 @@ def _hold(payload: dict[str, Any], book: dict[str, Any] | None, research: dict[s
     open_position = any(
         row.symbol == idea.symbol and row.side == "long" and row.contract is None for row in parsed.positions
     )
-    typed = build_hold_calendar(
-        idea=idea,
-        events=events,
-        sector_overlap=overlap,
-        trend=trend,
-        relative_strength=strength,
-        position_open=open_position,
-        prior_close=idea.prior_close,
-        session_open=idea.session_open,
-    )
+    typed = build_hold_calendar(idea=idea, events=events, position_open=open_position)
     return _stored(book, research, on, typed)
 
 
@@ -285,15 +232,7 @@ async def _event(
     if profile is None or parsed is None:
         return {"reason": "book_required"}
     open_position = any(row.symbol == card.symbol and row.contract is None for row in parsed.positions)
-    moves = [row.model_dump(mode="json") for row in card.past_moves]
-    typed = build_event_exposure(
-        symbol=card.symbol,
-        event_class=card.event_class,
-        event_date=card.event_date,
-        flat_required=profile.always_flat,
-        position_open=open_position,
-        past_moves=moves,
-    )
+    typed = build_event_exposure(card=card, flat_required=profile.always_flat, position_open=open_position)
     return _stored(book, research, on, typed)
 
 
@@ -320,25 +259,18 @@ async def _futures(
     return _stored(book, research, on, typed)
 
 
-async def _options(
-    strategy_id: str,
-    evidence: str,
-    payload: dict[str, Any],
-    book: dict[str, Any] | None,
-    research: dict[str, Any],
-    on: date,
-) -> dict[str, Any]:
-    calendar = OptionCalendar.model_validate(payload)
-    parsed = _book(book)
-    profile = await get_profile(strategy_id)
+async def _options(req: CheckRequest) -> dict[str, Any]:
+    calendar = OptionCalendar.model_validate(req.payload)
+    parsed = _book(req.book)
+    profile = await get_profile(req.strategy_id)
     if parsed is None or profile is None:
         return {"reason": "book_required"}
     events = [{"label": row.label, "date": row.event_date.isoformat()} for row in calendar.events]
-    if evidence == "OptionExposure":
-        typed = build_option_exposure(book=parsed, as_of=on, premium_limit=profile.loss_limit, events=events)
+    if req.evidence == "OptionExposure":
+        typed = build_option_exposure(book=parsed, as_of=req.on, premium_limit=profile.loss_limit, events=events)
     else:
-        typed = build_premium_cycle(book=parsed, as_of=on, events=events)
-    return _stored(book, research, on, typed)
+        typed = build_premium_cycle(book=parsed, as_of=req.on, events=events)
+    return _stored(req.book, req.research, req.on, typed)
 
 
 async def _tactical(
@@ -362,7 +294,7 @@ async def _load_closes(payload: dict[str, Any], on: date) -> list[dict[str, Any]
 
     try:
         fetched = await market_data.daily_bars(rule.risk_symbol, rule.lookback_sessions + 1, on + timedelta(days=1))
-    except Exception:
+    except (httpx.HTTPError, OSError, RuntimeError, ValueError):  # provider / network / invalid data
         logger.warning("profile check: daily closes for %s unavailable", rule.risk_symbol)
         return None
     return _bars_from_daily(fetched, rule.risk_symbol)
@@ -420,14 +352,32 @@ async def _member_clean(strategy_id: str, environment: str) -> bool | None:
     return None
 
 
+# evidence type -> builder. Account checks are synchronous; trader checks read more records.
+_ACCOUNT_CHECKS: dict[str, Callable[[CheckRequest], dict[str, Any]]] = {
+    "PlanCheck": lambda r: _plan(r.payload, r.book, r.research, r.on),
+    "CoverNote": lambda r: _cover(r.payload, r.book, r.research, r.on),
+    "AllocationDrift": lambda r: _allocation(r.payload, r.book, r.research, r.on),
+    "FundamentalReview": lambda r: _fundamental(r.payload, r.book, r.research, r.on),
+    "IncomeReview": lambda r: _income(r.payload, r.research, r.on),
+    "HoldCalendar": lambda r: _hold(r.payload, r.book, r.research, r.on),
+}
+_TRADER_CHECKS: dict[str, Callable[[CheckRequest], Awaitable[dict[str, Any]]]] = {
+    "TacticalSignal": lambda r: _tactical(r.payload, r.research, r.on, r.bars),
+    "HouseholdReview": lambda r: _household(r.payload, r.research, r.environment, r.on),
+    "SessionHazard": lambda r: _hazard(r.strategy_id, r.payload, r.book, r.research, r.on),
+    "EventExposure": lambda r: _event(r.strategy_id, r.payload, r.book, r.research, r.on),
+    "FuturesSession": lambda r: _futures(r.strategy_id, r.payload, r.book, r.research, r.on),
+    "OptionExposure": _options,
+    "PremiumCycle": _options,
+}
 
-async def build_check(
-    strategy_id: str,
-    evidence: str,
-    environment: str,
-    on: date,
-    bars: list[dict[str, Any]] | None,
-    research: dict[str, Any],
-    book: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return await _dispatch(strategy_id, evidence, environment, on, bars, research, book)
+
+async def build_check(req: CheckRequest) -> dict[str, Any]:
+    """The typed check for ``req.evidence``, or the reason it was not built."""
+    account = _ACCOUNT_CHECKS.get(req.evidence)
+    if account is not None:
+        return account(req)
+    trader = _TRADER_CHECKS.get(req.evidence)
+    if trader is None:
+        return {"reason": "not_published_here"}
+    return await trader(req)

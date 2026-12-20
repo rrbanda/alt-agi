@@ -24,7 +24,8 @@ class RecordedPayout(BaseModel):
     @classmethod
     def finite_amount(cls, value: Decimal) -> Decimal:
         if not value.is_finite():
-            raise ValueError("must be a finite number")
+            msg = "must be a finite number"
+            raise ValueError(msg)
         return value
 
 

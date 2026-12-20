@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the retirement inve
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the retirement profile's `strategy_id`.
+- A run of this skill is started for the retirement profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `PlanCheck` record exists for the stored plan, the book, and this month's contributions.
 
 ## Procedure

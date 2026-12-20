@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the fundamental inv
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the fundamental profile's `strategy_id`.
+- A run of this skill is started for the fundamental profile's `strategy_id` (an on-demand run with that strategy_id).
 - A research snapshot holds the thesis the person already wrote, and a `FundamentalReview` record exists.
 
 ## Procedure

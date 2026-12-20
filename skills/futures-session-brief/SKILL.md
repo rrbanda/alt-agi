@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the index futures d
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the futures profile's `strategy_id`.
+- A run of this skill is started for the futures profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `FuturesSession` record exists for the root and the session.
 
 ## Procedure

@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the tactical alloca
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the tactical profile's `strategy_id`.
+- A run of this skill is started for the tactical profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `TacticalSignal` record exists for the stored rule and the daily closes of the risk sleeve.
 
 ## Procedure

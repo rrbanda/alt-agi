@@ -62,7 +62,6 @@ class AltAgiMCP(MCPServer):
             CALLER.reset(caller)
 
 
-
 def _caller_name(ctx: Context) -> str | None:
     """The calling principal, or None outside an HTTP request (main run slot)."""
     try:

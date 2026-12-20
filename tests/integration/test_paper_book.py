@@ -14,7 +14,7 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.agent_tier.harness_runs import NoStoredCheck, begin_harness_run  # noqa: E402
+from alt_agi.agent_tier.harness_runs import BeginRequest, NoStoredCheck, begin_harness_run  # noqa: E402
 from alt_agi.config import settings  # noqa: E402
 from alt_agi.main import app  # noqa: E402
 from alt_agi.services.paper_book import import_paper_book  # noqa: E402
@@ -69,4 +69,4 @@ async def test_the_import_is_paper_only_and_stores_a_marked_book(client, monkeyp
     payload = listed.json()["items"][0]["payload"]
     assert payload["positions"][0]["mark"] == "100"
     with pytest.raises(NoStoredCheck, match="no stored check"):
-        await begin_harness_run("hermes", "rebalance-note", "2026-12-18", None, strategy_id="ALT-ALLOC-01")
+        await begin_harness_run("hermes", BeginRequest("rebalance-note", "2026-12-18", strategy_id="ALT-ALLOC-01"))

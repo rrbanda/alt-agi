@@ -50,7 +50,9 @@ def _loss_breached(loss_limit: Decimal | None, pnl: Decimal) -> bool:
     return loss_limit is not None and pnl <= -loss_limit
 
 
-def _names(hard_stops: tuple[str, ...], by_symbol: dict[str, Any], day_fills: list[BookFill], book: EquityBook) -> set[str]:
+def _names(
+    hard_stops: tuple[str, ...], by_symbol: dict[str, Any], day_fills: list[BookFill], book: EquityBook
+) -> set[str]:
     names = set(hard_stops) | set(by_symbol) | {fill.symbol for fill in day_fills}
     names |= {position.symbol for position in book.positions}
     return names

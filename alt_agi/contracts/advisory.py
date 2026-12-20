@@ -360,13 +360,17 @@ class AdvisoryAnalysis(BaseModel):
     def _profile_answer_shape(self) -> None:
         if self.analysis_kind == AdvisoryKind.PROFILE_ANSWER:
             if self.profile_answer is None:
-                raise ValueError("a PROFILE_ANSWER analysis needs profile_answer")
+                msg = "a PROFILE_ANSWER analysis needs profile_answer"
+                raise ValueError(msg)
             if self.observations or self.hypotheses or self.disagreements or self.open_questions:
-                raise ValueError("a PROFILE_ANSWER carries only profile_answer")
+                msg = "a PROFILE_ANSWER carries only profile_answer"
+                raise ValueError(msg)
             if self.copilot_answer is not None:
-                raise ValueError("a PROFILE_ANSWER does not carry copilot_answer")
+                msg = "a PROFILE_ANSWER does not carry copilot_answer"
+                raise ValueError(msg)
         elif self.profile_answer is not None:
-            raise ValueError("profile_answer is only allowed on a PROFILE_ANSWER analysis")
+            msg = "profile_answer is only allowed on a PROFILE_ANSWER analysis"
+            raise ValueError(msg)
 
     @model_validator(mode="after")
     def _explanations_shape(self):

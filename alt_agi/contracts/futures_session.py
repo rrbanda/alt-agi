@@ -25,7 +25,8 @@ class MacroPrint(BaseModel):
     @classmethod
     def aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
-            raise ValueError("a macro print time must be timezone-aware")
+            msg = "a macro print time must be timezone-aware"
+            raise ValueError(msg)
         return value
 
 

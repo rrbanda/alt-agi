@@ -14,7 +14,7 @@ os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
 from datetime import date  # noqa: E402
 
-from alt_agi.agent_tier.harness_runs import begin_harness_run  # noqa: E402
+from alt_agi.agent_tier.harness_runs import BeginRequest, begin_harness_run  # noqa: E402
 from alt_agi.services.profile_checks import publish_profile_check  # noqa: E402
 from alt_agi.agent_tier.profile_reads import bound_strategy, refuse_foreign_strategy  # noqa: E402
 from alt_agi.agent_tier.scope import CALLER, AgentToolRefused  # noqa: E402
@@ -68,7 +68,9 @@ async def test_a_linked_investor_is_readable_and_the_gate_is_not(client):
     assert stored["published"] is True
     st = state()
     try:
-        begun = await begin_harness_run("hermes", "household-review", "2026-12-18", None, strategy_id="ALT-ADV-01")
+        begun = await begin_harness_run(
+            "hermes", BeginRequest("household-review", "2026-12-18", strategy_id="ALT-ADV-01")
+        )
         assert begun["strategy_id"] == "ALT-ADV-01"
         token = CALLER.set("hermes")
         try:

@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+_MAX_HOLD_DAYS = 366  # a swing hold is at most a year
+
 
 class RecordedHoldEvent(BaseModel):
     """One event the person already wrote onto the idea."""
@@ -44,15 +46,18 @@ class SwingIdea(BaseModel):
     @classmethod
     def finite_price(cls, value: Decimal | None) -> Decimal | None:
         if value is not None and (not value.is_finite() or value <= 0):
-            raise ValueError("must be a positive finite price")
+            msg = "must be a positive finite price"
+            raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
     def hold_is_ordered(self) -> SwingIdea:
         if self.hold_end < self.hold_start:
-            raise ValueError("hold_end is before hold_start")
-        if (self.hold_end - self.hold_start).days > 366:
-            raise ValueError("a swing hold is at most 366 days")
+            msg = "hold_end is before hold_start"
+            raise ValueError(msg)
+        if (self.hold_end - self.hold_start).days > _MAX_HOLD_DAYS:
+            msg = "a swing hold is at most 366 days"
+            raise ValueError(msg)
         return self
 
 

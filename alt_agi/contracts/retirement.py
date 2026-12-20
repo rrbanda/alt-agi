@@ -25,7 +25,8 @@ class RetirementPlan(BaseModel):
     @classmethod
     def finite_contribution(cls, value: Decimal) -> Decimal:
         if not value.is_finite():
-            raise ValueError("must be a finite number")
+            msg = "must be a finite number"
+            raise ValueError(msg)
         return value
 
     @field_validator("symbols")
@@ -33,13 +34,15 @@ class RetirementPlan(BaseModel):
     def listed_symbols(cls, value: list[str]) -> list[str]:
         pattern = re.compile(_SYMBOL)
         if any(pattern.fullmatch(symbol) is None for symbol in value):
-            raise ValueError("symbols must be listed tickers")
+            msg = "symbols must be listed tickers"
+            raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
     def one_row_per_symbol(self) -> RetirementPlan:
         if len(self.symbols) != len(set(self.symbols)):
-            raise ValueError("symbols has two rows for the same symbol")
+            msg = "symbols has two rows for the same symbol"
+            raise ValueError(msg)
         return self
 
 

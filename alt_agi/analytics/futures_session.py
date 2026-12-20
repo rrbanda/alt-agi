@@ -1,6 +1,6 @@
 """Build an index-futures session template from the profile rule and given prints.
 
-No network call and no model call. The cash window is 09:30–16:00 US/Eastern.
+No network call and no model call. The cash window is 09:30-16:00 US/Eastern.
 The overnight starts at 18:00 US/Eastern on the previous calendar date.
 Prints outside that span are ignored. This does not run the equity premarket scan.
 """
@@ -62,7 +62,8 @@ def _at(day: date, clock: time) -> datetime:
 def _instant(value: Any) -> datetime:
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     if parsed.tzinfo is None:
-        raise ValueError("a macro print time must be timezone-aware")
+        msg = "a macro print time must be timezone-aware"
+        raise ValueError(msg)
     return parsed.astimezone(_ET)
 
 

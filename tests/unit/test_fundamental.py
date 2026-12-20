@@ -34,12 +34,10 @@ def _book() -> EquityBook:
 
 def test_a_newer_filing_and_a_weight_past_the_rule_are_flagged_and_the_thesis_is_unchanged():
     review = build_fundamental_review(
-        thesis=_THESIS,
+        thesis=_THESIS.model_copy(update={"holding_result": Decimal("0.04"), "benchmark_result": Decimal("0.02")}),
         book=_book(),
         marks={"MSFT": Decimal("250")},
         facts={"filing": "2026-11-01", "guidance": "2026-09-01"},
-        holding_result=Decimal("0.04"),
-        benchmark_result=Decimal("0.02"),
     )
     assert review["thesis"] == "The franchise still compounds free cash flow."
     assert review["changed"] is True

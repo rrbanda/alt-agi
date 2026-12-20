@@ -17,7 +17,7 @@ _DAY = date(2026, 12, 18)
 def test_the_template_is_not_an_opening_range_record_and_the_scan_does_not_name_it():
     assert "FuturesSession" not in OPERATIONAL_TYPED_OUTPUTS
     scan = (_ROOT / "alt_agi/pipeline/skills/premarket.py").read_text()
-    chain = (_ROOT / "alt_agi/pipeline/snapshot_chain.py").read_text()
+    chain = (_ROOT / "alt_agi/pipeline/runner.py").read_text()
     assert "ALT-FUT-01" not in scan
     assert "ALT-FUT-01" not in chain
     assert re.fullmatch(r"^[A-Z.^-]{1,10}$", "ES")

@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the discretionary d
 
 ## When to Use
 
-- After the close, a job calls `begin_run` with this skill and the discretionary profile's `strategy_id`.
+- After the close, a run of this skill is started for the discretionary profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `SessionHazard` record exists for the session.
 
 ## Procedure

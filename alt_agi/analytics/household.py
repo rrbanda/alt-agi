@@ -16,7 +16,7 @@ def build_household_review(*, household: Household, clean: dict[str, bool]) -> d
         AccountStatus(
             account_id=account.account_id,
             strategy_id=account.strategy_id,
-            clean=clean[account.strategy_id] if account.strategy_id in clean else None,
+            clean=clean.get(account.strategy_id),
         )
         for account in household.accounts
     ]

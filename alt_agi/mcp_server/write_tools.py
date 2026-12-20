@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from alt_agi.agent_tier import publishing
-from alt_agi.agent_tier.harness_runs import begin_harness_run, end_harness_run
+from alt_agi.agent_tier.harness_runs import BeginRequest, begin_harness_run, end_harness_run
 from alt_agi.agent_tier.read_evidence import ReadEvidence
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import run_scope, writable_run
@@ -423,19 +423,16 @@ def _agent_caller(ctx: Context, tool: str) -> str:
 @_refusals_as_tool_errors
 async def begin_run(
     ctx: Context,
+    *,
     skill: str = Field(min_length=1, max_length=64),
     session_date: DATE | None = None,
     label: str | None = Field(default=None, max_length=200, description="The harness job name (for the run log)"),
     subject: str | None = Field(
         default=None, max_length=200, description="Event skills: what the event is about (the alert fingerprint)"
     ),
-    strategy_id: STRATEGY | None = Field(
-        default=None,
-        description="Persona profile this job runs for. Omit it to use the deployment schedule strategy.",
-    ),
 ) -> RunBegun:
     principal = _agent_caller(ctx, "begin_run")
-    out = await begin_harness_run(principal, skill, session_date, label, subject, strategy_id)
+    out = await begin_harness_run(principal, BeginRequest(skill, session_date, label, subject))
     return RunBegun.model_validate({k: out.get(k) for k in RunBegun.model_fields})
 
 

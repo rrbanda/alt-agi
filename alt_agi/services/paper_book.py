@@ -31,9 +31,17 @@ from alt_agi.storage.repos.common import ConflictError
 logger = logging.getLogger(__name__)
 
 
-def _blocked(strategy_id: str, key: str, secret: str, expected: str) -> str | None:
+async def _blocked(strategy_id: str, key: str, secret: str, expected: str) -> str | None:
+    """Why the import must not run (checked before any request), or None."""
     if not strategy_id or not key or not secret or not expected or _principal() is None:
         return "not_configured"
+    if not is_paper_host(settings.ALPACA_BASE_URL):
+        return "paper_only"
+    if await is_orb_gate(get_duck(), strategy_id):
+        return "opening_range_gate"
+    profile = await get_profile(strategy_id)
+    if profile is None or profile.decision_right != "advise":
+        return "not_an_advise_profile"
     return None
 
 
@@ -50,16 +58,9 @@ async def import_paper_book(on: date | None = None, *, fetch: Any = None) -> dic
     key = secret_value(settings.ALPACA_API_KEY)
     secret = secret_value(settings.ALPACA_API_SECRET)
     expected = settings.ALPACA_EXPECTED_ACCOUNT_NUMBER.strip()
-    blocked = _blocked(strategy_id, key, secret, expected)
+    blocked = await _blocked(strategy_id, key, secret, expected)
     if blocked:
         return {"status": blocked}
-    if not is_paper_host(settings.ALPACA_BASE_URL):
-        return {"status": "paper_only"}
-    if await is_orb_gate(get_duck(), strategy_id):
-        return {"status": "opening_range_gate"}
-    profile = await get_profile(strategy_id)
-    if profile is None or profile.decision_right != "advise":
-        return {"status": "not_an_advise_profile"}
     reader = fetch or fetch_paper_account
     try:
         account, positions, fills = await reader(settings.ALPACA_BASE_URL, key, secret)

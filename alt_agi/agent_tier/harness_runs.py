@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, UTC
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -96,9 +97,7 @@ class DuplicateRun(AgentToolRefused):
 
 class NoStoredCheck(AgentToolRefused):
     def __init__(self, strategy_id: str, day: str) -> None:
-        super().__init__(
-            f"no stored check: {strategy_id} has no profile check for {day} — nothing to review, end here"
-        )
+        super().__init__(f"no stored check: {strategy_id} has no profile check for {day} — nothing to review, end here")
 
 
 class NoSkillText(AgentToolRefused):
@@ -171,15 +170,26 @@ async def _profile_allows(strategy_id: str, skill: str) -> None:
         raise SkillNotOnProfile(str(exc)) from None
 
 
-async def begin_harness_run(
-    principal: str,
-    skill: str,
-    session_date: str | None,
-    label: str | None,
-    subject: str | None = None,
-    strategy_id: str | None = None,
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class BeginRequest:
+    """What a harness job asks begin_run for (the skill; the rest optional)."""
+
+    skill: str
+    session_date: str | None = None
+    label: str | None = None
+    subject: str | None = None
+    strategy_id: str | None = None
+
+
+async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]:
     """Register a harness-initiated run as the active run of the caller's slot; returns its scope."""
+    skill, session_date, label, subject, strategy_id = (
+        req.skill,
+        req.session_date,
+        req.label,
+        req.subject,
+        req.strategy_id,
+    )
     chat = is_chat_principal(principal)
     if chat != (skill == CHAT_SKILL):
         raise ChatSkillOnly(principal, skill)

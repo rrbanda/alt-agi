@@ -36,15 +36,13 @@ def build_fundamental_review(
     book: EquityBook | None,
     marks: dict[str, Decimal],
     facts: dict[str, str],
-    holding_result: Decimal | None = None,
-    benchmark_result: Decimal | None = None,
 ) -> dict[str, Any]:
     """Return the stored typed output. Weight is mark value over cash plus marked holdings."""
     positions = [row for row in (book.positions if book else []) if row.contract is None and row.side == "long"]
     held = sum((row.quantity for row in positions if row.symbol == thesis.symbol), Decimal(0))
     weight = _weight(book, positions, marks, thesis.symbol)
     changes = _changes(facts, thesis.reviewed_as_of)
-    ahead = _ahead(holding_result, benchmark_result)
+    ahead = _ahead(thesis.holding_result, thesis.benchmark_result)
     review = FundamentalReview(
         symbol=thesis.symbol,
         thesis=thesis.thesis,
@@ -54,8 +52,8 @@ def build_fundamental_review(
         weight=None if weight is None else _num(weight),
         max_weight=_num(thesis.max_weight),
         weight_breach=weight is not None and weight > thesis.max_weight,
-        holding_result=None if holding_result is None else _num(holding_result),
-        benchmark_result=None if benchmark_result is None else _num(benchmark_result),
+        holding_result=None if thesis.holding_result is None else _num(thesis.holding_result),
+        benchmark_result=None if thesis.benchmark_result is None else _num(thesis.benchmark_result),
         ahead_of_benchmark=ahead,
         position_open=held > 0,
         clean=held == 0,

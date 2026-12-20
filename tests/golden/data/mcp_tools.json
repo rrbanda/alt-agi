@@ -63,21 +63,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "strategy_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9._:-]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Persona profile this job runs for. Omit it to use the deployment schedule strategy."
-          },
           "subject": {
             "anyOf": [
               {

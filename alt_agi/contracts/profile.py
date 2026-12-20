@@ -22,6 +22,9 @@ ProfileCategory = Literal["trader", "investor"]
 DecisionRight = Literal["gate", "advise"]
 ProfileSide = Literal["long", "short", "long_short"]
 
+_MAX_BLACKOUT_MINUTES = 30
+_MAX_TICKER_CHARS = 10
+
 
 class ProfileUniverse(BaseModel):
     """Where this persona trades or invests. The brokerage is the venue of execution."""
@@ -71,7 +74,8 @@ class PersonaProfile(BaseModel):
         if value is None:
             return None
         if not value.is_finite() or value <= 0:
-            raise ValueError("loss_limit must be a positive finite amount")
+            msg = "loss_limit must be a positive finite amount"
+            raise ValueError(msg)
         return value
 
     @field_validator("macro_blackout_minutes")
@@ -79,16 +83,18 @@ class PersonaProfile(BaseModel):
     def blackout_minutes(cls, value: int | None) -> int | None:
         if value is None:
             return None
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 30:
-            raise ValueError("macro_blackout_minutes must be from 1 to 30")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= _MAX_BLACKOUT_MINUTES:
+            msg = "macro_blackout_minutes must be from 1 to 30"
+            raise ValueError(msg)
         return value
 
     @field_validator("hard_stop_symbols")
     @classmethod
     def hard_stop_tickers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         for symbol in value:
-            if not symbol.isascii() or not symbol.isupper() or len(symbol) > 10:
-                raise ValueError("hard_stop_symbols must be listed equity tickers")
+            if not symbol.isascii() or not symbol.isupper() or len(symbol) > _MAX_TICKER_CHARS:
+                msg = "hard_stop_symbols must be listed equity tickers"
+                raise ValueError(msg)
         return value
 
 
@@ -521,4 +527,10 @@ BUILTIN_PROFILES: tuple[PersonaProfile, ...] = (
     TACT_PROFILE,
     RET_PROFILE,
     ADV_PROFILE,
+)
+
+# Builtin advise personas (every builtin except the ALT-ORB-01 gate). The opening-range chain
+# skips their CANDIDATES; any other strategy_id is ranked as before the personas existed.
+ADVISE_STRATEGY_IDS: frozenset[str] = frozenset(
+    profile.strategy_id for profile in BUILTIN_PROFILES if profile.decision_right == "advise"
 )

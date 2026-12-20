@@ -15,6 +15,8 @@ from alt_agi.services.principals import Principal
 
 router = APIRouter(prefix="/v1/profiles", tags=["profiles"])
 
+_MAX_STRATEGY_ID = 64  # PersonaProfile.strategy_id max length
+
 
 @router.get("")
 async def list_persona_profiles(_principal: Principal = Depends(require_token)) -> dict:
@@ -29,7 +31,7 @@ async def get_persona_profile(
     _principal: Principal = Depends(require_token),
 ) -> dict:
     """The persona for one strategy_id. Unknown ids are 404. This read changes nothing."""
-    if not strategy_id or len(strategy_id) > 64:
+    if not strategy_id or len(strategy_id) > _MAX_STRATEGY_ID:
         raise NotFound(detail=f"No persona profile for strategy_id {strategy_id!r}")
     profile = await get_profile(strategy_id)
     if profile is None:

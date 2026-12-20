@@ -14,13 +14,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+_MAX_ITEM_CHARS = 80
+_MAX_WINDOW_DAYS = 3660  # ten years
+
 _SYMBOL = r"^[A-Z][A-Z0-9.-]{0,9}$"
 _ID = r"^[A-Za-z0-9._:-]{1,80}$"
 
 
 def _finite(value: Decimal) -> Decimal:
     if not value.is_finite():
-        raise ValueError("must be a finite number")
+        msg = "must be a finite number"
+        raise ValueError(msg)
     return value
 
 
@@ -47,25 +51,29 @@ class ProfileDecision(BaseModel):
     @classmethod
     def tz_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
-            raise ValueError("decided_at must be timezone-aware")
+            msg = "decided_at must be timezone-aware"
+            raise ValueError(msg)
         return value
 
     @field_validator("evidence_ids")
     @classmethod
     def evidence_id_shape(cls, value: list[str]) -> list[str]:
         for item in value:
-            if len(item) > 80 or not item:
-                raise ValueError("evidence_ids entries must be 1-80 characters")
+            if len(item) > _MAX_ITEM_CHARS or not item:
+                msg = "evidence_ids entries must be 1-80 characters"
+                raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
     def action_shape(self) -> ProfileDecision:
         if self.action == "declined":
             if self.side != "none" or self.quantity is not None or self.order_ref is not None:
-                raise ValueError("a declined decision has side none, no quantity and no order_ref")
+                msg = "a declined decision has side none, no quantity and no order_ref"
+                raise ValueError(msg)
             return self
         if self.side == "none" or self.quantity is None or self.quantity <= 0:
-            raise ValueError("a taken decision needs a trade side and a positive quantity")
+            msg = "a taken decision needs a trade side and a positive quantity"
+            raise ValueError(msg)
         return self
 
 
@@ -82,7 +90,9 @@ class ProfileOutcomeLink(BaseModel):
     @model_validator(mode="after")
     def window_order(self) -> ProfileOutcomeLink:
         if self.window_end < self.window_start:
-            raise ValueError("window_end is before window_start")
-        if (self.window_end - self.window_start).days > 3660:
-            raise ValueError("window is longer than 10 years")
+            msg = "window_end is before window_start"
+            raise ValueError(msg)
+        if (self.window_end - self.window_start).days > _MAX_WINDOW_DAYS:
+            msg = "window is longer than 10 years"
+            raise ValueError(msg)
         return self

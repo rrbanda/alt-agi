@@ -37,10 +37,11 @@ async def _allowed(run: ActiveRun) -> set[str]:
 
 
 def _refuse(own: str, other: str | None) -> None:
-    raise AgentToolRefused(
+    msg = (
         f"This profile is {own}. A read of {other or 'another strategy'} is outside it. "
         "Rankings, levers and vetoes stay with the systematic day trader."
     )
+    raise AgentToolRefused(msg)
 
 
 async def bound_strategy(requested: str | None) -> str | None:

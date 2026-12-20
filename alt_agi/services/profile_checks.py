@@ -112,7 +112,7 @@ async def publish_profile_check(
     typed = built.get("typed")
     if not isinstance(typed, dict):
         return _result(strategy_id, published=False, reason=str(built.get("reason") or "not_published_here"))
-    body = _body(strategy_id, on, evidence, typed, built["context"], built["snapshots"])
+    body = _body(strategy_id, on, evidence, {**built, "typed": typed})
     outcome = await publish_intelligence(PublishIntelligence(body=body, principal=_principal()))
     return _result(
         strategy_id,
@@ -156,19 +156,14 @@ async def _assemble(
     if research is None or not isinstance(research.get("payload"), dict):
         return {"reason": "research_missing"}
     book = await _latest(strategy_id, environment, "EQUITY_BOOK")
-    from alt_agi.services.profile_check_build import build_check  # noqa: PLC0415
+    from alt_agi.services.profile_check_build import CheckRequest, build_check  # noqa: PLC0415
 
-    return await build_check(strategy_id, evidence, environment, on, bars, research, book)
+    return await build_check(CheckRequest(strategy_id, evidence, environment, on, bars, research, book))
 
 
-def _body(
-    strategy_id: str,
-    on: date,
-    evidence: str,
-    typed: dict[str, Any],
-    ctx: dict[str, Any],
-    snap_ids: list[str],
-) -> dict[str, Any]:
+def _body(strategy_id: str, on: date, evidence: str, built: dict[str, Any]) -> dict[str, Any]:
+    """The intelligence body; ``built`` = the builder's ``typed`` / ``context`` / ``snapshots``."""
+    typed, ctx, snap_ids = built["typed"], built["context"], built["snapshots"]
     now = datetime.now(UTC)
     return {
         "intelligence_id": f"profile-check-{strategy_id}-{on.isoformat()}",

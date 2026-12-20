@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the asset allocator
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the allocator profile's `strategy_id`.
+- A run of this skill is started for the allocator profile's `strategy_id` (an on-demand run with that strategy_id).
 - An `AllocationDrift` record exists for the stored targets and the book.
 
 ## Procedure

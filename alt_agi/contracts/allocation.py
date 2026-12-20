@@ -34,7 +34,8 @@ class AllocationPolicy(BaseModel):
     def one_row_per_sleeve(self) -> AllocationPolicy:
         names = [row.sleeve for row in self.sleeves]
         if len(names) != len(set(names)):
-            raise ValueError("sleeves has two rows for the same sleeve")
+            msg = "sleeves has two rows for the same sleeve"
+            raise ValueError(msg)
         return self
 
 

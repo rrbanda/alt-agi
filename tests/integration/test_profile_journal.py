@@ -12,7 +12,7 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.agent_tier.harness_runs import SkillNotOnProfile, begin_harness_run  # noqa: E402
+from alt_agi.agent_tier.harness_runs import BeginRequest, SkillNotOnProfile, begin_harness_run  # noqa: E402
 from alt_agi.agent_tier.profile_reads import bound_strategy  # noqa: E402
 from alt_agi.agent_tier.scope import CALLER, AgentToolRefused  # noqa: E402
 from alt_agi.agent_tier.service import state  # noqa: E402
@@ -193,11 +193,11 @@ def _advise_profile() -> PersonaProfile:
 async def test_a_skill_absent_from_the_profile_cannot_start(client):
     assert (await require_skill("ALT-ORB-01", "session-debrief")).decision_right == "gate"
     with pytest.raises(SkillNotOnProfile, match="not a skill of the ALT-ORB-01 profile"):
-        await begin_harness_run("hermes", "profile-note", "2026-12-18", None)
+        await begin_harness_run("hermes", BeginRequest("profile-note", "2026-12-18"))
     await save_profile(_advise_profile())
     st = state()
     try:
-        begun = await begin_harness_run("hermes", "profile-note", "2026-12-18", None, strategy_id="ALT-HOST-01")
+        begun = await begin_harness_run("hermes", BeginRequest("profile-note", "2026-12-18", strategy_id="ALT-HOST-01"))
         assert begun["strategy_id"] == "ALT-HOST-01" and begun["skill"] == "profile-note"
         token = CALLER.set("hermes")
         try:

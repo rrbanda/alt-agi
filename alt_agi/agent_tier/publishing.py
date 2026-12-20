@@ -284,12 +284,12 @@ def _profile_payload(kind: str | None, answer: Any) -> dict[str, Any] | None:
     """PROFILE_ANSWER carries the answer text and its citations. It proposes no experiment."""
     if kind != AdvisoryKind.PROFILE_ANSWER.value:
         if answer is not None:
-            raise AgentToolRefused(
-                "profile_answer is only accepted for analysis_kind PROFILE_ANSWER (skill profile-copilot)"
-            )
+            msg = "profile_answer is only accepted for analysis_kind PROFILE_ANSWER (skill profile-copilot)"
+            raise AgentToolRefused(msg)
         return None
     if answer is None:
-        raise AgentToolRefused("analysis_kind PROFILE_ANSWER needs profile_answer")
+        msg = "analysis_kind PROFILE_ANSWER needs profile_answer"
+        raise AgentToolRefused(msg)
     return answer.model_dump()
 
 

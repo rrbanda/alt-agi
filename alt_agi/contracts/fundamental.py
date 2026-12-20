@@ -41,7 +41,8 @@ class FundamentalThesis(BaseModel):
     @classmethod
     def finite_result(cls, value: Decimal | None) -> Decimal | None:
         if value is not None and not value.is_finite():
-            raise ValueError("must be a finite number")
+            msg = "must be a finite number"
+            raise ValueError(msg)
         return value
 
 

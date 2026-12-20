@@ -34,9 +34,11 @@ class Household(BaseModel):
         strategies = [row.strategy_id for row in self.accounts]
         labels = [row.account_id for row in self.accounts]
         if len(strategies) != len(set(strategies)):
-            raise ValueError("accounts has two rows for the same strategy_id")
+            msg = "accounts has two rows for the same strategy_id"
+            raise ValueError(msg)
         if len(labels) != len(set(labels)):
-            raise ValueError("accounts has two rows for the same account_id")
+            msg = "accounts has two rows for the same account_id"
+            raise ValueError(msg)
         return self
 
 

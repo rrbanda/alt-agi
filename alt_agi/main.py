@@ -62,8 +62,7 @@ from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
 from alt_agi.api.copilot import router as copilot_router
-from alt_agi.api.profiles import router as profiles_router
-from alt_agi.api import agent_value
+from alt_agi.api import agent_value, profiles
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL,
     TokenConfigError,
@@ -522,7 +521,7 @@ app.include_router(event_risk_router, dependencies=[Depends(market_data_limit)])
 app.include_router(ops_router)
 app.include_router(agent_runs_router)
 app.include_router(copilot_router)
-app.include_router(profiles_router)
+app.include_router(profiles.router)
 app.include_router(agent_value.router)
 
 # MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route

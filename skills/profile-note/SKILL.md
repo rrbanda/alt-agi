@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill is the host fixture. A stored 
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the profile's `strategy_id`.
+- A run of this skill is started for the profile's `strategy_id` (an on-demand run with that strategy_id).
 - The profile's decision right is advise.
 
 ## Procedure

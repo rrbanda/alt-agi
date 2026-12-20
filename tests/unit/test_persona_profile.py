@@ -113,7 +113,12 @@ async def test_connect_seeds_one_orb_profile(db):
     profile = await get_profile(ORB_STRATEGY_ID)
     assert profile is not None
     assert _without_clock(profile.model_dump(mode="json")) == _without_clock(ORB_PROFILE.model_dump(mode="json"))
-    assert profile.recorded_at is not None
+    # builtins are read from code (no table dependency); the seeded row is a display copy
+    assert profile == ORB_PROFILE
+    seeded = await db.run_async(
+        lambda: db._db.execute("SELECT recorded_at FROM persona_profiles WHERE strategy_id=?", [ORB_STRATEGY_ID]).fetchone()
+    )
+    assert seeded is not None and seeded[0] is not None
 
 
 async def test_profile_read_is_identity_only(auth_on, db):
@@ -185,7 +190,9 @@ async def test_lever_and_gate_reports_do_not_score_another_strategy(db):
     assert orb_gate["verdict"]["reason"] != ORB_GATE_ONLY
 
 
-async def test_snapshot_chain_runs_only_for_the_orb_gate(monkeypatch, db):
+async def test_snapshot_chain_skips_only_the_advise_personas(monkeypatch, db):
+    """Every CANDIDATES snapshot is ranked as before the personas existed (ALT-ORB-01, a future
+    ORB variant, a snapshot without a strategy_id); only a builtin advise persona is skipped."""
     del db
     import alt_agi.pipeline.runner as runner_mod
 
@@ -198,6 +205,7 @@ async def test_snapshot_chain_runs_only_for_the_orb_gate(monkeypatch, db):
         return [
             {"snapshot_id": "orb", "context": {"strategy_id": "ALT-ORB-01"}},
             {"snapshot_id": "swing", "context": {"strategy_id": "ALT-SWING-01"}},
+            {"snapshot_id": "variant", "context": {"strategy_id": "ALT-ORB-02"}},
             {"snapshot_id": "blank", "context": {}},
         ]
 
@@ -223,4 +231,4 @@ async def test_snapshot_chain_runs_only_for_the_orb_gate(monkeypatch, db):
     monkeypatch.setattr(runner_mod, "_run_pipeline_for_snapshot", _chain)
 
     await runner_mod._poll_and_run()
-    assert ran == ["orb"]
+    assert ran == ["orb", "variant", "blank"]

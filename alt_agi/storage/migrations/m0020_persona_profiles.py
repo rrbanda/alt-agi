@@ -4,7 +4,10 @@ Frozen: never edit — schema changes are new migrations. Imports only the stand
 library, duckdb and ``alt_agi.storage.migrations._*`` helpers
 (tests/unit/test_migrations_frozen.py).
 
-The table is empty after this migration. The ALT-ORB-01 row is written on connect
+Columns: identity (persona, category, strategy / setup / style, horizon, universe, side,
+decision right, outcome window, implementation), the evidence / skill / lever lists, and the
+profile rules (loss limit, hard-stop symbols, always flat into an event, macro-print blackout
+minutes). The table is empty after this migration. The ALT-ORB-01 row is written on connect
 from ``contracts.profile.BUILTIN_PROFILES``, so the seed stays aligned with the
 code and this module does not freeze a copy of the skill or lever lists.
 """
@@ -36,6 +39,10 @@ def apply(conn: duckdb.DuckDBPyConnection) -> None:
             skill_ids          JSON NOT NULL,
             lever_ids          JSON NOT NULL,
             builtin            BOOLEAN NOT NULL,
-            recorded_at        TIMESTAMPTZ NOT NULL
+            recorded_at        TIMESTAMPTZ NOT NULL,
+            loss_limit         DECIMAL(18,2),
+            hard_stop_symbols  JSON,
+            always_flat        BOOLEAN NOT NULL DEFAULT false,
+            macro_blackout_minutes INTEGER
         )
     """)

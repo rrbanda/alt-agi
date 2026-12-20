@@ -31,7 +31,8 @@ _FILL_SIDES = Literal[
 
 def _finite(value: Decimal) -> Decimal:
     if not value.is_finite():
-        raise ValueError("must be a finite number")
+        msg = "must be a finite number"
+        raise ValueError(msg)
     return value
 
 
@@ -78,13 +79,15 @@ class BookPosition(BaseModel):
         if value is None:
             return None
         if _finite(value) <= 0:
-            raise ValueError("mark must be a positive finite price")
+            msg = "mark must be a positive finite price"
+            raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
     def underlying_matches(self) -> BookPosition:
         if self.contract is not None and self.symbol != self.contract.underlying:
-            raise ValueError("symbol is the underlying when a contract is set")
+            msg = "symbol is the underlying when a contract is set"
+            raise ValueError(msg)
         return self
 
 
@@ -109,18 +112,22 @@ class BookFill(BaseModel):
     @model_validator(mode="after")
     def fill_matches_contract(self) -> BookFill:
         if self.contract is None and self.side not in _EQUITY_FILLS:
-            raise ValueError("an equity or futures fill uses buy, sell, sell_short, or buy_to_cover")
+            msg = "an equity or futures fill uses buy, sell, sell_short, or buy_to_cover"
+            raise ValueError(msg)
         if self.contract is not None and self.side not in _OPTION_FILLS:
-            raise ValueError("an option fill uses buy_to_open, sell_to_close, sell_to_open, or buy_to_close")
+            msg = "an option fill uses buy_to_open, sell_to_close, sell_to_open, or buy_to_close"
+            raise ValueError(msg)
         if self.contract is not None and self.symbol != self.contract.underlying:
-            raise ValueError("symbol is the underlying when a contract is set")
+            msg = "symbol is the underlying when a contract is set"
+            raise ValueError(msg)
         return self
 
     @field_validator("filled_at")
     @classmethod
     def tz_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
-            raise ValueError("filled_at must be timezone-aware")
+            msg = "filled_at must be timezone-aware"
+            raise ValueError(msg)
         return value.astimezone(UTC)
 
 
@@ -157,15 +164,16 @@ class EquityBook(BaseModel):
 
     @model_validator(mode="after")
     def unique_rows(self) -> EquityBook:
-        held = [
-            (row.symbol, row.side, row.contract.occ_symbol if row.contract else "") for row in self.positions
-        ]
+        held = [(row.symbol, row.side, row.contract.occ_symbol if row.contract else "") for row in self.positions]
         if len(held) != len(set(held)):
-            raise ValueError("positions has two rows for the same symbol and side")
+            msg = "positions has two rows for the same symbol and side"
+            raise ValueError(msg)
         fill_ids = [row.fill_id for row in self.fills]
         if len(fill_ids) != len(set(fill_ids)):
-            raise ValueError("fills has a duplicate fill_id")
+            msg = "fills has a duplicate fill_id"
+            raise ValueError(msg)
         flow_ids = [row.flow_id for row in self.cash_flows]
         if len(flow_ids) != len(set(flow_ids)):
-            raise ValueError("cash_flows has a duplicate flow_id")
+            msg = "cash_flows has a duplicate flow_id"
+            raise ValueError(msg)
         return self

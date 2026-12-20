@@ -21,27 +21,23 @@ class TacticalRule(BaseModel):
 
     risk_symbol: str = Field(pattern=_SYMBOL)
     defensive_symbol: str = Field(pattern=_SYMBOL)
-    lookback_sessions: int = Field(ge=1, le=252)
+    # strict: a bool (True == 1) is not a count of sessions
+    lookback_sessions: int = Field(ge=1, le=252, strict=True)
     threshold: Decimal
-
-    @field_validator("lookback_sessions")
-    @classmethod
-    def sessions_are_a_count(cls, value: int) -> int:
-        if isinstance(value, bool):
-            raise ValueError("lookback_sessions must be a count of sessions")
-        return value
 
     @field_validator("threshold")
     @classmethod
     def finite_threshold(cls, value: Decimal) -> Decimal:
         if not value.is_finite():
-            raise ValueError("must be a finite number")
+            msg = "must be a finite number"
+            raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
     def two_sleeves(self) -> TacticalRule:
         if self.risk_symbol == self.defensive_symbol:
-            raise ValueError("defensive_symbol is a different sleeve from risk_symbol")
+            msg = "defensive_symbol is a different sleeve from risk_symbol"
+            raise ValueError(msg)
         return self
 
 

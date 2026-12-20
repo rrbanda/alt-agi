@@ -20,17 +20,20 @@ _IDEA = SwingIdea.model_validate(
 
 def test_an_event_outside_the_hold_is_dropped_and_the_gap_is_open_minus_prior_close():
     calendar = build_hold_calendar(
-        idea=_IDEA,
+        idea=_IDEA.model_copy(
+            update={
+                "sector_overlap": True,
+                "trend": "up",
+                "relative_strength": True,
+                "prior_close": Decimal("100"),
+                "session_open": Decimal("102.5"),
+            }
+        ),
         events=[
             {"label": "earnings", "date": "2026-12-20"},
             {"label": "after the hold", "date": "2027-02-01"},
         ],
-        sector_overlap=True,
-        trend="up",
-        relative_strength=True,
         position_open=True,
-        prior_close=Decimal("100"),
-        session_open=Decimal("102.5"),
     )
     assert calendar["events_inside_hold"] == [{"label": "earnings", "event_date": "2026-12-20"}]
     assert calendar["overnight_gap"] == "2.5"
@@ -40,11 +43,8 @@ def test_an_event_outside_the_hold_is_dropped_and_the_gap_is_open_minus_prior_cl
 
 def test_no_position_and_no_event_inside_the_hold_is_clean():
     calendar = build_hold_calendar(
-        idea=_IDEA,
+        idea=_IDEA.model_copy(update={"sector_overlap": False, "trend": "flat", "relative_strength": False}),
         events=[{"label": "later", "date": "2027-03-01"}],
-        sector_overlap=False,
-        trend="flat",
-        relative_strength=False,
         position_open=False,
     )
     assert calendar["events_inside_hold"] == []

@@ -18,7 +18,7 @@ Read the `altagi-context` skill first. This skill belongs to the premium seller.
 
 ## When to Use
 
-- A job calls `begin_run` with this skill and the premium profile's `strategy_id`.
+- A run of this skill is started for the premium profile's `strategy_id` (an on-demand run with that strategy_id).
 - A `PremiumCycle` record exists for the book.
 
 ## Procedure
