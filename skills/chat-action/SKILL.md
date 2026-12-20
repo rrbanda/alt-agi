@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.5.0
+version: 1.6.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -85,6 +85,8 @@ run.
 2. `check_decision(strategy_id=<the pot>, action={symbol, side, quantity, hold_until,
    reason=<their words>})`. If `reason_missing`, ask for the reason; if `needs_quantity`,
    say that concentration was not checked and ask for a size only if they want it checked.
+   If `your_plan` is present (the trade reduces risk), show their drawdown plan first,
+   verbatim in quotation marks, before the changes.
 3. Show `changes`, worst first, each with its numbers and source, then what could not be
    checked (`data_gaps`). Quote their rule; do not add your own.
 4. Never say buy, sell, wait or don't. The decision is theirs; if they then trade, offer

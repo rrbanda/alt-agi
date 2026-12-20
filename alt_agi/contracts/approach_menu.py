@@ -146,8 +146,11 @@ QUESTIONS: tuple[Question, ...] = (
     ),
     Question(
         key="drawdown_plan",
-        question="Write the plan you want to be shown in a sell-off, while the market is calm.",
-        why="Shown back to you before any big change during a fall.",
+        question=(
+            "Write the plan you want to be shown in a sell-off, while the market is calm — and how far down "
+            "(a percent from the recent high) should trigger it."
+        ),
+        why="Shown back to you when that drop happens, and before you sell during a fall.",
     ),
     Question(
         key="rules",

@@ -1023,6 +1023,28 @@
                 ],
                 "default": null
               },
+              "drawdown_trigger_pct": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 90.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "drawdown_window_sessions": {
+                "default": 63,
+                "maximum": 252,
+                "minimum": 5,
+                "type": "integer"
+              },
               "loss_scenario": {
                 "anyOf": [
                   {
@@ -1762,6 +1784,28 @@
                   }
                 ],
                 "default": null
+              },
+              "drawdown_trigger_pct": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 90.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "drawdown_window_sessions": {
+                "default": 63,
+                "maximum": 252,
+                "minimum": 5,
+                "type": "integer"
               },
               "loss_scenario": {
                 "anyOf": [

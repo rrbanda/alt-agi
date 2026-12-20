@@ -109,3 +109,15 @@ async def test_only_the_owner_checks_a_pot(client, db):  # noqa: F811
     assert (await client.get("/v1/persons/me/decision-check", params=_q(), headers=H(READ_TOK))).status_code == 403
     orb = {**_q(), "strategy_id": "ALT-ORB-01"}
     assert (await client.get("/v1/persons/me/decision-check", params=orb, headers=H(UI_TOK))).status_code == 403
+
+
+async def test_before_de_risking_the_person_sees_their_own_plan(client, db):  # noqa: F811
+    await _setup(client)
+    plan = {"drawdown_plan": "Hold through a fall; sell only if the thesis breaks.", "drawdown_trigger_pct": "15"}
+    change = {"strategy_id": POT, "plan": {"new": plan}}
+    assert (await client.post("/v1/persons/me/changes/profile", json=change, headers=H(UI_TOK))).status_code == 200
+    sell = await client.get("/v1/persons/me/decision-check", params={**_q(), "symbol": "MSFT", "side": "sell",
+                                                                     "quantity": 10}, headers=H(UI_TOK))  # fmt: skip
+    assert sell.json()["your_plan"]["drawdown_plan"] == plan["drawdown_plan"]
+    buy = await client.get("/v1/persons/me/decision-check", params=_q(), headers=H(UI_TOK))
+    assert buy.json()["your_plan"] is None

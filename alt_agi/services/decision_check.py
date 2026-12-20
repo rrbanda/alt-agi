@@ -47,5 +47,7 @@ async def check_decision(
         data_gaps=after["data_gaps"],
         reason_missing=not (action.reason or "").strip(),
         needs_quantity=needs_quantity,
+        # before de-risking, the person sees the plan they wrote while calm
+        your_plan=profile.plan if action.side in ("sell", "buy_to_cover") else None,
     )
     return check.model_dump(mode="json")

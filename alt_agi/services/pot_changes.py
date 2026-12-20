@@ -248,6 +248,13 @@ def require_spoken(run_id: str | None, rules: list[dict[str, Any]], words: str |
         )
 
 
+def _plan_numbers(plan: Any) -> dict[str, Any]:
+    """The plan's thresholds (the window counts only when a trigger is set)."""
+    if plan is None or plan.drawdown_trigger_pct is None:
+        return {}
+    return {"trigger": str(plan.drawdown_trigger_pct), "window": str(plan.drawdown_window_sessions)}
+
+
 def _label_and_plan(w: Writer, req: ProfileChange, updates: dict[str, Any]) -> list[DiffLine]:
     diff = []
     if req.label is not None:
@@ -256,6 +263,7 @@ def _label_and_plan(w: Writer, req: ProfileChange, updates: dict[str, Any]) -> l
         updates["label"] = req.label.new
         diff.append(DiffLine(field="label", old=w.profile.label, new=req.label.new))
     if req.plan is not None:
+        require_spoken(w.run_id, [_plan_numbers(req.plan.new)], req.source_message)
         if req.plan.old != w.profile.plan:
             raise _stale("plan", None, None if w.profile.plan is None else w.profile.plan.model_dump(mode="json"))
         updates["plan"] = req.plan.new
@@ -306,7 +314,7 @@ async def create_pot(principal: Any, req: PotCreate) -> dict[str, Any]:
     if req.template not in {a.approach_id for a in approaches() if a.mode == "advisory"}:
         raise ValidationFailed(detail=f"template {req.template!r} is not an advisory approach on the menu")
     rules = _validated_rules(req.rules)
-    require_spoken(run_id, [r.model_dump(mode="json") for r in rules], req.source_message)
+    require_spoken(run_id, [r.model_dump(mode="json") for r in rules] + [_plan_numbers(req.plan)], req.source_message)
     enforce_record_access(principal, _SOURCE["paper"], "paper")
     sid = _mint_strategy_id(person.person_id, req.label)
     async with _lock():
