@@ -108,3 +108,13 @@ Prometheus reserves the `job` label for the scrape target, so per-task metrics u
 |---|---|---|
 | `GET /health` | none | Cheap liveness: `SELECT 1` bounded to 2 s |
 | `GET /health/trading-ready` | read | Deep trading-readiness check for autonomous paper execution |
+
+## Scheduled agent runs (alt-agi schedule and Hermes cron)
+
+`altagi_agent_scheduled_run_missing{skill}` / `altagi_agent_scheduled_run_failed{skill}` cover
+both alt-agi's own `AGENT_SCHEDULE` slots and the runs **Hermes cron** is expected to start (the
+non-event jobs of `agent-profiles/hermes/altagi/cron-jobs.yaml` that fire today, on NYSE trading
+days). A Hermes-cron skill is *missing* when no harness run for today exists 30 minutes after its
+scheduled time, and *failed* when its latest harness run finished unverified. Event-only jobs
+(`alert-investigation`) are never expected.
+

@@ -323,7 +323,10 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
     except ValueError:
         return  # an invalid schedule is refused at startup / logged by the scheduler
     now_et = now_et or datetime.now(service._ET)
-    for entry in state["entries"]:
+    entries = list(state["entries"])
+    covered = {e["skill"] for e in entries}
+    entries += [e for e in await service.harness_schedule_state(now_et) if e["skill"] not in covered]
+    for entry in entries:
         missing, failed = _schedule_entry_flags(
             entry, now_et=now_et, trading_day=state["trading_day"], missed_reason=service.MISSED_REASON
         )

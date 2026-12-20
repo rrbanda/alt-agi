@@ -318,6 +318,70 @@ async def schedule_state(now_et: datetime | None = None) -> dict[str, Any]:
     }
 
 
+_CRON_FIELDS = 5  # minute hour day-of-month month day-of-week
+
+
+def _cron_time_today(expr: str, now_et: datetime) -> str | None:
+    """'M H * * DOW' (DOW: '*', 'a-b' or 'a,b', 0/7=Sunday) → 'HH:MM' when it fires today, else None."""
+    parts = expr.split()
+    if (
+        len(parts) != _CRON_FIELDS
+        or parts[2] != "*"
+        or parts[3] != "*"
+        or not (parts[0].isdigit() and parts[1].isdigit())
+    ):
+        return None
+    dow = now_et.isoweekday() % 7  # cron: 0 = Sunday … 6 = Saturday
+    days: set[int] = set()
+    for chunk in parts[4].split(","):
+        if chunk == "*":
+            days |= set(range(7))
+        elif "-" in chunk:
+            lo, hi = (int(x) for x in chunk.split("-"))
+            days |= set(range(lo, hi + 1))
+        elif chunk.isdigit():
+            days.add(int(chunk) % 7)
+    if dow not in days:
+        return None
+    return f"{int(parts[1]):02d}:{int(parts[0]):02d}"
+
+
+async def harness_schedule_state(now_et: datetime | None = None) -> list[dict[str, Any]]:
+    """Today's EXPECTED Hermes-cron runs (agent-profiles/hermes/altagi/cron-jobs.yaml shipped in
+    this image) with the latest harness attempt of each, shaped like ``schedule_state`` entries so
+    the scheduled-run missing / failed alerts also cover runs Hermes starts (agentic-first: an
+    empty AGENT_SCHEDULE left them unalerted). Event-only jobs are never "expected"."""
+    from alt_agi.ops.hermes_cron import load_jobs  # noqa: PLC0415 — job file of this release
+
+    now_et = now_et or datetime.now(_ET)
+    if not is_trading_day(now_et):
+        return []
+    session_date = now_et.date().isoformat()
+    repo = _repo()
+    items = []
+    for job in load_jobs():
+        at_et = None if job.event_only else _cron_time_today(job.schedule, now_et)
+        if at_et is None:
+            continue
+        skill = job.skills[0]
+        attempts = await repo.attempts_for(skill=skill, trigger="harness", session_date=session_date)
+        run = attempts[-1] if attempts else None
+        items.append(
+            {
+                "skill": skill,
+                "at_et": at_et,
+                "source": "hermes-cron",
+                "job": job.name,
+                "run_id": run["run_id"] if run else None,
+                "status": run["status"] if run else None,
+                "verified": run["verified"] if run else None,
+                "error": run["error"] if run else None,
+                "retry_pending": False,
+            }
+        )
+    return items
+
+
 async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: datetime) -> str | None:
     """The debrief waits (bounded) for the post-close import; None = start now."""
     if entry.skill != "session-debrief":
