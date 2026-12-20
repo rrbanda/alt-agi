@@ -26,6 +26,9 @@ _ALLOWED: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(rf"^{_REPO_PATH}/pulls$")),
     ("POST", re.compile(rf"^{_REPO_PATH}/pulls$")),
     ("POST", re.compile(rf"^{_REPO_PATH}/issues/\d+/labels$")),
+    # status comments on the handoff issue the runner is working on (runner-written templates,
+    # never Pi text verbatim; alt-infra's bridge mirrors them into Mattermost #engineering)
+    ("POST", re.compile(rf"^{_REPO_PATH}/issues/\d+/comments$")),
 )
 
 
@@ -105,6 +108,19 @@ class GitHub:
         )
         self._call("POST", f"{_REPO_PATH}/issues/{int(pr['number'])}/labels", body={"labels": [config.PR_LABEL]})
         return pr
+
+    def comment_issue(self, number: int, text: str) -> None:
+        """A status comment on the handoff issue (neutralised: no mentions, bounded)."""
+        self._call("POST", f"{_REPO_PATH}/issues/{int(number)}/comments", body={"body": neutralise(text)})
+
+
+_COMMENT_MAX = 1500
+
+
+def neutralise(text: str) -> str:
+    """GitHub-safe text: no @-mentions (they notify people), no HTML comments, bounded length."""
+    text = re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", text).replace("<!--", "&lt;!--")
+    return text if len(text) <= _COMMENT_MAX else text[: _COMMENT_MAX - 1] + "…"
 
 
 def references_issue(pr_or_issue: dict[str, Any], number: int) -> bool:

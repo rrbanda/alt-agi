@@ -146,3 +146,33 @@ def test_export_hermes_config_writes_profile_and_skills(tmp_path: Path):
     assert out["profiles"] == ["altagi-public"]
     public = (tmp_path / "hermes" / "profiles" / "altagi-public" / "config.yaml").read_text()
     assert "ALT_AGI_HERMES_PUBLIC_TOKEN" in public and "routes:" not in public
+
+
+def test_account_jobs_post_results_and_failures_to_the_mattermost_home_channel():
+    """Hermes-native delivery: account-profile jobs post their final reply (and failure notices) to
+    the Mattermost home channel (#trading); public-profile jobs stay local — that profile must never
+    hold a Mattermost identity (it would also receive chat, i.e. account data)."""
+    jobs = hc.load_jobs()
+    for job in jobs:
+        body = job.body()
+        if job.profile == "altagi-public":
+            assert body["deliver"] == "local"
+        else:
+            assert body["deliver"] == "mattermost" and "failure_deliver" not in body  # failures ride deliver
+        assert "run <run_id>" in job.prompt and "one-sentence verdict" in job.prompt
+    [event] = [j for j in jobs if j.event_only]
+    assert "Name the alert" in event.prompt
+
+
+def test_sync_switches_live_local_jobs_to_mattermost_delivery():
+    desired = [j for j in hc.load_jobs() if j.profile is None and not j.event_only][:1]
+    live = [{**desired[0].body(), "id": "j1", "schedule_display": desired[0].schedule, "enabled": True,
+             "deliver": "local"}]
+    assert hc.plan(desired, live, prune=False) == [("update", "j1", {"deliver": "mattermost"})]
+
+
+def test_a_job_may_set_its_delivery(tmp_path: Path):
+    f = tmp_path / "jobs.yaml"
+    f.write_text("jobs:\n  - {name: altagi-x, skill: session-debrief, schedule: '0 16 * * 1-5', deliver: local}\n")
+    [job] = hc.load_jobs(f)
+    assert job.body()["deliver"] == "local"

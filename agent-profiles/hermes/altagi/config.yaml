@@ -192,6 +192,12 @@ approvals:
   approvers: ${MATTERMOST_APPROVERS}
   approvers_only: true
 
+# Cron jobs post their final reply to the Mattermost home channel (alt-agi cron-jobs.yaml
+# `deliver`); the skill prompt fixes its 2–4 line shape, so no Hermes wrapper (header, job id and a
+# "send me a message to stop this job" line — chat cannot manage jobs: the cronjob toolset is off).
+cron:
+  wrap_response: false
+
 compression:
   enabled: true
 
