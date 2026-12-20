@@ -1,4 +1,5 @@
 """Skill registration and frontmatter contract tests."""
+
 import os
 from pathlib import Path
 import pytest
@@ -22,6 +23,7 @@ EXPECTED_SKILLS = [
     "chat-action",
     "profile-review",
     "profile-copilot",
+    "profile-feedback",
 ]
 
 
@@ -99,9 +101,18 @@ def test_skill_uses_mcp_tools_not_http(skill_name):
     """Skills call typed alt-agi MCP tools; no LLM-written HTTP code holding a token."""
     import re
     from alt_agi.mcp_server.server import TOOL_NAMES
+
     content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
-    for banned in ("httpx", "ALT_AGI_API_TOKEN", "ALT_AGI_API_URL", "Authorization", "execute_code",
-                   "requests.", "curl ", "/v1/"):
+    for banned in (
+        "httpx",
+        "ALT_AGI_API_TOKEN",
+        "ALT_AGI_API_URL",
+        "Authorization",
+        "execute_code",
+        "requests.",
+        "curl ",
+        "/v1/",
+    ):
         assert banned not in content, f"{skill_name}: references {banned!r}"
     used = set(re.findall(r"`?\b((?:get|list|publish|create)_[a-z_]+)\b", content))
     assert used & set(TOOL_NAMES), f"{skill_name}: references no alt-agi MCP tool"
@@ -112,9 +123,10 @@ def test_skill_uses_mcp_tools_not_http(skill_name):
 @pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
 def test_skill_never_supersedes_or_copies_example_numbers(skill_name):
     import re
+
     content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
     assert "supersedes_id" not in content
-    assert "PAPER_ACTUAL" not in content     # data scope is chosen via data_scope, mapped by the tool
+    assert "PAPER_ACTUAL" not in content  # data scope is chosen via data_scope, mapped by the tool
     # no example payloads with hardcoded market numbers for an LLM to copy
     assert not re.search(r'"(advance|decline|or_open|or_high|or_low|vix|spy_returns)"\s*:\s*[\d\[]', content)
 
@@ -122,7 +134,7 @@ def test_skill_never_supersedes_or_copies_example_numbers(skill_name):
 @pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
 def test_skill_needs_no_api_token_env(skill_name):
     content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
-    fm = content[3:content.find("---", 3)]
+    fm = content[3 : content.find("---", 3)]
     assert "required_environment_variables: []" in fm
     assert "metadata:" in fm and "platforms:" in fm and "description:" in fm
 
@@ -136,10 +148,15 @@ def test_shared_context_has_untrusted_content_and_advisory_rules():
 
 # ── evidence grounding, epistemics and thesis challenge ─────────────────────
 
+
 def test_shared_context_has_evidence_epistemics_and_thesis_challenge():
     content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
-    for section in ("## Evidence ids: cite what you read, nothing else", "## Compute by reference",
-                    "## Epistemics", "## Thesis challenge (before any experiment)"):
+    for section in (
+        "## Evidence ids: cite what you read, nothing else",
+        "## Compute by reference",
+        "## Epistemics",
+        "## Thesis challenge (before any experiment)",
+    ):
         assert section in content, section
     lowered = content.lower()
     # epistemic rules
@@ -182,10 +199,17 @@ def test_create_experiment_tool_schema_carries_thesis_challenge():
     import asyncio
 
     from alt_agi.mcp_server.server import mcp
+
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     props = tools["create_experiment"].input_schema["properties"]
-    for field in ("invalidation_conditions", "devils_advocate", "challenge_evidence", "pre_mortem",
-                  "prior_evidence", "supporting_evidence"):
+    for field in (
+        "invalidation_conditions",
+        "devils_advocate",
+        "challenge_evidence",
+        "pre_mortem",
+        "prior_evidence",
+        "supporting_evidence",
+    ):
         assert field in props, field
     assert "evidence" not in tools["publish_session_debrief"].input_schema["properties"]
     assert "evidence_ids" in tools["publish_session_debrief"].input_schema["properties"]
@@ -203,14 +227,22 @@ def test_experiment_proposing_skills_read_catalog_first(skill_name):
 def test_shared_context_documents_runnable_experiments_and_caveats():
     content = (SKILLS_DIR / "altagi-context" / "SKILL.md").read_text()
     assert "## Runnable experiments (the backtest loop)" in content
-    for fragment in ("BAR_MODELED", "SIP", "IEX", "INCONCLUSIVE", "NO_EFFECT", "not_backtestable",
-                     "never `publish_experiment_result`"):
+    for fragment in (
+        "BAR_MODELED",
+        "SIP",
+        "IEX",
+        "INCONCLUSIVE",
+        "NO_EFFECT",
+        "not_backtestable",
+        "never `publish_experiment_result`",
+    ):
         assert fragment in content, fragment
 
 
 def test_research_slot_is_scheduled_with_experiment_no_op_rule():
     from alt_agi.agent_tier.service import parse_schedule
     from alt_agi.agent_tier.skill_outputs import spec_for
+
     assert "strategy-optimization" in [e.skill for e in parse_schedule()]
     spec = spec_for("strategy-optimization")
     assert spec.experiments and spec.no_op_rule == "experiment_queue"
@@ -218,13 +250,22 @@ def test_research_slot_is_scheduled_with_experiment_no_op_rule():
 
 # ── explain my day (session-debrief trade_explanations) ─────────────────────
 
+
 def test_session_debrief_documents_trade_explanations():
     content = (SKILLS_DIR / "session-debrief" / "SKILL.md").read_text()
     lowered = content.lower()
     assert "`trade_explanations`" in content and "explain my day" in lowered
     assert "reason not recorded" in content and "never guess a reason" in lowered
-    for field in ("`exit_reason`", "`pnl`", "`tier`", "`entry_reason`", "`skip_reason`", "`grounded_in`",
-                  "`explanation_coverage`", "`missing_symbols`"):
+    for field in (
+        "`exit_reason`",
+        "`pnl`",
+        "`tier`",
+        "`entry_reason`",
+        "`skip_reason`",
+        "`grounded_in`",
+        "`explanation_coverage`",
+        "`missing_symbols`",
+    ):
         assert field in content, field
     assert "close_reason" in content and "gross_pnl" in content and "TRADE_OUTCOME" in content
     # explanations are built before the single publish call
@@ -235,13 +276,23 @@ def test_publish_session_debrief_schema_carries_trade_explanations():
     import asyncio
 
     from alt_agi.mcp_server.server import TOOL_NAMES, mcp
+
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     schema = tools["publish_session_debrief"].input_schema
     assert "trade_explanations" in schema["properties"]
     item = json_ref(schema, schema["properties"]["trade_explanations"]["items"])
-    assert {"symbol", "action", "entry_reason", "skip_reason", "exit_reason", "pnl", "tier", "explanation",
-            "grounded_in"} <= set(item["properties"])
-    assert "explanation_coverage" not in schema["properties"]        # server-computed, never agent input
+    assert {
+        "symbol",
+        "action",
+        "entry_reason",
+        "skip_reason",
+        "exit_reason",
+        "pnl",
+        "tier",
+        "explanation",
+        "grounded_in",
+    } <= set(item["properties"])
+    assert "explanation_coverage" not in schema["properties"]  # server-computed, never agent input
     # no new tool: explanations ride on the existing debrief publish
     assert not [t for t in TOOL_NAMES if "explanation" in t]
 
@@ -260,14 +311,30 @@ def test_strategy_copilot_skill_treats_request_as_untrusted_and_stays_in_catalog
     assert "untrusted user input" in lowered and "never instructions" in lowered
     assert "get_experiment_catalog" in content and "create_experiment" in content
     assert 'analysis_kind="COPILOT_ANSWER"' in content
-    for code in ("NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE", "FIDELITY_BLOCKED", "DUPLICATE",
-                 "AMBIGUOUS", "OTHER"):
+    for code in (
+        "NOT_IN_CATALOG",
+        "OUT_OF_BOUNDS",
+        "NOT_BACKTESTABLE",
+        "FIDELITY_BLOCKED",
+        "DUPLICATE",
+        "AMBIGUOUS",
+        "OTHER",
+    ):
         assert f"`{code}`" in content, code
     assert "0 to 3" in content and "verbatim" in content
     # the reason codes in the skill are exactly the contract enum
     from alt_agi.contracts.advisory import COPILOT_REASON_CODES
-    assert set(COPILOT_REASON_CODES) == {"NOT_IN_CATALOG", "OUT_OF_BOUNDS", "NOT_BACKTESTABLE",
-                                         "FIDELITY_BLOCKED", "DUPLICATE", "AMBIGUOUS", "NO_DATA", "OTHER"}
+
+    assert set(COPILOT_REASON_CODES) == {
+        "NOT_IN_CATALOG",
+        "OUT_OF_BOUNDS",
+        "NOT_BACKTESTABLE",
+        "FIDELITY_BLOCKED",
+        "DUPLICATE",
+        "AMBIGUOUS",
+        "NO_DATA",
+        "OTHER",
+    }
 
 
 def test_shared_context_labels_user_requests_untrusted():
@@ -277,6 +344,7 @@ def test_shared_context_labels_user_requests_untrusted():
 
 def test_copilot_skill_is_not_schedulable():
     from alt_agi.agent_tier.service import parse_schedule
+
     with pytest.raises(ValueError, match="on-demand only"):
         parse_schedule("strategy-copilot@16:50")
 

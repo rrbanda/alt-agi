@@ -17,7 +17,8 @@
         "WEEKLY_REVIEW",
         "CHAT_NOTE",
         "PROFILE_REVIEW",
-        "PROFILE_ANSWER"
+        "PROFILE_ANSWER",
+        "PROFILE_FEEDBACK"
       ],
       "title": "AdvisoryKind",
       "type": "string"

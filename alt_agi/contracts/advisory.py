@@ -45,6 +45,8 @@ class AdvisoryKind(str, Enum):
     PROFILE_REVIEW = "PROFILE_REVIEW"
     # Profile copilot (skills/profile-copilot). Not COPILOT_ANSWER and not an experiment.
     PROFILE_ANSWER = "PROFILE_ANSWER"
+    # Monthly targeted feedback on one pot from its own records (skills/profile-feedback).
+    PROFILE_FEEDBACK = "PROFILE_FEEDBACK"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).

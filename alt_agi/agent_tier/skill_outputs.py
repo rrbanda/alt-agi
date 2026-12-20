@@ -17,6 +17,7 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
 * ``no_op_rule`` — a named alternative no-op justification instead of ``no_op_reads``:
   ``experiment_queue`` (agent_tier/experiment_no_op.py) — the run's ledger shows the
   experiment queue full, no catalog published, or a deduplicated (identical) proposal.
+  ``no_activity`` (agent_tier/clean_no_op.py) — the run's get_habits read shows no fills and no trips.
 * ``no_op_reads`` — the zero-row reads that justify a legitimate "nothing to review"
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
@@ -44,6 +45,8 @@ class SkillSpec:
     def describe_no_op(self) -> str:
         if self.no_op_rule == "clean_record":
             return "cite this run's get_profile read showing the day's ProfileCheck clean"
+        if self.no_op_rule == "no_activity":
+            return "cite this run's get_habits read for the run's pot showing no fills and no closed trips"
         if self.no_op_rule == "experiment_queue":
             return (
                 "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
@@ -127,6 +130,9 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # An advisory profile's review of its day: explains the deterministic ProfileCheck. A clean
     # check (cited get_profile read) is a justified no-op.
     "profile-review": SkillSpec(kinds=("PROFILE_REVIEW",), no_op_rule="clean_record"),
+    # Monthly targeted feedback on one pot (get_habits). A month with no fills and no closed trips
+    # (cited get_habits read) is a justified no-op.
+    "profile-feedback": SkillSpec(kinds=("PROFILE_FEEDBACK",), no_op_rule="no_activity"),
     # Profile copilot. PROFILE_ANSWER, never COPILOT_ANSWER, and no experiment proposals.
     "profile-copilot": SkillSpec(kinds=("PROFILE_ANSWER",)),
 }

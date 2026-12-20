@@ -8686,6 +8686,30 @@
         ]
       }
     },
+    "/v1/persons/me/overview": {
+      "get": {
+        "description": "All your advisory pots together: combined holdings (a name in several pots), each pot's value, and\nthe drawdown trigger you stated next to what your holdings did. Read-only; not a recommendation.",
+        "operationId": "get_my_overview_v1_persons_me_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get My Overview V1 Persons Me Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get My Overview",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
     "/v1/persons/{person_id}": {
       "get": {
         "description": "A person and their pots (an admin, or a principal that acts for that person).",

@@ -24,6 +24,7 @@ from alt_agi.contracts.pot_change import (
 from alt_agi.services import pot_changes
 from alt_agi.services.decision_check import check_decision
 from alt_agi.services.habits import habits_report
+from alt_agi.services.person_overview import person_overview
 from alt_agi.services.persons import get_person, person_for_principal, person_view, save_person
 from alt_agi.services.principals import Principal
 
@@ -64,6 +65,13 @@ async def get_habits(
     """Targeted feedback from your pot's own records: holding times of winners vs losers, turnover,
     and each rule's results while it was breached vs not. Read-only; not a recommendation."""
     return await habits_report(_principal, strategy_id, window_days)
+
+
+@router.get("/me/overview")
+async def get_my_overview(_principal: Principal = Depends(require_token)) -> dict:
+    """All your advisory pots together: combined holdings (a name in several pots), each pot's value, and
+    the drawdown trigger you stated next to what your holdings did. Read-only; not a recommendation."""
+    return await person_overview(_principal)
 
 
 @router.get("/me/changes")

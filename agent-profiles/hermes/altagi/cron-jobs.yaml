@@ -52,11 +52,13 @@ jobs:
       For each strategy_id in `due`, one at a time: begin_run(skill="profile-review",
       subject=<that strategy_id>, label="altagi-pot-reviews"), follow the `profile-review` procedure
       and the `altagi-context` rules, then end_run; if begin_run refuses (no stored check, duplicate,
-      busy), go to the next. Your final reply is posted to the person's channel; write only: if
+      busy), go to the next. If `feedback_due` is true (the month's first session), then for each pot
+      in `pots`: begin_run(skill="profile-feedback", subject=<its strategy_id>,
+      label="altagi-pot-feedback"), follow the `profile-feedback` procedure, end_run. Your final reply is posted to the person's channel; write only: if
       `heartbeat_due` is true, first one line from get_pot_reviews(window_days=5) totals —
       `week: <pots> pots, <checks> checks, <clean> clean, <breach> breaches, <reviews> reviews`;
-      then for each pot you reviewed: `<label>`: a one-sentence verdict, at most 2 lines of key
-      numbers copied from the record you published, and `run <run_id>`. If you reviewed nothing and
+      then for each pot you reviewed or gave monthly feedback on: `<label>`: a one-sentence verdict, at most 2 lines of key
+      numbers copied from the record you published, and `run <run_id>`. If you published nothing and
       `heartbeat_due` is false, reply exactly [SILENT].
   # Event-only: fired per forwarded ops alert by the Hermes webhook route altagi-alert (alert =
   # trigger context). It must be ENABLED (Hermes refuses to fire a paused job), so its schedule

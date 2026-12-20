@@ -530,3 +530,18 @@ async def list_my_changes(
     return await _record(
         ctx, data, ReadEvidence("list_my_changes", params, source="alt-agi:person-changes", source_reference="me")
     )
+
+
+@mcp.tool(
+    description=(
+        "All of the person's advisory pots together, at fresh closes: each pot's value and holdings, combined "
+        "holdings across pots (`in_several_pots`; a name under each pot's limit can be large in total), and per "
+        "pot the drawdown trigger they stated next to what their holdings did (`revealed`). Numbers, not advice."
+    )
+)
+@_compact_result
+async def get_person_overview(ctx: Context) -> dict[str, Any]:
+    data = await _call(ctx, "GET", "/v1/persons/me/overview")
+    return await _record(
+        ctx, data, ReadEvidence("get_person_overview", {}, source="alt-agi:person-overview", source_reference="me")
+    )

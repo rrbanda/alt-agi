@@ -90,6 +90,10 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
         from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
 
         return await experiment_queue_no_op_problems(run_id, evidence_ids)
+    if spec is not None and spec.no_op_rule == "no_activity":
+        from alt_agi.agent_tier.clean_no_op import no_activity_no_op_problems  # noqa: PLC0415
+
+        return await no_activity_no_op_problems(run_id, evidence_ids)
     if spec is not None and spec.no_op_rule == "clean_record":
         from alt_agi.agent_tier.clean_no_op import clean_record_no_op_problems  # noqa: PLC0415
 

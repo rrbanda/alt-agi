@@ -98,6 +98,8 @@ async def pot_reviews(principal: Any, on: date, window_days: int) -> dict[str, A
         "window": [days[0].isoformat(), session.isoformat()],
         # the week's last trading day: the daily job adds a one-line weekly heartbeat (window_days=5)
         "heartbeat_due": next_trading_day(session).isocalendar()[1] != session.isocalendar()[1],
+        # the month's first trading day: the daily job also runs profile-feedback for every pot
+        "feedback_due": previous_trading_day(session).month != session.month,
         "pots": pots,
         "due": [p["strategy_id"] for p in pots if p["due_review"]],
         "totals": _totals(pots),

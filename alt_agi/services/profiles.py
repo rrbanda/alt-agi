@@ -8,7 +8,7 @@ Custom (advisory) profiles live in ``persona_profiles``. This service never subm
 from __future__ import annotations
 
 from alt_agi.contracts.errors import ValidationFailed
-from alt_agi.contracts.profile import BUILTIN_PROFILES, ORB_STRATEGY_ID, TEMPLATES, PersonaProfile
+from alt_agi.contracts.profile import ADVISE_SKILLS, BUILTIN_PROFILES, ORB_STRATEGY_ID, TEMPLATES, PersonaProfile
 from alt_agi.storage.duckdb_database import DuckDatabase, get_duck
 from alt_agi.storage.repos.profiles import ProfileRepo
 
@@ -20,16 +20,27 @@ ORB_GATE_ONLY = (
 _BUILTIN = {profile.strategy_id: profile for profile in BUILTIN_PROFILES}
 
 
+def _current_skills(profile: PersonaProfile) -> PersonaProfile:
+    """An advisory profile's skills are code (ADVISE_SKILLS), like ORB's: a stored document keeps the
+    list it was saved with, so a skill added later reaches existing pots too."""
+    if profile.decision_right != "advise" or profile.skill_ids == ADVISE_SKILLS:
+        return profile
+    return profile.model_copy(update={"skill_ids": ADVISE_SKILLS})
+
+
 async def get_profile(strategy_id: str) -> PersonaProfile | None:
     builtin = _BUILTIN.get(strategy_id)
     if builtin is not None:
         return builtin
-    return await ProfileRepo(get_duck()).get(strategy_id)
+    stored = await ProfileRepo(get_duck()).get(strategy_id)
+    return _current_skills(stored) if stored is not None else None
 
 
 async def list_profiles() -> list[PersonaProfile]:
     """Builtins from code, then the stored advisory profiles."""
-    custom = [p for p in await ProfileRepo(get_duck()).list_profiles() if p.strategy_id not in _BUILTIN]
+    custom = [
+        _current_skills(p) for p in await ProfileRepo(get_duck()).list_profiles() if p.strategy_id not in _BUILTIN
+    ]
     return [*BUILTIN_PROFILES, *custom]
 
 
