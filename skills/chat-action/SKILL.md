@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.1.0
+version: 1.2.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -73,6 +73,27 @@ run.
 6. Tell the person the outcome: the experiment id (`get_experiment_proof` shows its proof
    card), the note's id, or the change card (what changed, old → new; for a journal entry,
    that they can undo it for 24 hours), or why nothing was written.
+
+## Starting out (onboarding)
+
+When someone is new (no pots in `get_my_pots`) or wants a new pot, the conversation comes
+before any run:
+
+1. `get_approach_menu`. Say its `notice` in your words: what alt-agi does, what it never
+   does, and that it can be wrong.
+2. Ask its questions one or two at a time, in plain words: purpose, horizon, time, the
+   loss scenario, the drawdown plan. Write their answers down as they said them.
+3. Show the whole menu, every approach in its order, with time needed and what can go
+   wrong. For an active style, give its base rate once, with its source. Never say an
+   approach suits them, never rank the menu for them, and never steer; if they ask which
+   is best, say that is their choice and offer to explain any approach again.
+4. They pick an approach and say their rules as if-then statements. Draft the rules from
+   their words. Every threshold (a percent, an amount, a number of days) must be a number
+   they said: if a rule needs one they did not give, ask for it. Never fill one in.
+5. Show the draft — approach, label, rules, plan in their words — and change it until they
+   are happy. Then run one chat action (procedure below, no `subject`): the write is
+   `create_pot(pot={template, label, rules, plan, source_message=<their words, with the
+   numbers>})`, which they approve in the thread.
 
 ## Rules
 

@@ -439,3 +439,18 @@ async def get_my_pots(ctx: Context) -> dict[str, Any]:
         data,
         ReadEvidence("get_my_pots", {}, source="alt-agi:person", source_reference=f"person:{person_id}"),
     )
+
+
+@mcp.tool(
+    description=(
+        "Onboarding: what alt-agi does and never does, the interview questions, and every approach (what it "
+        "is, the time it takes, what can go wrong, base rates with sources) — the same menu in the same order "
+        "for everyone. Show it neutrally; never say an approach suits the person; they pick."
+    )
+)
+@_compact_result
+async def get_approach_menu(ctx: Context) -> dict[str, Any]:
+    data = await _call(ctx, "GET", "/v1/onboarding")
+    return await _record(
+        ctx, data, ReadEvidence("get_approach_menu", {}, source="alt-agi:onboarding", source_reference="onboarding")
+    )

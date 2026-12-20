@@ -197,6 +197,17 @@ class ProfileUniverse(BaseModel):
     venue: str = Field(default="US listed equities", min_length=1, max_length=200)
 
 
+class ProfilePlan(BaseModel):
+    """The person's own words from onboarding — shown back to them (a sell-off, a quarterly
+    re-confirmation); never rewritten by alt-agi and never evidence of anything else."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    purpose: str | None = Field(default=None, max_length=200)
+    loss_scenario: str | None = Field(default=None, max_length=500)
+    drawdown_plan: str | None = Field(default=None, max_length=1000)
+
+
 class PersonaProfile(BaseModel):
     """One persona, keyed by ``strategy_id``."""
 
@@ -214,6 +225,7 @@ class PersonaProfile(BaseModel):
     # The person who owns this pot (``contracts.person.Person.person_id``) and how it is shown to them.
     owner: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,64}$")
     label: str | None = Field(default=None, min_length=1, max_length=80)
+    plan: ProfilePlan | None = None
     rules: tuple[Rule, ...] = Field(default=(), max_length=20)
     skill_ids: tuple[str, ...] = ()
     lever_ids: tuple[str, ...] = ()

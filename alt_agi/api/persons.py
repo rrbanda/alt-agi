@@ -10,7 +10,14 @@ from pydantic import Field
 from alt_agi.api.auth import require_token
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.person import Person
-from alt_agi.contracts.pot_change import DecisionEntry, HoldingsChange, IdeaChange, ProfileChange, UndoChange
+from alt_agi.contracts.pot_change import (
+    DecisionEntry,
+    HoldingsChange,
+    IdeaChange,
+    PotCreate,
+    ProfileChange,
+    UndoChange,
+)
 from alt_agi.services import pot_changes
 from alt_agi.services.persons import get_person, person_for_principal, person_view, save_person
 from alt_agi.services.principals import Principal
@@ -38,6 +45,12 @@ async def get_my_person(_principal: Principal = Depends(require_token)) -> dict:
 async def get_my_changes(limit: int = Query(50, ge=1, le=200), _principal: Principal = Depends(require_token)) -> dict:
     """The caller's person's change cards, newest first."""
     return await pot_changes.my_changes(_principal, limit)
+
+
+@router.post("/me/changes/pot")
+async def post_new_pot(body: PotCreate, _principal: Principal = Depends(require_token)) -> dict:
+    """Create an advisory pot you own from an approach on the onboarding menu (explicit tier)."""
+    return await pot_changes.create_pot(_principal, body)
 
 
 @router.post("/me/changes/profile")

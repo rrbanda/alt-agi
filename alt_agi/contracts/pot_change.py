@@ -16,9 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from alt_agi.contracts.book import BookFill
 from alt_agi.contracts.journal import ProfileDecision, ProfileIdea
+from alt_agi.contracts.profile import ProfilePlan
 
-ChangeKind = Literal["profile", "holdings", "idea", "decision", "undo"]
+ChangeKind = Literal["pot", "profile", "holdings", "idea", "decision", "undo"]
 TIERS: dict[str, str] = {
+    "pot": "explicit",
     "profile": "explicit",
     "holdings": "explicit",
     "idea": "explicit",
@@ -29,15 +31,17 @@ UNDO_HOURS = 24
 _SYMBOL = r"^[A-Z][A-Z0-9.-]{0,9}$"
 _STRATEGY = r"^[A-Za-z0-9._:-]{1,64}$"
 _CHANGE_ID = r"^chg_[0-9a-f]{8,40}$"
+_SOURCE_HELP = (
+    "The person's own words this change came from (quoted on the card). From an agent, every number in a "
+    "rule must appear here: thresholds are the person's, never the agent's."
+)
 
 
 class _Request(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     strategy_id: str = Field(pattern=_STRATEGY)
-    source_message: str | None = Field(
-        default=None, max_length=400, description="The person's own words this change came from (quoted on the card)"
-    )
+    source_message: str | None = Field(default=None, max_length=1000, description=_SOURCE_HELP)
 
 
 class RuleChange(BaseModel):
@@ -69,22 +73,46 @@ class TextChange(BaseModel):
     new: str = Field(min_length=1, max_length=80)
 
 
+class PlanChange(BaseModel):
+    """The person's plan in their own words (purpose, loss scenario, drawdown plan)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    old: ProfilePlan | None = None
+    new: ProfilePlan
+
+
 class ProfileChange(_Request):
-    """Rules (and the pot's label) of an advisory profile the person owns."""
+    """Rules, the pot's label or the person's plan, on an advisory profile the person owns."""
 
     rules: list[RuleChange] = Field(default_factory=list, max_length=12)
     label: TextChange | None = None
+    plan: PlanChange | None = None
 
     @model_validator(mode="after")
     def _one_change(self) -> ProfileChange:
-        if not self.rules and self.label is None:
-            msg = "a profile change needs at least one rule change or a label change"
+        if not self.rules and self.label is None and self.plan is None:
+            msg = "a profile change needs a rule, label or plan change"
             raise ValueError(msg)
         kinds = [r.kind for r in self.rules]
         if len(kinds) != len(set(kinds)):
             msg = "each rule kind may appear once"
             raise ValueError(msg)
         return self
+
+
+class PotCreate(BaseModel):
+    """A new advisory pot from onboarding: the approach the person picked (a template id from the
+    approach menu), its label, their rules in their words and their plan. The owner is the person
+    the principal acts for; the strategy_id is minted from the person and the label."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    template: str = Field(min_length=1, max_length=40)
+    label: str = Field(min_length=1, max_length=80)
+    rules: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    plan: ProfilePlan | None = None
+    source_message: str | None = Field(default=None, max_length=1000, description=_SOURCE_HELP)
 
 
 class PositionState(BaseModel):

@@ -72,8 +72,10 @@ TOOL_NAMES = (
     "get_profile",
     "get_strategy",
     "get_my_pots",
+    "get_approach_menu",
     "begin_run",
     "end_run",
+    "create_pot",
     "change_profile",
     "change_holdings",
     "change_idea",
@@ -84,7 +86,7 @@ TOOL_NAMES = (
 # Pot changes a person makes in chat (mcp_server/pot_tools.py): only the chat principal's Hermes
 # servers carry them — explicit tier behind the untrusted (approval) server, implicit tier on the
 # trusted journal server. The cron / API-server servers never do.
-CHAT_EXPLICIT_TOOLS = ("change_profile", "change_holdings", "change_idea")
+CHAT_EXPLICIT_TOOLS = ("create_pot", "change_profile", "change_holdings", "change_idea")
 CHAT_IMPLICIT_TOOLS = ("record_decision", "undo_change")
 CHAT_ONLY_TOOLS = CHAT_EXPLICIT_TOOLS + CHAT_IMPLICIT_TOOLS
 

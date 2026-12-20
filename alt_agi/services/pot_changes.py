@@ -10,6 +10,7 @@ current value, so a fresh card is shown. Every change lands in ``person_changes`
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from alt_agi.analytics.rule_words import unspoken_numbers
 from alt_agi.contracts.book import BookPosition, EquityBook
 from alt_agi.contracts.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.journal import ProfileIdea
@@ -32,11 +34,13 @@ from alt_agi.contracts.pot_change import (
     IdeaChange,
     PositionChange,
     PositionState,
+    PotCreate,
     ProfileChange,
     RuleChange,
     UndoChange,
 )
-from alt_agi.contracts.profile import PersonaProfile, Rule
+from alt_agi.contracts.approach_menu import approaches
+from alt_agi.contracts.profile import PersonaProfile, Rule, profile_from_template
 from alt_agi.market_calendar import session_date_et
 from alt_agi.runtime import get_runtime
 from alt_agi.services.agent_runs import CHAT_SKILL, current_run, is_chat_principal
@@ -77,12 +81,13 @@ def _refuse(code: str, message: str) -> Forbidden:
     return Forbidden(detail={"error": code, "message": message})
 
 
-def _agent_run(name: str, strategy_id: str) -> str:
-    """The chat-action run an agent pot change is attributed to (else 403 / 422)."""
+def _agent_run(name: str, strategy_id: str | None) -> str:
+    """The chat-action run an agent pot change is attributed to (else 403 / 422). ``None`` = a new
+    pot (no scope to match yet)."""
     run = current_run(name) if is_chat_principal(name) else None
     if run is None or run.skill != CHAT_SKILL:
         raise _refuse("AGENT_WRITE_FORBIDDEN", "an agent changes a pot only inside an active chat-action run")
-    if run.strategy_id != strategy_id:
+    if strategy_id is not None and run.strategy_id != strategy_id:
         msg = f"the chat run is for {run.strategy_id!r}, not {strategy_id!r}"
         msg += " (begin_run chat-action with subject=<that strategy_id>)"
         raise ValidationFailed(detail=msg)
@@ -225,17 +230,46 @@ def _apply_rule(rules: dict[str, dict[str, Any]], change: RuleChange) -> DiffLin
     return DiffLine(field=f"rule:{change.kind}", old=current, new=new)
 
 
+def require_spoken(run_id: str | None, rules: list[dict[str, Any]], words: str | None) -> None:
+    """An agent-drafted rule may only carry numbers the person wrote (source_message) — 422 otherwise.
+    A person writing through their own UI login is not checked: the numbers are theirs."""
+    if run_id is None:
+        return
+    unspoken = unspoken_numbers(rules, words)
+    if unspoken:
+        raise ValidationFailed(
+            detail={
+                "error": "THRESHOLD_NOT_STATED",
+                "message": "every number in a rule must be the person's own: ask them, then quote their words",
+                "numbers": unspoken,
+            }
+        )
+
+
+def _label_and_plan(w: Writer, req: ProfileChange, updates: dict[str, Any]) -> list[DiffLine]:
+    diff = []
+    if req.label is not None:
+        if req.label.old != w.profile.label:
+            raise _stale("label", None, w.profile.label)
+        updates["label"] = req.label.new
+        diff.append(DiffLine(field="label", old=w.profile.label, new=req.label.new))
+    if req.plan is not None:
+        if req.plan.old != w.profile.plan:
+            raise _stale("plan", None, None if w.profile.plan is None else w.profile.plan.model_dump(mode="json"))
+        updates["plan"] = req.plan.new
+        old = None if w.profile.plan is None else w.profile.plan.model_dump(mode="json")
+        diff.append(DiffLine(field="plan", old=old, new=req.plan.new.model_dump(mode="json")))
+    return diff
+
+
 async def change_profile(principal: Any, req: ProfileChange) -> dict[str, Any]:
     async with _lock():
         w = await _writer(principal, req.strategy_id)
         rules: dict[str, dict[str, Any]] = {str(r.kind): r.model_dump(mode="json") for r in w.profile.rules}
         diff = [_apply_rule(rules, c) for c in req.rules]
+        require_spoken(w.run_id, [d.new for d in diff if isinstance(d.new, dict)], req.source_message)
         updates: dict[str, Any] = {"rules": list(rules.values())}
-        if req.label is not None:
-            if req.label.old != w.profile.label:
-                raise _stale("label", None, w.profile.label)
-            updates["label"] = req.label.new
-            diff.append(DiffLine(field="label", old=w.profile.label, new=req.label.new))
+        diff += _label_and_plan(w, req, updates)
         try:
             profile = PersonaProfile.model_validate({**w.profile.model_dump(), **updates})
         except ValidationError as exc:
@@ -243,6 +277,50 @@ async def change_profile(principal: Any, req: ProfileChange) -> dict[str, Any]:
         await save_profile(profile)
         change_id = _new_id()
         return await _record(w, change_id, "profile", diff, (f"profile:{profile.strategy_id}", req.source_message))
+
+
+# ── a new pot (onboarding) ───────────────────────────────────────────────────
+
+
+def _mint_strategy_id(person_id: str, label: str) -> str:
+    slug = re.sub(r"[^A-Z0-9]+", "-", label.upper()).strip("-") or "POT"
+    return f"{person_id.upper()}-{slug}"[:64].rstrip("-")
+
+
+def _validated_rules(rules: list[dict[str, Any]]) -> tuple[Any, ...]:
+    try:
+        return tuple(_RULE.validate_python(r) for r in rules)
+    except ValidationError as exc:
+        raise ValidationFailed(detail=f"rules: {exc.errors()[0]['msg']}") from None
+
+
+async def create_pot(principal: Any, req: PotCreate) -> dict[str, Any]:
+    """A new advisory pot owned by the caller's person (paper environment), from the approach menu."""
+    name = getattr(principal, "name", None) or ""
+    run_id = _agent_run(name, None) if is_agent_principal(name) else None
+    person = await person_for_principal(name)
+    if person is None:
+        raise _refuse("PERSON_UNMAPPED", "no person is mapped to this principal")
+    if req.template not in {a.approach_id for a in approaches() if a.mode == "advisory"}:
+        raise ValidationFailed(detail=f"template {req.template!r} is not an advisory approach on the menu")
+    rules = _validated_rules(req.rules)
+    require_spoken(run_id, [r.model_dump(mode="json") for r in rules], req.source_message)
+    enforce_record_access(principal, _SOURCE["paper"], "paper")
+    sid = _mint_strategy_id(person.person_id, req.label)
+    async with _lock():
+        if await get_profile(sid) is not None:
+            raise Conflict(detail=f"a pot {sid!r} already exists — choose another label")
+        base = profile_from_template(sid, req.template, rules, "paper")
+        profile = PersonaProfile.model_validate(
+            {**base.model_dump(), "owner": person.person_id, "label": req.label, "plan": req.plan}
+        )
+        await save_profile(profile)
+        w = Writer(name, person, profile, run_id)
+        diff = [DiffLine(field="pot", new={"strategy_id": sid, "template": req.template, "label": req.label})]
+        diff += [DiffLine(field=f"rule:{r.kind}", new=r.model_dump(mode="json")) for r in profile.rules]
+        if profile.plan is not None:
+            diff.append(DiffLine(field="plan", new=profile.plan.model_dump(mode="json")))
+        return await _record(w, _new_id(), "pot", diff, (f"profile:{sid}", req.source_message))
 
 
 # ── holdings ─────────────────────────────────────────────────────────────────

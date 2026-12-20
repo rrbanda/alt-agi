@@ -116,6 +116,7 @@ mcp_servers:
         - get_profile
         - get_strategy
         - get_my_pots
+        - get_approach_menu
       resources: false
       prompts: false
   altagi_write:
@@ -169,6 +170,7 @@ mcp_servers:
         - get_profile
         - get_strategy
         - get_my_pots
+        - get_approach_menu
         - begin_run
         - end_run
       resources: false
@@ -188,6 +190,7 @@ mcp_servers:
       include:
         - create_experiment
         - publish_advisory_analysis
+        - create_pot
         - change_profile
         - change_holdings
         - change_idea
