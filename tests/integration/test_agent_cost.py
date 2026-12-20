@@ -118,7 +118,7 @@ def test_retired_budget_env_vars_are_ignored(monkeypatch, caplog):
 # ── MCP payload trimming ─────────────────────────────────────────────────────
 
 def _text(res) -> str:
-    assert not res.isError, res.content
+    assert not res.is_error, res.content
     return res.content[0].text
 
 
@@ -140,7 +140,7 @@ async def test_list_intelligence_returns_compact_summaries(db, client):
         res = await sess.call_tool("list_intelligence", {"limit": 10})
         full = await sess.call_tool("list_intelligence", {"limit": 10, "include_full": True})
     text, full_text = _text(res), _text(full)
-    data = res.structuredContent
+    data = res.structured_content
     assert len(data["items"]) == 10 and data["summarized"] is True
     item = data["items"][0]
     assert {"intelligence_id", "typed_output_type", "status", "as_of", "summary", "key_fields"} <= set(item)
@@ -169,7 +169,7 @@ async def test_list_snapshots_returns_metadata_and_shape(db, client):
         res = await sess.call_tool("list_snapshots", {"snapshot_type": "CANDIDATES"})
         full = await sess.call_tool("list_snapshots", {"snapshot_type": "CANDIDATES", "include_payload": True})
     text = _text(res)
-    items = res.structuredContent["items"]
+    items = res.structured_content["items"]
     assert len(items) == 5 and items[0]["payload_shape"] == {"candidates": 60}
     assert "payload" not in items[0]
     assert len(text.encode()) < 3_000, len(text.encode())
@@ -199,10 +199,10 @@ async def test_daily_market_data_drops_unused_columns(db, monkeypatch):
         wide = await sess.call_tool("get_market_data", {"kind": "daily", "symbols": ["SPY", "QQQ", "IWM", "VIX"],
                                                         "include_ohlcv": True})
     assert seen["days"] == 10                                      # minimal default window
-    spy = res.structuredContent["symbols"]["SPY"]
+    spy = res.structured_content["symbols"]["SPY"]
     assert {"dates", "closes", "returns", "latest_close"} <= set(spy)
     assert not {"opens", "highs", "lows", "volumes"} & set(spy)
-    assert "opens" in wide.structuredContent["symbols"]["SPY"]
+    assert "opens" in wide.structured_content["symbols"]["SPY"]
     assert len(_text(res).encode()) < 4_000, len(_text(res).encode())
     assert spy["returns"][0] == "0.001235" and spy["closes"][0] == "601.1235"
     assert len(_text(res)) < 0.7 * len(_text(wide))
@@ -220,7 +220,7 @@ async def test_news_payload_is_clipped(db, monkeypatch):
     monkeypatch.setattr(market_data._marketaux, "news_for_symbols", _news)
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("get_market_data", {"kind": "news", "symbols": ["NVDA"]})
-    arts = res.structuredContent["articles"]
+    arts = res.structured_content["articles"]
     assert len(arts) == 5 and len(arts[0]["description"]) <= 400 and "uuid" not in arts[0]
     assert len(_text(res).encode()) < 4_000
 

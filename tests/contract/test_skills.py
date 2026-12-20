@@ -181,12 +181,12 @@ def test_create_experiment_tool_schema_carries_thesis_challenge():
 
     from alt_agi.mcp_server.server import mcp
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    props = tools["create_experiment"].inputSchema["properties"]
+    props = tools["create_experiment"].input_schema["properties"]
     for field in ("invalidation_conditions", "devils_advocate", "challenge_evidence", "pre_mortem",
                   "prior_evidence", "supporting_evidence"):
         assert field in props, field
-    assert "evidence" not in tools["publish_session_debrief"].inputSchema["properties"]
-    assert "evidence_ids" in tools["publish_session_debrief"].inputSchema["properties"]
+    assert "evidence" not in tools["publish_session_debrief"].input_schema["properties"]
+    assert "evidence_ids" in tools["publish_session_debrief"].input_schema["properties"]
 
 
 @pytest.mark.parametrize("skill_name", ["strategy-optimization", "quantitative-research"])
@@ -234,7 +234,7 @@ def test_publish_session_debrief_schema_carries_trade_explanations():
 
     from alt_agi.mcp_server.server import TOOL_NAMES, mcp
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    schema = tools["publish_session_debrief"].inputSchema
+    schema = tools["publish_session_debrief"].input_schema
     assert "trade_explanations" in schema["properties"]
     item = json_ref(schema, schema["properties"]["trade_explanations"]["items"])
     assert {"symbol", "action", "entry_reason", "skip_reason", "exit_reason", "pnl", "tier", "explanation",

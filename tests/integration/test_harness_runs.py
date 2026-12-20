@@ -30,15 +30,15 @@ async def test_begin_publish_end_is_verified(db, client):
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
         res = await _begin(sess)
-        assert not res.isError, res.content
-        run = res.structuredContent
+        assert not res.is_error, res.content
+        run = res.structured_content
         assert run["session_date"] == TRADING_DAY and run["environment"] == "paper" and len(run["skill_sha256"]) == 64
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
         pub = await sess.call_tool("publish_session_debrief", {"summary": "No fills to review.", "evidence_ids": [ev]})
-        assert not pub.isError, pub.content
+        assert not pub.is_error, pub.content
         end = await sess.call_tool("end_run", {"note": "done"})
-        assert not end.isError, end.content
-        assert end.structuredContent["verified"] is True and end.structuredContent["outcome"] == "published"
+        assert not end.is_error, end.content
+        assert end.structured_content["verified"] is True and end.structured_content["outcome"] == "published"
     row = await AgentRunRepo(get_duck()).get(run["run_id"])
     assert row["trigger"] == "harness" and row["status"] == "completed" and row["verified"] is True
     assert row["runtime"]["initiated_by"] == "hermes" and row["runtime"]["label"] == "altagi-test"
@@ -47,9 +47,9 @@ async def test_begin_publish_end_is_verified(db, client):
 
 async def test_end_without_output_is_unverified(db):
     async with mcp_session(HERMES_TOK) as sess:
-        assert not (await _begin(sess)).isError
+        assert not (await _begin(sess)).is_error
         end = await sess.call_tool("end_run", {})
-        assert end.structuredContent["verified"] is False and "no records" in end.structuredContent["problems"]
+        assert end.structured_content["verified"] is False and "no records" in end.structured_content["problems"]
 
 
 async def test_admission_refusals(db):
@@ -58,7 +58,7 @@ async def test_admission_refusals(db):
         assert "not a trading day" in text
         text = (await _begin(sess, skill="strategy-copilot")).content[0].text
         assert "not a schedulable" in text
-        assert not (await _begin(sess)).isError
+        assert not (await _begin(sess)).is_error
         text = (await _begin(sess, skill="regime-review")).content[0].text
         assert "busy" in text
         await sess.call_tool("end_run", {})
@@ -73,12 +73,12 @@ async def test_admission_refusals(db):
 async def test_only_agent_principals_may_begin(db):
     async with mcp_session(READ_TOK) as sess:
         res = await _begin(sess)
-        assert res.isError and "agent harness principal only" in res.content[0].text
+        assert res.is_error and "agent harness principal only" in res.content[0].text
 
 
 async def test_abandoned_run_times_out(db):
     async with mcp_session(HERMES_TOK) as sess:
-        run_id = (await _begin(sess)).structuredContent["run_id"]
+        run_id = (await _begin(sess)).structured_content["run_id"]
     later = datetime.now(UTC) + timedelta(seconds=settings.AGENT_RUN_TIMEOUT_SECONDS + 5)
     assert await harness_runs.expire_abandoned(later) == run_id
     row = await AgentRunRepo(get_duck()).get(run_id)

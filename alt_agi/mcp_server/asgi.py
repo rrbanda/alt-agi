@@ -18,6 +18,7 @@ from alt_agi.api import ratelimit
 from alt_agi.api.auth import authenticate, configured_tokens
 from alt_agi.services.provenance import is_agent_principal
 from alt_agi.config import settings
+from alt_agi.mcp_server.core import HTTP_TRANSPORT_OPTIONS
 from alt_agi.mcp_server.server import mcp
 
 
@@ -85,10 +86,9 @@ class McpEndpoint:
 async def mcp_lifespan():
     """Run the transport's task group for the app's lifetime.
 
-    The SDK's session manager can be run only once per instance, so a fresh one is built
-    per lifespan (restarts in tests, reloads) by clearing the lazily-created instance.
+    The SDK's session manager can be run only once per instance; streamable_http_app() builds
+    a fresh one each call, so every lifespan (restarts in tests, reloads) gets its own.
     """
-    mcp._session_manager = None  # noqa: SLF001 — SDK builds it lazily in streamable_http_app()
-    mcp.streamable_http_app()
+    mcp.streamable_http_app(**HTTP_TRANSPORT_OPTIONS)
     async with mcp.session_manager.run():
         yield

@@ -115,10 +115,10 @@ async def test_mcp_tool_registered_and_read_only(db):
     async with mcp_session(HERMES_TOK) as sess:
         tools = {t.name: t for t in (await sess.list_tools()).tools}
         assert "get_intelligence_gate_value" in tools
-        props = tools["get_intelligence_gate_value"].inputSchema["properties"]
+        props = tools["get_intelligence_gate_value"].input_schema["properties"]
         assert set(props["environment"]["enum"]) == {"paper", "live"}
         res = await sess.call_tool("get_intelligence_gate_value", {})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
         out = json.loads(res.content[0].text)
         assert out["verdict"]["verdict"] == "COLLECTING"
         assert out["trades"] == [] and out["trades_omitted"] == 2

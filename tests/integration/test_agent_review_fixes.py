@@ -478,24 +478,24 @@ async def test_mcp_refuses_mismatched_scope_and_stamps_run_values(db, client):
     await _activate()
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
         for args, word in (
             ({"session_date": "2026-12-14"}, "session_date"),
             ({"strategy_id": "ALT-ORB-02"}, "strategy_id"),
         ):
             res = await sess.call_tool("publish_session_debrief", {"summary": "s", "evidence_ids": [ev], **args})
-            assert res.isError and word in res.content[0].text and "does not match this run" in res.content[0].text
+            assert res.is_error and word in res.content[0].text and "does not match this run" in res.content[0].text
         res = await sess.call_tool(
             "publish_advisory_analysis", {"summary": "s", "evidence_ids": [ev], "skill_name": "regime-review"}
         )
-        assert res.isError and "skill_name" in res.content[0].text
+        assert res.is_error and "skill_name" in res.content[0].text
         res = await sess.call_tool(
             "publish_advisory_analysis", {"summary": "s", "evidence_ids": [ev], "analysis_kind": "RESEARCH"}
         )
-        assert res.isError and "not an output of skill" in res.content[0].text
+        assert res.is_error and "not an output of skill" in res.content[0].text
         res = await sess.call_tool("publish_session_debrief", {"summary": "s", "evidence_ids": [ev]})
-        assert not res.isError, res.content
-        out = res.structuredContent
+        assert not res.is_error, res.content
+        out = res.structured_content
         assert (out["skill_name"], out["session_date"], out["strategy_id"], out["environment"]) == (
             "session-debrief",
             "2026-12-15",
@@ -519,12 +519,12 @@ async def test_numbers_must_come_from_cited_evidence(db, client, caplog):
     assert r.status_code == 201
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as sess:
-        perf = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-n"})).structuredContent["evidence_id"]
-        exe = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        perf = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-perf-n"})).structured_content["evidence_id"]
+        exe = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
         res = await sess.call_tool(
             "publish_session_debrief", {"summary": "Win rate 61% on 4 trades.", "evidence_ids": [perf]}
         )
-        assert res.isError and "summary: number(s) ['61%']" in res.content[0].text
+        assert res.is_error and "summary: number(s) ['61%']" in res.content[0].text
         # the rejection is logged at INFO with the run id and the reason (A8)
         logged = [r for r in caplog.records if "agent write rejected" in r.getMessage()]
         assert logged and logged[-1].levelno == logging.INFO
@@ -539,7 +539,7 @@ async def test_numbers_must_come_from_cited_evidence(db, client, caplog):
                 "evidence_ids": [perf],
             },
         )
-        assert res.isError and "observations[0].statement" in res.content[0].text
+        assert res.is_error and "observations[0].statement" in res.content[0].text
         res = await sess.call_tool(
             "publish_session_debrief",
             {
@@ -548,7 +548,7 @@ async def test_numbers_must_come_from_cited_evidence(db, client, caplog):
                 "evidence_ids": [perf, exe],
             },
         )
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
 
 
 async def test_execution_analysis_numbers_come_from_the_analytics_evidence(db, client):
@@ -577,19 +577,19 @@ async def test_execution_analysis_numbers_come_from_the_analytics_evidence(db, c
     )
     assert r.status_code == 201, r.text
     async with mcp_session(HERMES_TOK) as sess:
-        snap_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-2"})).structuredContent[
+        snap_ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-2"})).structured_content[
             "evidence_id"
         ]
         res = await sess.call_tool("publish_execution_analysis", {"summary": "s", "analytics_evidence_id": snap_ev})
-        assert res.isError and "get_execution_analytics" in res.content[0].text
+        assert res.is_error and "get_execution_analytics" in res.content[0].text
         an = (
             await sess.call_tool("get_execution_analytics", {"executions_snapshot_id": "snap-exec-2"})
-        ).structuredContent
+        ).structured_content
         res = await sess.call_tool(
             "publish_execution_analysis", {"summary": "One order, filled.", "analytics_evidence_id": an["evidence_id"]}
         )
-        assert not res.isError, res.content
-        rec = (await client.get(f"/v1/intelligence/{res.structuredContent['id']}", headers=H(READ_TOK))).json()
+        assert not res.is_error, res.content
+        rec = (await client.get(f"/v1/intelligence/{res.structured_content['id']}", headers=H(READ_TOK))).json()
         assert rec["typed_output"]["total_orders"] == 1 and rec["input_snapshot_ids"] == ["snap-exec-2"]
     # REST: an agent ExecutionAnalysis whose numbers differ from the cited analytics → 422
     from alt_agi.agent_tier.evidence import ledger
@@ -665,7 +665,7 @@ def _fake_no_op(*, filter_skill="market-regime", include_expired=True, seed_reco
                     "list_intelligence",
                     {"session_date": "2026-12-15", "skill_name": filter_skill, "include_expired": include_expired},
                 )
-            ).structuredContent
+            ).structured_content
             res = await sess.call_tool(
                 "report_no_op", {"reason": "no regime record for the date", "evidence_ids": [lst["evidence_id"]]}
             )
@@ -683,7 +683,7 @@ async def test_justified_no_op_is_verified_with_outcome_no_op(db, monkeypatch):
         "regime-review", {}, trigger="on_demand", requested_by="op", session_date="2026-12-15"
     )
     row = await _wait_finished(run_id)
-    assert not fake.result.isError, fake.result.content
+    assert not fake.result.is_error, fake.result.content
     assert row["status"] == "completed" and row["verified"] is True and row["outcome"] == "no_op", row
     assert row["outcome_detail"]["reason"] == "no regime record for the date"
     value = await agent_value(30)
@@ -704,7 +704,7 @@ async def test_unjustified_no_op_is_refused(db, monkeypatch, kw, skill):
     monkeypatch.setattr(service.agent_harness, "get_run_status", _gw_completed)
     run_id = await service.start_run(skill, {}, trigger="on_demand", requested_by="op", session_date="2026-12-15")
     row = await _wait_finished(run_id)
-    assert fake.result.isError and "no-op refused" in fake.result.content[0].text
+    assert fake.result.is_error and "no-op refused" in fake.result.content[0].text
     assert row["verified"] is False and row["outcome"] is None
 
 
@@ -723,7 +723,7 @@ async def test_no_op_refused_when_the_list_had_rows(db, client, monkeypatch):
                 await sess.call_tool(
                     "list_intelligence", {"session_date": sd, "skill_name": "market-regime", "include_expired": True}
                 )
-            ).structuredContent
+            ).structured_content
             out["count"] = lst["count"]
             out["res"] = await sess.call_tool("report_no_op", {"reason": "x", "evidence_ids": [lst["evidence_id"]]})
         return RunResult(run_id="run_fake1", status="completed", skill_loaded=True)
@@ -732,7 +732,7 @@ async def test_no_op_refused_when_the_list_had_rows(db, client, monkeypatch):
     run_id = await service.start_run("regime-review", {}, trigger="on_demand", requested_by="op", session_date=sd)
     row = await _wait_finished(run_id)
     assert out["count"] == 1
-    assert out["res"].isError and "zero-row" in out["res"].content[0].text
+    assert out["res"].is_error and "zero-row" in out["res"].content[0].text
     assert row["verified"] is False
 
 

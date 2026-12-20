@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- MCP SDK 2.x (`mcp>=2.4,<3`): alt-agi's `/mcp` server now answers `server/discover` at protocol 2026-07-28, so Hermes' SDK 2.x client connects modern with no legacy fallback (the legacy `initialize` handshake still works). Tool input/output schemas unchanged apart from the SDK no longer emitting cosmetic `title` keys.
 - Chat writes with a human in the loop: Hermes' Mattermost platform gets the chat principal's MCP servers
   (`altagi_chat` reads + run registration; `altagi_chat_write` = `create_experiment` /
   `publish_advisory_analysis` behind Hermes' own approval gate, `trust: untrusted`,

@@ -83,15 +83,15 @@ async def _publish_review(sess, ev_id: str, *, disagreement: str, hypothesis: st
             "open_questions": [question],
         },
     )
-    assert not res.isError, res.content
-    return res.structuredContent["id"]
+    assert not res.is_error, res.content
+    return res.structured_content["id"]
 
 
 async def test_agent_advisory_populates_findings_and_dedupes_across_days(db, client):
     await _seed_vix_snapshot(client)
     run1 = await _activate("agr_valuerun0001", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structured_content["evidence_id"]
         intel1 = await _publish_review(
             sess,
             ev,
@@ -115,7 +115,7 @@ async def test_agent_advisory_populates_findings_and_dedupes_across_days(db, cli
     await AgentRunRepo(db).finish(run1, status="completed")
     run2 = await _activate("agr_valuerun0002", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structured_content["evidence_id"]
         await _publish_review(
             sess,
             ev,
@@ -131,7 +131,7 @@ async def test_agent_advisory_populates_findings_and_dedupes_across_days(db, cli
     await AgentRunRepo(db).finish(run2, status="completed")
     run3 = await _activate("agr_valuerun0003", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-vix-1"})).structured_content["evidence_id"]
         await _publish_review(
             sess,
             ev,

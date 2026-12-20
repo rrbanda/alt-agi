@@ -1,4 +1,4 @@
-"""MCP plumbing shared by the tool modules: the FastMCP instance, in-process REST calls
+"""MCP plumbing shared by the tool modules: the MCPServer instance (MCP SDK 2.x), in-process REST calls
 with the caller's token, refusal → tool-error mapping, compact results, the caller's
 evidence-ledger run and record publishing."""
 
@@ -11,8 +11,8 @@ import uuid
 from typing import Any
 
 import httpx
-from mcp.server.fastmcp import Context, FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 
@@ -39,20 +39,20 @@ INSTRUCTIONS = (
 )
 
 
-class AltAgiMCP(FastMCP):
-    """FastMCP whose every tool call outcome passes through alt-agi: a failed call of an
+class AltAgiMCP(MCPServer):
+    """MCPServer whose every tool call outcome passes through alt-agi: a failed call of an
     active agent run (argument validation, an alt-agi refusal, an HTTP error behind the
     tool) is recorded in the tool-failure ledger (agent_tier/tool_failures.py) and the agent sees
     the failure id in the error text (telemetry: agent_tier/tool_failures.py)."""
 
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None) -> Any:
         from alt_agi.agent_tier.scope import CALLER  # noqa: PLC0415
 
-        caller = CALLER.set(_caller_name(self.get_context()))
+        caller = CALLER.set(_caller_name(context) if context is not None else None)
         try:
-            return await super().call_tool(name, arguments)
+            return await super().call_tool(name, arguments, context)
         except ToolError as exc:
-            failure_id = await _record_failure(self.get_context(), name, str(exc), arguments)
+            failure_id = await _record_failure(context, name, str(exc), arguments) if context is not None else None
             if failure_id is None:
                 raise
             # Prefixed, so the original message (which may end with an evidence id the agent
@@ -81,16 +81,17 @@ async def _record_failure(ctx: Context, tool: str, message: str, arguments: Any)
     return await record_tool_failure(run, tool, message, arguments)
 
 
-mcp = AltAgiMCP(
-    name="alt-agi",
-    instructions=INSTRUCTIONS,
-    stateless_http=True,
-    json_response=True,
-    streamable_http_path="/mcp",
-    # Bearer-token auth is enforced in front of the transport (mcp_server.asgi); the
-    # client is a server-side agent on the bridge network, not a browser.
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-)
+mcp = AltAgiMCP(name="alt-agi", instructions=INSTRUCTIONS)
+
+# Transport options (MCP SDK 2.x: passed to streamable_http_app, see mcp_server.asgi). Bearer-token
+# auth is enforced in front of the transport (mcp_server.asgi); the client is a server-side agent
+# on the bridge network, not a browser, so no DNS-rebinding host check.
+HTTP_TRANSPORT_OPTIONS: dict[str, Any] = {
+    "stateless_http": True,
+    "json_response": True,
+    "streamable_http_path": "/mcp",
+    "transport_security": TransportSecuritySettings(enable_dns_rebinding_protection=False),
+}
 
 # ── plumbing ─────────────────────────────────────────────────────────────────
 
@@ -207,7 +208,7 @@ def compact_json(value: Any) -> str:
 
 
 def _compact_result(fn):
-    """Return dict results as compact JSON text (FastMCP's default is indent=2) while
+    """Return dict results as compact JSON text (the SDK default is indent=2) while
     keeping the same structuredContent. Agent-tier refusals become tool errors."""
 
     @functools.wraps(fn)

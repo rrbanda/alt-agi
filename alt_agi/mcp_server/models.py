@@ -1,6 +1,6 @@
 """Typed inputs / outputs and argument types of the alt-agi MCP tools.
 
-The JSON schemas FastMCP derives from these (names, docstrings, field constraints) are
+The JSON schemas the MCP SDK (MCPServer) derives from these (names, docstrings, field constraints) are
 the tool catalogue mirrored by the Hermes profile and the alt-backend configmap — they
 are frozen by tests/golden (mcp_tools.json).
 """

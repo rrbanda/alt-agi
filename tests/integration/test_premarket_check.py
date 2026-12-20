@@ -30,8 +30,8 @@ async def test_premarket_run_publishes_defects_and_verifies(db, client):
     await _seed_regime(client)
     async with mcp_session(HERMES_TOK) as sess:
         begun = await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
-        assert not begun.isError, begun.content
-        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        assert not begun.is_error, begun.content
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "analysis_kind": "PREMARKET_CHECK",
             "summary": "Check the regime's gap sign before 09:25 ET.",
@@ -40,9 +40,9 @@ async def test_premarket_run_publishes_defects_and_verifies(db, client):
                                           "below the open", expected="a positive gap", observed="-0.42%",
                                 grounded_in=[ev])],
         })
-        assert not res.isError, res.content
-        out = res.structuredContent
-        end = (await sess.call_tool("end_run", {})).structuredContent
+        assert not res.is_error, res.content
+        out = res.structured_content
+        end = (await sess.call_tool("end_run", {})).structured_content
     assert end["verified"] is True and end["outcome"] == "published"
     rec = (await client.get(f"/v1/intelligence/{out['id']}", headers=H(READ_TOK))).json()
     assert rec["typed_output"]["analysis_kind"] == "PREMARKET_CHECK" and rec["typed_output"]["defects"]
@@ -54,24 +54,24 @@ async def test_premarket_check_requires_a_performed_check(db, client):
     await _seed_regime(client)
     async with mcp_session(HERMES_TOK) as sess:
         await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
-        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "analysis_kind": "PREMARKET_CHECK", "summary": "Nothing checked yet.",
             "checks": [{"check": "regime present", "record_ids": [REC], "outcome": "not_checked",
                         "note": "not due", "grounded_in": [ev]}],
         })
-        assert res.isError and "at least one performed check" in res.content[0].text
+        assert res.is_error and "at least one performed check" in res.content[0].text
 
 
 async def test_weekly_review_run_publishes_and_verifies(db, client):
     async with mcp_session(HERMES_TOK) as sess:
         begun = await sess.call_tool("begin_run", {"skill": "weekly-review", "session_date": "2026-12-18"})
-        assert not begun.isError, begun.content
-        ev = (await sess.call_tool("get_lever_registry", {})).structuredContent["evidence_id"]
+        assert not begun.is_error, begun.content
+        ev = (await sess.call_tool("get_lever_registry", {})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "analysis_kind": "WEEKLY_REVIEW", "summary": "The levers are still collecting data.", "evidence_ids": [ev],
         })
-        assert not res.isError, res.content
-        assert (await sess.call_tool("end_run", {})).structuredContent["verified"] is True
+        assert not res.is_error, res.content
+        assert (await sess.call_tool("end_run", {})).structured_content["verified"] is True
     [job] = [j for j in load_jobs() if j.skills[0] == "weekly-review"]
     assert job.schedule == "45 17 * * 5" and job.profile is None

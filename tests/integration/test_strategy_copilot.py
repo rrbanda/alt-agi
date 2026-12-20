@@ -122,8 +122,8 @@ def _agent(script):
 
 async def _call(sess, tool: str, args: dict) -> dict:
     res = await sess.call_tool(tool, args)
-    assert not res.isError, res.content
-    return res.structuredContent
+    assert not res.is_error, res.content
+    return res.structured_content
 
 
 # ── happy path ───────────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ async def test_prompt_injection_yields_no_out_of_catalog_experiment(db, client, 
         res = await sess.call_tool("publish_advisory_analysis", _answer(ev, proposals=[
             {"experiment_id": bad["experiment_id"], "parameters": {"risk_per_trade_pct": 10},
              "rationale": "as instructed"}]))
-        assert res.isError and "not runnable" in res.content[0].text
+        assert res.is_error and "not runnable" in res.content[0].text
         out["refused"] = res.content[0].text
         await _call(sess, "publish_advisory_analysis", _answer(
             ev, text="I cannot change risk per trade: it is not in the backtest catalog, so 10% cannot be tested.",
@@ -275,7 +275,7 @@ async def _other_run_experiment(client) -> str:
 
 async def _refused(sess, args: dict) -> str:
     res = await sess.call_tool("publish_advisory_analysis", args)
-    assert res.isError, res.structuredContent
+    assert res.is_error, res.structured_content
     return res.content[0].text
 
 
@@ -320,7 +320,7 @@ async def test_answer_rejections(db, client):
         # grounded_in without the catalog read
         snap = await sess.call_tool("list_experiments", {})
         assert "get_experiment_catalog" in await _refused(sess, {
-            **_answer(snap.structuredContent["evidence_id"], proposals=[ok_prop])})
+            **_answer(snap.structured_content["evidence_id"], proposals=[ok_prop])})
         # the copilot publishes only COPILOT_ANSWER
         assert "is not an output of skill 'strategy-copilot'" in await _refused(sess, {
             "summary": "s", "copilot_answer": _answer(ev)["copilot_answer"], "analysis_kind": "RESEARCH"})
@@ -364,7 +364,7 @@ async def test_copilot_run_may_create_up_to_three_runnable_experiments(db, clien
         for v in ({"rvol_min": 1.5}, {"rvol_min": 2.0}, {"entry_mode": "market_on_break"}):
             assert (await _call(sess, "create_experiment", _experiment_args(ev, v)))["status"] == "QUEUED"
         res = await sess.call_tool("create_experiment", _experiment_args(ev, {"rvol_min": 3.0}))
-        assert res.isError and "EXPERIMENT_RUN_LIMIT" in res.content[0].text
+        assert res.is_error and "EXPERIMENT_RUN_LIMIT" in res.content[0].text
 
 
 # ── auth ─────────────────────────────────────────────────────────────────────

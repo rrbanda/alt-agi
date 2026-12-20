@@ -67,3 +67,28 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     if config.getoption("--update-goldens", default=False):
         os.environ["ALT_AGI_UPDATE_GOLDENS"] = "1"
+
+
+def _starlette_testclient_on_httpx() -> None:
+    """Keep Starlette's TestClient on ``httpx`` (the HTTP client alt-agi's pipeline transport and
+    providers use), as before MCP SDK 2.x pulled in ``httpx2``: TestClient prefers ``httpx2`` when
+    it is importable, and tests hand a TestClient to the pipeline in place of its httpx client, so
+    its errors must be ``httpx.HTTPStatusError``. Only the TestClient import is affected; the MCP
+    client/server keep using ``httpx2``."""
+    import sys
+    import warnings
+
+    real = sys.modules.get("httpx2")
+    sys.modules["httpx2"] = None  # type: ignore[assignment] — makes ``import httpx2`` fail here only
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            import starlette.testclient  # noqa: F401
+    finally:
+        if real is None:
+            del sys.modules["httpx2"]
+        else:
+            sys.modules["httpx2"] = real
+
+
+_starlette_testclient_on_httpx()

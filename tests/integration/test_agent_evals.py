@@ -30,17 +30,17 @@ async def _eval_run_publishing(client, monkeypatch, *, label="cand-a"):
         if on_submitted:
             await on_submitted("run_eval1")
         async with mcp_session(HERMES_TOK) as sess:
-            ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+            ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
             res = await sess.call_tool("publish_session_debrief", {
                 "summary": "No fills to review.", "evidence_ids": [ev],
                 "disagreements": [{"statement": "The regime looked wrong.", "kind": "inference", "grounded_in": [ev]}],
             })
-            assert not res.isError, res.content
+            assert not res.is_error, res.content
             exp = await sess.call_tool("create_experiment", {
                 "hypothesis": "h", "observed_problem": "p", "proposed_change": "c", "evaluation_metrics": ["m"],
                 "acceptance_criteria": ["a"], "supporting_evidence": [ev],
             })
-            assert exp.isError and "evaluation replay" in exp.content[0].text
+            assert exp.is_error and "evaluation replay" in exp.content[0].text
         return RunResult(run_id="run_eval1", status="completed", skill_loaded=True, skill_sha256="a" * 64)
 
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake)

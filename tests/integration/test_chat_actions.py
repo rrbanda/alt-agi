@@ -48,24 +48,24 @@ async def _begin(sess, skill, day=TRADING_DAY):
 async def test_chat_action_runs_beside_a_scheduled_run_and_is_verified(db, client):
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as cron, mcp_session(CHAT_TOK) as chat:
-        main = (await _begin(cron, "session-debrief")).structuredContent
+        main = (await _begin(cron, "session-debrief")).structured_content
         res = await _begin(chat, "chat-action")
-        assert not res.isError, res.content                      # not "busy": its own slot
-        run = res.structuredContent
+        assert not res.is_error, res.content                      # not "busy": its own slot
+        run = res.structured_content
         assert run["skill"] == "chat-action" and run["environment"] == "paper"
         assert service.state().active.run_id == main["run_id"] and service.state().chat.run_id == run["run_id"]
-        ev = (await chat.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
+        ev = (await chat.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
         assert ev.startswith(f"ev_{run['run_id'].removeprefix('agr_')[:12]}_")              # chat reads land in the chat run's ledger
         pub = await chat.call_tool(
             "publish_advisory_analysis",
             {"analysis_kind": "CHAT_NOTE", "summary": "The founder asked to keep this fill on record.", "evidence_ids": [ev]},
         )
-        assert not pub.isError, pub.content
-        end = (await chat.call_tool("end_run", {"note": "approved"})).structuredContent
+        assert not pub.is_error, pub.content
+        end = (await chat.call_tool("end_run", {"note": "approved"})).structured_content
         assert end["verified"] is True and end["outcome"] == "published"
         assert service.state().chat is None and service.state().active.run_id == main["run_id"]
         # the scheduled run is untouched and still ends as its own run
-        assert (await cron.call_tool("end_run", {})).structuredContent["run_id"] == main["run_id"]
+        assert (await cron.call_tool("end_run", {})).structured_content["run_id"] == main["run_id"]
     row = await AgentRunRepo(get_duck()).get(run["run_id"])
     assert row["trigger"] == "chat" and row["requested_by"] == "hermes-chat" and row["verified"] is True
 
@@ -75,15 +75,15 @@ async def test_slots_are_not_interchangeable(db, client):
     async with mcp_session(HERMES_TOK) as cron, mcp_session(CHAT_TOK) as chat:
         assert "may begin only 'chat-action'" in (await _begin(chat, "session-debrief")).content[0].text
         assert "begun only from chat" in (await _begin(cron, "chat-action")).content[0].text
-        assert not (await _begin(cron, "session-debrief")).isError
-        cron_ev = (await cron.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structuredContent["evidence_id"]
-        assert not (await _begin(chat, "chat-action", day=SATURDAY)).isError   # chat: any day
+        assert not (await _begin(cron, "session-debrief")).is_error
+        cron_ev = (await cron.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]
+        assert not (await _begin(chat, "chat-action", day=SATURDAY)).is_error   # chat: any day
         assert "busy" in (await _begin(chat, "chat-action")).content[0].text  # one chat action at a time
         # the chat run cannot cite the scheduled run's evidence
         pub = await chat.call_tool(
             "publish_advisory_analysis", {"analysis_kind": "CHAT_NOTE", "summary": "x", "evidence_ids": [cron_ev]}
         )
-        assert pub.isError
+        assert pub.is_error
         chat_run = service.state().chat.run_id
     # REST: an agent principal citing the other slot's run is refused
     body = {"producer_run_id": chat_run, "model_id": "agent:test"}
@@ -107,8 +107,8 @@ async def test_chat_action_is_never_started_by_alt_agi(db, client):
 
 async def test_declined_chat_action_is_unverified_and_not_in_the_value_report(db, client):
     async with mcp_session(CHAT_TOK) as chat:
-        run_id = (await _begin(chat, "chat-action")).structuredContent["run_id"]
-        end = (await chat.call_tool("end_run", {"note": "declined"})).structuredContent
+        run_id = (await _begin(chat, "chat-action")).structured_content["run_id"]
+        end = (await chat.call_tool("end_run", {"note": "declined"})).structured_content
         assert end["verified"] is False
     assert service.state().chat is None
     value = (await client.get("/v1/agent/value", headers=H(ADMIN_TOK))).json()
