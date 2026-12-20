@@ -808,7 +808,10 @@ trade against fetched facts and returns what it changes (`services/decision_chec
 run per due pot with `begin_run(subject=<pot>)`, and replies `[SILENT]` on a clean day (Hermes suppresses
 delivery); the week's last trading day adds a one-line heartbeat. **Targeted feedback:** `GET /v1/persons/me/habits` /
 MCP `get_habits` (owner only): round trips from the book's fills, winners' vs losers' holding time, turnover, and per-rule
-results while breached vs not, with `not_measured` (costs, attention buys) (`analytics/habits.py`).
+results while breached vs not, with `not_measured` (costs, attention buys) (`analytics/habits.py`). **No personal
+advice:** agent PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE text that reads as advice (should/recommend, a trade
+instruction, a size, "consider buying", suitability) → 422 on write and at verification (`agent_tier/advice_phrasing.py`);
+quoted text is exempt only when it appears in the run's own evidence.
 
 **Engineer agent** (Pi coding agent, `docs/concepts/agent-engineer.md`). Image `ghcr.io/rrbanda/alt-agi-engineer`
 (`Containerfile.engineer`): pinned Pi (`engineer/package.json` + lock) driven by the stdlib runner `alt_agi/engineer/`,

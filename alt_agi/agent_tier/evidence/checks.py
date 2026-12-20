@@ -219,6 +219,7 @@ def _scope_value(scope: RunScope | None, attr: str, ctx: dict[str, Any]) -> Any:
 async def _advisory_errors(
     body: dict[str, Any], typed: dict[str, Any], own: Entries, scope: RunScope | None, run_id: str
 ) -> list[str]:
+    from alt_agi.agent_tier.advice_phrasing import advice_errors  # noqa: PLC0415
     from alt_agi.agent_tier.trade_explanations import explanation_errors  # noqa: PLC0415
 
     ctx = as_dict(body.get("context"))
@@ -230,6 +231,8 @@ async def _advisory_errors(
         strategy_id=_scope_value(scope, "strategy_id", ctx),
         args_values=payload_values(scope.args).all() if scope is not None and scope.args else None,
     )
+    known = " ".join(json.dumps(e.get("payload"), ensure_ascii=False, default=str) for e in own.values())
+    errors += advice_errors(typed, body.get("summary"), known)
     if typed.get("analysis_kind") == "COPILOT_ANSWER":
         from alt_agi.agent_tier.copilot import copilot_answer_errors  # noqa: PLC0415
 

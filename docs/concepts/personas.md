@@ -129,6 +129,18 @@ breach versus trips without one — what breaking it cost. `not_measured` names 
 show: costs (fills carry no fees) and attention buys (no mover history is stored). Numbers, not
 verdicts; the agent asks what the person makes of them (`analytics/habits.py`).
 
+## Guardrails
+
+- **No personal advice in agent text.** Every PROFILE_REVIEW, PROFILE_ANSWER and CHAT_NOTE an agent
+  writes is refused (422) if it reads as advice: "you should / I recommend", a trade instruction
+  ("Sell MSFT"), a size ("buy 50 shares"), "consider buying", or that something suits the person
+  (`agent_tier/advice_phrasing.py`, checked on write and again at run verification). Quoted text is
+  exempt only when it appears in the run's own evidence — the person's rule, thesis or reason as stored.
+- **Thresholds are the person's** (`THRESHOLD_NOT_STATED`), **old values are verified** (`STALE_CHANGE`),
+  **pots are the owner's** (`POT_FORBIDDEN`), and agents write pots only in a chat-action run.
+- The approach menu and the skills are neutral: the same menu for everyone, base rates with sources,
+  no suitability language. `tests/integration/test_guardrails.py` pins these.
+
 ## Changing a pot: diff cards
 
 A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to
