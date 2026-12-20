@@ -227,6 +227,7 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Error codes](docs/reference/error-codes.md) | API error codes |
 | [Deployment](https://github.com/rrbanda/alt-infra) | Runs from rrbanda/alt-infra (private): pinned images, deploy, host jobs, monitoring wiring |
 | [Monitoring](docs/reference/metrics-and-alerts.md) | Metrics and alert rules |
+| [Integrations](docs/reference/integrations.md) | Who calls alt-agi (worker, runner/promoter, alt-ui, Hermes, monitoring) and what it runs by itself |
 | [Backup and restore](docs/reference/backup-and-restore.md) | `EXPORT DATABASE` backups, offline restore |
 | [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
