@@ -19,6 +19,7 @@ EXPECTED_SKILLS = [
     "alert-investigation",
     "premarket-check",
     "weekly-review",
+    "chat-action",
 ]
 
 

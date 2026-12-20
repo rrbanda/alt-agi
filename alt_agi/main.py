@@ -160,8 +160,18 @@ def _agent_principal_problems(tokens) -> list[str]:
     admins = sorted(e.name for e in agents if "admin" in e.scopes)
     if admins:
         problems.append(f"agent principal(s) {admins} hold admin scope — agents get write only")
+    problems += _chat_principal_problems(names)
     env_problem = _agent_environment_problem(writers)
     return problems + ([env_problem] if env_problem else [])
+
+
+def _chat_principal_problems(agent_names: set[str]) -> list[str]:
+    """A chat principal (own run slot, chat-action only) reads paper data: never a public
+    agent principal. (One not in AGENT_PRINCIPALS is simply not a chat principal.)"""
+    public = sorted(settings.agent_chat_principals & agent_names & settings.agent_public_principals)
+    if not public:
+        return []
+    return [f"chat principal(s) {public} are also public agent principals (ALT_AGI_AGENT_PUBLIC_PRINCIPALS)"]
 
 
 def _agent_environment_problem(writers) -> str | None:

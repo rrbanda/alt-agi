@@ -134,6 +134,9 @@ logger = logging.getLogger(__name__)
 _ET = ZoneInfo("America/New_York")
 
 
+_CHAT_ONLY = "skill 'chat-action' is begun only from chat (begin_run by a chat principal)"
+
+
 def state() -> AgentTierState:
     """This process's agent-tier runtime state (active run, lock, tasks, deferrals)."""
     return agent_tier_state()
@@ -150,17 +153,21 @@ def ledger_run_for(principal: str | None) -> ActiveRun | None:
     st = state()
     from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
 
+    if not is_agent_principal(principal):
+        return None
+    if _agent_runs.is_chat_principal(principal):
+        return st.chat  # the chat slot's run is begun by a chat principal: its reads only
     run = st.active
-    if run is None or not is_agent_principal(principal):
+    if run is None:
         return None
     if st.ledger_owner is None or st.ledger_owner[0] != run.run_id:
         st.ledger_owner = (run.run_id, str(principal))
     return run if st.ledger_owner[1] == principal else None
 
 
-def current_run() -> ActiveRun | None:
-    """The run that agent writes are attributed to (services.agent_runs.current_run)."""
-    return _agent_runs.current_run()
+def current_run(principal: str | None = None) -> ActiveRun | None:
+    """The run ``principal``'s agent writes are attributed to (services.agent_runs.current_run)."""
+    return _agent_runs.current_run(principal)
 
 
 def _repo() -> AgentRunRepo:
@@ -194,6 +201,8 @@ async def start_run(
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
     if skill not in AGENT_SKILLS:
         raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
+    if skill == _agent_runs.CHAT_SKILL:
+        raise InvalidRunArgs(_CHAT_ONLY)
     if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
         raise InvalidRunArgs(
             f"skill {skill!r} runs only through POST /v1/copilot/requests"

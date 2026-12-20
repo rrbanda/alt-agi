@@ -15,6 +15,7 @@ with the same text.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,10 +27,15 @@ class AgentToolRefused(ValueError):
     """An agent tool call refused by alt-agi (message shown to the agent verbatim)."""
 
 
+# The authenticated principal of the MCP tool call being served (set by AltAgiMCP.call_tool
+# for the duration of the call): selects its run slot — the chat slot for a chat principal.
+CALLER: ContextVar[str | None] = ContextVar("altagi_mcp_caller", default=None)
+
+
 def active_run() -> ActiveRun:
     from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
 
-    run = current_run()
+    run = current_run(CALLER.get())
     if run is None:
         raise AgentToolRefused(
             "No active alt-agi agent run: write tools only work inside a run "

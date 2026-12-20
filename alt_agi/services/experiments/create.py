@@ -24,7 +24,7 @@ from alt_agi.services.experiments.common import (
     thresholds,
     tz_aware_error,
 )
-from alt_agi.services.agent_runs import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, current_run
+from alt_agi.services.agent_runs import COPILOT_SKILL, OPERATOR_COPILOT_SKILL, active_run_by_id
 from alt_agi.services.provenance import GroundingCheck, grounding_errors, is_agent_principal, provenance_errors
 from alt_agi.storage.experiment_loop import CatalogChanged, QueueFull, RunLimit
 
@@ -126,8 +126,8 @@ def max_per_run(producer_run_id: Any) -> int:
     """Runnable experiments one agent run may create: EXPERIMENT_MAX_PER_RUN, or
     COPILOT_MAX_PROPOSALS for the active strategy-copilot run (a user may ask for up to 3), 0 for
     an operator-copilot run (read-only)."""
-    run = current_run()
-    if run is not None and run.run_id == (producer_run_id or "").strip():
+    run = active_run_by_id(producer_run_id)
+    if run is not None:
         if run.skill == COPILOT_SKILL:
             return settings.COPILOT_MAX_PROPOSALS
         if run.skill == OPERATOR_COPILOT_SKILL:

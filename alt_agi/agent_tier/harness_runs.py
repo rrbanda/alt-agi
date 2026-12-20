@@ -16,6 +16,12 @@ loads, mounted read-only from this repository's release).
 
 A run that never calls ``end_run`` is timed out after AGENT_RUN_TIMEOUT_SECONDS
 (``expire_abandoned``, a scheduler job).
+
+Chat (Hermes' Mattermost platform): a chat principal (AGENT_CHAT_PRINCIPALS) may begin only
+``chat-action`` and no other principal may; the run takes the CHAT slot (never ``busy``
+because of a scheduled run, never blocking one), any day, no per-session dedupe, stamped
+``trigger=chat``. The human approval of each write happens in Hermes (an untrusted MCP
+server), not here.
 """
 
 from __future__ import annotations
@@ -34,7 +40,14 @@ from alt_agi.agent_tier.scope import AgentToolRefused
 from alt_agi.agent_tier.verification import verify_outcome
 from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day
-from alt_agi.services.agent_runs import COPILOT_SKILLS, ActiveRun, agent_tier_state
+from alt_agi.services.agent_runs import (
+    CHAT_SKILL,
+    CHAT_TRIGGER,
+    COPILOT_SKILLS,
+    ActiveRun,
+    agent_tier_state,
+    is_chat_principal,
+)
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 
@@ -50,6 +63,15 @@ _ET = ZoneInfo("America/New_York")
 class NotSchedulable(AgentToolRefused):
     def __init__(self, skill: str, allowed: frozenset[str]) -> None:
         super().__init__(f"begin_run: {skill!r} is not a schedulable alt-agi skill {sorted(allowed)}")
+
+
+class ChatSkillOnly(AgentToolRefused):
+    def __init__(self, principal: str, skill: str) -> None:
+        super().__init__(
+            f"begin_run: chat principal {principal!r} may begin only {CHAT_SKILL!r} (got {skill!r})"
+            if is_chat_principal(principal)
+            else f"begin_run: {CHAT_SKILL!r} is begun only from chat (an ALT_AGI_AGENT_CHAT_PRINCIPALS principal)"
+        )
 
 
 class NotATradingDay(AgentToolRefused):
@@ -92,7 +114,7 @@ def _repo() -> AgentRunRepo:
 
 
 def schedulable_skills() -> frozenset[str]:
-    return frozenset(AGENT_SKILLS - COPILOT_SKILLS)
+    return frozenset(AGENT_SKILLS - COPILOT_SKILLS - {CHAT_SKILL})
 
 
 def _skill_sha256(skill: str) -> str:
@@ -120,7 +142,12 @@ async def _refuse_duplicate(skill: str, session_date: str, subject: str | None) 
 async def begin_harness_run(
     principal: str, skill: str, session_date: str | None, label: str | None, subject: str | None = None
 ) -> dict[str, Any]:
-    """Register a harness-initiated run as the active run; returns its scope."""
+    """Register a harness-initiated run as the active run of the caller's slot; returns its scope."""
+    chat = is_chat_principal(principal)
+    if chat != (skill == CHAT_SKILL):
+        raise ChatSkillOnly(principal, skill)
+    if chat:
+        return await _begin_chat_run(principal, session_date, label)
     st = agent_tier_state()
     if skill not in schedulable_skills():
         raise NotSchedulable(skill, schedulable_skills())
@@ -152,18 +179,54 @@ async def begin_harness_run(
     return {"run_id": run_id, "skill": skill, **args, "skill_sha256": sha}
 
 
-async def end_harness_run(principal: str, note: str | None) -> dict[str, Any]:
-    """Verify and finish the active harness run; returns the verification outcome."""
+async def _begin_chat_run(principal: str, session_date: str | None, label: str | None) -> dict[str, Any]:
+    """A chat-action run in the chat slot: any day, no dedupe (each is one approved action)."""
     st = agent_tier_state()
-    run = st.active
+    day = session_date or datetime.now(_ET).date().isoformat()
+    sha = _skill_sha256(CHAT_SKILL)
+    args = normalize_args(CHAT_SKILL, scheduled_args(CHAT_SKILL, day), day)
+    async with st.lock:
+        if st.chat is not None:
+            raise RunBusy(st.chat)
+        run_id = f"agr_{uuid.uuid4().hex}"
+        repo = _repo()
+        await repo.create(
+            run_id=run_id, skill=CHAT_SKILL, trigger=CHAT_TRIGGER, args=args, session_date=day, requested_by=principal
+        )
+        await repo.update(
+            run_id,
+            status="running",
+            runtime={"initiated_by": "hermes-chat", "label": (label or "")[:200], "skill_sha256": sha},
+        )
+        st.chat = ActiveRun(run_id, CHAT_SKILL, "agent:hermes", day, str(args["strategy_id"]), str(args["environment"]))
+    logger.info("agent_tier: chat run %s started session=%s by=%s", run_id, day, principal)
+    return {"run_id": run_id, "skill": CHAT_SKILL, **args, "skill_sha256": sha}
+
+
+def _take_slot(principal: str) -> ActiveRun | None:
+    st = agent_tier_state()
+    return st.chat if is_chat_principal(principal) else st.active
+
+
+def _clear_slot(run: ActiveRun) -> None:
+    st = agent_tier_state()
+    if st.chat is not None and st.chat.run_id == run.run_id:
+        st.chat = None
+    elif st.active is not None and st.active.run_id == run.run_id:
+        st.active = None
+
+
+async def end_harness_run(principal: str, note: str | None) -> dict[str, Any]:
+    """Verify and finish the caller's slot's harness / chat run; returns the verification outcome."""
+    run = _take_slot(principal)
     if run is None:
         raise NoActiveRun
     row = await _repo().get(run.run_id) or {}
-    if row.get("trigger") != HARNESS_TRIGGER:
+    if row.get("trigger") not in (HARNESS_TRIGGER, CHAT_TRIGGER):
         raise NotStartedByBeginRun
     runtime = {**(row.get("runtime") or {}), "end_note": (note or "")[:500], "ended_by": principal}
     fields = await verify_outcome(run.run_id, run.skill, row, runtime)
-    st.active = None
+    _clear_slot(run)
     await _record_finished(_repo(), run.run_id, run.skill, row.get("args") or {}, fields)
     return {
         "run_id": run.run_id,
@@ -174,21 +237,24 @@ async def end_harness_run(principal: str, note: str | None) -> dict[str, Any]:
 
 
 async def expire_abandoned(now: datetime | None = None) -> str | None:
-    """Time out the active harness run if it outlived AGENT_RUN_TIMEOUT_SECONDS."""
+    """Time out an active harness / chat run that outlived AGENT_RUN_TIMEOUT_SECONDS
+    (returns the first run id timed out)."""
     st = agent_tier_state()
-    run = st.active
-    if run is None:
-        return None
+    expired = [rid for run in (st.active, st.chat) if run is not None and (rid := await _expire(run, now))]
+    return expired[0] if expired else None
+
+
+async def _expire(run: ActiveRun, now: datetime | None) -> str | None:
     row = await _repo().get(run.run_id) or {}
     started = row.get("started_at")
     if isinstance(started, str):
         started = datetime.fromisoformat(started)
-    if row.get("trigger") != HARNESS_TRIGGER or not isinstance(started, datetime):
+    if row.get("trigger") not in (HARNESS_TRIGGER, CHAT_TRIGGER) or not isinstance(started, datetime):
         return None
     age = ((now or datetime.now(UTC)) - started).total_seconds()
     if age < settings.AGENT_RUN_TIMEOUT_SECONDS:
         return None
-    st.active = None
+    _clear_slot(run)
     fields = {
         "status": "timeout",
         "verified": False,

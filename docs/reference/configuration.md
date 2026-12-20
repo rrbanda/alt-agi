@@ -159,7 +159,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_AGENT_POLL_INTERVAL_SECONDS` | `int` | `60` | Agent loop interval (gateway probe, metrics, schedule). | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TTL_SECONDS` | `int` | `60` | Cache of the `GET {AGENT_URL}/v1/models` probe. | |
 | `ALT_AGI_AGENT_GATEWAY_PROBE_TIMEOUT_SECONDS` | `float` | `5` | Probe timeout. | |
-| `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
+| `ALT_AGI_AGENT_PRINCIPALS` | `str` | `hermes,hermes-public,hermes-chat` | Comma-separated principals treated as LLM agents: writes must cite an active run's `producer_run_id` and use advisory typed outputs. | Match the agent's `ALT_AGI_API_TOKENS` name. |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_SEVERITIES` | `str` | `blocker,high` | PIPELINE_AUDIT defect severities from verified runs that become eligible for a GitHub issue (`GET /v1/agent/findings/escalations`). Empty disables escalation. | |
 | `ALT_AGI_AGENT_MAX_ESCALATIONS_PER_DAY` | `int` | `3` | Hard cap on auto-filed issues per ET day (issues already recorded today count), taken blocker-first then oldest; also at most one per (record_id, check) per day. `0` = none. | Lower while the audit is new. |
 | `ALT_AGI_AGENT_AUTO_ESCALATE_ENVIRONMENTS` | `str` | `public` | Finding environments that may be escalated (the tracker may be a public repo). Add `paper`/`live` only for a private tracker. | |
@@ -225,6 +225,7 @@ Learning is Hermes' own (memory, background review, agent-authored skills) in tw
 |---|---|---|---|---|
 | `ALT_AGI_AGENT_MEMORY_ENABLED` | `bool` | `true` | The Hermes profiles run with memory on: every run not begun by a public-profile principal counts as having seen non-public data (escalation redaction, proof-card hypothesis, leak guard). `false` = exposure from reads only. | Keep `true` while the profiles have memory on. |
 | `ALT_AGI_AGENT_PUBLIC_PRINCIPALS` | `str` | `hermes-public` | Agent principals of the public-only profile; their `ALT_AGI_API_TOKENS` entry must have `environments: ["public"]` (reads without one are answered with public data only). | Issue the token with `["public"]`. |
+| `ALT_AGI_AGENT_CHAT_PRINCIPALS` | `str` | `hermes-chat` | Agent principals of the chat surface (Hermes' Mattermost platform, the `altagi_chat*` MCP servers): their own run slot (a chat action never blocks a scheduled run); they may `begin_run` only `chat-action`, which no other principal may. Only names also in `ALT_AGI_AGENT_PRINCIPALS` count. Each write is approved by a human in the thread (Hermes `trust: untrusted`). | Issue the token with `["write"]` and `environments: ["paper"]`. |
 
 ---
 

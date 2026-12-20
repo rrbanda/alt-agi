@@ -192,7 +192,7 @@ async def test_request_to_verified_answer_with_proof_card_links(db, client, monk
     from alt_agi.agent_tier.value import value_verdict
     monkeypatch.setattr(settings, "AGENT_VALUE_START_DATE", "2026-01-02")
     verdict = await value_verdict()
-    assert verdict["overall"]["experiments"]["by_origin"] == {"copilot": 2, "autonomous": 0}
+    assert verdict["overall"]["experiments"]["by_origin"] == {"copilot": 2, "chat": 0, "autonomous": 0}
     assert verdict["per_skill"]["strategy-copilot"]["verified"] == 1
 
 

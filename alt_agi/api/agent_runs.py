@@ -51,6 +51,7 @@ async def agent_status(
         "agent_principals": sorted(agent_principals()),
         "gateway": gw,
         "active_run": ({"run_id": active.run_id, "skill": active.skill} if active else None),
+        "chat_run": ({"run_id": chat.run_id, "skill": chat.skill} if (chat := service.state().chat) else None),
         "advisory_only": True,
         **(await service.status_extras()),
     }

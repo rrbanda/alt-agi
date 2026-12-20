@@ -56,7 +56,9 @@ class AgentValueQueries:
             # S608: composed from fixed internal SQL fragments; every value is bound.
             runs = c.execute(
                 "SELECT run_id, trigger, status, verified, usage, runtime, outcome FROM agent_runs "  # noqa: S608
-                f"WHERE started_at >= ? AND trigger <> 'eval'{run_where}",
+                # eval replays and chat actions (a human approved or declined each write)
+                # are not autonomous agent work: not in the value report's run stats.
+                f"WHERE started_at >= ? AND trigger NOT IN ('eval', 'chat'){run_where}",
                 [since, *run_params],
             ).fetchall()
             # S608: composed from fixed internal SQL fragments; every value is bound.

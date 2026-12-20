@@ -29,6 +29,7 @@ AGENT_SKILLS = frozenset(
         "alert-investigation",
         "premarket-check",
         "weekly-review",
+        "chat-action",
     }
 )
 

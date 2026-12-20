@@ -1492,7 +1492,8 @@
               "COPILOT_ANSWER",
               "INCIDENT_NOTE",
               "PREMARKET_CHECK",
-              "WEEKLY_REVIEW"
+              "WEEKLY_REVIEW",
+              "CHAT_NOTE"
             ],
             "title": "AdvisoryKind",
             "type": "string"
