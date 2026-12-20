@@ -122,6 +122,19 @@ async def _owner_and_pot(principal_name: str, strategy_id: str) -> tuple[Person,
     return person, profile
 
 
+async def pot_for_read(principal: Any, strategy_id: str) -> PersonaProfile:
+    """A pot read by its owner, or by an agent inside its active run scoped to that pot (a scheduled
+    profile run — the cron principal acts for no person); 403 / 404 otherwise."""
+    name = getattr(principal, "name", None) or ""
+    if not is_agent_principal(name):
+        return await owned_pot(name, strategy_id)
+    run = current_run(name)
+    profile = await get_profile(strategy_id)
+    if run is None or run.strategy_id != strategy_id or profile is None or profile.decision_right != "advise":
+        raise _refuse("POT_FORBIDDEN", f"an agent reads {strategy_id} only inside a run for that pot")
+    return profile
+
+
 def _stale(what: str, key: str | None, current: Any) -> Conflict:
     label = f"{what} {key}" if key else what
     return Conflict(

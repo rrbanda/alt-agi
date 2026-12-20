@@ -57,3 +57,24 @@ def plan_results(plan: ProfilePlan | None, book: EquityBook | None, facts: Facts
     return [
         RuleResult(rule=RULE, status="ok", summary=summary, symbols=symbols, values=nums, sources=["yfinance close"])
     ]
+
+
+def holdings_drawdown(book: EquityBook, facts: Facts, on: date, window: int) -> dict[str, str | None] | None:
+    """The current holdings' value path over the window: the deepest peak-to-trough fall and today's
+    distance from the high (percent), or None without closes."""
+    values = _basket(book, facts, on, window)
+    if not values:
+        return None
+    peak, worst = Decimal(0), Decimal(0)
+    for _, value in values:
+        peak = max(peak, value)
+        if peak > 0:
+            worst = max(worst, (peak - value) * 100 / peak)
+    high = max(v for _, v in values)
+    now = values[-1][1]
+    return {
+        "max_drawdown_pct": pct(worst),
+        "below_high_pct": pct((high - now) * 100 / high) if high > 0 else None,
+        "from": values[0][0].isoformat(),
+        "to": values[-1][0].isoformat(),
+    }

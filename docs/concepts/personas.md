@@ -138,6 +138,21 @@ breach versus trips without one — what breaking it cost. `not_measured` names 
 show: costs (fills carry no fees) and attention buys (no mover history is stored). Numbers, not
 verdicts; the agent asks what the person makes of them (`analytics/habits.py`).
 
+## Monthly feedback and all pots together
+
+On the month's first session (`get_pot_reviews` `feedback_due`) the daily job also begins one
+`profile-feedback` run per pot (`skills/profile-feedback`, kind PROFILE_FEEDBACK): it reads `get_habits`
+and publishes the one or two patterns that matter as numbers plus questions for the person; a month with
+no fills and no closed trips is a justified no-op (`no_activity`, re-checked against the run's ledger).
+The Hermes cron principal acts for no person, so pot reads are allowed to an agent only inside its run
+for that pot (`pot_for_read`).
+
+`GET /v1/persons/me/overview` (MCP `get_person_overview`, owner only) shows all advisory pots together at
+fresh closes: each pot's value and holdings, combined holdings across pots (`in_several_pots`, weight of
+everything — a name under each pot's limit can be large in total), and per pot the drawdown trigger the
+person stated next to what their current holdings did over the window (`revealed`: deepest fall, distance
+from the high).
+
 ## Guardrails
 
 - **No personal advice in agent text.** Every PROFILE_REVIEW, PROFILE_ANSWER and CHAT_NOTE an agent

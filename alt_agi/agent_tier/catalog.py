@@ -15,7 +15,7 @@ from alt_agi.services import agent_runs as _agent_runs
 # skills (market-regime, catalyst-research, opportunity-ranking) are retired.
 # Advisory-profile skills (contracts.profile.ADVISE_SKILLS). Not on ALT-ORB-01; a run starts only
 # when the stored profile lists the skill.
-PROFILE_SKILLS = frozenset({"profile-review", "profile-copilot"})
+PROFILE_SKILLS = frozenset({"profile-review", "profile-copilot", "profile-feedback"})
 
 AGENT_SKILLS = frozenset(
     {

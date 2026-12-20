@@ -31,6 +31,7 @@
     "get_pot_reviews",
     "get_habits",
     "list_my_changes",
+    "get_person_overview",
     "begin_run",
     "end_run",
     "create_pot",
@@ -89,7 +90,7 @@
               }
             ],
             "default": null,
-            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review: the pot to review (a strategy_id from get_pot_reviews `due`)"
+            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews)"
           }
         },
         "required": [
@@ -2526,6 +2527,19 @@
     },
     {
       "annotations": null,
+      "description": "All of the person's advisory pots together, at fresh closes: each pot's value and holdings, combined holdings across pots (`in_several_pots`; a name under each pot's limit can be large in total), and per pot the drawdown trigger they stated next to what their holdings did (`revealed`). Numbers, not advice.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_person_overview",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "Deterministic exposure / concentration metrics from a PORTFOLIO snapshot.",
       "input_schema": {
         "properties": {
@@ -3007,7 +3021,8 @@
               "WEEKLY_REVIEW",
               "CHAT_NOTE",
               "PROFILE_REVIEW",
-              "PROFILE_ANSWER"
+              "PROFILE_ANSWER",
+              "PROFILE_FEEDBACK"
             ],
             "title": "AdvisoryKind",
             "type": "string"

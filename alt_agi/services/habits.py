@@ -10,7 +10,7 @@ from typing import Any
 
 from alt_agi.analytics.habits import adherence, holding, round_trips, turnover
 from alt_agi.market_calendar import is_trading_day, previous_trading_day, session_date_et
-from alt_agi.services.pot_changes import owned_pot
+from alt_agi.services.pot_changes import pot_for_read
 from alt_agi.services.principals import enforce_record_access
 from alt_agi.services.profile_checks import latest_check, stored_book_and_ideas
 
@@ -31,7 +31,7 @@ def _window(on: date, days: int) -> list[date]:
 
 
 async def habits_report(principal: Any, strategy_id: str, window_days: int) -> dict[str, Any]:
-    profile = await owned_pot(getattr(principal, "name", None) or "", strategy_id)
+    profile = await pot_for_read(principal, strategy_id)
     enforce_record_access(principal, _SOURCE.get(profile.environment), profile.environment)
     days = _window(date.fromisoformat(session_date_et()), window_days)
     book, _ = await stored_book_and_ideas(profile)

@@ -77,6 +77,7 @@ TOOL_NAMES = (
     "get_pot_reviews",
     "get_habits",
     "list_my_changes",
+    "get_person_overview",
     "begin_run",
     "end_run",
     "create_pot",

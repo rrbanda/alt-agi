@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Monthly feedback: skill `profile-feedback` (PROFILE_FEEDBACK from `get_habits`; a month with no activity is a justified no-op), begun per pot by the daily `altagi-pot-reviews` job on the month's first session (`feedback_due`). Advisory profiles take their skills from code (`ADVISE_SKILLS`). All pots together: `GET /v1/persons/me/overview` / MCP `get_person_overview` — combined holdings across pots and stated vs revealed risk.
 - The drawdown plan, shown back: `ProfilePlan.drawdown_trigger_pct` / `drawdown_window_sessions` (the person's numbers); the daily check carries `plan:drawdown` when current holdings are that far below the window high; the decision check returns `your_plan` before a risk-reducing trade. Agent-set triggers must be stated by the person.
 - Notes as journal entries: `record_note` / `POST /v1/persons/me/changes/note` (the person's own words, tags, symbol; implicit tier on `altagi_chat_journal`, undo within 24 h); `GET /v1/persons/me/changes?kind=&strategy_id=` and MCP `list_my_changes` read a person's cards.
 - Guardrails: agent-written PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE text that reads as personal advice (should / recommend, a trade instruction, a size, "consider buying", suitability) is refused on write and at run verification; quoted text is exempt only when it appears in the run's own evidence. `tests/integration/test_guardrails.py` collects the person-facing boundaries.

@@ -411,7 +411,7 @@ def _agent_caller(ctx: Context, tool: str) -> str:
 
 
 # Skills whose run is about one of a person's pots: begin_run's ``subject`` names it (its strategy_id).
-POT_SKILLS = frozenset({"chat-action", "profile-review"})
+POT_SKILLS = frozenset({"chat-action", "profile-review", "profile-feedback"})
 
 
 @mcp.tool(
@@ -437,7 +437,7 @@ async def begin_run(
         description=(
             "What this run is about — event skills: the alert fingerprint; chat-action: the person's own "
             "pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); "
-            "profile-review: the pot to review (a strategy_id from get_pot_reviews `due`)"
+            "profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews)"
         ),
     ),
 ) -> RunBegun:

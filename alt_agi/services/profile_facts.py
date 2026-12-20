@@ -223,3 +223,12 @@ async def gather_facts(
     if need.macro:
         await _fill_macro(facts, providers)
     return facts
+
+
+async def fetch_closes(symbols: set[str], sessions: int, on: date, providers: FactProviders | None = None) -> Facts:
+    """Closes only (the person overview): ``sessions`` of history per symbol, gaps named."""
+    facts = Facts()
+    need = _Need(closes=set(symbols), earnings=set(), dividends=set(), filings=set(), halts=set(), macro=False,
+                 lookback=sessions)  # fmt: skip
+    await _fill_closes(facts, need, on, providers or FactProviders())
+    return facts

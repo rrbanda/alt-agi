@@ -91,11 +91,17 @@ async def test_templates_and_who_may_write_a_profile(db, client):
     assert (await client.put("/v1/profiles/X-1", json=body, headers=H(HERMES_TOK))).status_code == 403  # agent
     assert (await client.put("/v1/profiles/X-1", json=body, headers=H(READ_TOK))).status_code == 403  # read only
     assert (await client.put("/v1/profiles/ALT-ORB-01", json=body, headers=H(ADMIN_TOK))).status_code == 422  # builtin
-    assert (await client.put("/v1/profiles/X-1", json={**body, "template": "nope"}, headers=H(ADMIN_TOK))).status_code == 404
+    assert (
+        await client.put("/v1/profiles/X-1", json={**body, "template": "nope"}, headers=H(ADMIN_TOK))
+    ).status_code == 404
     bad = {"template": "income_investor", "rules": [{"kind": "min_income", "annual_amount": "-5"}]}
     assert (await client.put("/v1/profiles/X-1", json=bad, headers=H(ADMIN_TOK))).status_code == 422
     r = await client.put("/v1/profiles/X-1", json=body, headers=H(ADMIN_TOK))
-    assert r.json()["created"] is True and r.json()["profile"]["skill_ids"] == ["profile-review", "profile-copilot"]
+    assert r.json()["created"] is True and r.json()["profile"]["skill_ids"] == [
+        "profile-review",
+        "profile-copilot",
+        "profile-feedback",
+    ]
     assert (await client.put("/v1/profiles/X-1", json=body, headers=H(ADMIN_TOK))).json()["created"] is False
     listed = (await client.get("/v1/profiles", headers=H(READ_TOK))).json()["profiles"]
     assert [p["strategy_id"] for p in listed] == ["ALT-ORB-01", "X-1"]
@@ -110,7 +116,7 @@ async def test_check_from_the_book_the_idea_and_public_facts(db, client):
     results = {r["rule"]: r for r in row["typed_output"]["results"]}
     # cash 6000 + MSFT 10 x 395 (Yahoo close) = 9950 -> MSFT 39.70% > the 30% maximum
     assert results["max_weight"]["status"] == "breach" and results["max_weight"]["values"]["MSFT"] == "39.70"
-    assert results["idea:MSFT:invalidation"]["status"] == "breach"   # 395 < 400 (Yahoo close, not typed in)
+    assert results["idea:MSFT:invalidation"]["status"] == "breach"  # 395 < 400 (Yahoo close, not typed in)
     assert results["idea:MSFT:new_filing"]["status"] == "attention"  # SEC 8-K after the idea was written
     assert results["idea:MSFT:earnings_in_hold"]["status"] == "attention"
     assert row["input_snapshot_ids"] == ["jane-book-1", "jane-idea-msft"]
@@ -140,7 +146,7 @@ async def test_only_the_deterministic_producer_publishes_checks(db, client, monk
               "typed_output": {"strategy_id": SID, "template": "swing_trader", "session_date": ON_S, "results": [],
                                "counts": {}, "clean": True}, "summary": "forged clean"}  # fmt: skip
     r = await client.post("/v1/intelligence", json=forged, headers=H(UI_TOK))
-    assert r.status_code == 403, r.text   # a write token cannot forge a clean check
+    assert r.status_code == 403, r.text  # a write token cannot forge a clean check
 
 
 async def test_the_review_reads_the_check_and_a_clean_check_is_a_justified_no_op(db, client):
@@ -159,7 +165,7 @@ async def test_the_review_reads_the_check_and_a_clean_check_is_a_justified_no_op
         ev = prof.structured_content["evidence_id"]
         assert prof.structured_content["check"]["typed_output"]["clean"] is False
         noop = await sess.call_tool("report_no_op", {"reason": "nothing", "evidence_ids": [ev]})
-        assert noop.is_error and "clean" in noop.content[0].text   # a dirty check is not a no-op
+        assert noop.is_error and "clean" in noop.content[0].text  # a dirty check is not a no-op
         pub = await sess.call_tool("publish_advisory_analysis", {
             "analysis_kind": "PROFILE_REVIEW",
             "summary": "MSFT closed below the idea's invalidation level; an 8-K arrived since the idea.",
@@ -181,9 +187,8 @@ async def test_the_review_reads_the_check_and_a_clean_check_is_a_justified_no_op
     await begin_harness_run("hermes", BeginRequest("profile-review", ON_S, strategy_id=clean_sid))
     async with mcp_session(HERMES_TOK) as sess:
         foreign = await sess.call_tool("get_profile", {"strategy_id": SID})
-        assert foreign.is_error   # another profile's check is outside this run
+        assert foreign.is_error  # another profile's check is outside this run
         ev = (await sess.call_tool("get_profile", {"session_date": ON_S})).structured_content["evidence_id"]
         assert not (await sess.call_tool("report_no_op", {"reason": "clean", "evidence_ids": [ev]})).is_error
         end = (await sess.call_tool("end_run", {})).structured_content
         assert end["verified"] is True and end["outcome"] == "no_op", end
-

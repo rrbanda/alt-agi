@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.6.0
+version: 1.7.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -99,6 +99,14 @@ vs losers were held, turnover, and per rule the results of trips held while it w
 vs not. Show the numbers with the window, then `not_measured`. Ask what they make of it
 before saying anything else. A pattern is a question for them ("losers were held about
 twice as long as winners — does that match how it felt?"), never advice.
+
+## All my pots together (no run)
+
+`get_person_overview()` — every advisory pot at fresh closes, combined holdings
+(`in_several_pots`: a name held in more than one pot, with its weight of everything), and
+per pot the drawdown trigger they stated next to what their holdings did (`revealed`).
+Show it with the date; point out a name that is large in total even if each pot is under
+its own limit, as a fact, and ask what they make of it.
 
 ## Starting out (onboarding)
 

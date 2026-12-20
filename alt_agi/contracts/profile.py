@@ -313,7 +313,7 @@ ORB_PROFILE = PersonaProfile(
 BUILTIN_PROFILES: tuple[PersonaProfile, ...] = (ORB_PROFILE,)
 
 # Skills every advisory profile has: the scheduled review and copilot answers.
-ADVISE_SKILLS: tuple[str, ...] = ("profile-review", "profile-copilot")
+ADVISE_SKILLS: tuple[str, ...] = ("profile-review", "profile-copilot", "profile-feedback")
 
 
 # ── Templates: the common personas, as starting points ─────────────────────────
