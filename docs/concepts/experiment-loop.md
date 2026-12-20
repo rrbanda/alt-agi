@@ -173,11 +173,14 @@ test measures per-day total R, the effect size is per-trade expectancy; both mus
 IMPROVED (a variant that trades less but better can be INCONCLUSIVE). Only a digest of the
 daily series (`daily_digest`) is stored on the result.
 
-**Multiple testing.** Each experiment is tested at `max_p` with no family-wise / FDR
-correction. False discoveries across many proposals are mitigated, not controlled: the
-mandatory non-overlapping replication (an independent second test), the agent caps (1
-runnable proposal per run, 3 in flight) and dedupe bound the number of tests, and a human
-merges every promotion PR.
+**Multiple testing.** Trying many variants on the same history lets some look good by luck,
+so a primary IMPROVED verdict must beat a trial-corrected level: `max_p` divided by the
+number of variants evaluated on the same primary window so far, this one included
+(Bonferroni; `ALT_AGI_EXPERIMENT_TRIAL_CORRECTION=none` restores the plain level). The
+evaluation records `trials`, `trial_correction` and `improved_max_p`. WORSE keeps `max_p`
+(detecting harm never gets harder); the non-overlapping replication and the forward windows
+are independent confirmations at `max_p`. The agent caps, dedupe and the human-merged
+promotion PR remain.
 
 **Engine provenance and pinning (v1.4).** `engine_ref` (git sha) is provenance only: it must
 be a clean 40-hex sha, else the verdict is provisional ("engine_ref not clean"), but it is no

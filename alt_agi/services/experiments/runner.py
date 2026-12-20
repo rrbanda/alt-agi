@@ -9,8 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from alt_agi.analytics.experiment_eval import changed_params
+from alt_agi.analytics.experiment_eval import changed_params, trial_corrected_max_p
 from alt_agi.config import settings
+from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.experiment_trials import trials_on_window
 from alt_agi.contracts.errors import Conflict, NotFound, ValidationFailed
 from alt_agi.contracts.experiments import RunnerFailure, RunnerResult, is_valid_engine_digest, normalize_fidelity
 from alt_agi.services.experiments.common import loop, parse_model, require_runner
@@ -102,6 +104,20 @@ def _plan_pins(phase: str, posted: RunnerResult) -> dict[str, Any] | None:
     }
 
 
+async def _thresholds(experiment_id: str, phase: str, plan: dict[str, Any]) -> dict[str, Any]:
+    thresholds = dict(plan["thresholds"])
+    if phase != "primary":
+        return thresholds
+    trials = await trials_on_window(get_duck(), plan["primary"], exclude=experiment_id) + 1
+    method = settings.EXPERIMENT_TRIAL_CORRECTION
+    thresholds.update(
+        trials=trials,
+        trial_correction=method,
+        improved_max_p=trial_corrected_max_p(float(thresholds["max_p"]), trials, method),
+    )
+    return thresholds
+
+
 async def runner_result(experiment_id: str, body: dict[str, Any], principal: Any) -> RunnerOutcome:
     name = require_runner(principal)
     posted = parse_model(RunnerResult, body)
@@ -109,8 +125,10 @@ async def runner_result(experiment_id: str, body: dict[str, Any], principal: Any
     if phase == "forward":
         return await forward_result(experiment_id, exp, posted, name)
     plan = _plan_for_phase(exp, posted, phase)
-    # The plan's thresholds, never current config.
-    ev = evaluate_posted(posted, plan[phase], plan["thresholds"], plan.get("required_corners"))
+    # The plan's thresholds, never current config — plus, for a primary result, the trial
+    # correction of the IMPROVED level (variants evaluated on this window, this one included).
+    thresholds = await _thresholds(experiment_id, phase, plan)
+    ev = evaluate_posted(posted, plan[phase], thresholds, plan.get("required_corners"))
     evaluation = ev["evaluation"]
     # Engine fidelity stamped at claim time (missing → partial, fail closed); v1.6: only gaps
     # affecting "all" or an overridden parameter (fidelity_ok=false) make it provisional.

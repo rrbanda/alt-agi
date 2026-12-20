@@ -61,6 +61,7 @@ ADDED_FIELDS = {
     "AGENT_PUBLIC_PRINCIPALS": "hermes-public",
     "AGENT_CHAT_PRINCIPALS": "hermes-chat",
     "RUN_READER_PRINCIPALS": "altinfra-bridge",
+    "EXPERIMENT_TRIAL_CORRECTION": "bonferroni",
 }
 # Defaults changed on purpose since the snapshot (with the reason).
 CHANGED_DEFAULTS = {

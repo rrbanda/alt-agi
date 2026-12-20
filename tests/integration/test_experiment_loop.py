@@ -1722,3 +1722,30 @@ async def test_required_corners_must_be_covered(client):  # noqa: F811
 async def test_invalid_required_corners_422(client, req):  # noqa: F811
     r = await client.put("/v1/experiments/catalog", json={**CATALOG, "required_corners": req}, headers=H(RUNNER_TOK))
     assert r.status_code == 422
+
+
+async def test_each_variant_on_the_same_window_raises_the_bar_for_improved(client, db):  # noqa: F811
+    """Multiple testing: the IMPROVED level is max_p / (variants evaluated on this primary window)."""
+    await _publish_catalog(client)
+    for exp_id, value in (("e-t1", 1.5), ("e-t2", 2.0), ("e-t3", 2.5), ("e-t4", 1.25)):
+        r = await client.post("/v1/experiments", json=_exp(exp_id, {"overrides": {"rvol_min": value}}),
+                              headers=H(RESEARCH_TOK))
+        assert r.status_code == 201, r.text
+    seen = []
+    verdicts = []
+    for _ in range(4):
+        claim = await _claim(client, ["primary"])
+        exp_id = claim["experiment"]["experiment_id"]
+        r = await client.post(f"/v1/experiments/{exp_id}/runner-result", json=_result(claim),
+                              headers=H(RUNNER_TOK))
+        assert r.status_code in (200, 201), r.text
+        got = (await client.get(f"/v1/experiments/{exp_id}", headers=H(READ_TOK))).json()
+        th = got["results"][0]["result"]["evaluation"]["thresholds"]
+        seen.append((th["trials"], th["improved_max_p"], th["trial_correction"]))
+        verdicts.append(r.json()["verdict"])
+    assert seen == [(1, settings.EXPERIMENT_MAX_P, "bonferroni"),
+                    (2, pytest.approx(settings.EXPERIMENT_MAX_P / 2), "bonferroni"),
+                    (3, pytest.approx(settings.EXPERIMENT_MAX_P / 3), "bonferroni"),
+                    (4, pytest.approx(settings.EXPERIMENT_MAX_P / 4), "bonferroni")]  # fmt: skip
+    # identical evidence (paired p = 0.0127): IMPROVED as one of three trials, not as the fourth (0.05/4 = 0.0125)
+    assert verdicts == ["IMPROVED", "IMPROVED", "IMPROVED", "INCONCLUSIVE"]

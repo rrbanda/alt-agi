@@ -34,13 +34,14 @@ is per-trade expectancy (Δexpectancy_r). IMPROVED needs both to point the same 
 variant that trades less but better can have Δexpectancy_r > 0 and a negative daily
 difference — that is INCONCLUSIVE, not IMPROVED.
 
-Multiple testing. Every experiment is tested at the plan's max_p with no family-wise or
-FDR correction. The false-discovery rate across many proposals is mitigated, not
-controlled, by (1) the mandatory replication on a non-overlapping earlier window (an
-independent second test with the same thresholds and same-sign in-/out-of-sample checks)
-before anything is PROMOTABLE, (2) the agent caps (EXPERIMENT_MAX_PER_RUN runnable
-proposals per run, EXPERIMENT_MAX_QUEUED in flight) and dedupe of identical variants,
-which bound how many tests are run, and (3) a human merging the promotion PR.
+Multiple testing. A primary IMPROVED verdict is tested at a trial-corrected level: the plan's
+max_p divided by the number of variants evaluated on the same primary window so far
+(Bonferroni, ``trial_corrected_max_p``; EXPERIMENT_TRIAL_CORRECTION=none restores the plain
+level). Trying many variants on the same history therefore no longer lets a lucky one pass.
+WORSE keeps the plan's max_p (detecting harm never gets harder), and the replication on a
+non-overlapping earlier window and the forward windows are independent confirmations at the
+plan's level. The agent caps and dedupe still bound how many tests run, and a human merges the
+promotion PR.
 """
 
 from __future__ import annotations
@@ -244,6 +245,8 @@ def _checks(b: dict[str, Any], v: dict[str, Any], th: dict[str, Any], st: _Windo
         "daily_diff_in_sample_positive": st.mean_daily["in_sample"] > _EPS,
         "daily_diff_oos_positive": st.mean_daily["out_of_sample"] > _EPS,
         "significant": st.p is not None and st.p < th["max_p"],
+        # IMPROVED only: the plan's level divided by the trials on this window (equal to max_p uncorrected)
+        "significant_after_trials": st.p is not None and st.p < th.get("improved_max_p", th["max_p"]),
         "drawdown_ok": st.dd_worsening <= th["max_dd_worsening"] + _EPS,
         "sharpe_ok": st.sharpe_delta >= -th["sharpe_tolerance"] - _EPS,
     }
@@ -287,6 +290,14 @@ def _verdict_notes(verdict: str, checks: dict[str, bool], st: _WindowStats, trad
     if st.p is None:
         notes.append("paired test undefined (fewer than 2 trading days)")
     return notes
+
+
+def trial_corrected_max_p(max_p: float, trials: int, method: str = "bonferroni") -> float:
+    """The significance level an IMPROVED verdict must beat after ``trials`` variants were
+    evaluated on the same window (Bonferroni: max_p / trials; ``none``: max_p)."""
+    if method == "none" or trials <= 1:
+        return max_p
+    return max_p / trials
 
 
 # ── Evaluation plan ──────────────────────────────────────────────────────────

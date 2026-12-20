@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -16,6 +18,9 @@ class ExperimentSettings(BaseModel):
     EXPERIMENT_MIN_OOS_TRADES: int = Field(default=300, ge=0)
     EXPERIMENT_MIN_DELTA_R: float = 0.02
     EXPERIMENT_MAX_P: float = Field(default=0.05, gt=0, le=1)
+    # Multiple-testing correction of a primary IMPROVED verdict: bonferroni = max_p divided by the
+    # variants evaluated on the same primary window so far; none = the plain max_p.
+    EXPERIMENT_TRIAL_CORRECTION: Literal["bonferroni", "none"] = "bonferroni"
     EXPERIMENT_MAX_DD_WORSENING: float = 0.02
     EXPERIMENT_SHARPE_TOLERANCE: float = 0.05
     # Runner claims expire after this many hours (back to QUEUED, attempts+1).

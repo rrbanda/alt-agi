@@ -452,3 +452,28 @@ def test_baseline_changes():
                                  for p in CATALOG["params"]]}
     assert baseline_changes(variant, CATALOG, own) == []                 # overridden param: not baseline
     assert baseline_changes(variant, None, CATALOG) == ["previous catalog unknown"]
+
+
+# ── multiple testing: the IMPROVED level is corrected for the trials on the window ──
+
+def test_trial_corrected_max_p():
+    from alt_agi.analytics.experiment_eval import trial_corrected_max_p
+    assert trial_corrected_max_p(0.05, 1) == 0.05
+    assert trial_corrected_max_p(0.05, 5) == pytest.approx(0.01)
+    assert trial_corrected_max_p(0.05, 5, "none") == 0.05
+
+
+def test_a_variant_significant_only_before_correction_is_not_improved():
+    plain = evaluate_arms(arms(), TH)
+    p = plain["paired"]["p_value"]
+    assert plain["verdict"] == "IMPROVED" and p > 0
+    corrected = evaluate_arms(arms(), {**TH, "improved_max_p": p / 2, "trials": 20})
+    assert corrected["verdict"] == "INCONCLUSIVE" and corrected["checks"]["significant_after_trials"] is False
+    assert any("significant_after_trials" in r for r in corrected["reasons"])
+    still = evaluate_arms(arms(), {**TH, "improved_max_p": p * 2})
+    assert still["verdict"] == "IMPROVED"
+
+
+def test_detecting_harm_is_not_made_harder_by_the_correction():
+    worse = evaluate_arms(arms(base=0.10, var=0.05), {**TH, "improved_max_p": 1e-12, "trials": 10_000})
+    assert worse["verdict"] == "WORSE"

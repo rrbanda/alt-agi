@@ -180,6 +180,7 @@ and publishes advisory records that never supersede deterministic ones.
 | `ALT_AGI_EXPERIMENT_MIN_OOS_TRADES` | `int` | `300` | Trades per arm out-of-sample for IMPROVED / WORSE. | |
 | `ALT_AGI_EXPERIMENT_MIN_DELTA_R` | `float` | `0.02` | Minimum Δexpectancy (R per trade); \|Δ\| below it with enough trades is NO_EFFECT. | |
 | `ALT_AGI_EXPERIMENT_MAX_P` | `float` | `0.05` | Paired-by-day t-test significance level. | |
+| `ALT_AGI_EXPERIMENT_TRIAL_CORRECTION` | `str` | `bonferroni` | Multiple-testing correction of a primary IMPROVED verdict: `bonferroni` divides `EXPERIMENT_MAX_P` by the variants evaluated on the same primary window so far; `none` uses the plain level. WORSE, replication and forward checks always use `EXPERIMENT_MAX_P`. | Keep `bonferroni`. |
 | `ALT_AGI_EXPERIMENT_MAX_DD_WORSENING` | `float` | `0.02` | Variant max drawdown may be at most this much worse than baseline. | |
 | `ALT_AGI_EXPERIMENT_SHARPE_TOLERANCE` | `float` | `0.05` | Variant Sharpe must be ≥ baseline Sharpe − this. | |
 | `ALT_AGI_EXPERIMENT_CLAIM_TTL_HOURS` | `float` | `24` | Runner claims expire after this (back to QUEUED, attempts + 1). | |
