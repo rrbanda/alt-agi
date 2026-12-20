@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Persons and money pots (migration 22): `PUT /v1/persons/{id}` (admin) maps a person to the principals that act for them and the autonomous strategies run for them; a profile names its `owner` (an existing person) and a pot `label`. `GET /v1/persons/me` and MCP `get_my_pots` resolve the person from the authenticated principal, never from agent text, and list their pots (autonomous strategies + owned advisory profiles). One principal acts for one person (409).
 - `ALT_AGI_RUN_READER_PRINCIPALS` (default `altinfra-bridge`): a confined, read-only role for alt-infra's Mattermost bridge — the agent run ledger and single records only — to post public-profile job summaries (#trading) and chat-action approval outcomes (#decisions).
 - Hermes cron results to Mattermost: account-profile jobs post their result (job, verdict, ≤ 2 lines of numbers, run id) and failure notices to the home channel (#trading) via Hermes `deliver: mattermost`; `hermes-cron-sync` switches live `local` jobs. Public-profile jobs stay local.
 - Pi engineer: runner-written status comments on the handoff issue (started / PR opened / declined / failed; no mentions, no logs); allowlist gains `POST issues/{n}/comments`.

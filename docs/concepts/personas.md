@@ -71,6 +71,15 @@ strategy is new alt-backend code, reviewed like any other.
   values and sources used. A fact a rule needs but could not be fetched is `unknown` and named,
   never silently clean. `clean` = every rule `ok`.
 
+## Persons and pots
+
+Most people split their money into one to three pots (a retirement account, a taxable account, a
+strategy run for them). A **person** (`PUT /v1/persons/{id}`, admin) lists the principals that act for
+them and the autonomous strategies run for them; each advisory profile names its `owner` and a pot
+`label`. `GET /v1/persons/me` and the MCP tool `get_my_pots` resolve the person from the authenticated
+principal, never from text the agent supplies, and return the pots: autonomous (stage, executed by
+alt-backend) and advisory (template, environment). One principal acts for one person.
+
 ## Data in
 
 1. **What alt-backend executes** (gate strategies today, any strategy it runs later): its

@@ -71,6 +71,7 @@ TOOL_NAMES = (
     "get_ops_status",
     "get_profile",
     "get_strategy",
+    "get_my_pots",
     "begin_run",
     "end_run",
 )

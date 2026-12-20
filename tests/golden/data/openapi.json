@@ -1860,6 +1860,67 @@
         "title": "MinIncomeRule",
         "type": "object"
       },
+      "Person": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "mattermost_user_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Mattermost User Ids",
+            "type": "array"
+          },
+          "person_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Person Id",
+            "type": "string"
+          },
+          "principals": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Principals",
+            "type": "array"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          },
+          "strategies": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Strategies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "person_id",
+          "display_name"
+        ],
+        "title": "Person",
+        "type": "object"
+      },
       "PremiumBudgetRule": {
         "additionalProperties": false,
         "description": "Premium paid for long options still open stays within ``amount``.",
@@ -1900,6 +1961,33 @@
             ],
             "title": "Environment",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the pot is shown, e.g. Retirement (IRA)",
+            "title": "Label"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "person_id of the owner",
+            "title": "Owner"
           },
           "persona": {
             "anyOf": [
@@ -7067,6 +7155,130 @@
         "summary": "Freshness",
         "tags": [
           "ops"
+        ]
+      }
+    },
+    "/v1/persons/me": {
+      "get": {
+        "description": "The person the caller's principal acts for, and their pots (404 when none).",
+        "operationId": "get_my_person_v1_persons_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get My Person V1 Persons Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get My Person",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/{person_id}": {
+      "get": {
+        "description": "A person and their pots (an admin, or a principal that acts for that person).",
+        "operationId": "get_one_person_v1_persons__person_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get One Person V1 Persons  Person Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get One Person",
+        "tags": [
+          "persons"
+        ]
+      },
+      "put": {
+        "description": "Create or replace a person (admin).",
+        "operationId": "put_person_v1_persons__person_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Person Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Person"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Person V1 Persons  Person Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Person",
+        "tags": [
+          "persons"
         ]
       }
     },
