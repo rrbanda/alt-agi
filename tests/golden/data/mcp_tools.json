@@ -30,6 +30,7 @@
     "check_decision",
     "get_pot_reviews",
     "get_habits",
+    "list_my_changes",
     "begin_run",
     "end_run",
     "create_pot",
@@ -37,6 +38,7 @@
     "change_holdings",
     "change_idea",
     "record_decision",
+    "record_note",
     "undo_change"
   ],
   "tools": [
@@ -557,6 +559,7 @@
               "holdings",
               "idea",
               "decision",
+              "note",
               "undo"
             ],
             "type": "string"
@@ -830,6 +833,7 @@
               "holdings",
               "idea",
               "decision",
+              "note",
               "undo"
             ],
             "type": "string"
@@ -1168,6 +1172,7 @@
               "holdings",
               "idea",
               "decision",
+              "note",
               "undo"
             ],
             "type": "string"
@@ -1840,6 +1845,7 @@
               "holdings",
               "idea",
               "decision",
+              "note",
               "undo"
             ],
             "type": "string"
@@ -2798,6 +2804,54 @@
         "type": "object"
       },
       "name": "list_intelligence",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "The person's own change cards, newest first: notes, journal decisions, rule / holdings / idea changes and new pots (old → new, their words, change_id, whether undone). Filter by kind (e.g. note) or pot.",
+      "input_schema": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pot",
+                  "profile",
+                  "holdings",
+                  "idea",
+                  "decision",
+                  "note",
+                  "undo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_my_changes",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"
@@ -4470,6 +4524,206 @@
               "holdings",
               "idea",
               "decision",
+              "note",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Keep a note in the person's own words on one of their pots, optionally tagged and tied to a symbol (implicit tier: no approval prompt; undo_change within 24 h). Their words, not your analysis — your own observations are a CHAT_NOTE. Needs this chat's chat-action run begun with subject = the pot.",
+      "input_schema": {
+        "$defs": {
+          "NoteEntry": {
+            "additionalProperties": false,
+            "description": "A note in the person's own words, optionally tagged and tied to a symbol (implicit tier — undo\nwithin 24 h). Not analysis: the agent's own observations are CHAT_NOTE records.",
+            "properties": {
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              },
+              "symbol": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "tags": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "text": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id",
+              "text"
+            ],
+            "title": "NoteEntry",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "note": {
+            "$ref": "#/$defs/NoteEntry"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "type": "object"
+      },
+      "name": "record_note",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "pot",
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "note",
               "undo"
             ],
             "type": "string"
@@ -4607,7 +4861,7 @@
     },
     {
       "annotations": null,
-      "description": "Undo a journal decision (change_id from its card) within 24 h; explicit changes are not undone.",
+      "description": "Undo a journal entry — a decision or a note (change_id from its card) — within 24 h; explicit changes are not undone.",
       "input_schema": {
         "properties": {
           "change_id": {
@@ -4663,6 +4917,7 @@
               "holdings",
               "idea",
               "decision",
+              "note",
               "undo"
             ],
             "type": "string"

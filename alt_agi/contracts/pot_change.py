@@ -8,6 +8,7 @@ explicit approval for rules, holdings and ideas; implicit with undo for journal 
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -18,13 +19,14 @@ from alt_agi.contracts.book import BookFill
 from alt_agi.contracts.journal import ProfileDecision, ProfileIdea
 from alt_agi.contracts.profile import ProfilePlan
 
-ChangeKind = Literal["pot", "profile", "holdings", "idea", "decision", "undo"]
+ChangeKind = Literal["pot", "profile", "holdings", "idea", "decision", "note", "undo"]
 TIERS: dict[str, str] = {
     "pot": "explicit",
     "profile": "explicit",
     "holdings": "explicit",
     "idea": "explicit",
     "decision": "implicit",
+    "note": "implicit",
     "undo": "implicit",
 }
 UNDO_HOURS = 24
@@ -188,6 +190,26 @@ class DecisionEntry(_Request):
     """A journal entry: what the person did or declined (implicit tier — undo within 24 h)."""
 
     decision: ProfileDecision
+
+
+class NoteEntry(_Request):
+    """A note in the person's own words, optionally tagged and tied to a symbol (implicit tier — undo
+    within 24 h). Not analysis: the agent's own observations are CHAT_NOTE records."""
+
+    text: str = Field(min_length=1, max_length=1000)
+    tags: list[str] = Field(default_factory=list, max_length=10)
+    symbol: str | None = Field(default=None, pattern=_SYMBOL)
+
+    @model_validator(mode="after")
+    def _tag_shape(self) -> NoteEntry:
+        for tag in self.tags:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,29}", tag):
+                msg = f"tag {tag!r}: lowercase letters, digits and dashes, at most 30"
+                raise ValueError(msg)
+        return self
+
+
+UNDOABLE = frozenset({"decision", "note"})
 
 
 class UndoChange(BaseModel):

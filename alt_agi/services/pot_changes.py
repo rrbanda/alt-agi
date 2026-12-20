@@ -27,11 +27,13 @@ from alt_agi.contracts.person import Person
 from alt_agi.contracts.pot_change import (
     TIERS,
     UNDO_HOURS,
+    UNDOABLE,
     ChangeCard,
     DecisionEntry,
     DiffLine,
     HoldingsChange,
     IdeaChange,
+    NoteEntry,
     PositionChange,
     PositionState,
     PotCreate,
@@ -192,7 +194,7 @@ async def _record(w: Writer, change_id: str, kind: str, diff: list[DiffLine], wh
         requested_by=w.principal,
         producer_run_id=w.run_id,
         recorded_at=now,
-        undo_until=now + timedelta(hours=UNDO_HOURS) if kind == "decision" else None,
+        undo_until=now + timedelta(hours=UNDO_HOURS) if kind in UNDOABLE else None,
     )
     await PersonChangeRepo(get_duck()).insert(card)
     return card.model_dump(mode="json")
@@ -411,9 +413,17 @@ async def record_decision(principal: Any, req: DecisionEntry) -> dict[str, Any]:
         return await _record(w, change_id, "decision", diff, (sid, req.source_message))
 
 
+async def record_note(principal: Any, req: NoteEntry) -> dict[str, Any]:
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        note = req.model_dump(mode="json", include={"text", "tags", "symbol"}, exclude_none=True)
+        diff = [DiffLine(field=f"note:{req.symbol}" if req.symbol else "note", new=note)]
+        return await _record(w, _new_id(), "note", diff, ("journal", req.source_message))
+
+
 async def undo_change(principal: Any, req: UndoChange) -> dict[str, Any]:
-    """Undo a journal decision within UNDO_HOURS: its snapshot is quarantined (excluded from every
-    read, kept for audit). Explicit changes are reverted with a new explicit change."""
+    """Undo a journal entry within UNDO_HOURS: a decision's snapshot is quarantined (excluded from every
+    read, kept for audit); a note is marked undone. Explicit changes are reverted with a new explicit change."""
     repo = PersonChangeRepo(get_duck())
     async with _lock():
         target = await repo.get(req.change_id)
@@ -422,23 +432,29 @@ async def undo_change(principal: Any, req: UndoChange) -> dict[str, Any]:
         w = await _writer(principal, target.strategy_id)
         if target.person_id != w.person.person_id:
             raise _refuse("POT_FORBIDDEN", "not your change")
-        if target.kind != "decision" or target.status != "applied":
-            raise Conflict(detail=f"only an applied journal decision can be undone ({target.kind}, {target.status})")
+        if target.kind not in UNDOABLE or target.status != "applied":
+            raise Conflict(detail=f"only an applied journal entry can be undone ({target.kind}, {target.status})")
         if target.undo_until is not None and _now() > target.undo_until:
             raise Conflict(detail=f"the undo window ({UNDO_HOURS} h) has passed")
-        reason = f"undone by {w.person.person_id}"
-        await quarantine_snapshot(QuarantineSnapshot(target.applied_ref, reason, target.change_id, _now))
+        if target.kind == "decision":
+            reason = f"undone by {w.person.person_id}"
+            await quarantine_snapshot(QuarantineSnapshot(target.applied_ref, reason, target.change_id, _now))
         await repo.mark_undone(target.change_id, _now())
         diff = [DiffLine(field=f"change:{target.change_id}", old="applied", new="undone")]
         return await _record(w, _new_id(), "undo", diff, (target.change_id, None))
 
 
-async def my_changes(principal: Any, limit: int = 50) -> dict[str, Any]:
+async def my_changes(
+    principal: Any, limit: int = 50, *, kind: str | None = None, strategy_id: str | None = None
+) -> dict[str, Any]:
     person = await person_for_principal(getattr(principal, "name", None))
     if person is None:
         raise NotFound(detail="no person is mapped to this principal")
-    cards = await PersonChangeRepo(get_duck()).for_person(person.person_id, limit)
-    return {"person_id": person.person_id, "changes": [c.model_dump(mode="json") for c in cards]}
+    cards = await PersonChangeRepo(get_duck()).for_person(person.person_id, 500 if kind or strategy_id else limit)
+    picked = [
+        c for c in cards if (kind is None or c.kind == kind) and (strategy_id is None or c.strategy_id == strategy_id)
+    ]
+    return {"person_id": person.person_id, "changes": [c.model_dump(mode="json") for c in picked[:limit]]}
 
 
 async def change_ids_for_run(run_id: str) -> list[str]:

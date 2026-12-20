@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Notes as journal entries: `record_note` / `POST /v1/persons/me/changes/note` (the person's own words, tags, symbol; implicit tier on `altagi_chat_journal`, undo within 24 h); `GET /v1/persons/me/changes?kind=&strategy_id=` and MCP `list_my_changes` read a person's cards.
 - Guardrails: agent-written PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE text that reads as personal advice (should / recommend, a trade instruction, a size, "consider buying", suitability) is refused on write and at run verification; quoted text is exempt only when it appears in the run's own evidence. `tests/integration/test_guardrails.py` collects the person-facing boundaries.
 - Targeted feedback: `GET /v1/persons/me/habits` / MCP `get_habits` — from a pot's own records over a window: FIFO round trips, holding time of winners vs losers (disposition), turnover, per-rule results of trips held while the rule was breached vs not; costs and attention buys named as not measured. chat-action 1.4.0: show numbers, ask what they make of it.
 - Quiet daily review: `GET /v1/profiles/reviews` / MCP `get_pot_reviews` (per-pot stored checks over a window, review runs, `due`, `heartbeat_due`) and the Hermes cron job `altagi-pot-reviews` (weekdays 18:05 ET): one `profile-review` run per due pot (`begin_run` subject = the pot), `[SILENT]` on clean days, a one-line weekly heartbeat on the week's last session. Deploy: `alt-agi hermes-cron-sync --apply` adds the job.

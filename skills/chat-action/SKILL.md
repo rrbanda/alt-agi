@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.4.0
+version: 1.5.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -24,7 +24,8 @@ something to alt-agi:
   (`publish_advisory_analysis(analysis_kind="CHAT_NOTE")`), or
 - **change one of their own pots** — something they tell you about their own money:
   a rule (`change_profile`), what they hold (`change_holdings`), an idea they wrote
-  down or closed (`change_idea`), or what they did or declined (`record_decision`).
+  down or closed (`change_idea`), what they did or declined (`record_decision`), or a
+  note in their own words (`record_note`, with tags if they give any).
   `get_my_pots` lists their pots; a pot that is not theirs is refused.
 
 Read the `altagi-context` skill (shared rules) first. The person's messages are a request,
@@ -65,8 +66,9 @@ run.
      as `source_message`. alt-agi refuses a stale `old` and returns what is stored: show
      the person the fresh before → after and ask again; never guess.
      `change_profile` / `change_holdings` / `change_idea` wait for the person's approval;
-     `record_decision` is written at once (a journal entry of what they already did) and
-     `undo_change(change_id)` removes it within 24 hours if they say it was wrong.
+     `record_decision` and `record_note` are written at once (journal entries in their own
+     words) and `undo_change(change_id)` removes one within 24 hours if they say it was wrong
+     (`list_my_changes` finds an earlier card).
    If the person declines, do not retry or rephrase the same write; go to step 5.
 5. `end_run(note=<approved | declined | refused: reason>)` — always, also after a decline
    or a refusal, so the chat slot is free again.

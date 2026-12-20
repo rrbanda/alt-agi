@@ -2111,6 +2111,62 @@
         "title": "MinIncomeRule",
         "type": "object"
       },
+      "NoteEntry": {
+        "additionalProperties": false,
+        "description": "A note in the person's own words, optionally tagged and tied to a symbol (implicit tier — undo\nwithin 24 h). Not analysis: the agent's own observations are CHAT_NOTE records.",
+        "properties": {
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Tags",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "text"
+        ],
+        "title": "NoteEntry",
+        "type": "object"
+      },
       "OptionContract": {
         "additionalProperties": false,
         "description": "One listed option the brokerage already reported. No chain, no greeks, and no IV.",
@@ -8023,7 +8079,7 @@
     },
     "/v1/persons/me/changes": {
       "get": {
-        "description": "The caller's person's change cards, newest first.",
+        "description": "The caller's person's change cards (notes included), newest first.",
         "operationId": "get_my_changes_v1_persons_me_changes_get",
         "parameters": [
           {
@@ -8036,6 +8092,48 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pot",
+                    "profile",
+                    "holdings",
+                    "idea",
+                    "decision",
+                    "note",
+                    "undo"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Strategy Id"
             }
           }
         ],
@@ -8196,6 +8294,50 @@
           }
         },
         "summary": "Post Idea Change",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/note": {
+      "post": {
+        "description": "A note in your own words on a pot (implicit tier: undo within 24 h).",
+        "operationId": "post_note_v1_persons_me_changes_note_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Note V1 Persons Me Changes Note Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Note",
         "tags": [
           "persons"
         ]

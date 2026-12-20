@@ -155,12 +155,13 @@ the current value, so what the person approves is the true before → after.
 | Positions, cash, fills | `change_holdings` / `…/holdings` | explicit | a new EQUITY_BOOK snapshot |
 | An idea (new, replaced, closed) | `change_idea` / `…/idea` | explicit | a new PROFILE_IDEA snapshot |
 | What they did or declined | `record_decision` / `…/decision` | implicit | a PROFILE_DECISION snapshot |
-| Undo a decision (24 h) | `undo_change` / `…/undo` | implicit | the snapshot is quarantined |
+| A note in their own words (tags, symbol) | `record_note` / `…/note` | implicit | the change ledger |
+| Undo a decision or note (24 h) | `undo_change` / `…/undo` | implicit | the snapshot is quarantined / the note marked undone |
 
 Explicit changes wait for the person's approval in the thread (Hermes' untrusted chat write server);
 implicit ones are written at once and can be undone, because asking to approve everything produces
 rubber-stamping (docs/product/ux-research.md). Every change is kept in `person_changes`
-(`GET /v1/persons/me/changes`). In chat the change runs as one `chat-action` run begun with
+(`GET /v1/persons/me/changes?kind=&strategy_id=`, MCP `list_my_changes`). In chat the change runs as one `chat-action` run begun with
 `subject=<the pot>`; only the pot's owner can change it, and ALT-ORB-01 is never changed this way.
 
 ## Data in

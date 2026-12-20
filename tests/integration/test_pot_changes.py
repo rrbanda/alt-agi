@@ -256,3 +256,27 @@ async def test_the_agent_never_sets_a_threshold_the_person_did_not_say(client, d
         res = await chat.call_tool("change_profile", {"change": change})
         assert res.is_error and "THRESHOLD_NOT_STATED" in res.content[0].text
         await chat.call_tool("end_run", {"note": "declined"})
+
+
+async def test_a_note_is_kept_at_once_and_undone_within_the_window(client, db):  # noqa: F811
+    await _setup(client)
+    note = {"strategy_id": POT, "text": "Felt rushed on the AAPL entry.", "tags": ["fomo"], "symbol": "AAPL"}
+    assert (await client.post("/v1/persons/me/changes/note", json={**note, "tags": ["Bad Tag"]},
+                              headers=H(UI_TOK))).status_code == 422  # fmt: skip
+    r = await client.post("/v1/persons/me/changes/note", json=note, headers=H(UI_TOK))
+    assert r.status_code == 200 and r.json()["tier"] == "implicit" and r.json()["undo_until"]
+    card = r.json()
+    notes = (await client.get("/v1/persons/me/changes", params={"kind": "note"}, headers=H(UI_TOK))).json()["changes"]
+    assert [n["diff"][0]["new"]["text"] for n in notes] == ["Felt rushed on the AAPL entry."]
+    r = await client.post("/v1/persons/me/changes/undo", json={"change_id": card["change_id"]}, headers=H(UI_TOK))
+    assert r.status_code == 200
+    notes = (await client.get("/v1/persons/me/changes", params={"kind": "note"}, headers=H(UI_TOK))).json()["changes"]
+    assert notes[0]["status"] == "undone", notes
+    async with mcp_session(CHAT_TOK) as chat:
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "n"})
+        res = await chat.call_tool("record_note", {"note": {"strategy_id": POT, "text": "Patience paid off."}})
+        assert not res.is_error, res.content
+        listed = (await chat.call_tool("list_my_changes", {"kind": "note"})).structured_content
+        assert listed["changes"][0]["diff"][0]["new"]["text"] == "Patience paid off."
+        end = (await chat.call_tool("end_run", {})).structured_content
+        assert end["verified"] is True, end
