@@ -1134,6 +1134,10 @@ failures are negative-cached (45 s, or 5 min / Retry-After for rate limits).
 
 ## Worker contract (alt-backend)
 
+Every caller of alt-agi (worker, experiment runner / promoter, alt-ui, Hermes, monitoring, host
+jobs) and everything alt-agi runs by itself: `docs/reference/integrations.md` (CI-checked against the
+API).
+
 What alt-backend's ORB worker consumes (`app/services/intelligence_consumer.py`, `app/orb_universe.py`,
 `app/orb_session.py`, `app/orb_event_risk_log.py`, `app/orb_eod.py`). Every read **fails open**:
 unavailable, missing, stale, malformed or non-deterministic → trade the baseline (no exclusions, tier
@@ -1215,7 +1219,8 @@ pending / oldest pending age; ops alerts firing by severity, monitoring heartbea
 <!-- END GENERATED: alerts -->
 
 **Kill switch:** `/v1/risk/status|halt|reinstate|halt-events`, persisted in DuckDB and restored at
-startup; consumers treat any non-200 as HALTED.
+startup; a consumer should treat any non-200 as HALTED. **No consumer reads it today**: the alt-backend
+worker uses its own kill switch (verified 2026-12-19, `docs/reference/integrations.md`).
 
 **Deployment.** alt-agi is **source code only**; everything about running it lives in the private ops
 repository **rrbanda/alt-infra** (pinned image digests with provenance verification, a boot test of the
