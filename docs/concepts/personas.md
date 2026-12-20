@@ -14,6 +14,28 @@ sizes an order for an advisory profile. Only a **gate** profile (ALT-ORB-01 toda
 records read by an execution system, and that system (alt-backend) owns the strategy code and
 the execution.
 
+## Two modes: advisory and autonomous
+
+| | **Advisory profile** (the person executes) | **Autonomous strategy** (alt-backend executes) |
+|---|---|---|
+| Who acts | The person, in their own brokerage | alt-backend's strategy worker: **paper first, live later**, as the strategy is configured |
+| alt-agi's role | Rules vs book vs facts, reviews, journal, outcomes | Decision-of-record gate records the worker reads (fail-open), measurement (levers, gate value), the experiment loop, the evidence for paper → live |
+| Defined by | A stored profile from a template (`PUT /v1/profiles`) | alt-backend's strategy registry (code) — never a user-created row, so a gate can never come from data |
+| Today | Built (rules, checks, reviews) | ALT-ORB-01 (paper, autonomous) |
+
+A person may run both: a core they manage themselves (advisory) and a systematic strategy
+alt-backend trades for them (autonomous), each its own profile.
+
+**Paper → live for an autonomous strategy** is never automatic. It needs the evidence alt-agi
+already produces for ALT-ORB-01's experiments — backtest, out-of-sample and replication verdicts,
+fidelity, a forward paper record over a minimum window and its outcome versus the baseline — plus
+pre-set risk limits, a kill switch, and a human decision recorded as a merged change in
+alt-backend (the promotion-PR pattern). alt-agi never switches a strategy to live by itself.
+
+**Configuring a strategy** means choosing an implementation alt-backend has and setting its
+parameters inside the bounds its catalog publishes (the experiment catalog pattern). A new kind of
+strategy is new alt-backend code, reviewed like any other.
+
 ## Split of responsibilities
 
 | | alt-backend | alt-agi | Hermes (agent harness) |
