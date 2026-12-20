@@ -73,6 +73,7 @@ TOOL_NAMES = (
     "get_strategy",
     "get_my_pots",
     "get_approach_menu",
+    "check_decision",
     "begin_run",
     "end_run",
     "create_pot",

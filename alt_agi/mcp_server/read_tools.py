@@ -24,6 +24,7 @@ from alt_agi.agent_tier.read_views import (
     summarize_snapshot,
 )
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
+from alt_agi.contracts.decision_check import ConsideredAction
 from alt_agi.mcp_server.core import _call, _compact_result, _record, _resolve, mcp
 from alt_agi.mcp_server.models import DATE, REF_HELP, STRATEGY, SnapshotTypeName
 
@@ -453,4 +454,23 @@ async def get_approach_menu(ctx: Context) -> dict[str, Any]:
     data = await _call(ctx, "GET", "/v1/onboarding")
     return await _record(
         ctx, data, ReadEvidence("get_approach_menu", {}, source="alt-agi:onboarding", source_reference="onboarding")
+    )
+
+
+@mcp.tool(
+    description=(
+        "Before the person decides (\"I'm thinking of buying X\"): their pot's own rules evaluated on the book "
+        "as it would be after that trade, against freshly fetched facts — `changes` lists what it would make "
+        "worse or create (concentration, earnings or a filing inside the planned hold, stand-down names, "
+        "event rules). Put their written reason in action.reason; reason_missing=true means ask for it. "
+        "Ask for their read first, then show the changes. Never say whether to trade."
+    )
+)
+@_compact_result
+async def check_decision(ctx: Context, strategy_id: STRATEGY, action: ConsideredAction) -> dict[str, Any]:
+    params = {"strategy_id": strategy_id, **action.model_dump(mode="json", exclude_none=True)}
+    data = await _call(ctx, "GET", "/v1/persons/me/decision-check", params=params)
+    ref = f"{strategy_id}:{action.symbol}"
+    return await _record(
+        ctx, data, ReadEvidence("check_decision", params, source="alt-agi:decision-check", source_reference=ref)
     )

@@ -79,6 +79,13 @@ async def _ideas(profile: PersonaProfile) -> tuple[list[ProfileIdea], list[str]]
     return [i for i, _ in latest.values()], [sid for _, sid in latest.values()]
 
 
+async def stored_book_and_ideas(profile: PersonaProfile) -> tuple[EquityBook | None, list[ProfileIdea]]:
+    """The profile's latest book and its current idea per symbol (what the check reads)."""
+    book, _ = await _book(profile)
+    ideas, _ = await _ideas(profile)
+    return book, ideas
+
+
 async def latest_check(strategy_id: str, environment: str, on: date) -> dict[str, Any] | None:
     """The current ProfileCheck record of ``strategy_id`` for session ``on`` (supersession applied)."""
     rows = await IntelligenceRepo(get_duck()).list(

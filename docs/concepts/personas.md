@@ -97,6 +97,17 @@ person and the label). **Thresholds are the person's**: when an agent writes a r
 `THRESHOLD_NOT_STATED` (`analytics/rule_words.py`); the agent asks instead of choosing. The plan is shown
 back to them later (a sell-off, a quarterly re-confirmation) and changes only as a card.
 
+## Before a decision
+
+"I'm thinking of buying NVDA": `GET /v1/persons/me/decision-check` (MCP `check_decision`, owner only,
+read-only) evaluates the pot's own rules on the book **as it would be** after that trade — the
+position added at the latest fetched close, cash moved, and an idea carrying the planned hold and
+the person's written reason — against freshly fetched facts, and lists what the trade would make
+worse or create (`changes`: concentration against their maximum weight, earnings or a new filing
+inside the planned hold, stand-down names, event rules), worst first, with the data gaps.
+`reason_missing` and `needs_quantity` tell the agent what to ask. The agent asks for the person's
+read first and never says whether to trade (`services/decision_check.py`, `analytics/decision_check.py`).
+
 ## Changing a pot: diff cards
 
 A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to

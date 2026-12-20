@@ -860,6 +860,7 @@
     "change_holdings",
     "change_idea",
     "change_profile",
+    "check_decision",
     "create_experiment",
     "create_pot",
     "end_run",
