@@ -474,3 +474,21 @@ async def check_decision(ctx: Context, strategy_id: STRATEGY, action: Considered
     return await _record(
         ctx, data, ReadEvidence("check_decision", params, source="alt-agi:decision-check", source_reference=ref)
     )
+
+
+@mcp.tool(
+    description=(
+        "Advisory pots and their stored daily checks over the last `window_days` trading days (clean, "
+        "breaches, attention, unknown, whether the review ran). `due` lists the pots whose latest check is "
+        "not clean and not yet reviewed — review only those; a clean day needs no message."
+    )
+)
+@_compact_result
+async def get_pot_reviews(
+    ctx: Context, session_date: DATE | None = None, window_days: int = Field(default=1, ge=1, le=31)
+) -> dict[str, Any]:
+    params = {"session_date": session_date, "window_days": window_days}
+    data = await _call(ctx, "GET", "/v1/profiles/reviews", params=params)
+    return await _record(
+        ctx, data, ReadEvidence("get_pot_reviews", params, source="alt-agi:profile-checks", source_reference="pots")
+    )

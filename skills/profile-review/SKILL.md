@@ -1,7 +1,7 @@
 ---
 name: profile-review
 description: "After the daily profile check: explain an advisory profile's day — which of the person's rules broke or need a look, which ideas changed, and what to look at next — grounded in the deterministic ProfileCheck and its facts (advisory; never an order)"
-version: 2.0.0
+version: 2.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -22,7 +22,10 @@ It is not a skill of ALT-ORB-01.
 ## When to Use
 
 - A run of this skill is started for one advisory profile's `strategy_id`, after that
-  session's profile check is stored (the run refuses to start otherwise).
+  session's profile check is stored (the run refuses to start otherwise). The daily
+  `altagi-pot-reviews` job begins one per pot in `get_pot_reviews` `due` with
+  `begin_run(skill="profile-review", subject=<the strategy_id>)`; a clean check is not due,
+  so a quiet day has no run and no message.
 
 ## Procedure
 

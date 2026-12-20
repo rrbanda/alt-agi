@@ -20,6 +20,7 @@ def test_repo_job_file_is_valid_and_spaced():
         "pipeline-audit",
         "strategy-optimization",
         "weekly-review",
+        "profile-review",
     }
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and "paused" not in event.body()

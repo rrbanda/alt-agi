@@ -19,6 +19,7 @@ from alt_agi.config import settings
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.profile import STRATEGY_PATTERN, TEMPLATES, ProfileUniverse, Rule, profile_from_template
 from alt_agi.market_calendar import session_date_et
+from alt_agi.services.pot_reviews import pot_reviews
 from alt_agi.services.principals import Principal
 from alt_agi.services.profile_checks import check_profile, latest_check
 from alt_agi.services.profiles import get_profile, list_profiles, save_profile
@@ -64,6 +65,17 @@ async def list_persona_profiles(_principal: Principal = Depends(require_token)) 
     """ALT-ORB-01 (builtin gate) and the stored advisory profiles."""
     profiles = await list_profiles()
     return {"profiles": [p.model_dump(mode="json") for p in profiles], "count": len(profiles)}
+
+
+@router.get("/reviews")
+async def get_pot_reviews(
+    session_date: date | None = Query(None, description="Default: today's (or the last) NYSE session"),
+    window_days: int = Query(1, ge=1, le=31, description="Trading days ending on session_date"),
+    _principal: Principal = Depends(require_token),
+) -> dict:
+    """Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the
+    pots whose latest check is not clean and not yet reviewed (the quiet daily review's data gate)."""
+    return await pot_reviews(_principal, session_date or date.fromisoformat(session_date_et()), window_days)
 
 
 @router.get("/templates")

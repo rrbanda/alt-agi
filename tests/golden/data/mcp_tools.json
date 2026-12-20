@@ -28,6 +28,7 @@
     "get_my_pots",
     "get_approach_menu",
     "check_decision",
+    "get_pot_reviews",
     "begin_run",
     "end_run",
     "create_pot",
@@ -85,7 +86,7 @@
               }
             ],
             "default": null,
-            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01)"
+            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review: the pot to review (a strategy_id from get_pot_reviews `due`)"
           }
         },
         "required": [
@@ -2459,6 +2460,39 @@
         "type": "object"
       },
       "name": "get_portfolio_analytics",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Advisory pots and their stored daily checks over the last `window_days` trading days (clean, breaches, attention, unknown, whether the review ran). `due` lists the pots whose latest check is not clean and not yet reviewed — review only those; a clean day needs no message.",
+      "input_schema": {
+        "properties": {
+          "session_date": {
+            "anyOf": [
+              {
+                "description": "Session date YYYY-MM-DD (US/Eastern)",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "window_days": {
+            "default": 1,
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_pot_reviews",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

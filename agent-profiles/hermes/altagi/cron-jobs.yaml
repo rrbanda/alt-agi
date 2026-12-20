@@ -40,12 +40,28 @@ jobs:
   - name: altagi-weekly-review
     skill: weekly-review
     schedule: "45 17 * * 5"
+  # Quiet daily review of the persons' advisory pots, after the 16:05 deterministic checks: a run
+  # only for a pot whose check is not clean (get_pot_reviews `due`, the data gate); nothing to say
+  # → [SILENT] (Hermes suppresses delivery). The week's last trading day adds a one-line heartbeat
+  # so silence can be trusted.
+  - name: altagi-pot-reviews
+    skill: profile-review
+    schedule: "5 18 * * 1-5"
+    prompt: >-
+      Quiet daily review of the advisory pots for today's US/Eastern session. Call get_pot_reviews().
+      For each strategy_id in `due`, one at a time: begin_run(skill="profile-review",
+      subject=<that strategy_id>, label="altagi-pot-reviews"), follow the `profile-review` procedure
+      and the `altagi-context` rules, then end_run; if begin_run refuses (no stored check, duplicate,
+      busy), go to the next. Your final reply is posted to the person's channel; write only: if
+      `heartbeat_due` is true, first one line from get_pot_reviews(window_days=5) totals —
+      `week: <pots> pots, <checks> checks, <clean> clean, <breach> breaches, <reviews> reviews`;
+      then for each pot you reviewed: `<label>`: a one-sentence verdict, at most 2 lines of key
+      numbers copied from the record you published, and `run <run_id>`. If you reviewed nothing and
+      `heartbeat_due` is false, reply exactly [SILENT].
   # Event-only: fired per forwarded ops alert by the Hermes webhook route altagi-alert (alert =
   # trigger context). It must be ENABLED (Hermes refuses to fire a paused job), so its schedule
   # is a ~10-year interval (hermes_cron.EVENT_ONLY_SCHEDULE) and webhook runs are "extra fires"
   # that leave that slot alone; a schedule given here is ignored.
-  # Advise-profile reviews are not cron jobs. alt-agi starts one only after that
-  # profile's 16:05 check is stored, so an empty profile does not fire a run.
   - name: altagi-alert-investigation
     skill: alert-investigation
     event_only: true
