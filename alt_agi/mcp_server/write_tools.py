@@ -428,11 +428,17 @@ async def begin_run(
     session_date: DATE | None = None,
     label: str | None = Field(default=None, max_length=200, description="The harness job name (for the run log)"),
     subject: str | None = Field(
-        default=None, max_length=200, description="Event skills: what the event is about (the alert fingerprint)"
+        default=None,
+        max_length=200,
+        description=(
+            "What this run is about — event skills: the alert fingerprint; chat-action: the person's own "
+            "pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01)"
+        ),
     ),
 ) -> RunBegun:
     principal = _agent_caller(ctx, "begin_run")
-    out = await begin_harness_run(principal, BeginRequest(skill, session_date, label, subject))
+    pot = subject if skill == "chat-action" else None
+    out = await begin_harness_run(principal, BeginRequest(skill, session_date, label, None if pot else subject, pot))
     return RunBegun.model_validate({k: out.get(k) for k in RunBegun.model_fields})
 
 

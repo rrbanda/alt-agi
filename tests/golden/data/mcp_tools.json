@@ -27,7 +27,12 @@
     "get_strategy",
     "get_my_pots",
     "begin_run",
-    "end_run"
+    "end_run",
+    "change_profile",
+    "change_holdings",
+    "change_idea",
+    "record_decision",
+    "undo_change"
   ],
   "tools": [
     {
@@ -77,7 +82,7 @@
               }
             ],
             "default": null,
-            "description": "Event skills: what the event is about (the alert fingerprint)"
+            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01)"
           }
         },
         "required": [
@@ -207,6 +212,957 @@
       "name": "calc",
       "output_schema": {
         "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Change positions or cash, or add fills the person reports, in their pot's book (explicit tier). `change` is the diff card the person approves: each `old` must be exactly what is stored now (read it first: get_my_pots, get_profile, list_snapshots) — a stale old is refused with the current value; `source_message` quotes the person's own words. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
+      "input_schema": {
+        "$defs": {
+          "BookFill": {
+            "additionalProperties": false,
+            "description": "One fill the brokerage has already reported. Not an instruction to trade.",
+            "properties": {
+              "contract": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/OptionContract"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fill_id": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "filled_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "quantity": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 1000000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "side": {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "sell_short",
+                  "buy_to_cover",
+                  "buy_to_open",
+                  "sell_to_close",
+                  "sell_to_open",
+                  "buy_to_close"
+                ],
+                "type": "string"
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "fill_id",
+              "symbol",
+              "side",
+              "quantity",
+              "price",
+              "filled_at"
+            ],
+            "title": "BookFill",
+            "type": "object"
+          },
+          "CashChange": {
+            "additionalProperties": false,
+            "properties": {
+              "new": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ],
+            "title": "CashChange",
+            "type": "object"
+          },
+          "HoldingsChange": {
+            "additionalProperties": false,
+            "description": "The pot's book: positions, cash and fills the person reports. Option positions are not edited here.",
+            "properties": {
+              "cash": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CashChange"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "fills_added": {
+                "items": {
+                  "$ref": "#/$defs/BookFill"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "positions": {
+                "items": {
+                  "$ref": "#/$defs/PositionChange"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 400,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card)"
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id"
+            ],
+            "title": "HoldingsChange",
+            "type": "object"
+          },
+          "OptionContract": {
+            "additionalProperties": false,
+            "description": "One listed option the brokerage already reported. No chain, no greeks, and no IV.",
+            "properties": {
+              "expiry": {
+                "format": "date",
+                "type": "string"
+              },
+              "multiplier": {
+                "default": 100,
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "occ_symbol": {
+                "pattern": "^[A-Z]{1,6}\\d{6}[CP]\\d{8}$",
+                "type": "string"
+              },
+              "right": {
+                "enum": [
+                  "call",
+                  "put"
+                ],
+                "type": "string"
+              },
+              "strike": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "underlying": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "occ_symbol",
+              "underlying",
+              "expiry",
+              "right",
+              "strike"
+            ],
+            "title": "OptionContract",
+            "type": "object"
+          },
+          "PositionChange": {
+            "additionalProperties": false,
+            "description": "A stock/ETF position by symbol: ``old`` null = new position, ``new`` null = position closed.",
+            "properties": {
+              "new": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PositionState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PositionState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "symbol"
+            ],
+            "title": "PositionChange",
+            "type": "object"
+          },
+          "PositionState": {
+            "additionalProperties": false,
+            "properties": {
+              "quantity": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 1000000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "side": {
+                "enum": [
+                  "long",
+                  "short"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "quantity",
+              "side"
+            ],
+            "title": "PositionState",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "change": {
+            "$ref": "#/$defs/HoldingsChange"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "type": "object"
+      },
+      "name": "change_holdings",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Write, replace or close (status closed) the person's idea for one symbol (explicit tier). `change` is the diff card the person approves: each `old` must be exactly what is stored now (read it first: get_my_pots, get_profile, list_snapshots) — a stale old is refused with the current value; `source_message` quotes the person's own words. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
+      "input_schema": {
+        "$defs": {
+          "IdeaChange": {
+            "additionalProperties": false,
+            "description": "An idea for one symbol: ``old`` = the stored idea (null when none), ``new`` replaces it\n(``status: closed`` closes it).",
+            "properties": {
+              "new": {
+                "$ref": "#/$defs/ProfileIdea"
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ProfileIdea"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 400,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card)"
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id",
+              "symbol",
+              "new"
+            ],
+            "title": "IdeaChange",
+            "type": "object"
+          },
+          "ProfileIdea": {
+            "additionalProperties": false,
+            "description": "An idea the person wrote down: the thesis, the side, the planned hold and the level that\nproves it wrong. Public facts (closes, earnings, filings) are never typed here — the profile\ncheck fetches them. Not an order and not a position size.",
+            "properties": {
+              "benchmark": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "hold_until": {
+                "anyOf": [
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "invalidation_price": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "opened_on": {
+                "format": "date",
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "long",
+                  "short"
+                ],
+                "type": "string"
+              },
+              "status": {
+                "default": "open",
+                "enum": [
+                  "open",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              },
+              "thesis": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "symbol",
+              "side",
+              "thesis",
+              "opened_on"
+            ],
+            "title": "ProfileIdea",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "change": {
+            "$ref": "#/$defs/IdeaChange"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "type": "object"
+      },
+      "name": "change_idea",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Change the rules (or the label) of an advisory pot the person owns (explicit tier). `change` is the diff card the person approves: each `old` must be exactly what is stored now (read it first: get_my_pots, get_profile, list_snapshots) — a stale old is refused with the current value; `source_message` quotes the person's own words. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
+      "input_schema": {
+        "$defs": {
+          "ProfileChange": {
+            "additionalProperties": false,
+            "description": "Rules (and the pot's label) of an advisory profile the person owns.",
+            "properties": {
+              "label": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TextChange"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rules": {
+                "items": {
+                  "$ref": "#/$defs/RuleChange"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 400,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card)"
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id"
+            ],
+            "title": "ProfileChange",
+            "type": "object"
+          },
+          "RuleChange": {
+            "additionalProperties": false,
+            "description": "One rule kind: ``old`` = the stored rule (null when the profile has none), ``new`` = the rule\nto store (null removes it).",
+            "properties": {
+              "kind": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              "new": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "title": "RuleChange",
+            "type": "object"
+          },
+          "TextChange": {
+            "additionalProperties": false,
+            "properties": {
+              "new": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "maxLength": 80,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "new"
+            ],
+            "title": "TextChange",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "change": {
+            "$ref": "#/$defs/ProfileChange"
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "type": "object"
+      },
+      "name": "change_profile",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
         "type": "object"
       }
     },
@@ -2841,6 +3797,266 @@
     },
     {
       "annotations": null,
+      "description": "Journal what the person did or declined (implicit tier: no approval prompt; undo_change within 24 h). Never an order. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
+      "input_schema": {
+        "$defs": {
+          "DecisionEntry": {
+            "additionalProperties": false,
+            "description": "A journal entry: what the person did or declined (implicit tier — undo within 24 h).",
+            "properties": {
+              "decision": {
+                "$ref": "#/$defs/ProfileDecision"
+              },
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 400,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card)"
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id",
+              "decision"
+            ],
+            "title": "DecisionEntry",
+            "type": "object"
+          },
+          "ProfileDecision": {
+            "additionalProperties": false,
+            "description": "The action a person took or declined. ``order_ref`` is a brokerage reference, never sent.",
+            "properties": {
+              "action": {
+                "enum": [
+                  "taken",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              "decided_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "evidence_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "maxLength": 400,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "order_ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9._:-]{1,80}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "quantity": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "side": {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "sell_short",
+                  "buy_to_cover",
+                  "none"
+                ],
+                "type": "string"
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "symbol",
+              "side",
+              "decided_at"
+            ],
+            "title": "ProfileDecision",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "entry": {
+            "$ref": "#/$defs/DecisionEntry"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "type": "object"
+      },
+      "name": "record_decision",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "End the run with a legitimate 'nothing to review' outcome instead of publishing. Only accepted when this run's ledger shows the skill's relevant list read(s) for the run's session date returned zero items (cite their evidence ids). Never use it for a data gap (provider error, missing import) — publish the analysis with that limitation instead.",
       "input_schema": {
         "properties": {
@@ -2885,6 +4101,149 @@
           "producer_run_id"
         ],
         "title": "NoOpRecorded",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Undo a journal decision (change_id from its card) within 24 h; explicit changes are not undone.",
+      "input_schema": {
+        "properties": {
+          "change_id": {
+            "pattern": "^chg_[0-9a-f]{8,40}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_id"
+        ],
+        "type": "object"
+      },
+      "name": "undo_change",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
         "type": "object"
       }
     }

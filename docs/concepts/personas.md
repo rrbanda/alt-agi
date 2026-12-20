@@ -80,6 +80,27 @@ them and the autonomous strategies run for them; each advisory profile names its
 principal, never from text the agent supplies, and return the pots: autonomous (stage, executed by
 alt-backend) and advisory (template, environment). One principal acts for one person.
 
+## Changing a pot: diff cards
+
+A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to
+20%"). Each change is a **diff card**: the value it replaces (`old`) and the value it writes (`new`),
+plus the person's own words. alt-agi refuses a card whose `old` is not what is stored now and returns
+the current value, so what the person approves is the true before → after.
+
+| Change | Tool / endpoint | Tier | Written as |
+|---|---|---|---|
+| Rules, pot label | `change_profile` / `POST /v1/persons/me/changes/profile` | explicit | the profile document |
+| Positions, cash, fills | `change_holdings` / `…/holdings` | explicit | a new EQUITY_BOOK snapshot |
+| An idea (new, replaced, closed) | `change_idea` / `…/idea` | explicit | a new PROFILE_IDEA snapshot |
+| What they did or declined | `record_decision` / `…/decision` | implicit | a PROFILE_DECISION snapshot |
+| Undo a decision (24 h) | `undo_change` / `…/undo` | implicit | the snapshot is quarantined |
+
+Explicit changes wait for the person's approval in the thread (Hermes' untrusted chat write server);
+implicit ones are written at once and can be undone, because asking to approve everything produces
+rubber-stamping (docs/product/ux-research.md). Every change is kept in `person_changes`
+(`GET /v1/persons/me/changes`). In chat the change runs as one `chat-action` run begun with
+`subject=<the pot>`; only the pot's owner can change it, and ALT-ORB-01 is never changed this way.
+
 ## Data in
 
 1. **What alt-backend executes** (gate strategies today, any strategy it runs later): its

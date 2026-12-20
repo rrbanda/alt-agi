@@ -857,6 +857,9 @@
   "mcp_tools": [
     "begin_run",
     "calc",
+    "change_holdings",
+    "change_idea",
+    "change_profile",
     "create_experiment",
     "end_run",
     "get_execution_analytics",
@@ -882,7 +885,9 @@
     "publish_execution_analysis",
     "publish_experiment_result",
     "publish_session_debrief",
-    "report_no_op"
+    "record_decision",
+    "report_no_op",
+    "undo_change"
   ],
   "export_commands": [
     "db-restore",

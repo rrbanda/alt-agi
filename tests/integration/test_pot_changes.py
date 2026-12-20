@@ -1,0 +1,195 @@
+"""A person changes their own pots as diff cards: ``old`` is verified against what is stored,
+explicit changes (rules, holdings, ideas) and implicit ones (journal decisions, undo within 24 h)
+land in the person_changes ledger; an agent writes only from a chat-action run for that pot, and
+nobody writes a pot they do not own (or ALT-ORB-01)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from alt_agi.agent_tier import service
+from alt_agi.config import settings
+from alt_agi.storage.agent_runs import AgentRunRepo
+from alt_agi.storage.duckdb_database import get_duck
+from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
+    ADMIN_TOK,
+    HERMES_TOK,
+    READ_TOK,
+    TOKENS,
+    H,
+    auth_on,
+    client,
+    db,
+    mcp_session,
+)
+
+CHAT_TOK = "hermes-chat-token-0123456789abcdef"
+UI_TOK = "alt-ui-token-0123456789abcdef"
+OTHER_TOK = "other-ui-token-0123456789abcdef"
+POT = "RAGHU-SWING"
+DAY = "2026-12-15"
+ME = {"person_id": "raghu", "display_name": "Raghu", "principals": ["hermes-chat", "alt-ui"], "strategies": []}
+MAX_WEIGHT = {"kind": "max_weight", "max_pct": "30"}
+
+
+@pytest.fixture(autouse=True)
+def chat_on(monkeypatch, auth_on):  # noqa: F811
+    tokens = [
+        *json.loads(TOKENS),
+        {"name": "hermes-chat", "token": CHAT_TOK, "scopes": ["write"], "environments": ["paper"]},
+        {"name": "alt-ui", "token": UI_TOK, "scopes": ["write"], "environments": ["paper"]},
+        {"name": "other-ui", "token": OTHER_TOK, "scopes": ["write"], "environments": ["paper"]},
+    ]
+    monkeypatch.setattr(settings, "API_TOKENS", json.dumps(tokens))
+    monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes,hermes-chat")
+    monkeypatch.setattr(settings, "AGENT_CHAT_PRINCIPALS", "hermes-chat")
+    monkeypatch.setattr(settings, "COPILOT_PRINCIPALS", "alt-ui,other-ui")
+    service.state().chat = None
+    yield
+    service.state().chat = None
+
+
+async def _setup(client) -> None:  # noqa: F811
+    assert (await client.put("/v1/persons/raghu", json=ME, headers=H(ADMIN_TOK))).status_code == 200
+    other = {"person_id": "sam", "display_name": "Sam", "principals": ["other-ui"], "strategies": []}
+    assert (await client.put("/v1/persons/sam", json=other, headers=H(ADMIN_TOK))).status_code == 200
+    body = {"template": "swing_trader", "owner": "raghu", "label": "Swing account", "rules": [MAX_WEIGHT]}
+    assert (await client.put(f"/v1/profiles/{POT}", json=body, headers=H(UI_TOK))).status_code == 200
+
+
+async def test_rules_change_only_from_the_stored_old_value(client, db):  # noqa: F811
+    await _setup(client)
+    stale = {"strategy_id": POT, "rules": [{"kind": "max_weight", "old": {"max_pct": "25"}, "new": {"max_pct": "20"}}]}
+    r = await client.post("/v1/persons/me/changes/profile", json=stale, headers=H(UI_TOK))
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "STALE_CHANGE"
+    assert r.json()["detail"]["current"]["max_pct"] == "30"
+    change = {"strategy_id": POT, "source_message": "tighten my max position to 20%", "rules": [
+        {"kind": "max_weight", "old": MAX_WEIGHT, "new": {"max_pct": "20"}},
+        {"kind": "loss_limit", "new": {"amount": "500"}},
+    ]}  # fmt: skip
+    r = await client.post("/v1/persons/me/changes/profile", json=change, headers=H(UI_TOK))
+    assert r.status_code == 200, r.text
+    card = r.json()
+    assert card["tier"] == "explicit" and card["pot_label"] == "Swing account" and card["requested_by"] == "alt-ui"
+    assert [d["field"] for d in card["diff"]] == ["rule:max_weight", "rule:loss_limit"]
+    assert card["diff"][0]["old"]["max_pct"] == "30" and card["diff"][0]["new"]["max_pct"] == "20"
+    profile = (await client.get(f"/v1/profiles/{POT}", headers=H(READ_TOK))).json()["profile"]
+    assert {r["kind"] for r in profile["rules"]} == {"max_weight", "loss_limit"}
+    assert profile["owner"] == "raghu"  # ownership survives a change
+
+
+async def test_only_the_owner_writes_and_never_orb(client, db):  # noqa: F811
+    await _setup(client)
+    change = {"strategy_id": POT, "label": {"old": "Swing account", "new": "Mine now"}}
+    r = await client.post("/v1/persons/me/changes/profile", json=change, headers=H(OTHER_TOK))
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "POT_FORBIDDEN"
+    r = await client.post(
+        "/v1/persons/me/changes/profile", json={**change, "strategy_id": "ALT-ORB-01"}, headers=H(UI_TOK)
+    )
+    assert r.status_code == 403
+    r = await client.post("/v1/persons/me/changes/profile", json=change, headers=H(READ_TOK))
+    assert r.status_code == 403  # read scope / unmapped
+    # an agent outside a chat-action run cannot write a pot
+    r = await client.post("/v1/persons/me/changes/profile", json=change, headers=H(CHAT_TOK))
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "AGENT_WRITE_FORBIDDEN"
+    r = await client.post("/v1/persons/me/changes/profile", json=change, headers=H(HERMES_TOK))
+    assert r.status_code == 403
+
+
+async def test_holdings_and_ideas_write_new_snapshots(client, db):  # noqa: F811
+    await _setup(client)
+    buy = {"strategy_id": POT, "positions": [{"symbol": "MSFT", "new": {"quantity": "50", "side": "long"}}],
+           "cash": {"old": "0", "new": "-22600"},
+           "fills_added": [{"fill_id": "f1", "symbol": "MSFT", "side": "buy", "quantity": "50", "price": "452",
+                            "filled_at": "2026-12-15T15:00:00Z"}]}  # fmt: skip
+    r = await client.post("/v1/persons/me/changes/holdings", json=buy, headers=H(UI_TOK))
+    assert r.status_code == 200, r.text
+    book_id = r.json()["applied_ref"]
+    book = (await client.get(f"/v1/snapshots/{book_id}", headers=H(UI_TOK))).json()
+    assert book["snapshot_type"] == "EQUITY_BOOK" and book["payload"]["positions"][0]["symbol"] == "MSFT"
+    again = await client.post("/v1/persons/me/changes/holdings", json=buy, headers=H(UI_TOK))
+    assert again.status_code == 409  # MSFT is held now: "old: none" is stale
+    trim = {
+        "strategy_id": POT,
+        "positions": [
+            {"symbol": "MSFT", "old": {"quantity": "50", "side": "long"}, "new": {"quantity": "20", "side": "long"}}
+        ],
+    }
+    assert (await client.post("/v1/persons/me/changes/holdings", json=trim, headers=H(UI_TOK))).status_code == 200
+    idea = {"symbol": "MSFT", "side": "long", "thesis": "Cloud growth.", "opened_on": DAY, "invalidation_price": "420"}
+    r = await client.post("/v1/persons/me/changes/idea", json={"strategy_id": POT, "symbol": "MSFT", "new": idea},
+                          headers=H(UI_TOK))  # fmt: skip
+    assert r.status_code == 200, r.text
+    closed = {**idea, "status": "closed"}
+    stale = await client.post("/v1/persons/me/changes/idea", json={"strategy_id": POT, "symbol": "MSFT", "new": closed},
+                              headers=H(UI_TOK))  # fmt: skip
+    assert stale.status_code == 409
+    r = await client.post("/v1/persons/me/changes/idea",
+                          json={"strategy_id": POT, "symbol": "MSFT", "old": idea, "new": closed}, headers=H(UI_TOK))  # fmt: skip
+    assert r.status_code == 200
+    kinds = [c["kind"] for c in (await client.get("/v1/persons/me/changes", headers=H(UI_TOK))).json()["changes"]]
+    assert kinds == ["idea", "idea", "holdings", "holdings"]
+
+
+async def test_a_journal_decision_is_undone_within_the_window(client, db):  # noqa: F811
+    await _setup(client)
+    decision = {
+        "action": "taken",
+        "symbol": "AAPL",
+        "side": "buy",
+        "quantity": "10",
+        "decided_at": "2026-12-15T15:00:00Z",
+    }
+    r = await client.post("/v1/persons/me/changes/decision", json={"strategy_id": POT, "decision": decision},
+                          headers=H(UI_TOK))  # fmt: skip
+    assert r.status_code == 200 and r.json()["tier"] == "implicit" and r.json()["undo_until"]
+    card = r.json()
+    assert (await client.post("/v1/persons/me/changes/undo", json={"change_id": card["change_id"]},
+                              headers=H(OTHER_TOK))).status_code == 403  # fmt: skip
+    r = await client.post("/v1/persons/me/changes/undo", json={"change_id": card["change_id"]}, headers=H(UI_TOK))
+    assert r.status_code == 200 and r.json()["kind"] == "undo"
+    gone = (await client.get(f"/v1/snapshots/{card['applied_ref']}", headers=H(ADMIN_TOK))).json()
+    assert gone["context"]["source_type"] == "QUARANTINED_FIXTURE"  # kept for audit, out of every read
+    again = await client.post("/v1/persons/me/changes/undo", json={"change_id": card["change_id"]}, headers=H(UI_TOK))
+    assert again.status_code == 409
+    changes = (await client.get("/v1/persons/me/changes", headers=H(UI_TOK))).json()["changes"]
+    assert [(c["kind"], c["status"]) for c in changes] == [("undo", "applied"), ("decision", "undone")]
+
+
+async def test_chat_writes_a_pot_change_in_a_pot_scoped_chat_run(client, db):  # noqa: F811
+    await _setup(client)
+    async with mcp_session(CHAT_TOK) as chat:
+        pots = (await chat.call_tool("get_my_pots", {})).structured_content
+        assert [p["strategy_id"] for p in pots["pots"]] == [POT]
+        foreign = await chat.call_tool("begin_run", {"skill": "chat-action", "subject": "SAM-POT", "label": "t"})
+        assert foreign.is_error
+        begun = await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT,
+                                                   "label": "tighten max weight"})  # fmt: skip
+        assert not begun.is_error, begun.content
+        assert begun.structured_content["strategy_id"] == POT and begun.structured_content["environment"] == "paper"
+        prof = await chat.call_tool("get_profile", {})  # the old value comes from a read in this run
+        assert not prof.is_error, prof.content
+        assert prof.structured_content["profile"]["rules"] == [MAX_WEIGHT]
+        stale = await chat.call_tool("change_profile", {"change": {"strategy_id": POT, "rules": [
+            {"kind": "max_weight", "old": {"max_pct": "10"}, "new": {"max_pct": "20"}}]}})  # fmt: skip
+        assert stale.is_error and "STALE_CHANGE" in stale.content[0].text
+        res = await chat.call_tool("change_profile", {"change": {"strategy_id": POT, "source_message": "make it 20%",
+            "rules": [{"kind": "max_weight", "old": MAX_WEIGHT, "new": {"max_pct": "20"}}]}})  # fmt: skip
+        assert not res.is_error, res.content
+        card = res.structured_content
+        assert card["requested_by"] == "hermes-chat" and card["producer_run_id"] == begun.structured_content["run_id"]
+        end = (await chat.call_tool("end_run", {"note": "approved"})).structured_content
+        assert end["verified"] is True and end["outcome"] == "published", end
+    row = await AgentRunRepo(get_duck()).get(begun.structured_content["run_id"])
+    assert row["runtime"]["expected_records"] == [f"change:{card['change_id']}"]
+
+
+async def test_the_cron_principal_never_gets_pot_tools(client, db):  # noqa: F811
+    await _setup(client)
+    async with mcp_session(HERMES_TOK) as cron:
+        await cron.call_tool("begin_run", {"skill": "regime-review", "session_date": DAY, "label": "t"})
+        res = await cron.call_tool("record_decision", {"entry": {"strategy_id": POT, "decision": {
+            "action": "declined", "symbol": "AAPL", "side": "none", "decided_at": "2026-12-15T15:00:00Z"}}})  # fmt: skip
+        assert res.is_error  # not a chat principal → AGENT_WRITE_FORBIDDEN

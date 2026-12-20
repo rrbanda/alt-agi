@@ -178,6 +178,120 @@
         "title": "AlertmanagerWebhook",
         "type": "object"
       },
+      "BookFill": {
+        "additionalProperties": false,
+        "description": "One fill the brokerage has already reported. Not an instruction to trade.",
+        "properties": {
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptionContract"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fill_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Fill Id",
+            "type": "string"
+          },
+          "filled_at": {
+            "format": "date-time",
+            "title": "Filled At",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Price"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell",
+              "sell_short",
+              "buy_to_cover",
+              "buy_to_open",
+              "sell_to_close",
+              "sell_to_open",
+              "buy_to_close"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fill_id",
+          "symbol",
+          "side",
+          "quantity",
+          "price",
+          "filled_at"
+        ],
+        "title": "BookFill",
+        "type": "object"
+      },
+      "CashChange": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "New"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Old"
+          }
+        },
+        "required": [
+          "old",
+          "new"
+        ],
+        "title": "CashChange",
+        "type": "object"
+      },
       "ContributionPlanRule": {
         "additionalProperties": false,
         "description": "Contributions recorded on the book this calendar month must reach ``monthly_amount``.",
@@ -260,6 +374,39 @@
           }
         },
         "title": "CoveredCallsOnlyRule",
+        "type": "object"
+      },
+      "DecisionEntry": {
+        "additionalProperties": false,
+        "description": "A journal entry: what the person did or declined (implicit tier — undo within 24 h).",
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ProfileDecision"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card)",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "decision"
+        ],
+        "title": "DecisionEntry",
         "type": "object"
       },
       "EnvironmentSplit": {
@@ -1001,6 +1148,61 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HoldingsChange": {
+        "additionalProperties": false,
+        "description": "The pot's book: positions, cash and fills the person reports. Option positions are not edited here.",
+        "properties": {
+          "cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fills_added": {
+            "items": {
+              "$ref": "#/components/schemas/BookFill"
+            },
+            "maxItems": 20,
+            "title": "Fills Added",
+            "type": "array"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PositionChange"
+            },
+            "maxItems": 20,
+            "title": "Positions",
+            "type": "array"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card)",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "title": "HoldingsChange",
+        "type": "object"
+      },
       "HouseholdRule": {
         "additionalProperties": false,
         "description": "An advisor's household: clean only when every member profile's check is clean.",
@@ -1026,6 +1228,55 @@
           "members"
         ],
         "title": "HouseholdRule",
+        "type": "object"
+      },
+      "IdeaChange": {
+        "additionalProperties": false,
+        "description": "An idea for one symbol: ``old`` = the stored idea (null when none), ``new`` replaces it\n(``status: closed`` closes it).",
+        "properties": {
+          "new": {
+            "$ref": "#/components/schemas/ProfileIdea"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileIdea"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card)",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "symbol",
+          "new"
+        ],
+        "title": "IdeaChange",
         "type": "object"
       },
       "IntelligenceGateValue": {
@@ -1860,6 +2111,63 @@
         "title": "MinIncomeRule",
         "type": "object"
       },
+      "OptionContract": {
+        "additionalProperties": false,
+        "description": "One listed option the brokerage already reported. No chain, no greeks, and no IV.",
+        "properties": {
+          "expiry": {
+            "format": "date",
+            "title": "Expiry",
+            "type": "string"
+          },
+          "multiplier": {
+            "default": 100,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Multiplier",
+            "type": "integer"
+          },
+          "occ_symbol": {
+            "pattern": "^[A-Z]{1,6}\\d{6}[CP]\\d{8}$",
+            "title": "Occ Symbol",
+            "type": "string"
+          },
+          "right": {
+            "enum": [
+              "call",
+              "put"
+            ],
+            "title": "Right",
+            "type": "string"
+          },
+          "strike": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Strike"
+          },
+          "underlying": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Underlying",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occ_symbol",
+          "underlying",
+          "expiry",
+          "right",
+          "strike"
+        ],
+        "title": "OptionContract",
+        "type": "object"
+      },
       "Person": {
         "additionalProperties": false,
         "properties": {
@@ -1921,6 +2229,74 @@
         "title": "Person",
         "type": "object"
       },
+      "PositionChange": {
+        "additionalProperties": false,
+        "description": "A stock/ETF position by symbol: ``old`` null = new position, ``new`` null = position closed.",
+        "properties": {
+          "new": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "old": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "PositionChange",
+        "type": "object"
+      },
+      "PositionState": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "side"
+        ],
+        "title": "PositionState",
+        "type": "object"
+      },
       "PremiumBudgetRule": {
         "additionalProperties": false,
         "description": "Premium paid for long options still open stays within ``amount``.",
@@ -1947,6 +2323,227 @@
           "amount"
         ],
         "title": "PremiumBudgetRule",
+        "type": "object"
+      },
+      "ProfileChange": {
+        "additionalProperties": false,
+        "description": "Rules (and the pot's label) of an advisory profile the person owns.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RuleChange"
+            },
+            "maxItems": 12,
+            "title": "Rules",
+            "type": "array"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card)",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "title": "ProfileChange",
+        "type": "object"
+      },
+      "ProfileDecision": {
+        "additionalProperties": false,
+        "description": "The action a person took or declined. ``order_ref`` is a brokerage reference, never sent.",
+        "properties": {
+          "action": {
+            "enum": [
+              "taken",
+              "declined"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "order_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._:-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Ref"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell",
+              "sell_short",
+              "buy_to_cover",
+              "none"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "symbol",
+          "side",
+          "decided_at"
+        ],
+        "title": "ProfileDecision",
+        "type": "object"
+      },
+      "ProfileIdea": {
+        "additionalProperties": false,
+        "description": "An idea the person wrote down: the thesis, the side, the planned hold and the level that\nproves it wrong. Public facts (closes, earnings, filings) are never typed here — the profile\ncheck fetches them. Not an order and not a position size.",
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark"
+          },
+          "hold_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Until"
+          },
+          "invalidation_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Price"
+          },
+          "opened_on": {
+            "format": "date",
+            "title": "Opened On",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "thesis": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Thesis",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "side",
+          "thesis",
+          "opened_on"
+        ],
+        "title": "ProfileIdea",
         "type": "object"
       },
       "ProfileInput": {
@@ -2123,6 +2720,47 @@
           }
         },
         "title": "ProfileUniverse",
+        "type": "object"
+      },
+      "RuleChange": {
+        "additionalProperties": false,
+        "description": "One rule kind: ``old`` = the stored rule (null when the profile has none), ``new`` = the rule\nto store (null removes it).",
+        "properties": {
+          "kind": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "RuleChange",
         "type": "object"
       },
       "SkipReplayBody": {
@@ -2319,6 +2957,34 @@
         "title": "TargetAllocationRule",
         "type": "object"
       },
+      "TextChange": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "New",
+            "type": "string"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old"
+          }
+        },
+        "required": [
+          "new"
+        ],
+        "title": "TextChange",
+        "type": "object"
+      },
       "TierStats": {
         "additionalProperties": false,
         "properties": {
@@ -2413,6 +3079,21 @@
           "lookback_sessions"
         ],
         "title": "TrendFilterRule",
+        "type": "object"
+      },
+      "UndoChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change_id": {
+            "pattern": "^chg_[0-9a-f]{8,40}$",
+            "title": "Change Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_id"
+        ],
+        "title": "UndoChange",
         "type": "object"
       },
       "ValidationError": {
@@ -7177,6 +7858,274 @@
           }
         },
         "summary": "Get My Person",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes": {
+      "get": {
+        "description": "The caller's person's change cards, newest first.",
+        "operationId": "get_my_changes_v1_persons_me_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get My Changes V1 Persons Me Changes Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Changes",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/decision": {
+      "post": {
+        "description": "Journal what you did or declined (implicit tier: undo within 24 h).",
+        "operationId": "post_decision_v1_persons_me_changes_decision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Decision V1 Persons Me Changes Decision Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Decision",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/holdings": {
+      "post": {
+        "description": "Change positions / cash, add fills in your pot's book (explicit tier). Stale ``old`` → 409.",
+        "operationId": "post_holdings_change_v1_persons_me_changes_holdings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Holdings Change V1 Persons Me Changes Holdings Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Holdings Change",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/idea": {
+      "post": {
+        "description": "Write, replace or close the idea for one symbol (explicit tier). Stale ``old`` → 409.",
+        "operationId": "post_idea_change_v1_persons_me_changes_idea_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Idea Change V1 Persons Me Changes Idea Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Idea Change",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/profile": {
+      "post": {
+        "description": "Change rules / the label of an advisory pot you own (explicit tier). Stale ``old`` → 409.",
+        "operationId": "post_profile_change_v1_persons_me_changes_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Profile Change V1 Persons Me Changes Profile Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Profile Change",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/undo": {
+      "post": {
+        "description": "Undo a journal decision within 24 h (its snapshot is quarantined, kept for audit).",
+        "operationId": "post_undo_v1_persons_me_changes_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Undo V1 Persons Me Changes Undo Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Undo",
         "tags": [
           "persons"
         ]

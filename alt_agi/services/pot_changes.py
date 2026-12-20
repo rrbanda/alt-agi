@@ -1,0 +1,367 @@
+"""A person changes one of their own pots: diff cards with server-verified ``old`` values.
+
+Who: the person the authenticated principal acts for (``services.persons``), on an advisory
+profile that person owns — never ALT-ORB-01 or any builtin. An agent principal may write only as a
+chat principal inside its active ``chat-action`` run for that pot; the human approval of explicit
+changes happens in Hermes (the untrusted chat write server), not here. Stale ``old`` → 409 with the
+current value, so a fresh card is shown. Every change lands in ``person_changes``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+
+from alt_agi.contracts.book import BookPosition, EquityBook
+from alt_agi.contracts.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from alt_agi.contracts.journal import ProfileIdea
+from alt_agi.contracts.person import Person
+from alt_agi.contracts.pot_change import (
+    TIERS,
+    UNDO_HOURS,
+    ChangeCard,
+    DecisionEntry,
+    DiffLine,
+    HoldingsChange,
+    IdeaChange,
+    PositionChange,
+    PositionState,
+    ProfileChange,
+    RuleChange,
+    UndoChange,
+)
+from alt_agi.contracts.profile import PersonaProfile, Rule
+from alt_agi.market_calendar import session_date_et
+from alt_agi.runtime import get_runtime
+from alt_agi.services.agent_runs import CHAT_SKILL, current_run, is_chat_principal
+from alt_agi.services.persons import person_for_principal
+from alt_agi.services.principals import enforce_record_access
+from alt_agi.services.profiles import get_profile, save_profile
+from alt_agi.services.provenance import is_agent_principal
+from alt_agi.services.quarantine import QuarantineSnapshot, quarantine_snapshot
+from alt_agi.services.snapshots import snapshot_row, validate_snapshot
+from alt_agi.storage.duckdb_database import get_duck
+from alt_agi.storage.repos.person_changes import PersonChangeRepo
+from alt_agi.storage.repos.snapshots import SnapshotRepo
+
+_RULE = TypeAdapter(Rule)
+_SOURCE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
+
+
+@dataclass
+class PotChangeState:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # stale check + write, one at a time
+
+
+@dataclass(frozen=True)
+class Writer:
+    """Who is changing which pot."""
+
+    principal: str
+    person: Person
+    profile: PersonaProfile
+    run_id: str | None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _refuse(code: str, message: str) -> Forbidden:
+    return Forbidden(detail={"error": code, "message": message})
+
+
+def _agent_run(name: str, strategy_id: str) -> str:
+    """The chat-action run an agent pot change is attributed to (else 403 / 422)."""
+    run = current_run(name) if is_chat_principal(name) else None
+    if run is None or run.skill != CHAT_SKILL:
+        raise _refuse("AGENT_WRITE_FORBIDDEN", "an agent changes a pot only inside an active chat-action run")
+    if run.strategy_id != strategy_id:
+        msg = f"the chat run is for {run.strategy_id!r}, not {strategy_id!r}"
+        msg += " (begin_run chat-action with subject=<that strategy_id>)"
+        raise ValidationFailed(detail=msg)
+    return run.run_id
+
+
+async def _writer(principal: Any, strategy_id: str) -> Writer:
+    name = getattr(principal, "name", None) or ""
+    run_id = _agent_run(name, strategy_id) if is_agent_principal(name) else None
+    person, profile = await _owner_and_pot(name, strategy_id)
+    enforce_record_access(principal, _SOURCE.get(profile.environment), profile.environment)
+    return Writer(name, person, profile, run_id)
+
+
+async def owned_pot(principal_name: str, strategy_id: str) -> PersonaProfile:
+    """The advisory pot ``strategy_id`` of the person ``principal_name`` acts for (a chat run's
+    scope); 403 / 404 otherwise."""
+    return (await _owner_and_pot(principal_name, strategy_id))[1]
+
+
+async def _owner_and_pot(principal_name: str, strategy_id: str) -> tuple[Person, PersonaProfile]:
+    person = await person_for_principal(principal_name)
+    if person is None:
+        raise _refuse("PERSON_UNMAPPED", f"no person is mapped to principal {principal_name!r}")
+    profile = await get_profile(strategy_id)
+    if profile is None:
+        raise NotFound(detail=f"no profile {strategy_id!r}")
+    if profile.builtin or profile.decision_right != "advise" or profile.owner != person.person_id:
+        raise _refuse("POT_FORBIDDEN", f"{strategy_id} is not an advisory pot of {person.person_id}")
+    return person, profile
+
+
+def _stale(what: str, key: str | None, current: Any) -> Conflict:
+    label = f"{what} {key}" if key else what
+    return Conflict(
+        detail={
+            "error": "STALE_CHANGE",
+            "message": f"{label}: old is not what is stored now — re-read and show a fresh card",
+            "current": current,
+        }
+    )
+
+
+# ── snapshots ────────────────────────────────────────────────────────────────
+
+
+async def _latest(w: Writer, snapshot_type: str, limit: int = 1) -> list[dict[str, Any]]:
+    return await SnapshotRepo(get_duck()).list(
+        snapshot_type=snapshot_type,
+        strategy_id=w.profile.strategy_id,
+        environment=w.profile.environment,
+        exclude_fixtures=True,
+        limit=limit,
+    )
+
+
+async def _write_snapshot(w: Writer, change_id: str, snapshot_type: str, payload: dict[str, Any]) -> str:
+    now = _now().isoformat()
+    body = {
+        "snapshot_id": f"{snapshot_type.lower()}-{change_id}",
+        "snapshot_type": snapshot_type,
+        "context": {
+            "installation_id": f"person:{w.person.person_id}",
+            "environment": w.profile.environment,
+            "account_ref": w.profile.strategy_id,
+            "strategy_id": w.profile.strategy_id,
+            "strategy_version": "1",
+            "config_digest": "person-change",
+            "data_feed": "person",
+            "source_type": _SOURCE[w.profile.environment],
+            "session_date": session_date_et(),
+        },
+        "observed_at": now,
+        "available_at": now,
+        "quality": "COMPLETE",
+        "source_ref": f"person-change:{change_id}",
+        "payload": payload,
+    }
+    errors = validate_snapshot(body)
+    if errors:
+        raise ValidationFailed(detail={"errors": errors})
+    row = snapshot_row(body)
+    row["produced_by"] = w.principal
+    await SnapshotRepo(get_duck()).insert(row)
+    return str(body["snapshot_id"])
+
+
+async def _record(w: Writer, change_id: str, kind: str, diff: list[DiffLine], where: tuple[str, str | None]) -> dict:
+    """``where`` = (applied_ref, source_message)."""
+    applied, src = where
+    now = _now()
+    card = ChangeCard(
+        change_id=change_id,
+        kind=kind,  # type: ignore[arg-type]
+        tier=TIERS[kind],  # type: ignore[arg-type]
+        person_id=w.person.person_id,
+        strategy_id=w.profile.strategy_id,
+        pot_label=w.profile.label or w.profile.persona,
+        diff=diff,
+        applied_ref=applied,
+        source_message=src,
+        requested_by=w.principal,
+        producer_run_id=w.run_id,
+        recorded_at=now,
+        undo_until=now + timedelta(hours=UNDO_HOURS) if kind == "decision" else None,
+    )
+    await PersonChangeRepo(get_duck()).insert(card)
+    return card.model_dump(mode="json")
+
+
+def _new_id() -> str:
+    return f"chg_{uuid.uuid4().hex[:20]}"
+
+
+def _lock() -> asyncio.Lock:
+    return get_runtime().slot(PotChangeState).lock
+
+
+# ── profile rules ────────────────────────────────────────────────────────────
+
+
+def _rule_json(kind: str, value: dict[str, Any] | None) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    try:
+        return _RULE.validate_python({**value, "kind": kind}).model_dump(mode="json")
+    except ValidationError as exc:
+        raise ValidationFailed(detail=f"rule {kind}: {exc.errors()[0]['msg']}") from None
+
+
+def _apply_rule(rules: dict[str, dict[str, Any]], change: RuleChange) -> DiffLine:
+    current = rules.get(change.kind)
+    if _rule_json(change.kind, change.old) != current:
+        raise _stale("rule", change.kind, current)
+    new = _rule_json(change.kind, change.new)
+    if new is None:
+        rules.pop(change.kind, None)
+    else:
+        rules[change.kind] = new
+    return DiffLine(field=f"rule:{change.kind}", old=current, new=new)
+
+
+async def change_profile(principal: Any, req: ProfileChange) -> dict[str, Any]:
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        rules: dict[str, dict[str, Any]] = {str(r.kind): r.model_dump(mode="json") for r in w.profile.rules}
+        diff = [_apply_rule(rules, c) for c in req.rules]
+        updates: dict[str, Any] = {"rules": list(rules.values())}
+        if req.label is not None:
+            if req.label.old != w.profile.label:
+                raise _stale("label", None, w.profile.label)
+            updates["label"] = req.label.new
+            diff.append(DiffLine(field="label", old=w.profile.label, new=req.label.new))
+        try:
+            profile = PersonaProfile.model_validate({**w.profile.model_dump(), **updates})
+        except ValidationError as exc:
+            raise ValidationFailed(detail=f"profile: {exc.errors()[0]['msg']}") from None
+        await save_profile(profile)
+        change_id = _new_id()
+        return await _record(w, change_id, "profile", diff, (f"profile:{profile.strategy_id}", req.source_message))
+
+
+# ── holdings ─────────────────────────────────────────────────────────────────
+
+
+async def _current_book(w: Writer) -> EquityBook:
+    rows = await _latest(w, "EQUITY_BOOK")
+    return EquityBook.model_validate(rows[0]["payload"]) if rows else EquityBook(cash=Decimal(0))
+
+
+def _dump(state: PositionState | None) -> dict[str, Any] | None:
+    return None if state is None else state.model_dump(mode="json")
+
+
+def _apply_position(positions: list[BookPosition], change: PositionChange) -> DiffLine:
+    i = next((n for n, p in enumerate(positions) if p.symbol == change.symbol and p.contract is None), None)
+    current = positions[i] if i is not None else None
+    held = None if current is None else PositionState(quantity=current.quantity, side=current.side)
+    if held != change.old:
+        raise _stale("position", change.symbol, _dump(held))
+    if i is not None and change.new is None:
+        positions.pop(i)
+    elif i is not None and change.new is not None:
+        positions[i] = BookPosition.model_validate({**positions[i].model_dump(), **change.new.model_dump()})
+    elif change.new is not None:
+        positions.append(BookPosition(symbol=change.symbol, **change.new.model_dump()))
+    return DiffLine(field=f"position:{change.symbol}", old=_dump(change.old), new=_dump(change.new))
+
+
+async def change_holdings(principal: Any, req: HoldingsChange) -> dict[str, Any]:
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        book = await _current_book(w)
+        positions = list(book.positions)
+        diff = [_apply_position(positions, c) for c in req.positions]
+        cash = book.cash
+        if req.cash is not None:
+            if req.cash.old != book.cash:
+                raise _stale("cash", None, str(book.cash))
+            cash = req.cash.new
+            diff.append(DiffLine(field="cash", old=str(book.cash), new=str(cash)))
+        known = {f.fill_id for f in book.fills}
+        if dup := sorted(known & {f.fill_id for f in req.fills_added}):
+            raise ValidationFailed(detail=f"fills already in the book: {dup}")
+        diff += [DiffLine(field=f"fill:{f.fill_id}", new=f.model_dump(mode="json")) for f in req.fills_added]
+        new_book = book.model_copy(
+            update={"cash": cash, "positions": positions, "fills": [*book.fills, *req.fills_added]}
+        )
+        payload = EquityBook.model_validate(new_book.model_dump()).model_dump(mode="json")
+        change_id = _new_id()
+        sid = await _write_snapshot(w, change_id, "EQUITY_BOOK", payload)
+        return await _record(w, change_id, "holdings", diff, (sid, req.source_message))
+
+
+# ── ideas and decisions ──────────────────────────────────────────────────────
+
+
+async def _current_idea(w: Writer, symbol: str) -> ProfileIdea | None:
+    for row in await _latest(w, "PROFILE_IDEA", 200):  # newest recorded first
+        try:
+            idea = ProfileIdea.model_validate(row["payload"])
+        except ValidationError:
+            continue
+        if idea.symbol == symbol:
+            return idea
+    return None
+
+
+async def change_idea(principal: Any, req: IdeaChange) -> dict[str, Any]:
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        current = await _current_idea(w, req.symbol)
+        if req.old != current:
+            raise _stale("idea", req.symbol, None if current is None else current.model_dump(mode="json"))
+        change_id = _new_id()
+        sid = await _write_snapshot(w, change_id, "PROFILE_IDEA", req.new.model_dump(mode="json"))
+        old = None if current is None else current.model_dump(mode="json")
+        diff = [DiffLine(field=f"idea:{req.symbol}", old=old, new=req.new.model_dump(mode="json"))]
+        return await _record(w, change_id, "idea", diff, (sid, req.source_message))
+
+
+async def record_decision(principal: Any, req: DecisionEntry) -> dict[str, Any]:
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        change_id = _new_id()
+        sid = await _write_snapshot(w, change_id, "PROFILE_DECISION", req.decision.model_dump(mode="json"))
+        diff = [DiffLine(field=f"decision:{req.decision.symbol}", new=req.decision.model_dump(mode="json"))]
+        return await _record(w, change_id, "decision", diff, (sid, req.source_message))
+
+
+async def undo_change(principal: Any, req: UndoChange) -> dict[str, Any]:
+    """Undo a journal decision within UNDO_HOURS: its snapshot is quarantined (excluded from every
+    read, kept for audit). Explicit changes are reverted with a new explicit change."""
+    repo = PersonChangeRepo(get_duck())
+    async with _lock():
+        target = await repo.get(req.change_id)
+        if target is None:
+            raise NotFound(detail=f"no change {req.change_id!r}")
+        w = await _writer(principal, target.strategy_id)
+        if target.person_id != w.person.person_id:
+            raise _refuse("POT_FORBIDDEN", "not your change")
+        if target.kind != "decision" or target.status != "applied":
+            raise Conflict(detail=f"only an applied journal decision can be undone ({target.kind}, {target.status})")
+        if target.undo_until is not None and _now() > target.undo_until:
+            raise Conflict(detail=f"the undo window ({UNDO_HOURS} h) has passed")
+        reason = f"undone by {w.person.person_id}"
+        await quarantine_snapshot(QuarantineSnapshot(target.applied_ref, reason, target.change_id, _now))
+        await repo.mark_undone(target.change_id, _now())
+        diff = [DiffLine(field=f"change:{target.change_id}", old="applied", new="undone")]
+        return await _record(w, _new_id(), "undo", diff, (target.change_id, None))
+
+
+async def my_changes(principal: Any, limit: int = 50) -> dict[str, Any]:
+    person = await person_for_principal(getattr(principal, "name", None))
+    if person is None:
+        raise NotFound(detail="no person is mapped to this principal")
+    cards = await PersonChangeRepo(get_duck()).for_person(person.person_id, limit)
+    return {"person_id": person.person_id, "changes": [c.model_dump(mode="json") for c in cards]}
+
+
+async def change_ids_for_run(run_id: str) -> list[str]:
+    return await PersonChangeRepo(get_duck()).ids_for_run(run_id)
