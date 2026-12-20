@@ -869,6 +869,7 @@
     "get_experiment",
     "get_experiment_catalog",
     "get_experiment_proof",
+    "get_habits",
     "get_intelligence",
     "get_intelligence_gate_value",
     "get_lever_registry",

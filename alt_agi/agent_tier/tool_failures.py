@@ -55,6 +55,7 @@ _KNOWN_TOOL_LABELS = frozenset(
         "get_approach_menu",
         "check_decision",
         "get_pot_reviews",
+        "get_habits",
         "create_pot",
         "change_profile",
         "change_holdings",

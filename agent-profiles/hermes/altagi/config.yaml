@@ -119,6 +119,7 @@ mcp_servers:
         - get_approach_menu
         - check_decision
         - get_pot_reviews
+        - get_habits
       resources: false
       prompts: false
   altagi_write:
@@ -175,6 +176,7 @@ mcp_servers:
         - get_approach_menu
         - check_decision
         - get_pot_reviews
+        - get_habits
         - begin_run
         - end_run
       resources: false

@@ -119,6 +119,16 @@ and dedupes per pot and session). A clean day starts no run and the job replies 
 Hermes does not deliver. On the week's last trading day (`heartbeat_due`) it adds one line of weekly
 totals, so silence can be trusted.
 
+## How am I doing? Targeted feedback
+
+`GET /v1/persons/me/habits?strategy_id&window_days` (MCP `get_habits`, owner only, read-only) works
+from the pot's own records over the last trading days (default 21): round trips from the book's
+fills (FIFO), how long winners were held versus losers (`loss_to_win_holding_ratio` > 1 is the
+disposition effect), turnover, and per rule the results of trips held while that rule showed a
+breach versus trips without one — what breaking it cost. `not_measured` names what the data cannot
+show: costs (fills carry no fees) and attention buys (no mover history is stored). Numbers, not
+verdicts; the agent asks what the person makes of them (`analytics/habits.py`).
+
 ## Changing a pot: diff cards
 
 A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to

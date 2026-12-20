@@ -29,6 +29,7 @@
     "get_approach_menu",
     "check_decision",
     "get_pot_reviews",
+    "get_habits",
     "begin_run",
     "end_run",
     "create_pot",
@@ -2070,6 +2071,35 @@
         "type": "object"
       },
       "name": "get_experiment_proof",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Targeted feedback for one of the person's pots from its own records over the last `window_days` trading days: round trips, how long winners vs losers were held, turnover, and per rule the results of trips held while it was breached vs not, plus what could not be measured. Numbers, not verdicts: show them, ask what they make of it, never tell them what to do.",
+      "input_schema": {
+        "properties": {
+          "strategy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "window_days": {
+            "default": 21,
+            "maximum": 63,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_habits",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

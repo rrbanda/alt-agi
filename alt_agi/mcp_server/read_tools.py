@@ -492,3 +492,22 @@ async def get_pot_reviews(
     return await _record(
         ctx, data, ReadEvidence("get_pot_reviews", params, source="alt-agi:profile-checks", source_reference="pots")
     )
+
+
+@mcp.tool(
+    description=(
+        "Targeted feedback for one of the person's pots from its own records over the last `window_days` "
+        "trading days: round trips, how long winners vs losers were held, turnover, and per rule the results "
+        "of trips held while it was breached vs not, plus what could not be measured. Numbers, not verdicts: "
+        "show them, ask what they make of it, never tell them what to do."
+    )
+)
+@_compact_result
+async def get_habits(
+    ctx: Context, strategy_id: STRATEGY, window_days: int = Field(default=21, ge=5, le=63)
+) -> dict[str, Any]:
+    params = {"strategy_id": strategy_id, "window_days": window_days}
+    data = await _call(ctx, "GET", "/v1/persons/me/habits", params=params)
+    return await _record(
+        ctx, data, ReadEvidence("get_habits", params, source="alt-agi:habits", source_reference=strategy_id)
+    )

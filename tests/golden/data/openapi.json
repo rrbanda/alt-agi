@@ -8461,6 +8461,66 @@
         ]
       }
     },
+    "/v1/persons/me/habits": {
+      "get": {
+        "description": "Targeted feedback from your pot's own records: holding times of winners vs losers, turnover,\nand each rule's results while it was breached vs not. Read-only; not a recommendation.",
+        "operationId": "get_habits_v1_persons_me_habits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Trading days ending today",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 21,
+              "description": "Trading days ending today",
+              "maximum": 63,
+              "minimum": 5,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Habits V1 Persons Me Habits Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Habits",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
     "/v1/persons/{person_id}": {
       "get": {
         "description": "A person and their pots (an admin, or a principal that acts for that person).",
