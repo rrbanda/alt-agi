@@ -61,6 +61,7 @@ nav:
     - Overview: concepts/index.md
     - Architecture: concepts/architecture.md
     - Personas: concepts/personas.md
+    - Product UX Research: product/ux-research.md
     - Intelligence Lifecycle: concepts/intelligence-lifecycle.md
     - Source Isolation: concepts/source-isolation.md
     - Typed Outputs: concepts/typed-outputs.md
