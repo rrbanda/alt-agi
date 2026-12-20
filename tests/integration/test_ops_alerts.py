@@ -417,7 +417,7 @@ def test_startup_checks_monitoring_role(monkeypatch):
     bad = [dict(t, scopes=["admin"]) if t["name"] == "monitoring" else t for t in TOKENS]
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(bad))
     problems = _experiment_role_problems(configured_tokens())
-    assert any("monitoring" in p and "exactly the write scope" in p for p in problems)
+    assert any("monitoring" in p and "exactly their role's scope" in p for p in problems)
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(TOKENS))
     monkeypatch.setattr(settings, "MONITORING_PRINCIPALS", "monitoring,hermes")
     assert any("MONITORING_PRINCIPALS" in p for p in _experiment_role_problems(configured_tokens()))

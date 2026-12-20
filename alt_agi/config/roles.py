@@ -15,6 +15,7 @@ splits), so runtime overrides take effect immediately and nothing caches a stale
     experiment-promoter         EXPERIMENT_PROMOTER_PRINCIPALS    confined role
     issue-filer                 ISSUE_FILER_PRINCIPALS            confined role
     monitoring                  MONITORING_PRINCIPALS             confined role
+    run-reader                  RUN_READER_PRINCIPALS             confined role (read scope)
 
 Confined roles are dedicated identities limited to their own endpoints
 (``api.auth.ROLE_ALLOWLISTS``). :meth:`RoleRegistry.problems` holds every startup
@@ -46,6 +47,7 @@ class Role(StrEnum):
     EXPERIMENT_PROMOTER = "experiment-promoter"
     ISSUE_FILER = "issue-filer"
     MONITORING = "monitoring"
+    RUN_READER = "run-reader"
 
 
 ROLE_SETTINGS: Mapping[Role, str] = {
@@ -59,12 +61,15 @@ ROLE_SETTINGS: Mapping[Role, str] = {
     Role.EXPERIMENT_PROMOTER: "EXPERIMENT_PROMOTER_PRINCIPALS",
     Role.ISSUE_FILER: "ISSUE_FILER_PRINCIPALS",
     Role.MONITORING: "MONITORING_PRINCIPALS",
+    Role.RUN_READER: "RUN_READER_PRINCIPALS",
 }
 
 # Dedicated identities confined to their role's endpoints (api.auth.ROLE_ALLOWLISTS keys).
 CONFINED_ROLES: frozenset[Role] = frozenset(
-    {Role.EXPERIMENT_RUNNER, Role.EXPERIMENT_PROMOTER, Role.ISSUE_FILER, Role.MONITORING}
+    {Role.EXPERIMENT_RUNNER, Role.EXPERIMENT_PROMOTER, Role.ISSUE_FILER, Role.MONITORING, Role.RUN_READER}
 )
+# Confined roles that only read: their tokens hold exactly the read scope (the others: write).
+READ_ONLY_ROLES: frozenset[Role] = frozenset({Role.RUN_READER})
 
 # Snapshot-producer roles whose list never grants the built-in test / legacy principals by
 # itself: anonymous-test counts only when auth is off and legacy-api-token only when
@@ -158,12 +163,21 @@ class RoleRegistry:
         clash = sorted(confined & m[Role.CANDIDATE_SNAPSHOT_PRODUCER])
         if clash:
             problems.append(f"role principal(s) {clash} are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS")
-        # Role tokens live in host env files: exactly the write scope, never admin / read-only.
-        bad_scopes = sorted(t.name for t in tokens if t.name in confined and set(t.scopes) != {"write"})
+        # Run readers (alt-infra's bridge): never an agent / deterministic producer.
+        problems += _overlap(
+            Role.RUN_READER, m[Role.RUN_READER], agents | deterministic, "agent principals / deterministic producers"
+        )
+        # Role tokens live in host env files: exactly the write scope (read-only roles: exactly read).
+        readers = frozenset().union(*(m[role] for role in READ_ONLY_ROLES))
+        bad_scopes = sorted(
+            t.name
+            for t in tokens
+            if t.name in confined and set(t.scopes) != ({"read"} if t.name in readers else {"write"})
+        )
         if bad_scopes:
             problems.append(
-                f"role principal(s) {bad_scopes} must hold exactly the write scope in "
-                "ALT_AGI_API_TOKENS (not read-only, not admin)"
+                f"role principal(s) {bad_scopes} must hold exactly their role's scope in ALT_AGI_API_TOKENS "
+                "(write; read for ALT_AGI_RUN_READER_PRINCIPALS; never admin)"
             )
         return problems
 

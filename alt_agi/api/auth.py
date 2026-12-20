@@ -211,6 +211,13 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"POST"}), re.compile(r"/v1/ops/alerts/webhook")),
         (frozenset({"GET"}), re.compile(r"/metrics")),
     ),
+    # alt-infra's Mattermost bridge (RUN_READER_PRINCIPALS): the run ledger and the records a run
+    # produced — job summaries for #trading, chat-action approval outcomes for #decisions.
+    "run-reader": (
+        (frozenset({"GET"}), re.compile(rf"/v1/agent/runs(/{_SEG})?")),
+        # one record by id — never the collection routes under the same prefix (bulk export etc.)
+        (frozenset({"GET"}), re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)[^/]+")),
+    ),
 }
 
 
