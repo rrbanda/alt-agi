@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
 from alt_agi.api.auth import require_token
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.person import Person
+from alt_agi.contracts.pot_change import DecisionEntry, HoldingsChange, IdeaChange, ProfileChange, UndoChange
+from alt_agi.services import pot_changes
 from alt_agi.services.persons import get_person, person_for_principal, person_view, save_person
 from alt_agi.services.principals import Principal
 
@@ -30,6 +32,42 @@ async def get_my_person(_principal: Principal = Depends(require_token)) -> dict:
     if person is None:
         raise NotFound(detail="no person is mapped to this principal")
     return await person_view(person)
+
+
+@router.get("/me/changes")
+async def get_my_changes(limit: int = Query(50, ge=1, le=200), _principal: Principal = Depends(require_token)) -> dict:
+    """The caller's person's change cards, newest first."""
+    return await pot_changes.my_changes(_principal, limit)
+
+
+@router.post("/me/changes/profile")
+async def post_profile_change(body: ProfileChange, _principal: Principal = Depends(require_token)) -> dict:
+    """Change rules / the label of an advisory pot you own (explicit tier). Stale ``old`` → 409."""
+    return await pot_changes.change_profile(_principal, body)
+
+
+@router.post("/me/changes/holdings")
+async def post_holdings_change(body: HoldingsChange, _principal: Principal = Depends(require_token)) -> dict:
+    """Change positions / cash, add fills in your pot's book (explicit tier). Stale ``old`` → 409."""
+    return await pot_changes.change_holdings(_principal, body)
+
+
+@router.post("/me/changes/idea")
+async def post_idea_change(body: IdeaChange, _principal: Principal = Depends(require_token)) -> dict:
+    """Write, replace or close the idea for one symbol (explicit tier). Stale ``old`` → 409."""
+    return await pot_changes.change_idea(_principal, body)
+
+
+@router.post("/me/changes/decision")
+async def post_decision(body: DecisionEntry, _principal: Principal = Depends(require_token)) -> dict:
+    """Journal what you did or declined (implicit tier: undo within 24 h)."""
+    return await pot_changes.record_decision(_principal, body)
+
+
+@router.post("/me/changes/undo")
+async def post_undo(body: UndoChange, _principal: Principal = Depends(require_token)) -> dict:
+    """Undo a journal decision within 24 h (its snapshot is quarantined, kept for audit)."""
+    return await pot_changes.undo_change(_principal, body)
 
 
 @router.get("/{person_id}")

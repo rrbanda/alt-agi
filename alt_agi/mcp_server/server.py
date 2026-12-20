@@ -42,7 +42,7 @@ from alt_agi.agent_tier.read_views import (
     trim_daily_bars,
     trim_news,
 )
-from alt_agi.mcp_server import read_tools, research_tools, write_tools
+from alt_agi.mcp_server import pot_tools, read_tools, research_tools, write_tools
 from alt_agi.mcp_server.core import INSTRUCTIONS, compact_json, mcp
 
 TOOL_NAMES = (
@@ -74,14 +74,30 @@ TOOL_NAMES = (
     "get_my_pots",
     "begin_run",
     "end_run",
+    "change_profile",
+    "change_holdings",
+    "change_idea",
+    "record_decision",
+    "undo_change",
 )
 
+# Pot changes a person makes in chat (mcp_server/pot_tools.py): only the chat principal's Hermes
+# servers carry them — explicit tier behind the untrusted (approval) server, implicit tier on the
+# trusted journal server. The cron / API-server servers never do.
+CHAT_EXPLICIT_TOOLS = ("change_profile", "change_holdings", "change_idea")
+CHAT_IMPLICIT_TOOLS = ("record_decision", "undo_change")
+CHAT_ONLY_TOOLS = CHAT_EXPLICIT_TOOLS + CHAT_IMPLICIT_TOOLS
+
 __all__ = [
+    "CHAT_EXPLICIT_TOOLS",
+    "CHAT_IMPLICIT_TOOLS",
+    "CHAT_ONLY_TOOLS",
     "INSTRUCTIONS",
     "TOOL_NAMES",
     "compact_json",
     "mark_after_session",
     "mcp",
+    "pot_tools",
     "read_tools",
     "research_tools",
     "summarize_experiment",

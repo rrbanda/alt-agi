@@ -173,7 +173,8 @@ mcp_servers:
         - end_run
       resources: false
       prompts: false
-  # altagi_chat_write — the two writes chat may make. `trust: untrusted` is Hermes' own
+  # altagi_chat_write — the explicit-tier writes chat may make (experiments, notes, and a person's
+  # pot changes: rules, holdings, ideas — each call's arguments are the old → new diff card). `trust: untrusted` is Hermes' own
   # human-in-the-loop: every call is posted in the thread with its arguments and runs only
   # after an approver (approvals.approvers) answers; silence = not run (approvals.timeout).
   # Cron / API-server sessions never see this server (platform_toolsets).
@@ -187,6 +188,24 @@ mcp_servers:
       include:
         - create_experiment
         - publish_advisory_analysis
+        - change_profile
+        - change_holdings
+        - change_idea
+      resources: false
+      prompts: false
+  # altagi_chat_journal — the implicit tier: journal entries of what the person already did or
+  # declined, and their undo (24 h). Trusted: no approval prompt (approval fatigue is the risk the
+  # research names); every entry is a card in the thread and undo_change reverses it.
+  altagi_chat_journal:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_CHAT_TOKEN}"
+    trust: full
+    timeout: 120
+    tools:
+      include:
+        - record_decision
+        - undo_change
       resources: false
       prompts: false
 
@@ -233,7 +252,7 @@ platform_toolsets:
   # alt-agi's chat slot and is grounding-verified like any run; plain answers are not.
   # Connection (MATTERMOST_URL / _TOKEN / _ALLOWED_USERS / _REQUIRE_MENTION …) is container env,
   # wired by alt-infra; without it the platform stays off.
-  mattermost: [altagi_chat, altagi_chat_write, memory, skills, session_search]
+  mattermost: [altagi_chat, altagi_chat_write, altagi_chat_journal, memory, skills, session_search]
 
 # Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
 # terminal backend is `local` (shell inside the pod) and the API server warns about it. A

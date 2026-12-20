@@ -209,7 +209,7 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     if chat != (skill == CHAT_SKILL):
         raise ChatSkillOnly(principal, skill)
     if chat:
-        return await _begin_chat_run(principal, session_date, label)
+        return await _begin_chat_run(principal, session_date, label, strategy_id)
     st = agent_tier_state()
     if skill not in schedulable_skills():
         raise NotSchedulable(skill, schedulable_skills())
@@ -243,13 +243,30 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     return {"run_id": run_id, "skill": skill, **args, "skill_sha256": sha}
 
 
-async def _begin_chat_run(principal: str, session_date: str | None, label: str | None) -> dict[str, Any]:
+async def _chat_args(principal: str, day: str, strategy_id: str | None) -> dict[str, Any]:
+    """ALT-ORB-01 by default; a person's own advisory pot (its environment) when named."""
+    args = normalize_args(CHAT_SKILL, scheduled_args(CHAT_SKILL, day), day)
+    if not strategy_id or strategy_id == args["strategy_id"]:
+        await _profile_allows(str(args["strategy_id"]), CHAT_SKILL)
+        return args
+    from alt_agi.contracts.errors import DomainError  # noqa: PLC0415
+    from alt_agi.services.pot_changes import owned_pot  # noqa: PLC0415
+
+    try:
+        profile = await owned_pot(principal, strategy_id)
+    except DomainError as exc:
+        raise SkillNotOnProfile(str(exc.detail)) from None
+    return {**args, "strategy_id": profile.strategy_id, "environment": profile.environment}
+
+
+async def _begin_chat_run(
+    principal: str, session_date: str | None, label: str | None, strategy_id: str | None = None
+) -> dict[str, Any]:
     """A chat-action run in the chat slot: any day, no dedupe (each is one approved action)."""
     st = agent_tier_state()
     day = session_date or datetime.now(_ET).date().isoformat()
     sha = _skill_sha256(CHAT_SKILL)
-    args = normalize_args(CHAT_SKILL, scheduled_args(CHAT_SKILL, day), day)
-    await _profile_allows(str(args["strategy_id"]), CHAT_SKILL)
+    args = await _chat_args(principal, day, strategy_id)
     async with st.lock:
         if st.chat is not None:
             raise RunBusy(st.chat)

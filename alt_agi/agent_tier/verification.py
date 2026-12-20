@@ -115,6 +115,15 @@ async def _runnable_experiments(skill: str | None, run_id: str) -> list[str]:
     return [f"experiment:{eid}" for eid in ids]
 
 
+async def _pot_changes(skill: str | None, run_id: str) -> list[str]:
+    """``change:<id>`` for the pot changes a chat-action run made (a person's diff card)."""
+    if skill != "chat-action":
+        return []
+    from alt_agi.services.pot_changes import change_ids_for_run  # noqa: PLC0415
+
+    return [f"change:{cid}" for cid in await change_ids_for_run(run_id)]
+
+
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
     """Record a legitimate "nothing to review" outcome for the active run (MCP report_no_op)."""
     st = agent_tier_state()
@@ -203,6 +212,7 @@ async def _outcome_problems(
         p["intelligence_id"] for p in intel if is_expected_output(skill, p["typed_output_type"], p["typed_output"])
     ]
     expected += await _runnable_experiments(skill, run_id)
+    expected += await _pot_changes(skill, run_id)
     if expected:
         fields["outcome"] = "published"
         fields["runtime"]["expected_records"] = expected

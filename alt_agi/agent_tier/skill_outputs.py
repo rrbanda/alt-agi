@@ -120,7 +120,8 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # may not create experiments (per-run cap 0) and its answer may not list proposals.
     "operator-copilot": SkillSpec(kinds=("COPILOT_ANSWER",)),
     # One human-approved action asked for in chat (Hermes' Mattermost platform, the chat run
-    # slot): an advisory CHAT_NOTE, or a runnable experiment. No no-op — an action the human
+    # slot): an advisory CHAT_NOTE, a runnable experiment, or a change to the person's own pot
+    # (verification counts its person_changes rows, services/pot_changes.py). No no-op — an action the human
     # declined in the chat leaves the run unverified, which is what happened.
     "chat-action": SkillSpec(kinds=("CHAT_NOTE",), experiments=True),
     # An advisory profile's review of its day: explains the deterministic ProfileCheck. A clean
