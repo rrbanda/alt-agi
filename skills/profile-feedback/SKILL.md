@@ -1,7 +1,7 @@
 ---
 name: profile-feedback
 description: "Monthly targeted feedback on one advisory pot from its own records — rule adherence and what breaking a rule cost, how long winners vs losers were held, turnover — as numbers and questions for the person, never advice"
-version: 1.0.0
+version: 1.1.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -28,8 +28,9 @@ like against the rules they wrote.
 
 1. `get_profile()` — the person's rules and plan, in their words.
 2. `get_habits(strategy_id=<the run's strategy_id>, window_days=21)` — round trips, holding
-   time of winners vs losers, turnover, per-rule results while breached vs not, and what
-   was not measured.
+   time of winners vs losers, the disposition ratio (`pgr_to_plr` > 1: gains were taken more
+   readily than losses), turnover, per-rule results while breached vs not, and what was not
+   measured.
 3. If `holding.trips` is 0 and `turnover.fills` is 0, call `report_no_op` citing the
    get_habits read. Nothing else.
 4. Otherwise `publish_advisory_analysis(analysis_kind="PROFILE_FEEDBACK", ...)`:

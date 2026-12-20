@@ -126,3 +126,92 @@ def adherence(trips: list[Trip], checks: dict[date, dict[str, Any]], rules: list
             }
         )
     return out
+
+
+def _cost(lots: list[list[Decimal]]) -> Decimal | None:
+    qty = sum((q for q, _ in lots), Decimal(0))
+    return sum((q * p for q, p in lots), Decimal(0)) / qty if qty > 0 else None
+
+
+def _consume(lots: list[list[Decimal]], qty: Decimal) -> None:
+    while qty > 0 and lots:
+        take = min(qty, lots[0][0])
+        lots[0][0] -= take
+        qty -= take
+        if lots[0][0] == 0:
+            lots.pop(0)
+
+
+def _close_on(closes: dict[str, list[tuple[date, Decimal]]], symbol: str, day: date) -> Decimal | None:
+    series = [c for d, c in closes.get(symbol, []) if d <= day]
+    return series[-1] if series else None
+
+
+def _tally(counts: dict[str, int], kind: str, price: Decimal, cost: Decimal) -> None:
+    if price > cost:
+        counts[f"{kind}_gains"] += 1
+    elif price < cost:
+        counts[f"{kind}_losses"] += 1
+
+
+def _sale_day(
+    day: date, sells: dict[str, list[BookFill]], lots: dict[str, list[list[Decimal]]], closes: Any, counts: dict
+) -> None:
+    """Odean (1998): on a day with sales, each sold stock is a realized gain/loss (sale price vs average
+    cost) and each other stock held is a paper gain/loss (that day's close vs average cost)."""
+    for symbol, fills in sells.items():
+        cost = _cost(lots.get(symbol, []))
+        if cost is not None:
+            qty = sum((f.quantity for f in fills), Decimal(0))
+            price = sum((f.quantity * f.price for f in fills), Decimal(0)) / qty
+            _tally(counts, "realized", price, cost)
+    for symbol, held in lots.items():
+        cost = _cost(held)
+        if symbol in sells or cost is None:
+            continue
+        close = _close_on(closes, symbol, day)
+        if close is None:
+            counts["unpriced"] += 1
+        else:
+            _tally(counts, "paper", close, cost)
+
+
+def _ratio(a: int, b: int) -> Decimal | None:
+    return Decimal(a) / (a + b) if a + b else None
+
+
+def disposition(fills: list[BookFill], closes: dict[str, list[tuple[date, Decimal]]], since: date) -> dict[str, Any]:
+    """PGR, PLR and PGR / PLR over long equity sales on/after ``since`` (lots from every fill)."""
+    counts = {k: 0 for k in ("realized_gains", "realized_losses", "paper_gains", "paper_losses", "unpriced")}
+    lots: dict[str, list[list[Decimal]]] = {}
+    equity = sorted((f for f in fills if f.contract is None and f.side in ("buy", "sell")), key=lambda f: f.filled_at)
+    for day in sorted({f.filled_at.date() for f in equity}):
+        todays = [f for f in equity if f.filled_at.date() == day]
+        sells: dict[str, list[BookFill]] = {}
+        for f in (f for f in todays if f.side == "sell"):
+            sells.setdefault(f.symbol, []).append(f)
+        if sells and day >= since:
+            _sale_day(day, sells, lots, closes, counts)
+        _apply_fills(lots, todays)
+    return _disposition_numbers(counts)
+
+
+def _apply_fills(lots: dict[str, list[list[Decimal]]], fills: list[BookFill]) -> None:
+    for f in fills:
+        if f.side == "buy":
+            lots.setdefault(f.symbol, []).append([f.quantity, f.price])
+        else:
+            _consume(lots.get(f.symbol, []), f.quantity)
+
+
+def _disposition_numbers(counts: dict[str, int]) -> dict[str, Any]:
+    pgr = _ratio(counts["realized_gains"], counts["paper_gains"])
+    plr = _ratio(counts["realized_losses"], counts["paper_losses"])
+    q = Decimal("0.01")
+    return {
+        **counts,
+        "pgr": None if pgr is None else format(pgr.quantize(q), "f"),
+        "plr": None if plr is None else format(plr.quantize(q), "f"),
+        # > 1: gains were realized more readily than losses (the disposition effect); a number, not a verdict
+        "pgr_to_plr": format((pgr / plr).quantize(q), "f") if pgr is not None and plr else None,
+    }

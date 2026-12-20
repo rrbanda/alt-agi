@@ -133,7 +133,9 @@ totals, so silence can be trusted.
 `GET /v1/persons/me/habits?strategy_id&window_days` (MCP `get_habits`, owner only, read-only) works
 from the pot's own records over the last trading days (default 21): round trips from the book's
 fills (FIFO), how long winners were held versus losers (`loss_to_win_holding_ratio` > 1 is the
-disposition effect), turnover, and per rule the results of trips held while that rule showed a
+disposition effect), the disposition ratio in Odean's form (on each sale day every holding counts as a
+realized or paper gain or loss: `pgr`, `plr`, `pgr_to_plr` > 1 = gains taken more readily than losses),
+turnover, and per rule the results of trips held while that rule showed a
 breach versus trips without one — what breaking it cost. `not_measured` names what the data cannot
 show: costs (fills carry no fees) and attention buys (no mover history is stored). Numbers, not
 verdicts; the agent asks what the person makes of them (`analytics/habits.py`).

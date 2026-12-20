@@ -8,16 +8,18 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from alt_agi.analytics.habits import adherence, holding, round_trips, turnover
+from alt_agi.analytics.habits import adherence, disposition, holding, round_trips, turnover
 from alt_agi.market_calendar import is_trading_day, previous_trading_day, session_date_et
 from alt_agi.services.pot_changes import pot_for_read
 from alt_agi.services.principals import enforce_record_access
 from alt_agi.services.profile_checks import latest_check, stored_book_and_ideas
+from alt_agi.services.profile_facts import fetch_closes
 
 _CENT = Decimal("0.01")
 _SOURCE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
 NOT_MEASURED = [
     "costs: fills carry no commissions or fees, so turnover cost is not computed",
+    "disposition counts positions held in this pot's book only; days without a fetched close are `unpriced`",
     "attention buys: no history of top movers is stored, so buys from attention lists are not counted",
 ]
 
@@ -30,6 +32,20 @@ def _window(on: date, days: int) -> list[date]:
     return sorted(out)
 
 
+async def _closes(fills: list[Any], window_days: int, on: date) -> dict[str, Any]:
+    symbols = {f.symbol for f in fills if f.contract is None}
+    return (await fetch_closes(symbols, window_days + 5, on)).closes if symbols else {}
+
+
+async def _checks(profile: Any, days: list[date]) -> dict[date, dict[str, Any]]:
+    out = {}
+    for day in days:
+        row = await latest_check(profile.strategy_id, profile.environment, day)
+        if row is not None:
+            out[day] = row.get("typed_output") or {}
+    return out
+
+
 async def habits_report(principal: Any, strategy_id: str, window_days: int) -> dict[str, Any]:
     profile = await pot_for_read(principal, strategy_id)
     enforce_record_access(principal, _SOURCE.get(profile.environment), profile.environment)
@@ -37,11 +53,9 @@ async def habits_report(principal: Any, strategy_id: str, window_days: int) -> d
     book, _ = await stored_book_and_ideas(profile)
     fills = [f for f in (book.fills if book else []) if days[0] <= f.filled_at.date() <= days[-1]]
     trips = round_trips(fills)
-    checks = {}
-    for day in days:
-        row = await latest_check(profile.strategy_id, profile.environment, day)
-        if row is not None:
-            checks[day] = row.get("typed_output") or {}
+    all_fills = book.fills if book else []
+    closes = await _closes(all_fills, window_days, days[-1]) if fills else {}
+    checks = await _checks(profile, days)
     rules = [str(r.kind) for r in profile.rules]
     return {
         "strategy_id": profile.strategy_id,
@@ -50,6 +64,7 @@ async def habits_report(principal: Any, strategy_id: str, window_days: int) -> d
         "checks_stored": len(checks),
         "holding": holding(trips),
         "turnover": turnover(fills),
+        "disposition": disposition(all_fills, closes, days[0]),
         "adherence": adherence(trips, checks, rules),
         "trips": [
             {
