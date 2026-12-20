@@ -41,7 +41,7 @@ class ProfileInput(BaseModel):
     universe: ProfileUniverse | None = None
 
 
-def _may_write(principal: Principal | None) -> None:
+def require_person_writer(principal: Principal | None) -> None:
     """A UI identity (COPILOT_PRINCIPALS) or an admin; never an agent (it would rewrite its own rules)."""
     name = getattr(principal, "name", None)
     if principal is None or is_agent_principal(name):
@@ -98,7 +98,7 @@ async def put_persona_profile(
     strategy_id: StrategyPath, body: ProfileInput, _principal: Principal = Depends(require_token)
 ) -> dict:
     """Create or replace an advisory profile from a template and its rules (201-like ``created``)."""
-    _may_write(_principal)
+    require_person_writer(_principal)
     if body.template not in TEMPLATES:
         raise NotFound(detail=f"unknown template {body.template!r}; known: {sorted(TEMPLATES)}")
     profile = profile_from_template(strategy_id, body.template, tuple(body.rules), body.environment)

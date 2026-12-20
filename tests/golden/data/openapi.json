@@ -1663,6 +1663,96 @@
         "title": "LeverValue",
         "type": "object"
       },
+      "LiveCriteria": {
+        "additionalProperties": false,
+        "description": "The person's own bar for trading a strategy with real money, checked against its record.\n\nEvery field is optional except the forward minimum: a criterion left unset is not checked.\nMeeting them all is a fact on the readiness card, never an instruction — the person decides.",
+        "properties": {
+          "max_drawdown_gross": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "worst peak-to-trough gross P&L, as a positive amount",
+            "title": "Max Drawdown Gross"
+          },
+          "min_expectancy_gross": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "gross P&L per trade on the forward record",
+            "title": "Min Expectancy Gross"
+          },
+          "min_forward_sessions": {
+            "maximum": 2000.0,
+            "minimum": 1.0,
+            "title": "Min Forward Sessions",
+            "type": "integer"
+          },
+          "min_forward_trades": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Forward Trades"
+          },
+          "min_win_rate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Win Rate"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "require_fidelity_matched": {
+            "default": false,
+            "title": "Require Fidelity Matched",
+            "type": "boolean"
+          },
+          "require_replication": {
+            "default": true,
+            "title": "Require Replication",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "min_forward_sessions"
+        ],
+        "title": "LiveCriteria",
+        "type": "object"
+      },
       "LossLimitRule": {
         "additionalProperties": false,
         "description": "Realized P&L for the day (from the book's fills) must stay above minus ``amount``.",
@@ -8628,6 +8718,62 @@
           }
         },
         "summary": "Get Strategy Tear Sheet",
+        "tags": [
+          "strategies"
+        ]
+      }
+    },
+    "/v1/strategies/{strategy_id}/live-criteria": {
+      "put": {
+        "description": "Set the person's own paper -> live criteria for this strategy (a UI principal or an admin,\nnever an agent). The tear sheet's ``readiness`` section checks them against the record.",
+        "operationId": "put_live_criteria_v1_strategies__strategy_id__live_criteria_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveCriteria"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Live Criteria V1 Strategies  Strategy Id  Live Criteria Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Live Criteria",
         "tags": [
           "strategies"
         ]

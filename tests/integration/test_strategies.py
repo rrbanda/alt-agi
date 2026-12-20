@@ -95,3 +95,26 @@ async def test_agents_read_the_tear_sheet_through_mcp(client, db):  # noqa: F811
         assert not shelf.is_error and shelf.structured_content["strategies"][0]["strategy_id"] == "ALT-ORB-01"
         sheet = await sess.call_tool("get_strategy", {"strategy_id": "ALT-ORB-01"})
         assert not sheet.is_error and sheet.structured_content["strategy"]["stage"] == "paper"
+
+
+async def test_the_person_sets_live_criteria_and_the_card_checks_them(client, db):  # noqa: F811
+    from tests.integration.test_experiment_loop import ADMIN_TOK  # noqa: PLC0415
+
+    body = {"min_forward_sessions": 2, "min_forward_trades": 3, "max_drawdown_gross": 100,
+            "require_replication": True, "note": "my bar"}  # fmt: skip
+    assert (await client.put("/v1/strategies/ALT-ORB-01/live-criteria", json=body, headers=H(HERMES_TOK))).status_code == 403
+    assert (await client.put("/v1/strategies/ALT-ORB-01/live-criteria", json=body, headers=H(READ_TOK))).status_code == 403
+    assert (await client.put("/v1/strategies/NOPE/live-criteria", json=body, headers=H(ADMIN_TOK))).status_code == 404
+    assert (await client.put("/v1/strategies/ALT-ORB-01/live-criteria", json={"min_forward_sessions": 0},
+                             headers=H(ADMIN_TOK))).status_code == 422
+    r = await client.put("/v1/strategies/ALT-ORB-01/live-criteria", json=body, headers=H(ADMIN_TOK))
+    assert r.status_code == 200 and r.json()["created"] is True
+    assert (await client.get("/v1/strategies/ALT-ORB-01", headers=H(READ_TOK))).json()["readiness"]["all_met"] is False
+    await _trades(db, "2030-01-02", [30.0, -80.0])
+    await _trades(db, "2030-01-03", [50.0, 20.0])
+    card = (await client.get("/v1/strategies/ALT-ORB-01", headers=H(READ_TOK))).json()["readiness"]
+    by = {x["criterion"]: x["met"] for x in card["results"]}
+    assert by == {"min_forward_sessions": True, "min_forward_trades": True, "max_drawdown_gross": True,
+                  "require_replication": False}  # fmt: skip   (no replicated backtest yet)
+    assert card["unmet"] == ["require_replication"] and card["set_by"] == "operator"
+    assert "your decision" in card["note"]

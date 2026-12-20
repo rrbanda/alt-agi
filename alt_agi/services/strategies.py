@@ -27,10 +27,12 @@ from typing import Any
 from alt_agi.analytics.performance import trade_statistics
 from alt_agi.config import settings
 from alt_agi.contracts.errors import NotFound
-from alt_agi.contracts.strategy import STAGE_MEANING, STRATEGIES, StrategyEntry
+from alt_agi.analytics.readiness import evaluate_readiness
+from alt_agi.contracts.strategy import STAGE_MEANING, STRATEGIES, LiveCriteria, StrategyEntry
 from alt_agi.services.value_analytics import intelligence_gate_value, lever_registry, load_inputs
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.experiment_loop import ExperimentLoopRepo
+from alt_agi.storage.repos.strategy_criteria import StrategyCriteriaRepo
 
 _SEGMENTS = ("full", "in_sample", "out_of_sample")
 _WORST = 3
@@ -203,6 +205,24 @@ def _evidence_status(
     }
 
 
+async def readiness_section(strategy_id: str, sheet: dict[str, Any]) -> dict[str, Any] | None:
+    """The person's live criteria checked against this tear sheet (None when none are set)."""
+    stored = await StrategyCriteriaRepo(get_duck()).get(strategy_id)
+    if stored is None:
+        return None
+    return {
+        **evaluate_readiness(stored["criteria"], sheet),
+        "set_by": stored["set_by"],
+        "updated_at": stored["updated_at"],
+    }
+
+
+async def set_live_criteria(strategy_id: str, criteria: LiveCriteria, set_by: str) -> bool:
+    if strategy_id not in STRATEGIES:
+        raise NotFound(detail=f"No strategy {strategy_id!r}; known: {sorted(STRATEGIES)}")
+    return await StrategyCriteriaRepo(get_duck()).put(strategy_id, criteria.model_dump(mode="json"), set_by)
+
+
 async def tear_sheet(strategy_id: str, environment: str = "paper") -> dict[str, Any]:
     entry: StrategyEntry | None = STRATEGIES.get(strategy_id)
     if entry is None:
@@ -211,7 +231,7 @@ async def tear_sheet(strategy_id: str, environment: str = "paper") -> dict[str, 
     backtest = await _backtest_section(version) if entry.uses_experiment_catalog else {"available": False}
     inputs = await load_inputs(get_duck(), environment=environment, strategy_id=strategy_id)
     forward = _forward_section(inputs.trade_snapshots, environment)
-    return {
+    sheet = {
         "strategy": entry.model_dump(mode="json"),
         "stage_meaning": STAGE_MEANING[entry.stage],
         "configuration": catalog,
@@ -220,5 +240,8 @@ async def tear_sheet(strategy_id: str, environment: str = "paper") -> dict[str, 
         "ai_layer": await _ai_layer_section(environment, strategy_id),
         "experiments": await _experiments_section() if entry.uses_experiment_catalog else None,
         "evidence_status": _evidence_status(backtest, forward, catalog),
+        "readiness": None,
         "disclaimer": "Information about a strategy's recorded evidence, not a recommendation.",
     }
+    sheet["readiness"] = await readiness_section(strategy_id, sheet)
+    return sheet
