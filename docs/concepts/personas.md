@@ -108,6 +108,17 @@ inside the planned hold, stand-down names, event rules), worst first, with the d
 `reason_missing` and `needs_quantity` tell the agent what to ask. The agent asks for the person's
 read first and never says whether to trade (`services/decision_check.py`, `analytics/decision_check.py`).
 
+## The quiet daily review
+
+After the 16:05 deterministic checks, Hermes' cron job `altagi-pot-reviews` (weekdays 18:05 ET,
+`agent-profiles/hermes/altagi/cron-jobs.yaml`) calls `get_pot_reviews` (`GET /v1/profiles/reviews`):
+every advisory pot's stored checks over the window, whether its review ran, and `due` — the pots
+whose latest check is not clean and not yet reviewed. It begins one `profile-review` run per due pot
+(`begin_run(skill="profile-review", subject=<the pot>)`, which still refuses without a stored check
+and dedupes per pot and session). A clean day starts no run and the job replies `[SILENT]`, which
+Hermes does not deliver. On the week's last trading day (`heartbeat_due`) it adds one line of weekly
+totals, so silence can be trusted.
+
 ## Changing a pot: diff cards
 
 A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to

@@ -74,6 +74,7 @@ TOOL_NAMES = (
     "get_my_pots",
     "get_approach_menu",
     "check_decision",
+    "get_pot_reviews",
     "begin_run",
     "end_run",
     "create_pot",

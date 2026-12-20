@@ -877,6 +877,7 @@
     "get_ops_status",
     "get_performance",
     "get_portfolio_analytics",
+    "get_pot_reviews",
     "get_profile",
     "get_session_summary",
     "get_snapshot",

@@ -8799,6 +8799,75 @@
         ]
       }
     },
+    "/v1/profiles/reviews": {
+      "get": {
+        "description": "Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the\npots whose latest check is not clean and not yet reviewed (the quiet daily review's data gate).",
+        "operationId": "get_pot_reviews_v1_profiles_reviews_get",
+        "parameters": [
+          {
+            "description": "Default: today's (or the last) NYSE session",
+            "in": "query",
+            "name": "session_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: today's (or the last) NYSE session",
+              "title": "Session Date"
+            }
+          },
+          {
+            "description": "Trading days ending on session_date",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Trading days ending on session_date",
+              "maximum": 31,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Pot Reviews V1 Profiles Reviews Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Pot Reviews",
+        "tags": [
+          "profiles"
+        ]
+      }
+    },
     "/v1/profiles/templates": {
       "get": {
         "description": "The persona templates a profile starts from, with example rules.",
