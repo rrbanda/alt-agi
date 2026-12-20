@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Disposition ratio (Odean 1998) in `get_habits`: PGR, PLR and PGR/PLR from the book's lots and fetched closes on each sale day; days without a close are counted `unpriced`.
 - Monthly feedback: skill `profile-feedback` (PROFILE_FEEDBACK from `get_habits`; a month with no activity is a justified no-op), begun per pot by the daily `altagi-pot-reviews` job on the month's first session (`feedback_due`). Advisory profiles take their skills from code (`ADVISE_SKILLS`). All pots together: `GET /v1/persons/me/overview` / MCP `get_person_overview` — combined holdings across pots and stated vs revealed risk.
 - The drawdown plan, shown back: `ProfilePlan.drawdown_trigger_pct` / `drawdown_window_sessions` (the person's numbers); the daily check carries `plan:drawdown` when current holdings are that far below the window high; the decision check returns `your_plan` before a risk-reducing trade. Agent-set triggers must be stated by the person.
 - Notes as journal entries: `record_note` / `POST /v1/persons/me/changes/note` (the person's own words, tags, symbol; implicit tier on `altagi_chat_journal`, undo within 24 h); `GET /v1/persons/me/changes?kind=&strategy_id=` and MCP `list_my_changes` read a person's cards.

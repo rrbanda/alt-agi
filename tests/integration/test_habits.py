@@ -33,6 +33,8 @@ async def test_habits_from_the_pots_own_fills(client, db):  # noqa: F811
     assert report["holding"]["trips"] == 1 and report["holding"]["realized_pnl"] == "-100.00"
     assert report["turnover"]["fills"] == 2 and report["trips"][0]["symbol"] == "NVDA"
     assert [a["rule"] for a in report["adherence"]] == ["max_weight"]
+    disp = report["disposition"]  # NVDA sold at a loss while MSFT (bought nowhere in the book) is not in it
+    assert disp["realized_losses"] == 1 and disp["realized_gains"] == 0 and disp["plr"] == "1.00"
     assert any("fees" in n for n in report["not_measured"]) and "not what to do" in report["notice"]
     assert (
         await client.get("/v1/persons/me/habits", params={"strategy_id": POT}, headers=H(OTHER_TOK))

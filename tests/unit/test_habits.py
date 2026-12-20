@@ -45,3 +45,19 @@ def test_adherence_splits_results_by_a_breach_while_held():
     assert rows["max_weight"]["trips_while_breached"] == 1 and rows["max_weight"]["pnl_while_breached"] == "-100.00"
     assert rows["max_weight"]["pnl_without_breach"] == "110.00"
     assert rows["loss_limit"]["trips_while_breached"] == 0 and rows["idea"]["trips_while_breached"] == 1
+
+
+def test_disposition_counts_realized_and_paper_gains_and_losses_on_sale_days():
+    from alt_agi.analytics.habits import disposition
+
+    fills = [
+        _f("a", "AAPL", "buy", 10, 100, 1), _f("m", "MSFT", "buy", 10, 100, 1), _f("t", "TSLA", "buy", 10, 100, 1),
+        _f("s1", "AAPL", "sell", 10, 120, 5),      # realized gain; MSFT paper loss (90), TSLA paper loss (80)
+        _f("s2", "MSFT", "sell", 10, 95, 8),       # realized loss; TSLA paper gain (130)
+    ]  # fmt: skip
+    closes = {"MSFT": [(date(2026, 12, 5), Decimal(90))],
+              "TSLA": [(date(2026, 12, 5), Decimal(80)), (date(2026, 12, 8), Decimal(130))]}  # fmt: skip
+    d = disposition(fills, closes, date(2026, 12, 1))
+    assert (d["realized_gains"], d["paper_gains"], d["realized_losses"], d["paper_losses"]) == (1, 1, 1, 2)
+    assert (d["pgr"], d["plr"], d["pgr_to_plr"]) == ("0.50", "0.33", "1.50")
+    assert disposition(fills, {}, date(2026, 12, 1))["unpriced"] == 3
