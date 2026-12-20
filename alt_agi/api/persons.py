@@ -11,10 +11,12 @@ from alt_agi.api.auth import require_token
 from alt_agi.contracts.decision_check import DecisionQuery
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.person import Person
+from alt_agi.contracts.pot_change import ChangeKind as ChangeKindQuery
 from alt_agi.contracts.pot_change import (
     DecisionEntry,
     HoldingsChange,
     IdeaChange,
+    NoteEntry,
     PotCreate,
     ProfileChange,
     UndoChange,
@@ -65,9 +67,14 @@ async def get_habits(
 
 
 @router.get("/me/changes")
-async def get_my_changes(limit: int = Query(50, ge=1, le=200), _principal: Principal = Depends(require_token)) -> dict:
-    """The caller's person's change cards, newest first."""
-    return await pot_changes.my_changes(_principal, limit)
+async def get_my_changes(
+    limit: int = Query(50, ge=1, le=200),
+    kind: ChangeKindQuery | None = Query(None),
+    strategy_id: str | None = Query(None, pattern=r"^[A-Za-z0-9._:-]{1,64}$"),
+    _principal: Principal = Depends(require_token),
+) -> dict:
+    """The caller's person's change cards (notes included), newest first."""
+    return await pot_changes.my_changes(_principal, limit, kind=kind, strategy_id=strategy_id)
 
 
 @router.post("/me/changes/pot")
@@ -98,6 +105,12 @@ async def post_idea_change(body: IdeaChange, _principal: Principal = Depends(req
 async def post_decision(body: DecisionEntry, _principal: Principal = Depends(require_token)) -> dict:
     """Journal what you did or declined (implicit tier: undo within 24 h)."""
     return await pot_changes.record_decision(_principal, body)
+
+
+@router.post("/me/changes/note")
+async def post_note(body: NoteEntry, _principal: Principal = Depends(require_token)) -> dict:
+    """A note in your own words on a pot (implicit tier: undo within 24 h)."""
+    return await pot_changes.record_note(_principal, body)
 
 
 @router.post("/me/changes/undo")

@@ -18,6 +18,7 @@ from alt_agi.contracts.pot_change import (
     DecisionEntry,
     HoldingsChange,
     IdeaChange,
+    NoteEntry,
     PotCreate,
     ProfileChange,
 )
@@ -86,11 +87,28 @@ async def record_decision(ctx: Context, entry: DecisionEntry) -> ChangeCard:
     return await _post(ctx, "record_decision", "decision", entry)
 
 
+@mcp.tool(
+    description=(
+        "Keep a note in the person's own words on one of their pots, optionally tagged and tied to a symbol "
+        "(implicit tier: no approval prompt; undo_change within 24 h). Their words, not your analysis — your "
+        "own observations are a CHAT_NOTE. Needs this chat's chat-action run begun with subject = the pot."
+    )
+)
+@_refusals_as_tool_errors
+async def record_note(ctx: Context, note: NoteEntry) -> ChangeCard:
+    return await _post(ctx, "record_note", "note", note)
+
+
 class _Undo(BaseModel):
     change_id: str
 
 
-@mcp.tool(description="Undo a journal decision (change_id from its card) within 24 h; explicit changes are not undone.")
+@mcp.tool(
+    description=(
+        "Undo a journal entry — a decision or a note (change_id from its card) — within 24 h; explicit "
+        "changes are not undone."
+    )
+)
 @_refusals_as_tool_errors
 async def undo_change(ctx: Context, change_id: str = Field(pattern=r"^chg_[0-9a-f]{8,40}$")) -> ChangeCard:
     return await _post(ctx, "undo_change", "undo", _Undo(change_id=change_id))

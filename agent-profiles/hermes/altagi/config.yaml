@@ -120,6 +120,7 @@ mcp_servers:
         - check_decision
         - get_pot_reviews
         - get_habits
+        - list_my_changes
       resources: false
       prompts: false
   altagi_write:
@@ -177,6 +178,7 @@ mcp_servers:
         - check_decision
         - get_pot_reviews
         - get_habits
+        - list_my_changes
         - begin_run
         - end_run
       resources: false
@@ -202,8 +204,8 @@ mcp_servers:
         - change_idea
       resources: false
       prompts: false
-  # altagi_chat_journal — the implicit tier: journal entries of what the person already did or
-  # declined, and their undo (24 h). Trusted: no approval prompt (approval fatigue is the risk the
+  # altagi_chat_journal — the implicit tier: journal entries (what the person already did or
+  # declined, notes in their own words) and their undo (24 h). Trusted: no approval prompt (approval fatigue is the risk the
   # research names); every entry is a card in the thread and undo_change reverses it.
   altagi_chat_journal:
     url: ${ALT_AGI_MCP_URL}
@@ -214,6 +216,7 @@ mcp_servers:
     tools:
       include:
         - record_decision
+        - record_note
         - undo_change
       resources: false
       prompts: false

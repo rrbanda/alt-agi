@@ -511,3 +511,22 @@ async def get_habits(
     return await _record(
         ctx, data, ReadEvidence("get_habits", params, source="alt-agi:habits", source_reference=strategy_id)
     )
+
+
+@mcp.tool(
+    description=(
+        "The person's own change cards, newest first: notes, journal decisions, rule / holdings / idea changes "
+        "and new pots (old → new, their words, change_id, whether undone). Filter by kind (e.g. note) or pot."
+    )
+)
+@_compact_result
+async def list_my_changes(
+    ctx: Context,
+    kind: Literal["pot", "profile", "holdings", "idea", "decision", "note", "undo"] | None = None,
+    strategy_id: STRATEGY | None = None,
+) -> dict[str, Any]:
+    params = {"kind": kind, "strategy_id": strategy_id, "limit": 50}
+    data = await _call(ctx, "GET", "/v1/persons/me/changes", params=params)
+    return await _record(
+        ctx, data, ReadEvidence("list_my_changes", params, source="alt-agi:person-changes", source_reference="me")
+    )
