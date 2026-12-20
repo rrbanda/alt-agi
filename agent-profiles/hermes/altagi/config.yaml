@@ -117,6 +117,7 @@ mcp_servers:
         - get_strategy
         - get_my_pots
         - get_approach_menu
+        - check_decision
       resources: false
       prompts: false
   altagi_write:
@@ -171,6 +172,7 @@ mcp_servers:
         - get_strategy
         - get_my_pots
         - get_approach_menu
+        - check_decision
         - begin_run
         - end_run
       resources: false

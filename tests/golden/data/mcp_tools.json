@@ -27,6 +27,7 @@
     "get_strategy",
     "get_my_pots",
     "get_approach_menu",
+    "check_decision",
     "begin_run",
     "end_run",
     "create_pot",
@@ -1248,6 +1249,100 @@
           "recorded_at"
         ],
         "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Before the person decides (\"I'm thinking of buying X\"): their pot's own rules evaluated on the book as it would be after that trade, against freshly fetched facts — `changes` lists what it would make worse or create (concentration, earnings or a filing inside the planned hold, stand-down names, event rules). Put their written reason in action.reason; reason_missing=true means ask for it. Ask for their read first, then show the changes. Never say whether to trade.",
+      "input_schema": {
+        "$defs": {
+          "ConsideredAction": {
+            "additionalProperties": false,
+            "properties": {
+              "hold_until": {
+                "anyOf": [
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "quantity": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 1000000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's written reason"
+              },
+              "side": {
+                "enum": [
+                  "buy",
+                  "sell",
+                  "sell_short",
+                  "buy_to_cover"
+                ],
+                "type": "string"
+              },
+              "symbol": {
+                "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "symbol",
+              "side"
+            ],
+            "title": "ConsideredAction",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "action": {
+            "$ref": "#/$defs/ConsideredAction"
+          },
+          "strategy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "check_decision",
+      "output_schema": {
+        "additionalProperties": true,
         "type": "object"
       }
     },

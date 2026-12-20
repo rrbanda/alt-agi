@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
 from alt_agi.api.auth import require_token
+from alt_agi.contracts.decision_check import DecisionQuery
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.person import Person
 from alt_agi.contracts.pot_change import (
@@ -19,6 +20,7 @@ from alt_agi.contracts.pot_change import (
     UndoChange,
 )
 from alt_agi.services import pot_changes
+from alt_agi.services.decision_check import check_decision
 from alt_agi.services.persons import get_person, person_for_principal, person_view, save_person
 from alt_agi.services.principals import Principal
 
@@ -39,6 +41,15 @@ async def get_my_person(_principal: Principal = Depends(require_token)) -> dict:
     if person is None:
         raise NotFound(detail="no person is mapped to this principal")
     return await person_view(person)
+
+
+@router.get("/me/decision-check")
+async def get_decision_check(
+    q: Annotated[DecisionQuery, Query()], _principal: Principal = Depends(require_token)
+) -> dict:
+    """Before you decide: your pot's rules on the book as it would be after this trade, against
+    fetched facts — what it would change. Read-only; not a recommendation."""
+    return await check_decision(_principal, q.strategy_id, q.action())
 
 
 @router.get("/me/changes")
