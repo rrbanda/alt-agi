@@ -80,6 +80,23 @@ them and the autonomous strategies run for them; each advisory profile names its
 principal, never from text the agent supplies, and return the pots: autonomous (stage, executed by
 alt-backend) and advisory (template, environment). One principal acts for one person.
 
+## Starting out: the menu and the person's plan
+
+`GET /v1/onboarding` (MCP `get_approach_menu`) returns the same thing to everyone: what alt-agi does
+and never does, the interview questions (purpose, horizon, time, a loss scenario, a drawdown plan,
+rules as if-then statements) and every approach in a fixed order — what it is, the time it takes,
+what can go wrong and, for active styles, the base rate once with its source
+(`contracts/approach_menu.py`). Nothing is ranked or filtered for a person, and alt-agi never says an
+approach suits anyone.
+
+The person picks; the agent drafts the rules from their words and shows the draft. The pot is created
+by one explicit card, `create_pot` / `POST /v1/persons/me/changes/pot` (template, label, rules, and the
+`plan` — purpose, loss scenario, drawdown plan — in their own words; the strategy_id is minted from the
+person and the label). **Thresholds are the person's**: when an agent writes a rule (`create_pot`,
+`change_profile`), every number in it must appear in `source_message`, otherwise 422
+`THRESHOLD_NOT_STATED` (`analytics/rule_words.py`); the agent asks instead of choosing. The plan is shown
+back to them later (a sell-off, a quarterly re-confirmation) and changes only as a card.
+
 ## Changing a pot: diff cards
 
 A person tells the agent about their own money ("bought 50 MSFT at 452", "tighten my max position to
@@ -89,7 +106,8 @@ the current value, so what the person approves is the true before → after.
 
 | Change | Tool / endpoint | Tier | Written as |
 |---|---|---|---|
-| Rules, pot label | `change_profile` / `POST /v1/persons/me/changes/profile` | explicit | the profile document |
+| A new pot (onboarding) | `create_pot` / `POST /v1/persons/me/changes/pot` | explicit | a new advisory profile |
+| Rules, pot label, plan | `change_profile` / `POST /v1/persons/me/changes/profile` | explicit | the profile document |
 | Positions, cash, fills | `change_holdings` / `…/holdings` | explicit | a new EQUITY_BOOK snapshot |
 | An idea (new, replaced, closed) | `change_idea` / `…/idea` | explicit | a new PROFILE_IDEA snapshot |
 | What they did or declined | `record_decision` / `…/decision` | implicit | a PROFILE_DECISION snapshot |

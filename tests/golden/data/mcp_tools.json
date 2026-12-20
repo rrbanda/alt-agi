@@ -26,8 +26,10 @@
     "get_profile",
     "get_strategy",
     "get_my_pots",
+    "get_approach_menu",
     "begin_run",
     "end_run",
+    "create_pot",
     "change_profile",
     "change_holdings",
     "change_idea",
@@ -359,7 +361,7 @@
               "source_message": {
                 "anyOf": [
                   {
-                    "maxLength": 400,
+                    "maxLength": 1000,
                     "type": "string"
                   },
                   {
@@ -367,7 +369,7 @@
                   }
                 ],
                 "default": null,
-                "description": "The person's own words this change came from (quoted on the card)"
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
               },
               "strategy_id": {
                 "pattern": "^[A-Za-z0-9._:-]{1,64}$",
@@ -547,6 +549,7 @@
           },
           "kind": {
             "enum": [
+              "pot",
               "profile",
               "holdings",
               "idea",
@@ -663,7 +666,7 @@
               "source_message": {
                 "anyOf": [
                   {
-                    "maxLength": 400,
+                    "maxLength": 1000,
                     "type": "string"
                   },
                   {
@@ -671,7 +674,7 @@
                   }
                 ],
                 "default": null,
-                "description": "The person's own words this change came from (quoted on the card)"
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
               },
               "strategy_id": {
                 "pattern": "^[A-Za-z0-9._:-]{1,64}$",
@@ -819,6 +822,7 @@
           },
           "kind": {
             "enum": [
+              "pot",
               "profile",
               "holdings",
               "idea",
@@ -911,17 +915,53 @@
     },
     {
       "annotations": null,
-      "description": "Change the rules (or the label) of an advisory pot the person owns (explicit tier). `change` is the diff card the person approves: each `old` must be exactly what is stored now (read it first: get_my_pots, get_profile, list_snapshots) — a stale old is refused with the current value; `source_message` quotes the person's own words. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
+      "description": "Change the rules, label or plan of an advisory pot the person owns (explicit tier). `change` is the diff card the person approves: each `old` must be exactly what is stored now (read it first: get_my_pots, get_profile, list_snapshots) — a stale old is refused with the current value; `source_message` quotes the person's own words. Needs this chat's chat-action run begun with subject = the pot's strategy_id.",
       "input_schema": {
         "$defs": {
+          "PlanChange": {
+            "additionalProperties": false,
+            "description": "The person's plan in their own words (purpose, loss scenario, drawdown plan).",
+            "properties": {
+              "new": {
+                "$ref": "#/$defs/ProfilePlan"
+              },
+              "old": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ProfilePlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "new"
+            ],
+            "title": "PlanChange",
+            "type": "object"
+          },
           "ProfileChange": {
             "additionalProperties": false,
-            "description": "Rules (and the pot's label) of an advisory profile the person owns.",
+            "description": "Rules, the pot's label or the person's plan, on an advisory profile the person owns.",
             "properties": {
               "label": {
                 "anyOf": [
                   {
                     "$ref": "#/$defs/TextChange"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "plan": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PlanChange"
                   },
                   {
                     "type": "null"
@@ -939,7 +979,7 @@
               "source_message": {
                 "anyOf": [
                   {
-                    "maxLength": 400,
+                    "maxLength": 1000,
                     "type": "string"
                   },
                   {
@@ -947,7 +987,7 @@
                   }
                 ],
                 "default": null,
-                "description": "The person's own words this change came from (quoted on the card)"
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
               },
               "strategy_id": {
                 "pattern": "^[A-Za-z0-9._:-]{1,64}$",
@@ -958,6 +998,50 @@
               "strategy_id"
             ],
             "title": "ProfileChange",
+            "type": "object"
+          },
+          "ProfilePlan": {
+            "additionalProperties": false,
+            "description": "The person's own words from onboarding — shown back to them (a sell-off, a quarterly\nre-confirmation); never rewritten by alt-agi and never evidence of anything else.",
+            "properties": {
+              "drawdown_plan": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "loss_scenario": {
+                "anyOf": [
+                  {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "purpose": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "title": "ProfilePlan",
             "type": "object"
           },
           "RuleChange": {
@@ -1076,6 +1160,7 @@
           },
           "kind": {
             "enum": [
+              "pot",
               "profile",
               "holdings",
               "idea",
@@ -1503,6 +1588,249 @@
     },
     {
       "annotations": null,
+      "description": "End of onboarding: create the person's new advisory pot from the approach they picked on the menu (get_approach_menu), its label, their if-then rules and their plan (purpose, loss scenario, drawdown plan) in their own words (explicit tier: the person approves the card). Every number in a rule must appear in source_message — ask them for it, never pick a threshold. Needs this chat's chat-action run.",
+      "input_schema": {
+        "$defs": {
+          "PotCreate": {
+            "additionalProperties": false,
+            "description": "A new advisory pot from onboarding: the approach the person picked (a template id from the\napproach menu), its label, their rules in their words and their plan. The owner is the person\nthe principal acts for; the strategy_id is minted from the person and the label.",
+            "properties": {
+              "label": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "plan": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ProfilePlan"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rules": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
+              },
+              "template": {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "template",
+              "label"
+            ],
+            "title": "PotCreate",
+            "type": "object"
+          },
+          "ProfilePlan": {
+            "additionalProperties": false,
+            "description": "The person's own words from onboarding — shown back to them (a sell-off, a quarterly\nre-confirmation); never rewritten by alt-agi and never evidence of anything else.",
+            "properties": {
+              "drawdown_plan": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "loss_scenario": {
+                "anyOf": [
+                  {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "purpose": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "title": "ProfilePlan",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "pot": {
+            "$ref": "#/$defs/PotCreate"
+          }
+        },
+        "required": [
+          "pot"
+        ],
+        "type": "object"
+      },
+      "name": "create_pot",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "pot",
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "LAST call of a job started with begin_run, after the skill's output is published (or report_no_op recorded): alt-agi verifies the run (expected output or justified no-op, every record grounded) and closes it. Returns verified + any problems.",
       "input_schema": {
         "properties": {
@@ -1559,6 +1887,19 @@
           "verified"
         ],
         "title": "RunEnded",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Onboarding: what alt-agi does and never does, the interview questions, and every approach (what it is, the time it takes, what can go wrong, base rates with sources) — the same menu in the same order for everyone. Show it neutrally; never say an approach suits the person; they pick.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_approach_menu",
+      "output_schema": {
+        "additionalProperties": true,
         "type": "object"
       }
     },
@@ -3810,7 +4151,7 @@
               "source_message": {
                 "anyOf": [
                   {
-                    "maxLength": 400,
+                    "maxLength": 1000,
                     "type": "string"
                   },
                   {
@@ -3818,7 +4159,7 @@
                   }
                 ],
                 "default": null,
-                "description": "The person's own words this change came from (quoted on the card)"
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
               },
               "strategy_id": {
                 "pattern": "^[A-Za-z0-9._:-]{1,64}$",
@@ -3965,6 +4306,7 @@
           },
           "kind": {
             "enum": [
+              "pot",
               "profile",
               "holdings",
               "idea",
@@ -4157,6 +4499,7 @@
           },
           "kind": {
             "enum": [
+              "pot",
               "profile",
               "holdings",
               "idea",

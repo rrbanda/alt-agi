@@ -193,3 +193,66 @@ async def test_the_cron_principal_never_gets_pot_tools(client, db):  # noqa: F81
         res = await cron.call_tool("record_decision", {"entry": {"strategy_id": POT, "decision": {
             "action": "declined", "symbol": "AAPL", "side": "none", "decided_at": "2026-12-15T15:00:00Z"}}})  # fmt: skip
         assert res.is_error  # not a chat principal → AGENT_WRITE_FORBIDDEN
+
+
+async def test_the_menu_is_the_same_for_everyone_and_never_ranked(client, db):  # noqa: F811
+    await _setup(client)
+    mine = (await client.get("/v1/onboarding", headers=H(UI_TOK))).json()
+    theirs = (await client.get("/v1/onboarding", headers=H(READ_TOK))).json()
+    assert mine == theirs and "never" in mine["notice"]
+    ids = [a["approach_id"] for a in mine["approaches"]]
+    assert ids[0] == "day_trader" and ids[-1] == "ALT-ORB-01" and "advisor" not in ids
+    day = mine["approaches"][0]
+    assert any("97%" in b["statement"] and "Chague" in b["source"] for b in day["base_rates"])
+    assert {q["key"] for q in mine["questions"]} >= {"purpose", "loss_scenario", "drawdown_plan", "rules"}
+    assert not any(
+        "suit" in a["what_it_is"].lower() or "recommend" in a["what_it_is"].lower() for a in mine["approaches"]
+    )
+
+
+async def test_a_new_pot_from_the_menu_with_the_persons_plan(client, db):  # noqa: F811
+    await _setup(client)
+    plan = {"purpose": "retirement in 25 years", "drawdown_plan": "keep contributing; do not sell in a fall"}
+    body = {"template": "asset_allocator", "label": "Retirement IRA", "plan": plan,
+            "rules": [{"kind": "target_allocation", "targets": {"VTI": "60", "BND": "40"}, "band_pct": "5"}]}  # fmt: skip
+    r = await client.post("/v1/persons/me/changes/pot", json=body, headers=H(UI_TOK))
+    assert r.status_code == 200, r.text
+    card = r.json()
+    assert card["kind"] == "pot" and card["strategy_id"] == "RAGHU-RETIREMENT-IRA" and card["tier"] == "explicit"
+    profile = (await client.get("/v1/profiles/RAGHU-RETIREMENT-IRA", headers=H(READ_TOK))).json()["profile"]
+    assert profile["owner"] == "raghu" and profile["plan"]["drawdown_plan"] == plan["drawdown_plan"]
+    assert (await client.post("/v1/persons/me/changes/pot", json=body, headers=H(UI_TOK))).status_code == 409
+    assert (await client.post("/v1/persons/me/changes/pot", json={**body, "template": "advisor"},
+                              headers=H(UI_TOK))).status_code == 422  # fmt: skip
+    pots = (await client.get("/v1/persons/me", headers=H(UI_TOK))).json()["pots"]
+    assert {p["strategy_id"] for p in pots} == {POT, "RAGHU-RETIREMENT-IRA"}
+    # the plan is the person's: changed only as a card naming the stored plan
+    stale = {"strategy_id": "RAGHU-RETIREMENT-IRA", "plan": {"new": {"purpose": "house"}}}
+    assert (await client.post("/v1/persons/me/changes/profile", json=stale, headers=H(UI_TOK))).status_code == 409
+    ok = {**stale, "plan": {"old": plan, "new": {**plan, "purpose": "house in 5 years"}}}
+    assert (await client.post("/v1/persons/me/changes/profile", json=ok, headers=H(UI_TOK))).status_code == 200
+
+
+async def test_the_agent_never_sets_a_threshold_the_person_did_not_say(client, db):  # noqa: F811
+    await _setup(client)
+    rules = [{"kind": "max_weight", "max_pct": "15"}]
+    async with mcp_session(CHAT_TOK) as chat:
+        begun = await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "label": "onboard"})
+        assert not begun.is_error, begun.content
+        pot = {"template": "swing_trader", "label": "Fun money", "rules": rules,
+               "source_message": "I want a small swing account, keep positions small"}  # fmt: skip
+        refused = await chat.call_tool("create_pot", {"pot": pot})
+        assert (
+            refused.is_error and "THRESHOLD_NOT_STATED" in refused.content[0].text and "15" in refused.content[0].text
+        )
+        ok = await chat.call_tool("create_pot", {"pot": {**pot, "source_message": "no single stock over 15% please"}})
+        assert not ok.is_error, ok.content
+        assert ok.structured_content["strategy_id"] == "RAGHU-FUN-MONEY"
+        end = (await chat.call_tool("end_run", {"note": "approved"})).structured_content
+        assert end["verified"] is True and end["outcome"] == "published", end
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "t"})
+        change = {"strategy_id": POT, "source_message": "lower it please",
+                  "rules": [{"kind": "max_weight", "old": MAX_WEIGHT, "new": {"max_pct": "10"}}]}  # fmt: skip
+        res = await chat.call_tool("change_profile", {"change": change})
+        assert res.is_error and "THRESHOLD_NOT_STATED" in res.content[0].text
+        await chat.call_tool("end_run", {"note": "declined"})

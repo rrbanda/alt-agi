@@ -386,14 +386,14 @@
           "source_message": {
             "anyOf": [
               {
-                "maxLength": 400,
+                "maxLength": 1000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The person's own words this change came from (quoted on the card)",
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
             "title": "Source Message"
           },
           "strategy_id": {
@@ -1181,14 +1181,14 @@
           "source_message": {
             "anyOf": [
               {
-                "maxLength": 400,
+                "maxLength": 1000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The person's own words this change came from (quoted on the card)",
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
             "title": "Source Message"
           },
           "strategy_id": {
@@ -1250,14 +1250,14 @@
           "source_message": {
             "anyOf": [
               {
-                "maxLength": 400,
+                "maxLength": 1000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The person's own words this change came from (quoted on the card)",
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
             "title": "Source Message"
           },
           "strategy_id": {
@@ -2229,6 +2229,30 @@
         "title": "Person",
         "type": "object"
       },
+      "PlanChange": {
+        "additionalProperties": false,
+        "description": "The person's plan in their own words (purpose, loss scenario, drawdown plan).",
+        "properties": {
+          "new": {
+            "$ref": "#/components/schemas/ProfilePlan"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfilePlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "new"
+        ],
+        "title": "PlanChange",
+        "type": "object"
+      },
       "PositionChange": {
         "additionalProperties": false,
         "description": "A stock/ETF position by symbol: ``old`` null = new position, ``new`` null = position closed.",
@@ -2297,6 +2321,62 @@
         "title": "PositionState",
         "type": "object"
       },
+      "PotCreate": {
+        "additionalProperties": false,
+        "description": "A new advisory pot from onboarding: the approach the person picked (a template id from the\napproach menu), its label, their rules in their words and their plan. The owner is the person\nthe principal acts for; the strategy_id is minted from the person and the label.",
+        "properties": {
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfilePlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 20,
+            "title": "Rules",
+            "type": "array"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
+            "title": "Source Message"
+          },
+          "template": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "label"
+        ],
+        "title": "PotCreate",
+        "type": "object"
+      },
       "PremiumBudgetRule": {
         "additionalProperties": false,
         "description": "Premium paid for long options still open stays within ``amount``.",
@@ -2327,12 +2407,22 @@
       },
       "ProfileChange": {
         "additionalProperties": false,
-        "description": "Rules (and the pot's label) of an advisory profile the person owns.",
+        "description": "Rules, the pot's label or the person's plan, on an advisory profile the person owns.",
         "properties": {
           "label": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TextChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanChange"
               },
               {
                 "type": "null"
@@ -2350,14 +2440,14 @@
           "source_message": {
             "anyOf": [
               {
-                "maxLength": 400,
+                "maxLength": 1000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The person's own words this change came from (quoted on the card)",
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
             "title": "Source Message"
           },
           "strategy_id": {
@@ -2681,6 +2771,50 @@
           "template"
         ],
         "title": "ProfileInput",
+        "type": "object"
+      },
+      "ProfilePlan": {
+        "additionalProperties": false,
+        "description": "The person's own words from onboarding — shown back to them (a sell-off, a quarterly\nre-confirmation); never rewritten by alt-agi and never evidence of anything else.",
+        "properties": {
+          "drawdown_plan": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown Plan"
+          },
+          "loss_scenario": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loss Scenario"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "title": "ProfilePlan",
         "type": "object"
       },
       "ProfileUniverse": {
@@ -7597,6 +7731,30 @@
         ]
       }
     },
+    "/v1/onboarding": {
+      "get": {
+        "description": "What alt-agi does and never does, the interview questions, and every approach — in a fixed\norder, never ranked or filtered for a person. A pot is created from the person's own answers\n(POST /v1/persons/me/changes/pot).",
+        "operationId": "get_onboarding_v1_onboarding_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Onboarding V1 Onboarding Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Onboarding",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
     "/v1/ops/alerts": {
       "get": {
         "description": "Stored ops alerts + monitoring heartbeat for the UI.\n\n``monitoring.status``: ok (Watchdog heartbeat within\nALT_AGI_MONITORING_HEARTBEAT_STALE_SECONDS) | stale | never. ``counts`` are firing\nalerts by severity (independent of the filters). Alerts are environment-neutral ops\ndata; an alert tagged with an account environment (paper/live) is only returned to\nprincipals allowed that environment.",
@@ -8038,6 +8196,50 @@
           }
         },
         "summary": "Post Idea Change",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/pot": {
+      "post": {
+        "description": "Create an advisory pot you own from an approach on the onboarding menu (explicit tier).",
+        "operationId": "post_new_pot_v1_persons_me_changes_pot_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PotCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post New Pot V1 Persons Me Changes Pot Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post New Pot",
         "tags": [
           "persons"
         ]

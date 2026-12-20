@@ -18,6 +18,7 @@ from alt_agi.contracts.pot_change import (
     DecisionEntry,
     HoldingsChange,
     IdeaChange,
+    PotCreate,
     ProfileChange,
 )
 from alt_agi.mcp_server.core import _call, _refusals_as_tool_errors, mcp
@@ -38,7 +39,20 @@ async def _post(ctx: Context, tool: str, kind: str, body: BaseModel) -> ChangeCa
     return ChangeCard.model_validate(data)
 
 
-@mcp.tool(description="Change the rules (or the label) of an advisory pot the person owns (explicit tier)." + _CARD)
+@mcp.tool(
+    description=(
+        "End of onboarding: create the person's new advisory pot from the approach they picked on the menu "
+        "(get_approach_menu), its label, their if-then rules and their plan (purpose, loss scenario, drawdown "
+        "plan) in their own words (explicit tier: the person approves the card). Every number in a rule must "
+        "appear in source_message — ask them for it, never pick a threshold. Needs this chat's chat-action run."
+    )
+)
+@_refusals_as_tool_errors
+async def create_pot(ctx: Context, pot: PotCreate) -> ChangeCard:
+    return await _post(ctx, "create_pot", "pot", pot)
+
+
+@mcp.tool(description="Change the rules, label or plan of an advisory pot the person owns (explicit tier)." + _CARD)
 @_refusals_as_tool_errors
 async def change_profile(ctx: Context, change: ProfileChange) -> ChangeCard:
     return await _post(ctx, "change_profile", "profile", change)
