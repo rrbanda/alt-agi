@@ -43,6 +43,11 @@ class AuthSettings(BaseModel):
     # to POST /v1/ops/alerts/webhook and GET /metrics; exactly the write scope.
     # WORKER_ALERT_PRINCIPALS: the only principals that may POST /v1/ops/alerts/worker.
     MONITORING_PRINCIPALS: CsvNames = "monitoring"
+    # RUN_READER_PRINCIPALS: role principals (alt-infra's Mattermost bridge) confined to reading the
+    # agent run ledger and the records a run produced (GET /v1/agent/runs[/{id}],
+    # GET /v1/intelligence/{id}); exactly the READ scope. They post job summaries and chat-action
+    # approval outcomes into Mattermost; token ``environments`` still apply.
+    RUN_READER_PRINCIPALS: CsvNames = "altinfra-bridge"
     WORKER_ALERT_PRINCIPALS: CsvNames = "orb-worker"
     # Principals whose CANDIDATES snapshots the pipeline ranks (snapshots.produced_by).
     # In production CANDIDATES arrive only through alt-agi's own backend import (in-process,
@@ -79,6 +84,10 @@ class AuthSettings(BaseModel):
     @property
     def monitoring_principals(self) -> frozenset[str]:
         return csv_set(self.MONITORING_PRINCIPALS)
+
+    @property
+    def run_reader_principals(self) -> frozenset[str]:
+        return csv_set(self.RUN_READER_PRINCIPALS)
 
     @property
     def worker_alert_principals(self) -> frozenset[str]:

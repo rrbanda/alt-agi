@@ -481,6 +481,10 @@
       "source": "settings",
       "default": "300/minute"
     },
+    "ALT_AGI_RUN_READER_PRINCIPALS": {
+      "source": "settings",
+      "default": "altinfra-bridge"
+    },
     "ALT_AGI_SEC_EDGAR_USER_AGENT": {
       "source": "settings",
       "default": ""

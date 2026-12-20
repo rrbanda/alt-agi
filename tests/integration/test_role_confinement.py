@@ -23,6 +23,7 @@ PIPE_TOK = "pipeline-token-0123456789abcdef"
 READ_TOK = "dashboard-token-0123456789abcdef"
 HERMES_TOK = "hermes-token-0123456789abcdef"
 ADMIN_TOK = "operator-token-0123456789abcdef"
+BRIDGE_TOK = "altinfra-bridge-token-0123456789abcdef"
 TOKENS = [
     {"name": "experiment-runner", "token": RUNNER_TOK, "scopes": ["write"]},
     {"name": "experiment-promoter", "token": PROMOTER_TOK, "scopes": ["write"]},
@@ -32,6 +33,7 @@ TOKENS = [
     {"name": "dashboard", "token": READ_TOK, "scopes": ["read"]},
     {"name": "hermes", "token": HERMES_TOK, "scopes": ["write"]},
     {"name": "operator", "token": ADMIN_TOK, "scopes": ["admin"]},
+    {"name": "altinfra-bridge", "token": BRIDGE_TOK, "scopes": ["read"], "environments": ["paper"]},
 ]
 
 
@@ -240,7 +242,7 @@ def test_role_principal_startup_checks(monkeypatch):
     bad[2]["scopes"] = ["read"]           # issue-filer read-only
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(bad))
     problems = _experiment_role_problems(configured_tokens())
-    assert any("['experiment-runner', 'issue-filer'] must hold exactly the write scope" in p for p in problems)
+    assert any("['experiment-runner', 'issue-filer'] must hold exactly their role's scope" in p for p in problems)
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(TOKENS))
     monkeypatch.setattr(settings, "CANDIDATE_SNAPSHOT_PRODUCERS", "pipeline,experiment-runner")
     assert any("CANDIDATE_SNAPSHOT_PRODUCERS" in p for p in _experiment_role_problems(configured_tokens()))
@@ -480,3 +482,48 @@ async def test_role_ids_with_encoded_slash_are_forbidden(client):
     assert r.status_code == 404
     assert not role_allows(frozenset({"experiment-runner"}), "POST", "/v1/experiments/a/b/runner-result")
     assert not role_allows(frozenset({"experiment-promoter"}), "GET", "/v1/experiments/a/b")
+
+
+# ── run reader (alt-infra's Mattermost bridge) ────────────────────────────────
+
+def test_run_reader_allowlist_is_exactly_the_run_ledger_and_single_records():
+    """Derived from the OpenAPI paths so a future collection route under the same prefix (an
+    export, a history) cannot slip into the bridge's allowlist."""
+    from alt_agi.api.auth import role_allows
+    reader = frozenset({"run-reader"})
+    allowed = {
+        (method.upper(), path)
+        for path, ops in app.openapi()["paths"].items()
+        for method in ops
+        if role_allows(reader, method.upper(), path.replace("{", "").replace("}", ""))
+    }
+    assert allowed == {
+        ("GET", "/v1/agent/runs"),
+        ("GET", "/v1/agent/runs/{run_id}"),
+        ("GET", "/v1/intelligence/{intelligence_id}"),
+    }
+
+
+async def test_run_reader_reads_runs_and_nothing_else(client):
+    assert (await client.get("/v1/agent/runs", headers=H(BRIDGE_TOK))).status_code == 200
+    r = await client.get("/v1/agent/runs", params={"skill": "chat-action"}, headers=H(BRIDGE_TOK))
+    assert r.status_code == 200
+    for path in ("/v1/intelligence/export", "/v1/intelligence/history", "/v1/intelligence",
+                 "/v1/snapshots", "/v1/agent/value", "/v1/agent/findings", "/metrics"):
+        assert _forbidden_role(await client.get(path, headers=H(BRIDGE_TOK))), path
+    assert _forbidden_role(await client.post("/v1/snapshots", json=_snap("s-b"), headers=H(BRIDGE_TOK)))
+    # environments still apply: live runs are refused for a paper-only bridge token
+    r = await client.get("/v1/agent/runs", params={"environment": "live"}, headers=H(BRIDGE_TOK))
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "ENVIRONMENT_FORBIDDEN"
+
+
+def test_run_reader_token_must_be_read_only(monkeypatch):
+    from alt_agi.api.auth import configured_tokens
+    from alt_agi.main import _experiment_role_problems
+    bad = [dict(t, scopes=["write"]) if t["name"] == "altinfra-bridge" else t for t in TOKENS]
+    monkeypatch.setattr(settings, "API_TOKENS", json.dumps(bad))
+    assert any("['altinfra-bridge']" in p and "read for ALT_AGI_RUN_READER_PRINCIPALS" in p
+               for p in _experiment_role_problems(configured_tokens()))
+    monkeypatch.setattr(settings, "API_TOKENS", json.dumps(TOKENS))
+    monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes,altinfra-bridge")
+    assert any("RUN_READER_PRINCIPALS" in p for p in _experiment_role_problems(configured_tokens()))

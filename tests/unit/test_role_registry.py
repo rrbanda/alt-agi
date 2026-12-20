@@ -40,8 +40,12 @@ def test_production_principals_hold_the_expected_roles():
     assert reg.roles_of("operator") == frozenset()
     assert reg.confined_roles_of("experiment-runner") == {"experiment-runner"}
     assert reg.confined_roles_of("monitoring") == {"monitoring"}
-    assert reg.confined_names() == {"experiment-runner", "experiment-promoter", "issue-filer", "monitoring"}
-    tokens = [SimpleNamespace(name=n, scopes=frozenset({"write"})) for n in reg.confined_names()]
+    assert reg.confined_names() == {
+        "experiment-runner", "experiment-promoter", "issue-filer", "monitoring", "altinfra-bridge"
+    }
+    assert reg.confined_roles_of("altinfra-bridge") == {"run-reader"}
+    tokens = [SimpleNamespace(name=n, scopes=frozenset({"read" if n == "altinfra-bridge" else "write"}))
+              for n in reg.confined_names()]
     assert reg.problems(tokens) == []
 
 
@@ -78,7 +82,7 @@ def test_problems_report_every_conflict():
         "ALT_AGI_WORKER_ALERT_PRINCIPALS ['hermes', 'shared'] are role principals (confined)",
         "ALT_AGI_COPILOT_PRINCIPALS ['pipeline'] overlap agent / role principals or deterministic producers",
         "role principal(s) ['pipeline', 'shared'] are listed in ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS",
-        "role principal(s) ['shared'] must hold exactly the write scope",
+        "role principal(s) ['shared'] must hold exactly their role's scope",
     ):
         assert needle in joined, needle
 
