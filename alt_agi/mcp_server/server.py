@@ -75,6 +75,7 @@ TOOL_NAMES = (
     "get_approach_menu",
     "check_decision",
     "get_pot_reviews",
+    "get_habits",
     "begin_run",
     "end_run",
     "create_pot",

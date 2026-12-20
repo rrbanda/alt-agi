@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.3.0
+version: 1.4.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -87,6 +87,14 @@ run.
    checked (`data_gaps`). Quote their rule; do not add your own.
 4. Never say buy, sell, wait or don't. The decision is theirs; if they then trade, offer
    to journal it (`record_decision`, a chat action).
+
+## How am I doing? (no run)
+
+`get_habits(strategy_id=<the pot>)` — from their own records: round trips, how long winners
+vs losers were held, turnover, and per rule the results of trips held while it was breached
+vs not. Show the numbers with the window, then `not_measured`. Ask what they make of it
+before saying anything else. A pattern is a question for them ("losers were held about
+twice as long as winners — does that match how it felt?"), never advice.
 
 ## Starting out (onboarding)
 

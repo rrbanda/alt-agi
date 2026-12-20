@@ -21,6 +21,7 @@ from alt_agi.contracts.pot_change import (
 )
 from alt_agi.services import pot_changes
 from alt_agi.services.decision_check import check_decision
+from alt_agi.services.habits import habits_report
 from alt_agi.services.persons import get_person, person_for_principal, person_view, save_person
 from alt_agi.services.principals import Principal
 
@@ -50,6 +51,17 @@ async def get_decision_check(
     """Before you decide: your pot's rules on the book as it would be after this trade, against
     fetched facts — what it would change. Read-only; not a recommendation."""
     return await check_decision(_principal, q.strategy_id, q.action())
+
+
+@router.get("/me/habits")
+async def get_habits(
+    strategy_id: str = Query(..., pattern=r"^[A-Za-z0-9._:-]{1,64}$"),
+    window_days: int = Query(21, ge=5, le=63, description="Trading days ending today"),
+    _principal: Principal = Depends(require_token),
+) -> dict:
+    """Targeted feedback from your pot's own records: holding times of winners vs losers, turnover,
+    and each rule's results while it was breached vs not. Read-only; not a recommendation."""
+    return await habits_report(_principal, strategy_id, window_days)
 
 
 @router.get("/me/changes")
