@@ -12,9 +12,11 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
 from alt_agi.api.auth import enforce_environment, require_token
+from alt_agi.api.profiles import require_person_writer
 from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.services.principals import Principal
-from alt_agi.services.strategies import shelf, tear_sheet
+from alt_agi.contracts.strategy import LiveCriteria
+from alt_agi.services.strategies import set_live_criteria, shelf, tear_sheet
 
 router = APIRouter(prefix="/v1/strategies", tags=["strategies"])
 
@@ -41,3 +43,14 @@ async def get_strategy_tear_sheet(
         raise ValidationFailed(detail="environment must be paper or live")
     enforce_environment(_principal, environment)
     return await tear_sheet(strategy_id, environment)
+
+
+@router.put("/{strategy_id}/live-criteria")
+async def put_live_criteria(
+    strategy_id: StrategyPath, body: LiveCriteria, _principal: Principal = Depends(require_token)
+) -> dict:
+    """Set the person's own paper -> live criteria for this strategy (a UI principal or an admin,
+    never an agent). The tear sheet's ``readiness`` section checks them against the record."""
+    require_person_writer(_principal)
+    created = await set_live_criteria(strategy_id, body, _principal.name)
+    return {"created": created, "strategy_id": strategy_id, "criteria": body.model_dump(mode="json")}

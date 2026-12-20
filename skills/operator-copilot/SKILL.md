@@ -48,7 +48,7 @@ Pick only what the question needs (each read becomes evidence you can cite):
 | Whether an AI lever helps | `get_lever_registry` (bound, observed mode, verdict); the verdict stays COLLECTING until enough sessions exist. Say that, don't extrapolate |
 | Whether the intelligence gate helps | `get_intelligence_gate_value` |
 | Execution quality | `get_execution_analytics(snapshot_id)` of the day's EXECUTIONS snapshot |
-| How the strategy has done overall / is it ready for real money | `get_strategy(strategy_id)`: the tear sheet (stage, configuration, the backtest of that configuration in / out of sample and replicated, the forward record, worst sessions, what evidence is still missing). Report what is missing as missing; the paper → live decision is the person's |
+| How the strategy has done overall / is it ready for real money | `get_strategy(strategy_id)`: the tear sheet (stage, configuration, the backtest of that configuration in / out of sample and replicated, the forward record, worst sessions, what evidence is still missing, and `readiness`: the person's own live criteria checked one by one). Report unmet or unknown criteria as such; the paper → live decision is the person's |
 | Performance over time | `get_performance(snapshot_id)` of a PERFORMANCE snapshot |
 | An experiment / backtest | `list_experiments`, `get_experiment`, `get_experiment_proof` (cite the proof card; do not restate its verdict as your own) |
 | Market context that day | `list_intelligence` for the day's deterministic records (regime, ranking, eligibility) |

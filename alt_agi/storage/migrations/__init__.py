@@ -43,6 +43,7 @@ from alt_agi.storage.migrations import (
     m0018_ops_alerts,
     m0019_agent_learning,
     m0020_persona_profiles,
+    m0021_strategy_live_criteria,
 )
 from alt_agi.storage.migrations.m0001_base_schema import SCHEMA as BASE_SCHEMA
 
@@ -65,6 +66,7 @@ MODULES = (
     m0018_ops_alerts,
     m0019_agent_learning,
     m0020_persona_profiles,
+    m0021_strategy_live_criteria,
 )
 
 # Ordered (version, description, apply).

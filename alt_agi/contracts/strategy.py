@@ -91,3 +91,24 @@ ORB = StrategyEntry(
 )
 
 STRATEGIES: dict[str, StrategyEntry] = {s.strategy_id: s for s in (ORB,)}
+
+
+class LiveCriteria(BaseModel):
+    """The person's own bar for trading a strategy with real money, checked against its record.
+
+    Every field is optional except the forward minimum: a criterion left unset is not checked.
+    Meeting them all is a fact on the readiness card, never an instruction — the person decides.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    min_forward_sessions: int = Field(ge=1, le=2000)
+    min_forward_trades: int | None = Field(default=None, ge=1, le=100000)
+    min_expectancy_gross: float | None = Field(default=None, description="gross P&L per trade on the forward record")
+    max_drawdown_gross: float | None = Field(
+        default=None, gt=0, description="worst peak-to-trough gross P&L, as a positive amount"
+    )
+    min_win_rate: float | None = Field(default=None, ge=0, le=1)
+    require_replication: bool = True
+    require_fidelity_matched: bool = False
+    note: str | None = Field(default=None, max_length=500)
