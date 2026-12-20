@@ -618,8 +618,8 @@ async def _publish_debrief(client, intel_id="debrief-fixture-1"):  # noqa: F811
 # ── autonomous cycle on fakes (MCP research run ⇄ runner ⇄ promotions) ───────
 
 async def _mcp_research_propose(sess, overrides):
-    cat = (await sess.call_tool("get_experiment_catalog", {})).structuredContent
-    past = (await sess.call_tool("list_experiments", {"limit": 25})).structuredContent
+    cat = (await sess.call_tool("get_experiment_catalog", {})).structured_content
+    past = (await sess.call_tool("list_experiments", {"limit": 25})).structured_content
     ev = [cat["evidence_id"], past["evidence_id"]]
     res = await sess.call_tool("create_experiment", {
         "hypothesis": "A higher RVOL floor removes low-conviction breakouts",
@@ -637,8 +637,8 @@ async def test_autonomous_cycle_on_fakes(client, db):  # noqa: F811
     async with mcp_session(HERMES_TOK) as sess:
         cat, past, res = await _mcp_research_propose(sess, {"rvol_min": 1.5})
         assert cat["catalog"]["catalog_version"] == "sha256-cat-0001" and past["items"] == []
-        assert not res.isError, res.content
-        created = res.structuredContent
+        assert not res.is_error, res.content
+        created = res.structured_content
         assert created["created"] and created["status"] == "QUEUED"
     exp_id = created["experiment_id"]
     assert f"experiment:{exp_id}" in await AgentRunRepo(db).produced_records(run1)
@@ -664,16 +664,16 @@ async def test_autonomous_cycle_on_fakes(client, db):  # noqa: F811
         _cat, past, res = await _mcp_research_propose(sess, {"rvol_min": 1.5})
         seen = {i["experiment_id"]: i for i in past["items"]}
         assert seen[exp_id]["status"] == "PROMOTABLE" and seen[exp_id]["replication_verdict"] == "IMPROVED"
-        dup = res.structuredContent
-        assert not res.isError and dup["duplicate"] and dup["experiment_id"] == exp_id
+        dup = res.structured_content
+        assert not res.is_error and dup["duplicate"] and dup["experiment_id"] == exp_id
         no_op = await sess.call_tool("report_no_op", {"reason": "already PROMOTABLE",
                                                       "evidence_ids": [dup["evidence_id"]]})
-        assert no_op.isError and "recent" in no_op.content[0].text      # no debrief read yet
+        assert no_op.is_error and "recent" in no_op.content[0].text      # no debrief read yet
         deb = await sess.call_tool("list_intelligence", {"skill_name": "session-debrief"})
-        assert not deb.isError and deb.structuredContent["items"], deb.content
+        assert not deb.is_error and deb.structured_content["items"], deb.content
         no_op = await sess.call_tool("report_no_op", {"reason": "already PROMOTABLE",
                                                       "evidence_ids": [dup["evidence_id"]]})
-        assert not no_op.isError, no_op.content
+        assert not no_op.is_error, no_op.content
     assert await AgentRunRepo(db).produced_records(run2) == []
     row2 = await AgentRunRepo(db).get(run2)
     assert row2["outcome"] == "no_op" and row2["outcome_detail"]["justification"] == "duplicate"
@@ -686,14 +686,14 @@ async def test_queue_full_no_op_cannot_be_gamed(client, db, monkeypatch):  # noq
     await _publish_catalog(client)
     run_id = await _activate("agr_research00003", skill="strategy-optimization")
     async with mcp_session(HERMES_TOK) as sess:
-        cat = (await sess.call_tool("get_experiment_catalog", {})).structuredContent
+        cat = (await sess.call_tool("get_experiment_catalog", {})).structured_content
         assert cat["queue"]["full"] is False
         # an unrelated read (queue not full) does not justify a no-op
         res = await sess.call_tool("report_no_op", {"reason": "queue full", "evidence_ids": [cat["evidence_id"]]})
-        assert res.isError and "not justified" in res.content[0].text
+        assert res.is_error and "not justified" in res.content[0].text
         # a foreign / fabricated id does not either
         res = await sess.call_tool("report_no_op", {"reason": "x", "evidence_ids": ["ev_fabricated"]})
-        assert res.isError
+        assert res.is_error
         # a duplicate outcome without having read list_experiments does not either
         await client.post("/v1/experiments", json=_exp("e-pre", {"overrides": {"rvol_min": 1.5}}),
                           headers=H(RESEARCH_TOK))
@@ -701,20 +701,20 @@ async def test_queue_full_no_op_cannot_be_gamed(client, db, monkeypatch):  # noq
         dup = (await sess.call_tool("create_experiment", {
             "hypothesis": "h", "observed_problem": "p", "proposed_change": "c", "evaluation_metrics": ["m"],
             "acceptance_criteria": ["a"], "supporting_evidence": [ev], **_challenge_tool(ev),
-            "variant": {"overrides": {"rvol_min": 1.5}}})).structuredContent
+            "variant": {"overrides": {"rvol_min": 1.5}}})).structured_content
         assert dup["duplicate"]
         res = await sess.call_tool("report_no_op", {"reason": "dup", "evidence_ids": [dup["evidence_id"]]})
-        assert res.isError
+        assert res.is_error
         # the real queue-full refusal does
         monkeypatch.setattr(settings, "EXPERIMENT_MAX_QUEUED", 1)
         res = await sess.call_tool("create_experiment", {
             "hypothesis": "h", "observed_problem": "p", "proposed_change": "c", "evaluation_metrics": ["m"],
             "acceptance_criteria": ["a"], "supporting_evidence": [ev], **_challenge_tool(ev),
             "variant": {"overrides": {"rvol_min": 2.5}}})
-        assert res.isError and "queue full" in res.content[0].text
+        assert res.is_error and "queue full" in res.content[0].text
         ev_full = res.content[0].text.split("evidence_id ")[1].rstrip(".")
         res = await sess.call_tool("report_no_op", {"reason": "queue full", "evidence_ids": [ev_full]})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
     assert (await AgentRunRepo(db).get(run_id))["outcome"] == "no_op"
 
 
@@ -724,7 +724,7 @@ async def test_research_run_verification_counts_runnable_experiment(db, monkeypa
     run_id = await _activate("agr_research00004", skill="strategy-optimization")
     async with mcp_session(HERMES_TOK) as sess:
         _c, _p, res = await _mcp_research_propose(sess, {"entry_mode": "market_on_break"})
-        assert not res.isError
+        assert not res.is_error
 
     async def _gw_completed(*a, **k):
         return {"status": "completed"}
@@ -893,10 +893,10 @@ async def test_duplicate_no_op_cap(client, db, monkeypatch):  # noqa: F811
     async with mcp_session(HERMES_TOK) as sess:
         await sess.call_tool("list_intelligence", {"skill_name": "session-debrief"})
         _cat, _past, res = await _mcp_research_propose(sess, {"rvol_min": 1.5})
-        dup = res.structuredContent
+        dup = res.structured_content
         assert dup["duplicate"]
         res = await sess.call_tool("report_no_op", {"reason": "dup", "evidence_ids": [dup["evidence_id"]]})
-        assert res.isError and "cap reached" in res.content[0].text
+        assert res.is_error and "cap reached" in res.content[0].text
 
 
 async def test_migration_14_upgrades_a_version_13_file(monkeypatch):

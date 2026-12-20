@@ -24,7 +24,7 @@ Each tool is a thin wrapper: it collects its typed arguments into a request obje
 delegates the domain decisions (scope stamping, evidence recording and rendering,
 data-scope, explanation coverage, payload trimming, read-only-run refusal) to the agent
 tier (agent_tier/scope.py, publishing.py, read_evidence.py, read_views.py,
-read_queries.py). Modules: ``core`` (FastMCP instance + plumbing), ``models`` (typed
+read_queries.py). Modules: ``core`` (MCPServer instance + plumbing), ``models`` (typed
 inputs / outputs), ``read_tools``, ``research_tools`` and ``write_tools`` (registered in that order). REST calls
 run in-process via ASGI with the caller's bearer token, so auth scopes, validation,
 isolation and provenance rules are exactly the REST ones.

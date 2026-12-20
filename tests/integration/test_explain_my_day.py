@@ -135,12 +135,12 @@ def _happy_items(ev_to: str, ev_cands: str) -> list[dict]:
 
 
 async def _reads(sess) -> tuple[str, str, str]:
-    ev_to = (await sess.call_tool("get_snapshot", {"snapshot_id": TO_ID})).structuredContent["evidence_id"]
-    ev_c = (await sess.call_tool("get_snapshot", {"snapshot_id": CANDS_ID})).structuredContent["evidence_id"]
+    ev_to = (await sess.call_tool("get_snapshot", {"snapshot_id": TO_ID})).structured_content["evidence_id"]
+    ev_c = (await sess.call_tool("get_snapshot", {"snapshot_id": CANDS_ID})).structured_content["evidence_id"]
     calc = await sess.call_tool("calc", {"expression": "sum(p)", "variables": {
         "p": {"ref": ev_to, "path": "payload.closed_trades[*].gross_pnl"}}})
-    assert not calc.isError, calc.content
-    return ev_to, ev_c, calc.structuredContent["evidence_id"]
+    assert not calc.is_error, calc.content
+    return ev_to, ev_c, calc.structured_content["evidence_id"]
 
 
 async def _publish(sess, items: list[dict], evidence_ids: list[str], **over):
@@ -195,8 +195,8 @@ async def test_happy_path_synthetic_session(db, client):
         ev_to, ev_c, ev_calc = await _reads(sess)
         res = await _publish(sess, _happy_items(ev_to, ev_c), [ev_to, ev_c, ev_calc],
                              input_snapshot_ids=[TO_ID, CANDS_ID])
-        assert not res.isError, res.content
-        out = res.structuredContent
+        assert not res.is_error, res.content
+        out = res.structured_content
     assert out["environment"] == "paper" and out["session_date"] == SESSION
     assert out["explanation_coverage"] == {"status": "complete", "trade_outcome_snapshot_id": TO_ID,
                                            "trades": 8, "explained": 8, "missing_symbols": []}
@@ -264,7 +264,7 @@ async def test_publish_rejects_unverifiable_explanations(db, client, case, expec
             items.append({"symbol": "WWWW", "action": "skipped", "skip_reason": "reason not recorded",
                           "explanation": "WWWW was skipped.", "grounded_in": [ev_c]})
         res = await _publish(sess, items, [ev_to, ev_c, ev_calc])
-        assert res.isError, f"{case}: publish should be rejected"
+        assert res.is_error, f"{case}: publish should be rejected"
         assert expect in res.content[0].text, res.content[0].text
 
 
@@ -273,9 +273,9 @@ async def test_cited_trade_outcome_must_be_the_runs_session(db, client):
     await _activate("agr_emdwrongday1")
     async with mcp_session(HERMES_TOK) as sess:
         ev = (await sess.call_tool("get_snapshot", {"snapshot_id": "trade-outcome-2030-01-01-aaaaaaaaaaaa"})
-              ).structuredContent["evidence_id"]
+              ).structured_content["evidence_id"]
         res = await _publish(sess, [_item(TRADES[0], ev)], [ev], summary="One trade.")
-        assert res.isError
+        assert res.is_error
         assert "not the run's session '2030-01-02'" in res.content[0].text
         assert "must cite the session's TRADE_OUTCOME read" in res.content[0].text
 
@@ -312,10 +312,10 @@ async def test_explanations_refused_outside_session_debrief(db, client):
     await _seed(client)
     await _activate("agr_emdperfkind01", skill="performance-evaluation")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": TO_ID})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_snapshot", {"snapshot_id": TO_ID})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Performance.", "evidence_ids": [ev], "trade_explanations": [_item(TRADES[0], ev)]})
-        assert res.isError and "only accepted for analysis_kind SESSION_DEBRIEF" in res.content[0].text
+        assert res.is_error and "only accepted for analysis_kind SESSION_DEBRIEF" in res.content[0].text
 
 
 # ── coverage ─────────────────────────────────────────────────────────────────
@@ -328,8 +328,8 @@ async def test_missing_trade_is_flagged_incomplete(db, client):
         ev_to, ev_c, ev_calc = await _reads(sess)
         items = [i for i in _happy_items(ev_to, ev_c) if i["symbol"] != "GGGG"]
         res = await _publish(sess, items, [ev_to, ev_c, ev_calc])
-        assert not res.isError, res.content
-        cov = res.structuredContent["explanation_coverage"]
+        assert not res.is_error, res.content
+        cov = res.structured_content["explanation_coverage"]
     assert cov == {"status": "incomplete", "trade_outcome_snapshot_id": TO_ID, "trades": 8, "explained": 7,
                    "missing_symbols": ["GGGG"]}
     assert await run_grounding_problems(run_id) == []
@@ -345,7 +345,7 @@ async def test_newer_trade_outcome_marks_explanations_stale(db, client):
     run_id = await _activate("agr_emdstale0001")
     async with mcp_session(HERMES_TOK) as sess:
         ev_to, ev_c, ev_calc = await _reads(sess)
-        assert not (await _publish(sess, _happy_items(ev_to, ev_c), [ev_to, ev_c, ev_calc])).isError
+        assert not (await _publish(sess, _happy_items(ev_to, ev_c), [ev_to, ev_c, ev_calc])).is_error
     await _finish(db, run_id)
     await _seed(client, to_id="trade-outcome-2030-01-02-ffffffffffff", trades=TRADES[:7],
                 observed="2030-01-02T21:40:00Z")
@@ -363,7 +363,7 @@ async def test_explanations_api_auth_isolation_and_verified_only(db, client):
     run_id = await _activate("agr_emdapi000001")
     async with mcp_session(HERMES_TOK) as sess:
         ev_to, ev_c, ev_calc = await _reads(sess)
-        assert not (await _publish(sess, _happy_items(ev_to, ev_c), [ev_to, ev_c, ev_calc])).isError
+        assert not (await _publish(sess, _happy_items(ev_to, ev_c), [ev_to, ev_c, ev_calc])).is_error
     path = f"/v1/session/{SESSION}/explanations"
     # unverified run → not served
     await _finish(db, run_id, verified=False)
@@ -405,7 +405,7 @@ async def test_issue_escalation_renderer_cannot_include_explanations(db, client,
         items[0] = {**items[0], "entry_reason": f"Entered on an {SECRET_PHRASE}."}
         res = await _publish(sess, items, [ev_to, ev_c, ev_calc], disagreements=[
             {"statement": "The ranking record lists four candidates.", "grounded_in": [ev_c]}])
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
     await _finish(db, run_id)
     findings = [f for f in await AgentFindingsRepo(db).list() if f["run_id"] == run_id]
     assert [f["kind"] for f in findings] == ["disagreement"]          # explanations are not findings

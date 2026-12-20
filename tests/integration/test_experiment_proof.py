@@ -248,8 +248,8 @@ async def test_mcp_get_experiment_proof(client, db):  # noqa: F811
         tools = {t.name: t for t in (await sess.list_tools()).tools}
         assert "get_experiment_proof" in tools
         res = await sess.call_tool("get_experiment_proof", {"experiment_id": "e-mcp"})
-        assert not res.isError, res.content
-        card = res.structuredContent
+        assert not res.is_error, res.content
+        card = res.structured_content
     assert card["kind"] == "ExperimentProofCard" and card["identity"]["experiment_id"] == "e-mcp"
     assert card["evidence_id"].startswith("ev_")
     entries = await ledger().list_for_run(run_id)

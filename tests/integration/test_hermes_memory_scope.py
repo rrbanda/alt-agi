@@ -37,7 +37,7 @@ async def test_failed_tool_calls_are_recorded_with_an_id(db):
     run_id = await _activate(skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("get_intelligence", {"intelligence_id": "no-such-record"})
-        assert res.isError and res.content[0].text.startswith("[failure_id: tf_")
+        assert res.is_error and res.content[0].text.startswith("[failure_id: tf_")
     [row] = await AgentLearningRepo(get_duck()).failures_for_run(run_id)
     assert row["tool"] == "get_intelligence" and "no-such-record" not in row["error_class"]
     async with mcp_session(READ_TOK) as sess:  # not an agent principal: not recorded
@@ -49,13 +49,13 @@ async def test_account_profile_runs_count_as_non_public_with_memory_on(db, monke
     monkeypatch.setattr(settings, "AGENT_MEMORY_ENABLED", True)
     async with mcp_session(HERMES_TOK) as sess:  # account profile (hermes)
         run_id = (await sess.call_tool("begin_run", {"skill": "regime-review", "session_date": "2026-12-15"})
-                  ).structuredContent["run_id"]
+                  ).structured_content["run_id"]
         await sess.call_tool("end_run", {})
     assert (await run_exposure(run_id)).read_non_public is True
     async with mcp_session(PUBLIC_TOK) as sess:  # public profile (hermes-public)
         res = await sess.call_tool("begin_run", {"skill": "catalyst-review", "session_date": "2026-12-15"})
-        assert not res.isError, res.content
-        public_run = res.structuredContent["run_id"]
+        assert not res.is_error, res.content
+        public_run = res.structured_content["run_id"]
         await sess.call_tool("end_run", {})
     assert (await run_exposure(public_run)).read_non_public is False
     monkeypatch.setattr(settings, "AGENT_MEMORY_ENABLED", False)
@@ -69,8 +69,8 @@ async def test_public_principal_reads_public_records_only(db, client, public_pri
     async with mcp_session(PUBLIC_TOK) as sess:
         await sess.call_tool("begin_run", {"skill": "regime-review", "session_date": "2026-12-15"})
         res = await sess.call_tool("list_intelligence", {"session_date": "2026-12-15", "skill_name": "market-regime"})
-        assert not res.isError, res.content  # default environment=paper would be a 403: dropped → public
-        assert REC in json.dumps(res.structuredContent)
+        assert not res.is_error, res.content  # default environment=paper would be a 403: dropped → public
+        assert REC in json.dumps(res.structured_content)
         snaps = await sess.call_tool("list_snapshots", {"snapshot_type": "EXECUTIONS"})
-        assert not snaps.isError
-        assert all(i.get("source_type") == "PUBLIC_OBSERVATION" for i in snaps.structuredContent.get("items", []))
+        assert not snaps.is_error
+        assert all(i.get("source_type") == "PUBLIC_OBSERVATION" for i in snaps.structured_content.get("items", []))

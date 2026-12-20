@@ -62,7 +62,7 @@ async def test_mcp_tool(db):
         tools = {t.name: t for t in (await sess.list_tools()).tools}
         assert "get_lever_registry" in tools
         res = await sess.call_tool("get_lever_registry", {})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
         out = json.loads(res.content[0].text)
         assert out["trades"] == [] and out["trades_omitted"] == 6
         assert any(x["lever_id"] == "eligibility_exclusion" for x in out["levers"])

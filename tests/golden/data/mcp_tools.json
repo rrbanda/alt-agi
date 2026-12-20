@@ -43,8 +43,7 @@
               }
             ],
             "default": null,
-            "description": "The harness job name (for the run log)",
-            "title": "Label"
+            "description": "The harness job name (for the run log)"
           },
           "session_date": {
             "anyOf": [
@@ -57,13 +56,11 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill": {
             "maxLength": 64,
             "minLength": 1,
-            "title": "Skill",
             "type": "string"
           },
           "subject": {
@@ -77,21 +74,18 @@
               }
             ],
             "default": null,
-            "description": "Event skills: what the event is about (the alert fingerprint)",
-            "title": "Subject"
+            "description": "Event skills: what the event is about (the alert fingerprint)"
           }
         },
         "required": [
           "skill"
         ],
-        "title": "begin_runArguments",
         "type": "object"
       },
       "name": "begin_run",
       "output_schema": {
         "properties": {
           "environment": {
-            "title": "Environment",
             "type": "string"
           },
           "inputs": {
@@ -104,27 +98,21 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Inputs"
+            "default": null
           },
           "run_id": {
-            "title": "Run Id",
             "type": "string"
           },
           "session_date": {
-            "title": "Session Date",
             "type": "string"
           },
           "skill": {
-            "title": "Skill",
             "type": "string"
           },
           "skill_sha256": {
-            "title": "Skill Sha256",
             "type": "string"
           },
           "strategy_id": {
-            "title": "Strategy Id",
             "type": "string"
           }
         },
@@ -165,14 +153,12 @@
                   }
                 ],
                 "default": null,
-                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived",
-                "title": "Given"
+                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived"
               },
               "path": {
                 "default": "",
                 "description": "path into the recorded payload, e.g. analytics.returns[-20:]",
                 "maxLength": 200,
-                "title": "Path",
                 "type": "string"
               },
               "ref": {
@@ -186,8 +172,7 @@
                   }
                 ],
                 "default": null,
-                "description": "evidence id (ev_...) from this run",
-                "title": "Ref"
+                "description": "evidence id (ev_...) from this run"
               }
             },
             "title": "InputRef",
@@ -199,7 +184,6 @@
             "description": "e.g. mean(r[-20:]) * 252",
             "maxLength": 500,
             "minLength": 1,
-            "title": "Expression",
             "type": "string"
           },
           "variables": {
@@ -209,20 +193,17 @@
                 "$ref": "#/$defs/InputRef"
               }
             },
-            "title": "Variables",
             "type": "object"
           }
         },
         "required": [
           "expression"
         ],
-        "title": "calcArguments",
         "type": "object"
       },
       "name": "calc",
       "output_schema": {
         "additionalProperties": true,
-        "title": "calcDictOutput",
         "type": "object"
       }
     },
@@ -268,14 +249,12 @@
                   "maxLength": 64,
                   "minLength": 1
                 },
-                "title": "Set",
                 "type": "object"
               },
               "when": {
                 "description": "a catalog playbook condition name",
                 "maxLength": 64,
                 "minLength": 1,
-                "title": "When",
                 "type": "string"
               }
             },
@@ -294,7 +273,6 @@
                 "default": "production",
                 "maxLength": 64,
                 "minLength": 1,
-                "title": "Base Preset",
                 "type": "string"
               },
               "catalog_version": {
@@ -308,8 +286,7 @@
                   }
                 ],
                 "default": null,
-                "description": "omit (stamped) or the current catalog_version",
-                "title": "Catalog Version"
+                "description": "omit (stamped) or the current catalog_version"
               },
               "overrides": {
                 "additionalProperties": {
@@ -343,7 +320,6 @@
                   "maxLength": 64,
                   "minLength": 1
                 },
-                "title": "Overrides",
                 "type": "object"
               },
               "playbook": {
@@ -370,7 +346,6 @@
             },
             "maxItems": 20,
             "minItems": 1,
-            "title": "Acceptance Criteria",
             "type": "array"
           },
           "baseline_strategy_id": {
@@ -378,7 +353,6 @@
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "title": "Baseline Strategy Id",
             "type": "string"
           },
           "challenge_evidence": {
@@ -388,14 +362,12 @@
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Challenge Evidence",
             "type": "array"
           },
           "devils_advocate": {
             "default": "",
             "description": "Strongest case against the hypothesis from the same evidence",
             "maxLength": 2000,
-            "title": "Devils Advocate",
             "type": "string"
           },
           "evaluation_metrics": {
@@ -404,7 +376,6 @@
             },
             "maxItems": 20,
             "minItems": 1,
-            "title": "Evaluation Metrics",
             "type": "array"
           },
           "evaluation_periods": {
@@ -412,19 +383,16 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Evaluation Periods",
             "type": "array"
           },
           "expected_mechanism": {
             "default": "",
             "maxLength": 2000,
-            "title": "Expected Mechanism",
             "type": "string"
           },
           "hypothesis": {
             "maxLength": 2000,
             "minLength": 1,
-            "title": "Hypothesis",
             "type": "string"
           },
           "invalidation_conditions": {
@@ -435,39 +403,33 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Invalidation Conditions",
             "type": "array"
           },
           "observed_problem": {
             "maxLength": 2000,
             "minLength": 1,
-            "title": "Observed Problem",
             "type": "string"
           },
           "out_of_sample_methodology": {
             "default": "walk-forward on sessions after the proposal date",
             "maxLength": 1000,
-            "title": "Out Of Sample Methodology",
             "type": "string"
           },
           "pre_mortem": {
             "default": "",
             "description": "Deployed and lost money over 3 months — most likely why?",
             "maxLength": 2000,
-            "title": "Pre Mortem",
             "type": "string"
           },
           "prior_evidence": {
             "default": "",
             "description": "What consensus / published ORB evidence says versus this hypothesis",
             "maxLength": 2000,
-            "title": "Prior Evidence",
             "type": "string"
           },
           "proposed_change": {
             "maxLength": 2000,
             "minLength": 1,
-            "title": "Proposed Change",
             "type": "string"
           },
           "required_datasets": {
@@ -475,7 +437,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Required Datasets",
             "type": "array"
           },
           "supporting_evidence": {
@@ -486,13 +447,11 @@
             },
             "maxItems": 50,
             "minItems": 1,
-            "title": "Supporting Evidence",
             "type": "array"
           },
           "transaction_cost_assumptions": {
             "default": "as configured in replay",
             "maxLength": 500,
-            "title": "Transaction Cost Assumptions",
             "type": "string"
           },
           "variant": {
@@ -516,14 +475,12 @@
           "acceptance_criteria",
           "supporting_evidence"
         ],
-        "title": "create_experimentArguments",
         "type": "object"
       },
       "name": "create_experiment",
       "output_schema": {
         "properties": {
           "created": {
-            "title": "Created",
             "type": "boolean"
           },
           "detail": {
@@ -535,12 +492,10 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Detail"
+            "default": null
           },
           "duplicate": {
             "default": false,
-            "title": "Duplicate",
             "type": "boolean"
           },
           "evidence_id": {
@@ -552,15 +507,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Evidence Id"
+            "default": null
           },
           "experiment_id": {
-            "title": "Experiment Id",
             "type": "string"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "status": {
@@ -572,14 +524,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Status"
+            "default": null
           },
           "status_reasons": {
             "items": {
               "type": "string"
             },
-            "title": "Status Reasons",
             "type": "array"
           }
         },
@@ -608,11 +558,9 @@
               }
             ],
             "default": null,
-            "description": "Optional one-line wrap-up",
-            "title": "Note"
+            "description": "Optional one-line wrap-up"
           }
         },
-        "title": "end_runArguments",
         "type": "object"
       },
       "name": "end_run",
@@ -627,8 +575,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Outcome"
+            "default": null
           },
           "problems": {
             "anyOf": [
@@ -639,15 +586,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Problems"
+            "default": null
           },
           "run_id": {
-            "title": "Run Id",
             "type": "string"
           },
           "verified": {
-            "title": "Verified",
             "type": "boolean"
           }
         },
@@ -666,20 +610,17 @@
         "properties": {
           "executions_snapshot_id": {
             "maxLength": 200,
-            "title": "Executions Snapshot Id",
             "type": "string"
           }
         },
         "required": [
           "executions_snapshot_id"
         ],
-        "title": "get_execution_analyticsArguments",
         "type": "object"
       },
       "name": "get_execution_analytics",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_execution_analyticsDictOutput",
         "type": "object"
       }
     },
@@ -690,20 +631,17 @@
         "properties": {
           "experiment_id": {
             "maxLength": 200,
-            "title": "Experiment Id",
             "type": "string"
           }
         },
         "required": [
           "experiment_id"
         ],
-        "title": "get_experimentArguments",
         "type": "object"
       },
       "name": "get_experiment",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_experimentDictOutput",
         "type": "object"
       }
     },
@@ -712,13 +650,11 @@
       "description": "The backtest parameter catalog published by the experiment runner: every backtestable parameter (name, type float|int|bool|enum|time_range|null, current value, min/max, choices, description), the base preset, the data window, the list of things that are NOT backtestable and the engine fidelity (partial = the engine does not yet model the live rules: verdicts are provisional and nothing can become PROMOTABLE). A runnable experiment variant overrides 1–3 of these parameters. catalog=null means no catalog is published (nothing is runnable). Also returns the queue state.",
       "input_schema": {
         "properties": {},
-        "title": "get_experiment_catalogArguments",
         "type": "object"
       },
       "name": "get_experiment_catalog",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_experiment_catalogDictOutput",
         "type": "object"
       }
     },
@@ -729,20 +665,17 @@
         "properties": {
           "experiment_id": {
             "maxLength": 200,
-            "title": "Experiment Id",
             "type": "string"
           }
         },
         "required": [
           "experiment_id"
         ],
-        "title": "get_experiment_proofArguments",
         "type": "object"
       },
       "name": "get_experiment_proof",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_experiment_proofDictOutput",
         "type": "object"
       }
     },
@@ -753,20 +686,17 @@
         "properties": {
           "intelligence_id": {
             "maxLength": 200,
-            "title": "Intelligence Id",
             "type": "string"
           }
         },
         "required": [
           "intelligence_id"
         ],
-        "title": "get_intelligenceArguments",
         "type": "object"
       },
       "name": "get_intelligence",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_intelligenceDictOutput",
         "type": "object"
       }
     },
@@ -786,8 +716,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "End"
+            "default": null
           },
           "environment": {
             "default": "paper",
@@ -795,12 +724,10 @@
               "paper",
               "live"
             ],
-            "title": "Environment",
             "type": "string"
           },
           "include_trades": {
             "default": false,
-            "title": "Include Trades",
             "type": "boolean"
           },
           "start": {
@@ -814,25 +741,21 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Start"
+            "default": null
           },
           "strategy_id": {
             "default": "ALT-ORB-01",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "title": "Strategy Id",
             "type": "string"
           }
         },
-        "title": "get_intelligence_gate_valueArguments",
         "type": "object"
       },
       "name": "get_intelligence_gate_value",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_intelligence_gate_valueDictOutput",
         "type": "object"
       }
     },
@@ -852,8 +775,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "End"
+            "default": null
           },
           "environment": {
             "default": "paper",
@@ -861,12 +783,10 @@
               "paper",
               "live"
             ],
-            "title": "Environment",
             "type": "string"
           },
           "include_trades": {
             "default": false,
-            "title": "Include Trades",
             "type": "boolean"
           },
           "lever_id": {
@@ -878,8 +798,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Lever Id"
+            "default": null
           },
           "start": {
             "anyOf": [
@@ -892,25 +811,21 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Start"
+            "default": null
           },
           "strategy_id": {
             "default": "ALT-ORB-01",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "title": "Strategy Id",
             "type": "string"
           }
         },
-        "title": "get_lever_registryArguments",
         "type": "object"
       },
       "name": "get_lever_registry",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_lever_registryDictOutput",
         "type": "object"
       }
     },
@@ -923,18 +838,15 @@
             "default": 10,
             "maximum": 60,
             "minimum": 5,
-            "title": "Days",
             "type": "integer"
           },
           "forms": {
             "default": "8-K,10-Q,10-K",
             "maxLength": 64,
-            "title": "Forms",
             "type": "string"
           },
           "include_ohlcv": {
             "default": false,
-            "title": "Include Ohlcv",
             "type": "boolean"
           },
           "interval": {
@@ -944,7 +856,6 @@
               "5m",
               "15m"
             ],
-            "title": "Interval",
             "type": "string"
           },
           "kind": {
@@ -957,14 +868,12 @@
               "event-calendar",
               "eligibility"
             ],
-            "title": "Kind",
             "type": "string"
           },
           "max_results": {
             "default": 5,
             "maximum": 20,
             "minimum": 1,
-            "title": "Max Results",
             "type": "integer"
           },
           "session_date": {
@@ -978,8 +887,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "symbols": {
             "anyOf": [
@@ -995,20 +903,17 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Symbols"
+            "default": null
           }
         },
         "required": [
           "kind"
         ],
-        "title": "get_market_dataArguments",
         "type": "object"
       },
       "name": "get_market_data",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_market_dataDictOutput",
         "type": "object"
       }
     },
@@ -1028,17 +933,14 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           }
         },
-        "title": "get_ops_statusArguments",
         "type": "object"
       },
       "name": "get_ops_status",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_ops_statusDictOutput",
         "type": "object"
       }
     },
@@ -1067,14 +969,12 @@
                   }
                 ],
                 "default": null,
-                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived",
-                "title": "Given"
+                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived"
               },
               "path": {
                 "default": "",
                 "description": "path into the recorded payload, e.g. analytics.returns[-20:]",
                 "maxLength": 200,
-                "title": "Path",
                 "type": "string"
               },
               "ref": {
@@ -1088,8 +988,7 @@
                   }
                 ],
                 "default": null,
-                "description": "evidence id (ev_...) from this run",
-                "title": "Ref"
+                "description": "evidence id (ev_...) from this run"
               }
             },
             "title": "InputRef",
@@ -1110,7 +1009,6 @@
           },
           "performance_snapshot_id": {
             "maxLength": 200,
-            "title": "Performance Snapshot Id",
             "type": "string"
           },
           "returns": {
@@ -1129,13 +1027,11 @@
         "required": [
           "performance_snapshot_id"
         ],
-        "title": "get_performanceArguments",
         "type": "object"
       },
       "name": "get_performance",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_performanceDictOutput",
         "type": "object"
       }
     },
@@ -1146,20 +1042,17 @@
         "properties": {
           "portfolio_snapshot_id": {
             "maxLength": 200,
-            "title": "Portfolio Snapshot Id",
             "type": "string"
           }
         },
         "required": [
           "portfolio_snapshot_id"
         ],
-        "title": "get_portfolio_analyticsArguments",
         "type": "object"
       },
       "name": "get_portfolio_analytics",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_portfolio_analyticsDictOutput",
         "type": "object"
       }
     },
@@ -1174,13 +1067,11 @@
               "paper",
               "live"
             ],
-            "title": "Environment",
             "type": "string"
           },
           "session_date": {
             "description": "Session date YYYY-MM-DD (US/Eastern)",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-            "title": "Session Date",
             "type": "string"
           },
           "strategy_id": {
@@ -1188,20 +1079,17 @@
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "title": "Strategy Id",
             "type": "string"
           }
         },
         "required": [
           "session_date"
         ],
-        "title": "get_session_summaryArguments",
         "type": "object"
       },
       "name": "get_session_summary",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_session_summaryDictOutput",
         "type": "object"
       }
     },
@@ -1212,20 +1100,17 @@
         "properties": {
           "snapshot_id": {
             "maxLength": 200,
-            "title": "Snapshot Id",
             "type": "string"
           }
         },
         "required": [
           "snapshot_id"
         ],
-        "title": "get_snapshotArguments",
         "type": "object"
       },
       "name": "get_snapshot",
       "output_schema": {
         "additionalProperties": true,
-        "title": "get_snapshotDictOutput",
         "type": "object"
       }
     },
@@ -1238,7 +1123,6 @@
             "default": 10,
             "maximum": 25,
             "minimum": 1,
-            "title": "Limit",
             "type": "integer"
           },
           "status": {
@@ -1263,17 +1147,14 @@
               "type": "string"
             },
             "maxItems": 10,
-            "title": "Status",
             "type": "array"
           }
         },
-        "title": "list_experimentsArguments",
         "type": "object"
       },
       "name": "list_experiments",
       "output_schema": {
         "additionalProperties": true,
-        "title": "list_experimentsDictOutput",
         "type": "object"
       }
     },
@@ -1288,22 +1169,18 @@
               "paper",
               "live"
             ],
-            "title": "Environment",
             "type": "string"
           },
           "include_expired": {
             "default": false,
-            "title": "Include Expired",
             "type": "boolean"
           },
           "include_full": {
             "default": false,
-            "title": "Include Full",
             "type": "boolean"
           },
           "include_superseded": {
             "default": false,
-            "title": "Include Superseded",
             "type": "boolean"
           },
           "known_at": {
@@ -1316,14 +1193,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Known At"
+            "default": null
           },
           "limit": {
             "default": 10,
             "maximum": 25,
             "minimum": 1,
-            "title": "Limit",
             "type": "integer"
           },
           "session_date": {
@@ -1337,8 +1212,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill_name": {
             "anyOf": [
@@ -1350,15 +1224,13 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Skill Name"
+            "default": null
           },
           "strategy_id": {
             "default": "ALT-ORB-01",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "title": "Strategy Id",
             "type": "string"
           },
           "typed_output_type": {
@@ -1371,17 +1243,14 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Typed Output Type"
+            "default": null
           }
         },
-        "title": "list_intelligenceArguments",
         "type": "object"
       },
       "name": "list_intelligence",
       "output_schema": {
         "additionalProperties": true,
-        "title": "list_intelligenceDictOutput",
         "type": "object"
       }
     },
@@ -1396,19 +1265,16 @@
               "paper",
               "live"
             ],
-            "title": "Environment",
             "type": "string"
           },
           "include_payload": {
             "default": false,
-            "title": "Include Payload",
             "type": "boolean"
           },
           "limit": {
             "default": 10,
             "maximum": 25,
             "minimum": 1,
-            "title": "Limit",
             "type": "integer"
           },
           "session_date": {
@@ -1422,8 +1288,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "snapshot_type": {
             "enum": [
@@ -1441,7 +1306,6 @@
               "SIGNALS",
               "SKIP_REPLAY"
             ],
-            "title": "Snapshot Type",
             "type": "string"
           },
           "strategy_id": {
@@ -1456,20 +1320,17 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           }
         },
         "required": [
           "snapshot_type"
         ],
-        "title": "list_snapshotsArguments",
         "type": "object"
       },
       "name": "list_snapshots",
       "output_schema": {
         "additionalProperties": true,
-        "title": "list_snapshotsDictOutput",
         "type": "object"
       }
     },
@@ -1506,7 +1367,6 @@
                 "description": "What was checked (e.g. opening-gap sign)",
                 "maxLength": 300,
                 "minLength": 1,
-                "title": "Check",
                 "type": "string"
               },
               "grounded_in": {
@@ -1514,13 +1374,11 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "note": {
                 "default": "",
                 "maxLength": 1000,
-                "title": "Note",
                 "type": "string"
               },
               "outcome": {
@@ -1529,7 +1387,6 @@
                   "defect",
                   "not_checked"
                 ],
-                "title": "Outcome",
                 "type": "string"
               },
               "record_ids": {
@@ -1538,7 +1395,6 @@
                 },
                 "maxItems": 20,
                 "minItems": 1,
-                "title": "Record Ids",
                 "type": "array"
               }
             },
@@ -1558,7 +1414,6 @@
                 "description": "Plain-English answer for a non-quant reader",
                 "maxLength": 4000,
                 "minLength": 1,
-                "title": "Answer Text",
                 "type": "string"
               },
               "grounded_in": {
@@ -1569,7 +1424,6 @@
                 },
                 "maxItems": 50,
                 "minItems": 1,
-                "title": "Grounded In",
                 "type": "array"
               },
               "not_possible": {
@@ -1578,7 +1432,6 @@
                   "$ref": "#/$defs/CopilotNotPossible"
                 },
                 "maxItems": 10,
-                "title": "Not Possible",
                 "type": "array"
               },
               "proposals": {
@@ -1587,7 +1440,6 @@
                   "$ref": "#/$defs/CopilotProposal"
                 },
                 "maxItems": 3,
-                "title": "Proposals",
                 "type": "array"
               },
               "request_id": "<normalised>"
@@ -1606,7 +1458,6 @@
               "reason": {
                 "maxLength": 1000,
                 "minLength": 1,
-                "title": "Reason",
                 "type": "string"
               },
               "reason_code": {
@@ -1620,13 +1471,11 @@
                   "NO_DATA",
                   "OTHER"
                 ],
-                "title": "Reason Code",
                 "type": "string"
               },
               "request_fragment": {
                 "maxLength": 500,
                 "minLength": 1,
-                "title": "Request Fragment",
                 "type": "string"
               }
             },
@@ -1645,7 +1494,6 @@
               "experiment_id": {
                 "maxLength": 200,
                 "minLength": 1,
-                "title": "Experiment Id",
                 "type": "string"
               },
               "parameters": {
@@ -1676,13 +1524,11 @@
                 },
                 "maxProperties": 3,
                 "minProperties": 1,
-                "title": "Parameters",
                 "type": "object"
               },
               "rationale": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Rationale",
                 "type": "string"
               }
             },
@@ -1701,20 +1547,17 @@
               "check": {
                 "maxLength": 300,
                 "minLength": 1,
-                "title": "Check",
                 "type": "string"
               },
               "expected": {
                 "maxLength": 1000,
                 "minLength": 1,
-                "title": "Expected",
                 "type": "string"
               },
               "fix_area": {
                 "default": "",
                 "description": "Suggested code / data area to fix",
                 "maxLength": 300,
-                "title": "Fix Area",
                 "type": "string"
               },
               "grounded_in": {
@@ -1722,13 +1565,11 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "observed": {
                 "maxLength": 1000,
                 "minLength": 1,
-                "title": "Observed",
                 "type": "string"
               },
               "record_ids": {
@@ -1737,7 +1578,6 @@
                 },
                 "maxItems": 20,
                 "minItems": 1,
-                "title": "Record Ids",
                 "type": "array"
               },
               "severity": {
@@ -1747,13 +1587,11 @@
                   "medium",
                   "low"
                 ],
-                "title": "Severity",
                 "type": "string"
               },
               "statement": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Statement",
                 "type": "string"
               }
             },
@@ -1780,27 +1618,23 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Experiment Id"
+                "default": null
               },
               "grounded_in": {
                 "items": {
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "statement": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Statement",
                 "type": "string"
               },
               "test_plan": {
                 "default": "",
                 "maxLength": 2000,
-                "title": "Test Plan",
                 "type": "string"
               }
             },
@@ -1818,7 +1652,6 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "kind": {
@@ -1827,13 +1660,11 @@
                   "observation",
                   "inference"
                 ],
-                "title": "Kind",
                 "type": "string"
               },
               "statement": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Statement",
                 "type": "string"
               }
             },
@@ -1852,13 +1683,11 @@
                   "entered",
                   "skipped"
                 ],
-                "title": "Action",
                 "type": "string"
               },
               "entry_reason": {
                 "default": "",
                 "maxLength": 1000,
-                "title": "Entry Reason",
                 "type": "string"
               },
               "exit_reason": {
@@ -1877,13 +1706,11 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Exit Reason"
+                "default": null
               },
               "explanation": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Explanation",
                 "type": "string"
               },
               "grounded_in": {
@@ -1891,7 +1718,6 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "pnl": {
@@ -1903,18 +1729,15 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Pnl"
+                "default": null
               },
               "skip_reason": {
                 "default": "",
                 "maxLength": 1000,
-                "title": "Skip Reason",
                 "type": "string"
               },
               "symbol": {
                 "pattern": "^[A-Z][A-Z0-9.]{0,9}$",
-                "title": "Symbol",
                 "type": "string"
               },
               "tier": {
@@ -1931,8 +1754,7 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Tier"
+                "default": null
               }
             },
             "required": [
@@ -1961,7 +1783,6 @@
               "$ref": "#/$defs/AuditCheck"
             },
             "maxItems": 60,
-            "title": "Checks",
             "type": "array"
           },
           "copilot_answer": {
@@ -1980,7 +1801,6 @@
               "$ref": "#/$defs/Defect"
             },
             "maxItems": 30,
-            "title": "Defects",
             "type": "array"
           },
           "disagreements": {
@@ -1988,7 +1808,6 @@
               "$ref": "#/$defs/Observation"
             },
             "maxItems": 20,
-            "title": "Disagreements",
             "type": "array"
           },
           "evidence_ids": {
@@ -1998,7 +1817,6 @@
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Evidence Ids",
             "type": "array"
           },
           "hypotheses": {
@@ -2006,7 +1824,6 @@
               "$ref": "#/$defs/Hypothesis"
             },
             "maxItems": 20,
-            "title": "Hypotheses",
             "type": "array"
           },
           "input_snapshot_ids": {
@@ -2014,7 +1831,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Input Snapshot Ids",
             "type": "array"
           },
           "limitations": {
@@ -2022,7 +1838,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Limitations",
             "type": "array"
           },
           "observations": {
@@ -2030,7 +1845,6 @@
               "$ref": "#/$defs/Observation"
             },
             "maxItems": 50,
-            "title": "Observations",
             "type": "array"
           },
           "open_questions": {
@@ -2038,7 +1852,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Open Questions",
             "type": "array"
           },
           "reviewed_record_ids": {
@@ -2046,7 +1859,6 @@
               "type": "string"
             },
             "maxItems": 100,
-            "title": "Reviewed Record Ids",
             "type": "array"
           },
           "session_date": {
@@ -2060,8 +1872,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill_name": {
             "anyOf": [
@@ -2085,8 +1896,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Skill Name"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2100,13 +1910,11 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "summary": {
             "maxLength": 4000,
             "minLength": 1,
-            "title": "Summary",
             "type": "string"
           },
           "trade_explanations": {
@@ -2114,28 +1922,24 @@
               "$ref": "#/$defs/TradeExplanation"
             },
             "maxItems": 60,
-            "title": "Trade Explanations",
             "type": "array"
           },
           "valid_days": {
             "default": 30,
             "maximum": 365,
             "minimum": 1,
-            "title": "Valid Days",
             "type": "integer"
           }
         },
         "required": [
           "summary"
         ],
-        "title": "publish_advisory_analysisArguments",
         "type": "object"
       },
       "name": "publish_advisory_analysis",
       "output_schema": {
         "properties": {
           "created": {
-            "title": "Created",
             "type": "boolean"
           },
           "environment": {
@@ -2147,8 +1951,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Environment"
+            "default": null
           },
           "explanation_coverage": {
             "anyOf": [
@@ -2160,15 +1963,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Explanation Coverage"
+            "default": null
           },
           "id": {
-            "title": "Id",
             "type": "string"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "session_date": {
@@ -2180,8 +1980,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill_name": {
             "anyOf": [
@@ -2192,8 +1991,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Skill Name"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2204,8 +2002,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "typed_output_type": {
             "anyOf": [
@@ -2216,8 +2013,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Typed Output Type"
+            "default": null
           }
         },
         "required": [
@@ -2237,7 +2033,6 @@
           "analytics_evidence_id": {
             "description": "evidence_id of a get_execution_analytics result",
             "maxLength": 80,
-            "title": "Analytics Evidence Id",
             "type": "string"
           },
           "evidence_ids": {
@@ -2247,7 +2042,6 @@
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Evidence Ids",
             "type": "array"
           },
           "input_snapshot_ids": {
@@ -2255,7 +2049,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Input Snapshot Ids",
             "type": "array"
           },
           "limitations": {
@@ -2263,7 +2056,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Limitations",
             "type": "array"
           },
           "session_date": {
@@ -2277,8 +2069,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2292,13 +2083,11 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "summary": {
             "maxLength": 4000,
             "minLength": 1,
-            "title": "Summary",
             "type": "string"
           }
         },
@@ -2306,14 +2095,12 @@
           "summary",
           "analytics_evidence_id"
         ],
-        "title": "publish_execution_analysisArguments",
         "type": "object"
       },
       "name": "publish_execution_analysis",
       "output_schema": {
         "properties": {
           "created": {
-            "title": "Created",
             "type": "boolean"
           },
           "environment": {
@@ -2325,8 +2112,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Environment"
+            "default": null
           },
           "explanation_coverage": {
             "anyOf": [
@@ -2338,15 +2124,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Explanation Coverage"
+            "default": null
           },
           "id": {
-            "title": "Id",
             "type": "string"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "session_date": {
@@ -2358,8 +2141,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill_name": {
             "anyOf": [
@@ -2370,8 +2152,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Skill Name"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2382,8 +2163,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "typed_output_type": {
             "anyOf": [
@@ -2394,8 +2174,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Typed Output Type"
+            "default": null
           }
         },
         "required": [
@@ -2432,14 +2211,12 @@
                   }
                 ],
                 "default": null,
-                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived",
-                "title": "Given"
+                "description": "Agent-supplied literal; recorded from=given and flagged, never as derived"
               },
               "path": {
                 "default": "",
                 "description": "path into the recorded payload, e.g. analytics.returns[-20:]",
                 "maxLength": 200,
-                "title": "Path",
                 "type": "string"
               },
               "ref": {
@@ -2453,8 +2230,7 @@
                   }
                 ],
                 "default": null,
-                "description": "evidence id (ev_...) from this run",
-                "title": "Ref"
+                "description": "evidence id (ev_...) from this run"
               }
             },
             "title": "InputRef",
@@ -2471,15 +2247,13 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Acceptance Met"
+            "default": null
           },
           "additional_limitations": {
             "items": {
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Additional Limitations",
             "type": "array"
           },
           "baseline_metrics": {
@@ -2488,7 +2262,6 @@
             },
             "description": "metric name -> {\"ref\": \"ev_...\", \"path\": \"payload.returns[-20:]\"} resolved server-side from this run's evidence ledger; {\"given\": [...]} is accepted but recorded from=given and flagged as NOT derived",
             "maxProperties": 50,
-            "title": "Baseline Metrics",
             "type": "object"
           },
           "evidence_ids": {
@@ -2499,27 +2272,22 @@
             },
             "maxItems": 50,
             "minItems": 1,
-            "title": "Evidence Ids",
             "type": "array"
           },
           "experiment_id": {
             "maxLength": 200,
-            "title": "Experiment Id",
             "type": "string"
           },
           "is_bar_modeled": {
             "default": true,
-            "title": "Is Bar Modeled",
             "type": "boolean"
           },
           "out_of_sample": {
             "default": true,
-            "title": "Out Of Sample",
             "type": "boolean"
           },
           "sample_size": {
             "minimum": 0,
-            "title": "Sample Size",
             "type": "integer"
           },
           "source_type": {
@@ -2529,7 +2297,6 @@
               "SHADOW_SIMULATION",
               "PAPER_ACTUAL"
             ],
-            "title": "Source Type",
             "type": "string"
           },
           "variant_metrics": {
@@ -2538,7 +2305,6 @@
             },
             "description": "metric name -> reference",
             "maxProperties": 50,
-            "title": "Variant Metrics",
             "type": "object"
           }
         },
@@ -2549,7 +2315,6 @@
           "sample_size",
           "evidence_ids"
         ],
-        "title": "publish_experiment_resultArguments",
         "type": "object"
       },
       "name": "publish_experiment_result",
@@ -2557,19 +2322,15 @@
         "properties": {
           "comparison": {
             "additionalProperties": true,
-            "title": "Comparison",
             "type": "object"
           },
           "created": {
-            "title": "Created",
             "type": "boolean"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "result_id": {
-            "title": "Result Id",
             "type": "string"
           }
         },
@@ -2599,27 +2360,23 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Experiment Id"
+                "default": null
               },
               "grounded_in": {
                 "items": {
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "statement": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Statement",
                 "type": "string"
               },
               "test_plan": {
                 "default": "",
                 "maxLength": 2000,
-                "title": "Test Plan",
                 "type": "string"
               }
             },
@@ -2637,7 +2394,6 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "kind": {
@@ -2646,13 +2402,11 @@
                   "observation",
                   "inference"
                 ],
-                "title": "Kind",
                 "type": "string"
               },
               "statement": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Statement",
                 "type": "string"
               }
             },
@@ -2671,13 +2425,11 @@
                   "entered",
                   "skipped"
                 ],
-                "title": "Action",
                 "type": "string"
               },
               "entry_reason": {
                 "default": "",
                 "maxLength": 1000,
-                "title": "Entry Reason",
                 "type": "string"
               },
               "exit_reason": {
@@ -2696,13 +2448,11 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Exit Reason"
+                "default": null
               },
               "explanation": {
                 "maxLength": 2000,
                 "minLength": 1,
-                "title": "Explanation",
                 "type": "string"
               },
               "grounded_in": {
@@ -2710,7 +2460,6 @@
                   "type": "string"
                 },
                 "maxItems": 50,
-                "title": "Grounded In",
                 "type": "array"
               },
               "pnl": {
@@ -2722,18 +2471,15 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Pnl"
+                "default": null
               },
               "skip_reason": {
                 "default": "",
                 "maxLength": 1000,
-                "title": "Skip Reason",
                 "type": "string"
               },
               "symbol": {
                 "pattern": "^[A-Z][A-Z0-9.]{0,9}$",
-                "title": "Symbol",
                 "type": "string"
               },
               "tier": {
@@ -2750,8 +2496,7 @@
                     "type": "null"
                   }
                 ],
-                "default": null,
-                "title": "Tier"
+                "default": null
               }
             },
             "required": [
@@ -2769,7 +2514,6 @@
               "$ref": "#/$defs/Observation"
             },
             "maxItems": 20,
-            "title": "Disagreements",
             "type": "array"
           },
           "evidence_ids": {
@@ -2779,7 +2523,6 @@
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Evidence Ids",
             "type": "array"
           },
           "hypotheses": {
@@ -2787,7 +2530,6 @@
               "$ref": "#/$defs/Hypothesis"
             },
             "maxItems": 20,
-            "title": "Hypotheses",
             "type": "array"
           },
           "input_snapshot_ids": {
@@ -2795,7 +2537,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Input Snapshot Ids",
             "type": "array"
           },
           "limitations": {
@@ -2803,7 +2544,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Limitations",
             "type": "array"
           },
           "observations": {
@@ -2811,7 +2551,6 @@
               "$ref": "#/$defs/Observation"
             },
             "maxItems": 50,
-            "title": "Observations",
             "type": "array"
           },
           "open_questions": {
@@ -2819,7 +2558,6 @@
               "type": "string"
             },
             "maxItems": 20,
-            "title": "Open Questions",
             "type": "array"
           },
           "reviewed_record_ids": {
@@ -2827,7 +2565,6 @@
               "type": "string"
             },
             "maxItems": 100,
-            "title": "Reviewed Record Ids",
             "type": "array"
           },
           "session_date": {
@@ -2841,8 +2578,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2856,13 +2592,11 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "summary": {
             "maxLength": 4000,
             "minLength": 1,
-            "title": "Summary",
             "type": "string"
           },
           "trade_explanations": {
@@ -2870,21 +2604,18 @@
               "$ref": "#/$defs/TradeExplanation"
             },
             "maxItems": 60,
-            "title": "Trade Explanations",
             "type": "array"
           }
         },
         "required": [
           "summary"
         ],
-        "title": "publish_session_debriefArguments",
         "type": "object"
       },
       "name": "publish_session_debrief",
       "output_schema": {
         "properties": {
           "created": {
-            "title": "Created",
             "type": "boolean"
           },
           "environment": {
@@ -2896,8 +2627,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Environment"
+            "default": null
           },
           "explanation_coverage": {
             "anyOf": [
@@ -2909,15 +2639,12 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Explanation Coverage"
+            "default": null
           },
           "id": {
-            "title": "Id",
             "type": "string"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "session_date": {
@@ -2929,8 +2656,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Session Date"
+            "default": null
           },
           "skill_name": {
             "anyOf": [
@@ -2941,8 +2667,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Skill Name"
+            "default": null
           },
           "strategy_id": {
             "anyOf": [
@@ -2953,8 +2678,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Strategy Id"
+            "default": null
           },
           "typed_output_type": {
             "anyOf": [
@@ -2965,8 +2689,7 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Typed Output Type"
+            "default": null
           }
         },
         "required": [
@@ -2991,13 +2714,11 @@
             },
             "maxItems": 50,
             "minItems": 1,
-            "title": "Evidence Ids",
             "type": "array"
           },
           "reason": {
             "maxLength": 1000,
             "minLength": 1,
-            "title": "Reason",
             "type": "string"
           }
         },
@@ -3005,7 +2726,6 @@
           "reason",
           "evidence_ids"
         ],
-        "title": "report_no_opArguments",
         "type": "object"
       },
       "name": "report_no_op",
@@ -3013,15 +2733,12 @@
         "properties": {
           "outcome": {
             "default": "no_op",
-            "title": "Outcome",
             "type": "string"
           },
           "producer_run_id": {
-            "title": "Producer Run Id",
             "type": "string"
           },
           "recorded": {
-            "title": "Recorded",
             "type": "boolean"
           }
         },

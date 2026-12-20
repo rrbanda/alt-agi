@@ -20,8 +20,8 @@ def test_openapi_schema_golden():
 def test_mcp_tool_catalogue_golden():
     tools = asyncio.run(mcp.list_tools())
     catalogue = [
-        {"name": t.name, "description": t.description, "input_schema": t.inputSchema,
-         "output_schema": getattr(t, "outputSchema", None),
+        {"name": t.name, "description": t.description, "input_schema": t.input_schema,
+         "output_schema": t.output_schema,
          "annotations": t.annotations.model_dump(mode="json", exclude_none=True) if t.annotations else None}
         for t in sorted(tools, key=lambda t: t.name)
     ]

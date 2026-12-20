@@ -138,8 +138,8 @@ alt_agi/
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
-│   ├── server.py         # facade: FastMCP instance + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
-│   ├── core.py           # FastMCP instance (AltAgiMCP: failed calls → tool-failure ledger), in-process REST, refusal → tool error
+│   ├── server.py         # facade: MCPServer instance (MCP SDK 2.x, protocol 2026-07-28 + legacy handshake) + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
+│   ├── core.py           # MCPServer instance (AltAgiMCP: failed calls → tool-failure ledger), in-process REST, refusal → tool error
 │   ├── models.py         # typed tool inputs / outputs (schemas frozen by tests/golden)
 │   ├── read_tools.py     # read tools — thin wrappers delegating to agent_tier read_*
 │   ├── research_tools.py # read tools — value checks, calc, experiments, market data

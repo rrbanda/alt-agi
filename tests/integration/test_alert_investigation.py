@@ -102,12 +102,12 @@ async def test_alertmanager_ingest_forwards_a_new_critical_alert(db, client, bri
 async def test_event_run_any_day_subject_required_and_verified(db):
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("begin_run", {"skill": "alert-investigation", "session_date": "2026-12-19"})
-        assert res.isError and "needs subject" in res.content[0].text
+        assert res.is_error and "needs subject" in res.content[0].text
         res = await sess.call_tool(
             "begin_run", {"skill": "alert-investigation", "session_date": "2026-12-19", "subject": "alertmanager:f1"}
         )
-        assert not res.isError, res.content  # a Saturday: event skills run any day
-        ops = (await sess.call_tool("get_ops_status", {})).structuredContent["evidence_id"]
+        assert not res.is_error, res.content  # a Saturday: event skills run any day
+        ops = (await sess.call_tool("get_ops_status", {})).structured_content["evidence_id"]
         pub = await sess.call_tool(
             "publish_advisory_analysis",
             {
@@ -116,17 +116,17 @@ async def test_event_run_any_day_subject_required_and_verified(db):
                 "evidence_ids": [ops],
             },
         )
-        assert not pub.isError, pub.content
-        end = (await sess.call_tool("end_run", {})).structuredContent
+        assert not pub.is_error, pub.content
+        end = (await sess.call_tool("end_run", {})).structured_content
         assert end["verified"] is True
         again = await sess.call_tool(
             "begin_run", {"skill": "alert-investigation", "session_date": "2026-12-19", "subject": "alertmanager:f1"}
         )
-        assert again.isError and "duplicate" in again.content[0].text
+        assert again.is_error and "duplicate" in again.content[0].text
         other = await sess.call_tool(
             "begin_run", {"skill": "alert-investigation", "session_date": "2026-12-19", "subject": "alertmanager:f2"}
         )
-        assert not other.isError  # another alert is not a duplicate
+        assert not other.is_error  # another alert is not a duplicate
 
 
 # ── infra/domain boundary: Hermes never investigates infrastructure alerts ─────

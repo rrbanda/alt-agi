@@ -61,11 +61,11 @@ async def test_intraday_tool_defaults_to_the_run_session_and_is_public_evidence(
         res = await sess.call_tool(
             "get_market_data", {"kind": "intraday", "symbols": ["SPY"], "session_date": "2026-12-18"}
         )
-        assert not res.isError, res.content
-        data = res.structuredContent
+        assert not res.is_error, res.content
+        data = res.structured_content
         assert data["bar_count"] == 2 and data["evidence_id"].startswith("ev_")
         bad = await sess.call_tool("get_market_data", {"kind": "intraday", "symbols": ["SPY", "QQQ"]})
-        assert bad.isError and "exactly one symbol" in bad.content[0].text
+        assert bad.is_error and "exactly one symbol" in bad.content[0].text
     from alt_agi.agent_tier.evidence import run_exposure
 
     assert (await run_exposure(run_id)).read_non_public is False
@@ -84,7 +84,7 @@ async def test_event_calendar_and_eligibility_kinds_reach_their_endpoints(db, mo
     async with mcp_session(HERMES_TOK) as sess:
         for kind in ("event-calendar", "eligibility"):
             res = await sess.call_tool("get_market_data", {"kind": kind})
-            assert not res.isError, res.content
+            assert not res.is_error, res.content
     assert [c[0] for c in calls] == ["/v1/market-data/event-calendar", "/v1/market-data/eligibility"]
     assert all(c[1]["session_date"] == "2026-12-15" for c in calls)  # the run's session by default
 
@@ -93,8 +93,8 @@ async def test_get_ops_status_is_recorded_and_public_without_env_alerts(db, clie
     run_id = await _activate(skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("get_ops_status", {})
-        assert not res.isError, res.content
-        data = res.structuredContent
+        assert not res.is_error, res.content
+        data = res.structured_content
         assert set(data) >= {"pipeline", "freshness", "alerts_firing", "evidence_id"}
         assert data["freshness"]["session_date"] == "2026-12-15"
     from alt_agi.agent_tier.evidence import run_exposure

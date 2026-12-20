@@ -105,15 +105,15 @@ async def test_audit_publishes_defects_grounded_in_record_reads(db, client):
     await _seed_regime(client)
     run_id = await _activate("agr_audit0000001", skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit of the regime record: one defect.",
             "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev]}],
             "defects": [_defect(statement="Opening gap -0.42% is negative although prior close 601.25 is "
                                           "below the open", expected="a positive gap", observed="-0.42%",
                                 grounded_in=[ev])]})
-        assert not res.isError, res.content
-        out = res.structuredContent
+        assert not res.is_error, res.content
+        out = res.structured_content
     assert out["environment"] == "public" and out["skill_name"] == "pipeline-audit"
     rec = (await client.get(f"/v1/intelligence/{out['id']}", headers=H(READ_TOK))).json()
     assert rec["typed_output"]["analysis_kind"] == "PIPELINE_AUDIT"
@@ -128,29 +128,29 @@ async def test_audit_refuses_unread_records_ungrounded_numbers_and_wrong_kind(db
     await _activate("agr_audit0000002", skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
         ev_list = (await sess.call_tool("list_intelligence", {
-            "session_date": SESSION, "skill_name": "market-regime", "include_expired": True})).structuredContent[
+            "session_date": SESSION, "skill_name": "market-regime", "include_expired": True})).structured_content[
             "evidence_id"]
         # judged a record without reading it in full
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit.", "checks": [{"check": "gap", "record_ids": [REC], "outcome": "pass",
                                              "grounded_in": [ev_list]}]})
-        assert res.isError and "must be read in this run" in res.content[0].text
-        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        assert res.is_error and "must be read in this run" in res.content[0].text
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
         # a number that is not in the cited evidence
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit.", "checks": [{"check": "gap", "record_ids": [REC], "outcome": "defect",
                                              "grounded_in": [ev]}],
             "defects": [_defect(observed="gap of 9.99%", grounded_in=[ev])]})
-        assert res.isError and "9.99" in res.content[0].text
+        assert res.is_error and "9.99" in res.content[0].text
         # a performed check without evidence
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit.", "checks": [{"check": "gap", "record_ids": [REC], "outcome": "pass"}]})
-        assert res.isError and "empty grounded_in" in res.content[0].text
+        assert res.is_error and "empty grounded_in" in res.content[0].text
     await AgentRunRepo(db).finish("agr_audit0000002", status="completed")
     await _activate("agr_audit0000003", skill="regime-review")
     async with mcp_session(HERMES_TOK) as sess:
         res = await sess.call_tool("publish_advisory_analysis", {"summary": "x", "defects": [_defect()]})
-        assert res.isError and "only accepted for the audit kinds PIPELINE_AUDIT / PREMARKET_CHECK" in res.content[0].text
+        assert res.is_error and "only accepted for the audit kinds PIPELINE_AUDIT / PREMARKET_CHECK" in res.content[0].text
 
 
 async def test_list_intelligence_include_superseded_passthrough(db, client):
@@ -161,8 +161,8 @@ async def test_list_intelligence_include_superseded_passthrough(db, client):
     await _activate("agr_audit0000004", skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
         args = {"session_date": SESSION, "skill_name": "market-regime", "include_expired": True}
-        cur = (await sess.call_tool("list_intelligence", args)).structuredContent
-        both = (await sess.call_tool("list_intelligence", {**args, "include_superseded": True})).structuredContent
+        cur = (await sess.call_tool("list_intelligence", args)).structured_content
+        both = (await sess.call_tool("list_intelligence", {**args, "include_superseded": True})).structured_content
     assert [i["intelligence_id"] for i in cur["items"]] == [f"{REC}-open"]
     assert {i["intelligence_id"] for i in both["items"]} == {REC, f"{REC}-open"}
 
@@ -173,12 +173,12 @@ async def test_audit_no_op_needs_all_six_zero_reads(db, client):
               "eligibility"]
     async with mcp_session(HERMES_TOK) as sess:
         ids = [(await sess.call_tool("list_intelligence", {
-            "session_date": SESSION, "skill_name": s, "include_expired": True})).structuredContent["evidence_id"]
+            "session_date": SESSION, "skill_name": s, "include_expired": True})).structured_content["evidence_id"]
             for s in skills]
         res = await sess.call_tool("report_no_op", {"reason": "nothing", "evidence_ids": ids[:5]})
-        assert res.isError and "eligibility" in res.content[0].text
+        assert res.is_error and "eligibility" in res.content[0].text
         res = await sess.call_tool("report_no_op", {"reason": "no deterministic records", "evidence_ids": ids})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
     assert (await AgentRunRepo(db).get(run_id))["outcome"] == "no_op"
 
 
@@ -245,8 +245,8 @@ async def test_mixed_audit_only_public_defect_escalates_and_body_leaks_no_paper_
     assert r.status_code == 201, r.text
     run_id = await _activate("agr_mixaudit00001", skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
-        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
-        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structuredContent[
+        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
+        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structured_content[
             "evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit of regime and ranking: two defects.",
@@ -259,8 +259,8 @@ async def test_mixed_audit_only_public_defect_escalates_and_body_leaks_no_paper_
                 _defect(statement="Ranking top score 77.31 exceeds the configured cap", record_ids=[paper_rec],
                         check="ranking score bound", expected="a capped score", observed="77.31",
                         fix_area="analytics/ranking.py", grounded_in=[ev_pap])]})
-        assert not res.isError, res.content
-        out = res.structuredContent
+        assert not res.is_error, res.content
+        out = res.structured_content
     assert out["environment"] == "paper"                     # record-level scope stays conservative
     envs = {f["details"]["record_ids"][0]: f["environment"] for f in await AgentFindingsRepo(db).list(kind="defect")}
     assert envs == {REC: "public", paper_rec: "paper"}
@@ -291,8 +291,8 @@ async def _mixed_audit_defect(db, client, run_id: str, **regime_defect) -> list[
     assert r.status_code == 201, r.text
     await _activate(run_id, skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
-        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
-        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structuredContent[
+        ev_pub = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
+        ev_pap = (await sess.call_tool("get_intelligence", {"intelligence_id": paper_rec})).structured_content[
             "evidence_id"]
         defect = _defect(statement="Opening gap sign is wrong", expected="a positive gap",
                          observed="a negative gap", grounded_in=[ev_pub])
@@ -304,7 +304,7 @@ async def _mixed_audit_defect(db, client, run_id: str, **regime_defect) -> list[
                        {"check": "ranking read", "record_ids": [paper_rec], "outcome": "pass",
                         "grounded_in": [ev_pap]}],
             "defects": [defect]})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
     service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
     return await AgentFindingsRepo(db).list(kind="defect")
@@ -336,13 +336,13 @@ async def test_pure_public_audit_run_renders_agent_text(db, client):
     await _seed_regime(client)
     run_id = await _activate("agr_purepublic01", skill="pipeline-audit")
     async with mcp_session(HERMES_TOK) as sess:
-        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structuredContent["evidence_id"]
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
         res = await sess.call_tool("publish_advisory_analysis", {
             "summary": "Audit of the regime record.",
             "checks": [{"check": "opening-gap sign", "record_ids": [REC], "outcome": "defect", "grounded_in": [ev]}],
             "defects": [_defect(statement="Opening gap sign is wrong", expected="a positive gap",
                                 observed="a negative gap", grounded_in=[ev])]})
-        assert not res.isError, res.content
+        assert not res.is_error, res.content
     service.state().active = None
     await AgentRunRepo(db).finish(run_id, status="completed", verified=True)
     [item] = (await client.get("/v1/agent/findings/escalations", headers=H(FILER_TOK))).json()["items"]
