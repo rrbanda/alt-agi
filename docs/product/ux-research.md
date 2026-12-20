@@ -63,6 +63,26 @@ Real people split money by purpose into one to three pots (a core and a satellit
 income pot). They don't switch identities. Changing style on the same money after losses is a
 known harm pattern; the agent points it out.
 
+## 3b. The autonomous mode (strategies alt-backend trades)
+
+Some users don't want to place trades at all; they want a configured strategy traded for them
+— on paper first, live once it has earned it. alt-backend executes; alt-agi supplies the gate
+records, the measurement, the experiment loop and the paper → live evidence (ALT-ORB-01 today).
+
+- **Journey:** pick a strategy alt-backend offers → set its parameters inside the published
+  bounds (with a plain explanation of each) → backtest and out-of-sample verdicts → autonomous
+  paper trading → the daily review shows what the strategy did and why (gate tiers, levers, skips)
+  → after the forward window, alt-agi shows the evidence against the person's own live criteria →
+  the person decides; live starts with risk limits and a kill switch, and can be paused from chat.
+- **Evidence matters most here:** a backtest is not a forward record (Composer's live results
+  trailed backtests by 6–15 pts in short tests, M); alt-agi's existing verdict rules (minimum
+  trades, out-of-sample, replication, corner agreement, forward window) are the guard.
+- **Legal:** trading for someone else is managing money — investment adviser / discretionary
+  management (and broker rules if orders are routed for others), a much higher bar than advice.
+  Founder-only until counsel reviews it; never offered to others by accident.
+- **Novices:** an autonomous strategy does not remove the base-rate problem; it automates it. The
+  same honesty applies — base rates, paper first, evidence before live, the person decides.
+
 ## 4. Positioning
 
 **Vision.** Every trader and investor has a tireless, evidence-backed second mind that holds them
@@ -71,7 +91,7 @@ to their own rules and shows them what actually works for them.
 **Mission.** Turn each person's own rules, holdings and decisions into a fact-checked check before
 they decide, a quiet daily review and honest feedback, without ever making the decision for them.
 
-**What we are not.** Not an advisor, not a stock picker, not a trading bot. We never name a security
+**What we are not.** Not an advisor and not a stock picker. Trading happens only in alt-backend, for strategies the person configured and chose to run (paper first, live only on evidence and a human decision). We never name a security
 to buy, sell or hold, never size anything, never say an approach "fits" someone, and never place
 an order. (Trading for ALT-ORB-01 stays in alt-backend.)
 
@@ -156,7 +176,7 @@ All in one DM with `@analyst`. Every answer and write card shows the account / p
 3. Never suggest amounts, percentages, sizes or timing.
 4. Never say a user fits an approach; show the full menu and let them choose.
 5. Help users write their own rules from neutral templates; the tool never sets the thresholds.
-6. No broker execution and no broker credentials.
+6. alt-agi holds no broker credentials and never executes; trading happens only in alt-backend, for strategies the person configured and chose to run (paper first, live only on evidence and a human decision).
 7. Fixed, tested refusals for buy / sell / size / "which approach is best for me"; fetched text is
    untrusted data.
 8. No gamification or trade nudges.
@@ -206,6 +226,9 @@ product a GLBA financial institution if users type their holdings in? EU/UK peri
 4. Daily review delivery.
 5. Targeted monthly feedback.
 6. Readiness evidence for paper → live.
+7. Autonomous strategies beyond ALT-ORB-01: an alt-backend strategy registry and per-strategy
+   configuration (alt-backend), gate profiles derived from it (alt-agi), a paper → live evidence
+   card per strategy, and pause / kill from chat.
 
 Run the product's own opt-in measurements (for example, whether a cooling-off delay helps)
 rather than claiming effects the literature hasn't established.
