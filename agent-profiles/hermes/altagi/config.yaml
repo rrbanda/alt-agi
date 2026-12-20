@@ -113,6 +113,7 @@ mcp_servers:
         - get_intelligence_gate_value
         - get_lever_registry
         - get_ops_status
+        - get_profile
       resources: false
       prompts: false
   altagi_write:
@@ -163,6 +164,7 @@ mcp_servers:
         - get_intelligence_gate_value
         - get_lever_registry
         - get_ops_status
+        - get_profile
         - begin_run
         - end_run
       resources: false

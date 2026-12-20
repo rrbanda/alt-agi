@@ -75,11 +75,6 @@ These limits protect Yahoo, SEC and other providers from bursts that get the hos
 | `ALT_AGI_RATE_LIMIT_COPILOT` | `str` | `10/hour` | Accepted `POST /v1/copilot/requests` per principal (each starts an LLM agent run). |
 | `ALT_AGI_CATALYST_VETO_SYMBOL_BUDGET` | `int` | `300` | `GET /v1/market-data/catalyst-vetoes`: symbols (not requests) per principal per window; 429 beyond. |
 | `ALT_AGI_CATALYST_VETO_BUDGET_WINDOW_SECONDS` | `int` | `60` | Window of the catalyst-veto symbol budget. |
-| `ALT_AGI_PAPER_ACCOUNT_STRATEGY_ID` | `str` | `""` | The advise profile (never ALT-ORB-01) whose equity book the 16:02 ET job reads from a read-only Alpaca paper account. Empty disables the import. | Set together with the three Alpaca values below. |
-| `ALT_AGI_ALPACA_API_KEY` | `SecretStr` | `""` (secret) | Alpaca paper API key for that read-only import (GET account, positions, fills; no order endpoint is ever called). | Paper keys only; never the ORB worker's account. |
-| `ALT_AGI_ALPACA_API_SECRET` | `SecretStr` | `""` (secret) | Alpaca paper API secret for the same import. | |
-| `ALT_AGI_ALPACA_BASE_URL` | `str` | `https://paper-api.alpaca.markets` | Alpaca API host; any host other than the paper host is refused before a request. | Leave the default. |
-| `ALT_AGI_ALPACA_EXPECTED_ACCOUNT_NUMBER` | `str` | `""` | The only paper account number the import accepts; empty keeps the import off, a different account is refused (it guards against reading the ORB worker's account). | The persona's own paper account number. |
 
 When a limit is exceeded the response is `429` with a `Retry-After` header.
 

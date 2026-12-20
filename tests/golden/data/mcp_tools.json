@@ -23,6 +23,7 @@
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
+    "get_profile",
     "begin_run",
     "end_run"
   ],
@@ -1058,6 +1059,47 @@
     },
     {
       "annotations": null,
+      "description": "One persona profile (who the strategy_id is, its template and its rules) and, for an advisory profile, that session's deterministic ProfileCheck: every rule and open idea evaluated against the book and public facts (status ok | attention | breach | unknown, the values and sources used, data gaps). Omit strategy_id to read the active run's profile. Cite the evidence_id when you explain a result.",
+      "input_schema": {
+        "properties": {
+          "session_date": {
+            "anyOf": [
+              {
+                "description": "Session date YYYY-MM-DD (US/Eastern)",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_profile",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "Session overview for one date: which skills produced records, their status and summaries.",
       "input_schema": {
         "properties": {
@@ -1307,7 +1349,8 @@
               "SKIP_REPLAY",
               "EQUITY_BOOK",
               "PROFILE_DECISION",
-              "PROFILE_OUTCOME"
+              "PROFILE_OUTCOME",
+              "PROFILE_IDEA"
             ],
             "type": "string"
           },
@@ -1358,27 +1401,8 @@
               "PREMARKET_CHECK",
               "WEEKLY_REVIEW",
               "CHAT_NOTE",
-              "PROFILE_NOTE",
-              "PROFILE_ANSWER",
-              "SESSION_PLAN",
-              "SESSION_REVIEW",
-              "IDEA_REVIEW",
-              "BOOK_REVIEW",
-              "EXIT_REVIEW",
-              "EVENT_BRIEF",
-              "SHORT_THESIS",
-              "COVER_REVIEW",
-              "FUTURES_SESSION_BRIEF",
-              "FUTURES_SESSION_REVIEW",
-              "STRUCTURE_REVIEW",
-              "CYCLE_REVIEW",
-              "THESIS_REVIEW",
-              "HOLDINGS_REVIEW",
-              "INCOME_REVIEW",
-              "REBALANCE_NOTE",
-              "ALLOCATION_REVIEW",
-              "PLAN_CHECK",
-              "HOUSEHOLD_REVIEW"
+              "PROFILE_REVIEW",
+              "PROFILE_ANSWER"
             ],
             "title": "AdvisoryKind",
             "type": "string"

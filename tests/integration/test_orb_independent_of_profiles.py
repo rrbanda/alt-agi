@@ -67,7 +67,8 @@ async def test_orb_on_demand_run_starts_without_the_table(db, client, monkeypatc
     assert r.status_code == 202, r.text
 
 
-async def test_builtin_profiles_are_listed_even_when_the_seed_is_missing(db):
-    db._db.execute("DELETE FROM persona_profiles")   # the table exists but no seed row was written
-    ids = [p.strategy_id for p in await list_profiles()]
-    assert ids[0] == ORB_STRATEGY_ID and "ALT-SWING-01" in ids
+async def test_alt_orb_01_is_listed_without_the_table(db):
+    _drop_profiles(db)
+    db._db.execute("CREATE TABLE persona_profiles (strategy_id VARCHAR, template VARCHAR, document JSON, "
+                   "recorded_at TIMESTAMPTZ, updated_at TIMESTAMPTZ)")  # empty: no custom profiles
+    assert [p.strategy_id for p in await list_profiles()] == [ORB_STRATEGY_ID]

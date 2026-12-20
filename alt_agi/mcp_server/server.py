@@ -69,6 +69,7 @@ TOOL_NAMES = (
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
+    "get_profile",
     "begin_run",
     "end_run",
 )

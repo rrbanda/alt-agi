@@ -26,7 +26,8 @@
         "SKIP_REPLAY",
         "EQUITY_BOOK",
         "PROFILE_DECISION",
-        "PROFILE_OUTCOME"
+        "PROFILE_OUTCOME",
+        "PROFILE_IDEA"
       ],
       "title": "SnapshotType",
       "type": "string"

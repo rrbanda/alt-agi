@@ -6,11 +6,8 @@
   times) while today's backup is missing (PURGE_SCHEDULE_ENABLED, file DB only).
 * ``ops.freshness_monitor`` — every 60 s (always).
 * ``pipeline.poll`` — every PIPELINE_POLL_INTERVAL_SECONDS (PIPELINE_ENABLED).
-* ``paper.book`` — 16:02 ET on NYSE trading days. Reads one paper account into an
-  EQUITY_BOOK when a strategy id and paper credentials are set. No-op otherwise.
-  It does not submit an order.
-* ``profile.checks`` — 16:05 ET on NYSE trading days. Publishes advise-profile checks
-  from snapshots already stored. It does not run the opening-range poll.
+* ``profile.checks`` — 16:05 ET on NYSE trading days: each advisory profile's ProfileCheck
+  (its rules vs its book, ideas and public facts). Never the opening-range poll.
 * group ``agent`` — every AGENT_POLL_INTERVAL_SECONDS, always, in this order:
   ``agent.gateway_probe``, ``agent.metrics``, ``experiments.claim_expiry``,
   ``agent.post_close_import`` (due close + 10 min, early-close aware; no-op without
@@ -81,15 +78,6 @@ def freshness_job(get_db: Callable[[], Any]) -> Job:
     return Job("ops.freshness_monitor", run, Interval(lambda: freshness.MONITOR_INTERVAL_SECONDS))
 
 
-def paper_book_job() -> Job:
-    from alt_agi.services.paper_book import import_paper_book  # noqa: PLC0415
-
-    async def run() -> None:
-        await import_paper_book()
-
-    return Job("paper.book", run, DailyAtET(lambda: "16:02"), idempotency_key=_et_date_key)
-
-
 def profile_checks_job() -> Job:
     from alt_agi.services.profile_checks import publish_due_checks  # noqa: PLC0415
 
@@ -146,7 +134,6 @@ def build_scheduler(get_db: Callable[[], Any], *, file_db: bool) -> Scheduler:
         sched.add(purge_job(get_db))
     # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
     sched.add(freshness_job(get_db))
-    sched.add(paper_book_job())
     sched.add(profile_checks_job())
     if settings.PIPELINE_ENABLED:
         sched.add(pipeline_job())

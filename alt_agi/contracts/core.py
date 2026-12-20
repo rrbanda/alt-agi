@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from alt_agi.contracts._time import aware_utc
+
 from alt_agi.contracts import registry as _registry
 
 from alt_agi.contracts.experiments import (
@@ -134,6 +136,8 @@ class SnapshotType(str, Enum):
     PROFILE_DECISION = "PROFILE_DECISION"
     # Join of a profile decision to book fills. Numbers are computed on read.
     PROFILE_OUTCOME = "PROFILE_OUTCOME"
+    # An idea the person wrote down (thesis, side, planned hold, invalidation). Not an order.
+    PROFILE_IDEA = "PROFILE_IDEA"
 
 
 # ── Candidate payload ─────────────────────────────────────────────────────────
@@ -908,12 +912,6 @@ class PositionSizeRecommendation(BaseModel):
 # ── Event calendar & eligibility (premarket, PUBLIC_OBSERVATION) ─────────────
 
 
-def _aware_utc(v: datetime | None) -> datetime | None:
-    if v is not None and v.tzinfo is None:
-        raise ValueError("timestamps must be timezone-aware")
-    return None if v is None else v.astimezone(UTC)
-
-
 class EventImportance(str, Enum):
     HIGH = "HIGH"
     MEDIUM = "MEDIUM"
@@ -954,7 +952,7 @@ class EventSourceStatus(BaseModel):
     retrieved_at: datetime | None = None
     error: str | None = None
 
-    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class MarketEvent(BaseModel):
@@ -973,7 +971,7 @@ class MarketEvent(BaseModel):
     source_url: str | None = None
     retrieved_at: datetime  # point-in-time: when the source was read
 
-    _tz = field_validator("scheduled_at", "retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("scheduled_at", "retrieved_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class SymbolEarningsEvent(BaseModel):
@@ -993,7 +991,7 @@ class SymbolEarningsEvent(BaseModel):
     source_url: str | None = None
     retrieved_at: datetime
 
-    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class OddsOutcome(BaseModel):
@@ -1025,7 +1023,7 @@ class EventOdds(BaseModel):
     retrieved_at: datetime
     log_only: Literal[True] = True
 
-    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class EventCalendar(BaseModel):
@@ -1049,7 +1047,7 @@ class EventCalendar(BaseModel):
     # when configured. Not used by any decision until enough history exists to evaluate.
     event_odds: list[EventOdds] = Field(default_factory=list)
 
-    _tz = field_validator("generated_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("generated_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class HaltStatus(str, Enum):
@@ -1085,7 +1083,7 @@ class CorporateAction(BaseModel):
     source: str
     retrieved_at: datetime
 
-    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("retrieved_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class SymbolEligibility(BaseModel):
@@ -1105,7 +1103,7 @@ class SymbolEligibility(BaseModel):
     price: float | None = None
     data_complete: bool
 
-    _tz = field_validator("halted_at", "resumption_trade_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("halted_at", "resumption_trade_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 class EligibilityAssessment(BaseModel):
@@ -1125,7 +1123,7 @@ class EligibilityAssessment(BaseModel):
     sources: list[EventSourceStatus]
     policy_version: str = "eligibility-v1"
 
-    _tz = field_validator("generated_at")(classmethod(lambda cls, v: _aware_utc(v)))
+    _tz = field_validator("generated_at")(classmethod(lambda cls, v: aware_utc(v)))
 
 
 # ── Consumption and feedback ──────────────────────────────────────────────────

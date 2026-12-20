@@ -178,6 +178,34 @@
         "title": "AlertmanagerWebhook",
         "type": "object"
       },
+      "ContributionPlanRule": {
+        "additionalProperties": false,
+        "description": "Contributions recorded on the book this calendar month must reach ``monthly_amount``.",
+        "properties": {
+          "kind": {
+            "const": "contribution_plan",
+            "default": "contribution_plan",
+            "title": "Kind",
+            "type": "string"
+          },
+          "monthly_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Monthly Amount"
+          }
+        },
+        "required": [
+          "monthly_amount"
+        ],
+        "title": "ContributionPlanRule",
+        "type": "object"
+      },
       "CopilotRequest": {
         "additionalProperties": false,
         "properties": {
@@ -218,6 +246,20 @@
           "text"
         ],
         "title": "CopilotRequest",
+        "type": "object"
+      },
+      "CoveredCallsOnlyRule": {
+        "additionalProperties": false,
+        "description": "Every short call is covered by shares of the underlying already held.",
+        "properties": {
+          "kind": {
+            "const": "covered_calls_only",
+            "default": "covered_calls_only",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "CoveredCallsOnlyRule",
         "type": "object"
       },
       "EnvironmentSplit": {
@@ -292,6 +334,43 @@
           "note"
         ],
         "title": "FindingReview",
+        "type": "object"
+      },
+      "FlatIntoEventsRule": {
+        "additionalProperties": false,
+        "description": "No open position into these events (earnings of the held name, scheduled macro prints).",
+        "properties": {
+          "events": {
+            "items": {
+              "enum": [
+                "earnings",
+                "macro"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          },
+          "kind": {
+            "const": "flat_into_events",
+            "default": "flat_into_events",
+            "title": "Kind",
+            "type": "string"
+          },
+          "within_days": {
+            "default": 1,
+            "description": "calendar days before the event",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Within Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "FlatIntoEventsRule",
         "type": "object"
       },
       "GateBootstrap": {
@@ -920,6 +999,33 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HouseholdRule": {
+        "additionalProperties": false,
+        "description": "An advisor's household: clean only when every member profile's check is clean.",
+        "properties": {
+          "kind": {
+            "const": "household",
+            "default": "household",
+            "title": "Kind",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "title": "HouseholdRule",
         "type": "object"
       },
       "IntelligenceGateValue": {
@@ -1557,6 +1663,290 @@
         "title": "LeverValue",
         "type": "object"
       },
+      "LossLimitRule": {
+        "additionalProperties": false,
+        "description": "Realized P&L for the day (from the book's fills) must stay above minus ``amount``.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "kind": {
+            "const": "loss_limit",
+            "default": "loss_limit",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "title": "LossLimitRule",
+        "type": "object"
+      },
+      "MacroBlackoutRule": {
+        "additionalProperties": false,
+        "description": "Minutes before and after a scheduled macro print the person stands aside.",
+        "properties": {
+          "kind": {
+            "const": "macro_blackout",
+            "default": "macro_blackout",
+            "title": "Kind",
+            "type": "string"
+          },
+          "minutes": {
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes"
+        ],
+        "title": "MacroBlackoutRule",
+        "type": "object"
+      },
+      "MaxWeightRule": {
+        "additionalProperties": false,
+        "description": "No single long position above ``max_pct`` of the book (marked at the latest close).",
+        "properties": {
+          "kind": {
+            "const": "max_weight",
+            "default": "max_weight",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Max Pct"
+          }
+        },
+        "required": [
+          "max_pct"
+        ],
+        "title": "MaxWeightRule",
+        "type": "object"
+      },
+      "MinIncomeRule": {
+        "additionalProperties": false,
+        "description": "Dividends received over the trailing year on what is held must reach ``annual_amount``.",
+        "properties": {
+          "annual_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Annual Amount"
+          },
+          "kind": {
+            "const": "min_income",
+            "default": "min_income",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "annual_amount"
+        ],
+        "title": "MinIncomeRule",
+        "type": "object"
+      },
+      "PremiumBudgetRule": {
+        "additionalProperties": false,
+        "description": "Premium paid for long options still open stays within ``amount``.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "kind": {
+            "const": "premium_budget",
+            "default": "premium_budget",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "title": "PremiumBudgetRule",
+        "type": "object"
+      },
+      "ProfileInput": {
+        "additionalProperties": false,
+        "description": "An advisory profile: a template, its rules and (optionally) a display name / universe.",
+        "properties": {
+          "environment": {
+            "default": "paper",
+            "enum": [
+              "paper",
+              "live"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          },
+          "rules": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "contribution_plan": "#/components/schemas/ContributionPlanRule",
+                  "covered_calls_only": "#/components/schemas/CoveredCallsOnlyRule",
+                  "flat_into_events": "#/components/schemas/FlatIntoEventsRule",
+                  "household": "#/components/schemas/HouseholdRule",
+                  "loss_limit": "#/components/schemas/LossLimitRule",
+                  "macro_blackout": "#/components/schemas/MacroBlackoutRule",
+                  "max_weight": "#/components/schemas/MaxWeightRule",
+                  "min_income": "#/components/schemas/MinIncomeRule",
+                  "premium_budget": "#/components/schemas/PremiumBudgetRule",
+                  "stand_down_names": "#/components/schemas/StandDownNamesRule",
+                  "target_allocation": "#/components/schemas/TargetAllocationRule",
+                  "trend_filter": "#/components/schemas/TrendFilterRule"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LossLimitRule"
+                },
+                {
+                  "$ref": "#/components/schemas/StandDownNamesRule"
+                },
+                {
+                  "$ref": "#/components/schemas/FlatIntoEventsRule"
+                },
+                {
+                  "$ref": "#/components/schemas/MacroBlackoutRule"
+                },
+                {
+                  "$ref": "#/components/schemas/MaxWeightRule"
+                },
+                {
+                  "$ref": "#/components/schemas/TargetAllocationRule"
+                },
+                {
+                  "$ref": "#/components/schemas/MinIncomeRule"
+                },
+                {
+                  "$ref": "#/components/schemas/CoveredCallsOnlyRule"
+                },
+                {
+                  "$ref": "#/components/schemas/PremiumBudgetRule"
+                },
+                {
+                  "$ref": "#/components/schemas/TrendFilterRule"
+                },
+                {
+                  "$ref": "#/components/schemas/ContributionPlanRule"
+                },
+                {
+                  "$ref": "#/components/schemas/HouseholdRule"
+                }
+              ]
+            },
+            "maxItems": 20,
+            "title": "Rules",
+            "type": "array"
+          },
+          "template": {
+            "description": "one of ['advisor', 'asset_allocator', 'day_trader', 'event_trader', 'fundamental_investor', 'futures_day_trader', 'income_investor', 'options_trader', 'premium_seller', 'retirement_investor', 'short_seller', 'swing_trader', 'tactical_allocator']",
+            "title": "Template",
+            "type": "string"
+          },
+          "universe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileUniverse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "title": "ProfileInput",
+        "type": "object"
+      },
+      "ProfileUniverse": {
+        "additionalProperties": false,
+        "description": "Where this persona trades or invests. The brokerage is the venue of execution.",
+        "properties": {
+          "asset_class": {
+            "default": "us_equity",
+            "enum": [
+              "us_equity",
+              "index_future"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "calendar": {
+            "default": "NYSE",
+            "enum": [
+              "NYSE",
+              "CME"
+            ],
+            "title": "Calendar",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "US/Eastern",
+            "default": "US/Eastern",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "venue": {
+            "default": "US listed equities",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Venue",
+            "type": "string"
+          }
+        },
+        "title": "ProfileUniverse",
+        "type": "object"
+      },
       "SkipReplayBody": {
         "additionalProperties": false,
         "properties": {
@@ -1677,6 +2067,80 @@
         "title": "SkipReplayItem",
         "type": "object"
       },
+      "StandDownNamesRule": {
+        "additionalProperties": false,
+        "description": "A halt, earnings today or a new SEC filing on any of these names stands the day down.",
+        "properties": {
+          "kind": {
+            "const": "stand_down_names",
+            "default": "stand_down_names",
+            "title": "Kind",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "title": "StandDownNamesRule",
+        "type": "object"
+      },
+      "TargetAllocationRule": {
+        "additionalProperties": false,
+        "description": "Target weights per holding; a weight outside target +/- ``band_pct`` needs a rebalance.",
+        "properties": {
+          "band_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "5",
+            "title": "Band Pct"
+          },
+          "kind": {
+            "const": "target_allocation",
+            "default": "target_allocation",
+            "title": "Kind",
+            "type": "string"
+          },
+          "targets": {
+            "maxProperties": 50,
+            "minProperties": 1,
+            "patternProperties": {
+              "^[A-Z][A-Z0-9.-]{0,9}$": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "title": "Targets",
+            "type": "object"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "TargetAllocationRule",
+        "type": "object"
+      },
       "TierStats": {
         "additionalProperties": false,
         "properties": {
@@ -1730,6 +2194,47 @@
           "win_rate"
         ],
         "title": "TierStats",
+        "type": "object"
+      },
+      "TrendFilterRule": {
+        "additionalProperties": false,
+        "description": "Stay in risk while ``symbol``'s trailing return over the lookback is above ``min_return_pct``.",
+        "properties": {
+          "kind": {
+            "const": "trend_filter",
+            "default": "trend_filter",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lookback_sessions": {
+            "maximum": 252.0,
+            "minimum": 5.0,
+            "title": "Lookback Sessions",
+            "type": "integer"
+          },
+          "min_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "title": "Min Return Pct"
+          },
+          "symbol": {
+            "pattern": "^[A-Z][A-Z0-9.-]{0,9}$",
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "lookback_sessions"
+        ],
+        "title": "TrendFilterRule",
         "type": "object"
       },
       "ValidationError": {
@@ -6691,7 +7196,7 @@
     },
     "/v1/profiles": {
       "get": {
-        "description": "Personas stored for this deployment. ALT-ORB-01 is always present after connect.",
+        "description": "ALT-ORB-01 (builtin gate) and the stored advisory profiles.",
         "operationId": "list_persona_profiles_v1_profiles_get",
         "responses": {
           "200": {
@@ -6713,9 +7218,33 @@
         ]
       }
     },
+    "/v1/profiles/templates": {
+      "get": {
+        "description": "The persona templates a profile starts from, with example rules.",
+        "operationId": "list_profile_templates_v1_profiles_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Profile Templates V1 Profiles Templates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Profile Templates",
+        "tags": [
+          "profiles"
+        ]
+      }
+    },
     "/v1/profiles/{strategy_id}": {
       "get": {
-        "description": "The persona for one strategy_id. Unknown ids are 404. This read changes nothing.",
+        "description": "The profile and, for an advisory profile, that session's ProfileCheck (when the caller may read it).",
         "operationId": "get_persona_profile_v1_profiles__strategy_id__get",
         "parameters": [
           {
@@ -6723,8 +7252,28 @@
             "name": "strategy_id",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
               "title": "Strategy Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "the check of this session (default: today ET)",
+            "in": "query",
+            "name": "session_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the check of this session (default: today ET)",
+              "title": "Session Date"
             }
           }
         ],
@@ -6753,6 +7302,135 @@
           }
         },
         "summary": "Get Persona Profile",
+        "tags": [
+          "profiles"
+        ]
+      },
+      "put": {
+        "description": "Create or replace an advisory profile from a template and its rules (201-like ``created``).",
+        "operationId": "put_persona_profile_v1_profiles__strategy_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Persona Profile V1 Profiles  Strategy Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Persona Profile",
+        "tags": [
+          "profiles"
+        ]
+      }
+    },
+    "/v1/profiles/{strategy_id}/check": {
+      "post": {
+        "description": "Run this advisory profile's check now (admin).",
+        "operationId": "run_profile_check_v1_profiles__strategy_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Date"
+            }
+          },
+          {
+            "description": "evaluate and return the check without storing it",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "evaluate and return the check without storing it",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Profile Check V1 Profiles  Strategy Id  Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Profile Check",
         "tags": [
           "profiles"
         ]

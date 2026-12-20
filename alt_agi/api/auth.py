@@ -147,7 +147,7 @@ _ADMIN_GET_PREFIX = ("/v1/audit/", "/v1/db/backups")
 # POST /v1/experiments/{id}/promotion — admin override (REJECTED). The runner and promoter
 # endpoints (/catalog, /claim, /runner-*, /promotion-pr, /promotion-status) are write scope
 # plus a named-principal check in api/experiments.py.
-_ADMIN_POST_PATTERN = re.compile(r"^/v1/experiments/[^/]+/promotion$")
+_ADMIN_POST_PATTERN = re.compile(r"^/v1/experiments/[^/]+/promotion$|^/v1/profiles/[^/]+/check$")
 # Issue-filer callbacks: write scope at the policy layer; the endpoint additionally
 # requires an ISSUE_FILER_PRINCIPALS name or admin (never an agent) and audits the call.
 _ISSUE_FILER_SUFFIX = ("/issue-filed", "/issue-state")
