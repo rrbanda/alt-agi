@@ -728,6 +728,14 @@ and `altagi_write` (write tools + `begin_run`/`end_run`); `delegation.inherit_mc
 to try to refute it before publishing (REFUTED → drop/downgrade, UPHELD → note, UNSURE → at most `medium`). Hermes
 never gives a child memory or delegation; its reads land in the parent run's evidence ledger.
 
+**Chat (Mattermost).** People talk to the agent through Hermes' native Mattermost platform (account
+profile only). The profile's `platform_toolsets.mattermost` is `[altagi, memory, skills, session_search]`:
+alt-agi READ tools only — never `altagi_write` (`begin_run` would take the single run slot and block
+scheduled jobs). Chat answers are conversational and **not** grounding-verified (reads outside an alt-agi run
+are not recorded); verified answers and experiment proposals stay on the Copilot API
+(`POST /v1/copilot/requests`) for any UI that needs them. The connection (`MATTERMOST_URL`, `_TOKEN`,
+`_ALLOWED_USERS`, `_REQUIRE_MENTION`, …) is container env wired by alt-infra.
+
 **Engineer agent** (Pi coding agent, `docs/concepts/agent-engineer.md`). Image `ghcr.io/rrbanda/alt-agi-engineer`
 (`Containerfile.engineer`): pinned Pi (`engineer/package.json` + lock) driven by the stdlib runner `alt_agi/engineer/`,
 schedule baked in (`engineer/schedule.toml`: `fix-pr` weekdays 18:30 ET, `skill-graduation` Saturdays 10:00 ET), prompts

@@ -1032,3 +1032,20 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     default_timeout = type(settings).model_fields["AGENT_RUN_TIMEOUT_SECONDS"].default
     assert 0.9 * default_timeout <= budget < default_timeout
     assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}
+
+
+def test_mattermost_chat_gets_read_tools_only():
+    """Direct Hermes ↔ Mattermost chat: the alt-agi READ server, memory, skills and session
+    search; never the write server (begin_run would block scheduled runs), delegation or a shell."""
+    import pathlib
+
+    import yaml
+
+    cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
+    chat = cfg["platform_toolsets"]["mattermost"]
+    assert set(chat) == {"altagi", "memory", "skills", "session_search"}
+    assert "altagi_write" not in chat and "delegation" not in chat
+    assert not {"terminal", "file", "web", "code_execution"} & set(chat)
+    public = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi-public/config.yaml").read_text())
+    assert "mattermost" not in (public.get("platform_toolsets") or {})   # only the account profile chats
+

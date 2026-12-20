@@ -156,6 +156,14 @@ memory:
 platform_toolsets:
   api_server: [altagi, altagi_write, memory, skills, session_search, delegation]
   cron: [altagi, altagi_write, memory, skills, session_search, delegation]
+  # Chat (Hermes' native Mattermost platform; user decision 2026-12-19). READ tools only:
+  # never altagi_write — a chat `begin_run` would take alt-agi's single run slot and block the
+  # scheduled jobs, and chat answers are not grounding-verified (MCP reads outside an alt-agi
+  # run are not recorded). No delegation, no shell. Verified answers / experiment proposals go
+  # through alt-agi's Copilot API (POST /v1/copilot/requests) from a UI that needs them.
+  # Connection (MATTERMOST_URL / _TOKEN / _ALLOWED_USERS / _REQUIRE_MENTION …) is container env,
+  # wired by alt-infra; without it the platform stays off.
+  mattermost: [altagi, memory, skills, session_search]
 
 # Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
 # terminal backend is `local` (shell inside the pod) and the API server warns about it. A
