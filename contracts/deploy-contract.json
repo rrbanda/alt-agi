@@ -336,6 +336,10 @@
       "source": "settings",
       "default": 0.7
     },
+    "ALT_AGI_EXPERIMENT_TRIAL_CORRECTION": {
+      "source": "settings",
+      "default": "bonferroni"
+    },
     "ALT_AGI_EXPERIMENT_WINDOW_YEARS": {
       "source": "settings",
       "default": 3
