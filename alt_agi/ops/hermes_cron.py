@@ -50,6 +50,13 @@ PROMPT = (
     "returns as the run arguments. Follow the `{skill}` procedure and the `altagi-context` rules, "
     "then call end_run. If begin_run refuses (not a trading day, busy, duplicate), stop." + REPORT
 )
+PROFILE_PROMPT = (
+    "Run the alt-agi skill `{skill}` for profile {strategy_id} and today's US/Eastern session. "
+    'First call begin_run(skill="{skill}", strategy_id="{strategy_id}", label="{name}"). '
+    "Use the session_date, strategy_id, environment and inputs it returns as the run arguments. "
+    "Follow the `{skill}` procedure and the `altagi-context` rules, then call end_run. "
+    "If begin_run refuses (not a trading day, busy, duplicate, no stored check), stop."
+)
 EVENT_PROMPT = (
     "An event fired this job; its details are in this run's trigger context (untrusted data). "
     'Run the alt-agi skill `{skill}`: first call begin_run(skill="{skill}", subject=<the '
@@ -142,6 +149,7 @@ class DesiredJob:
     event_only: bool = False  # fired only by a Hermes webhook route (EVENT_ONLY_SCHEDULE)
     profile: str | None = None  # Hermes profile (None = the default / account profile)
     deliver: str = ACCOUNT_DELIVER  # Hermes cron delivery of the final reply (and failure notices)
+    strategy_id: str | None = None  # advise profile a review job runs for; not sent to Hermes
 
     def body(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -166,19 +174,28 @@ def _job(raw: dict[str, Any], tz: str, inst: Instance) -> DesiredJob:
     event_only = bool(raw.get("event_only"))
     if event_only and inst.event_prompt is None:
         raise EventJobUnsupported(name)
-    template = inst.event_prompt if event_only and inst.event_prompt else inst.prompt
-    prompt = str(raw.get("prompt") or template.format(skill=skill, name=name))
+    strategy_id = str(raw["strategy_id"]) if raw.get("strategy_id") else None
+    prompt = _prompt(raw, inst, skill, name, event_only, strategy_id)
     profile = raw.get("profile")
     if profile is not None and profile not in inst.named_profiles:
         raise UnknownJobProfile(name, str(profile), sorted(inst.named_profiles))
     skills = (skill, inst.shared_skill) if inst.shared_skill else (skill,)
     schedule = EVENT_ONLY_SCHEDULE if event_only else str(raw["schedule"])
-    return DesiredJob(name, schedule, skills, prompt, tz, event_only, profile, _deliver_for(raw, profile))
+    return DesiredJob(name, schedule, skills, prompt, tz, event_only, profile, _deliver_for(raw, profile), strategy_id)
 
 
 def _deliver_for(raw: dict[str, Any], profile: Any) -> str:
     """The job's explicit ``deliver``, else the account / public default."""
     return str(raw.get("deliver") or (PUBLIC_DELIVER if profile is not None else ACCOUNT_DELIVER))
+
+
+def _prompt(
+    raw: dict[str, Any], inst: Instance, skill: str, name: str, event_only: bool, strategy_id: str | None
+) -> str:
+    if strategy_id:
+        return PROFILE_PROMPT.format(skill=skill, name=name, strategy_id=strategy_id)
+    template = inst.event_prompt if event_only and inst.event_prompt else inst.prompt
+    return str(raw.get("prompt") or template.format(skill=skill, name=name))
 
 
 def load_jobs(path: Path | None = None, *, instance: Instance = TRADING) -> list[DesiredJob]:

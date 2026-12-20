@@ -94,9 +94,21 @@ class DuplicateRun(AgentToolRefused):
         super().__init__(f"duplicate: {skill} already has a verified run for {day} ({run_id}) — end here")
 
 
+class NoStoredCheck(AgentToolRefused):
+    def __init__(self, strategy_id: str, day: str) -> None:
+        super().__init__(
+            f"no stored check: {strategy_id} has no profile check for {day} — nothing to review, end here"
+        )
+
+
 class NoSkillText(AgentToolRefused):
     def __init__(self, skill: str) -> None:
         super().__init__(f"skill {skill!r} has no reviewed SKILL.md in alt-agi")
+
+
+class SkillNotOnProfile(AgentToolRefused):
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"begin_run: {detail}")
 
 
 class NoActiveRun(AgentToolRefused):
@@ -139,8 +151,33 @@ async def _refuse_duplicate(skill: str, session_date: str, subject: str | None) 
         raise DuplicateRun(skill, session_date, done[-1]["run_id"])
 
 
+async def _require_stored_check(skill: str, strategy_id: str, day: str) -> None:
+    from alt_agi.agent_tier.profile_schedule import is_profile_review  # noqa: PLC0415
+    from alt_agi.storage.repos.intelligence import IntelligenceRepo  # noqa: PLC0415
+
+    if not is_profile_review(skill, strategy_id):
+        return
+    row = await IntelligenceRepo(get_duck()).get_by_id(f"profile-check-{strategy_id}-{day}")
+    if row is None:
+        raise NoStoredCheck(strategy_id, day)
+
+
+async def _profile_allows(strategy_id: str, skill: str) -> None:
+    from alt_agi.services.profiles import ProfileSkillRefused, require_skill  # noqa: PLC0415
+
+    try:
+        await require_skill(strategy_id, skill)
+    except ProfileSkillRefused as exc:
+        raise SkillNotOnProfile(str(exc)) from None
+
+
 async def begin_harness_run(
-    principal: str, skill: str, session_date: str | None, label: str | None, subject: str | None = None
+    principal: str,
+    skill: str,
+    session_date: str | None,
+    label: str | None,
+    subject: str | None = None,
+    strategy_id: str | None = None,
 ) -> dict[str, Any]:
     """Register a harness-initiated run as the active run of the caller's slot; returns its scope."""
     chat = is_chat_principal(principal)
@@ -157,7 +194,12 @@ async def begin_harness_run(
     if skill in EVENT_SKILLS and not subject:
         raise MissingSubject(skill)
     sha = _skill_sha256(skill)
-    args = normalize_args(skill, scheduled_args(skill, day), day)
+    raw = scheduled_args(skill, day)
+    if strategy_id:
+        raw["strategy_id"] = strategy_id
+    args = normalize_args(skill, raw, day)
+    await _profile_allows(str(args["strategy_id"]), skill)
+    await _require_stored_check(skill, str(args["strategy_id"]), day)
     if subject:
         args["subject"] = subject[:200]
     async with st.lock:
@@ -185,6 +227,7 @@ async def _begin_chat_run(principal: str, session_date: str | None, label: str |
     day = session_date or datetime.now(_ET).date().isoformat()
     sha = _skill_sha256(CHAT_SKILL)
     args = normalize_args(CHAT_SKILL, scheduled_args(CHAT_SKILL, day), day)
+    await _profile_allows(str(args["strategy_id"]), CHAT_SKILL)
     async with st.lock:
         if st.chat is not None:
             raise RunBusy(st.chat)

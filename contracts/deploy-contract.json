@@ -140,6 +140,22 @@
       "source": "settings",
       "default": 30
     },
+    "ALT_AGI_ALPACA_API_KEY": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_ALPACA_API_SECRET": {
+      "source": "settings",
+      "secret": true
+    },
+    "ALT_AGI_ALPACA_BASE_URL": {
+      "source": "settings",
+      "default": "https://paper-api.alpaca.markets"
+    },
+    "ALT_AGI_ALPACA_EXPECTED_ACCOUNT_NUMBER": {
+      "source": "settings",
+      "default": ""
+    },
     "ALT_AGI_API_TOKEN": {
       "source": "settings",
       "secret": true
@@ -408,6 +424,10 @@
     "ALT_AGI_NEWS_FALLBACK_ENABLED": {
       "source": "settings",
       "default": true
+    },
+    "ALT_AGI_PAPER_ACCOUNT_STRATEGY_ID": {
+      "source": "settings",
+      "default": ""
     },
     "ALT_AGI_PIPELINE_API_TOKEN": {
       "source": "settings",

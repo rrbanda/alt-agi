@@ -122,6 +122,15 @@ def _list_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs) -
             refs.append((f"{field}[{i}].grounded_in", grounded))
 
 
+def _profile_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs) -> None:
+    if typed.get("analysis_kind") != "PROFILE_ANSWER":
+        return
+    grounded = ids(as_dict(typed.get("profile_answer")).get("grounded_in"))
+    if not grounded:
+        errors.append("profile_answer.grounded_in is empty — the answer must cite evidence ids from this run's ledger")
+    refs.append(("profile_answer.grounded_in", grounded))
+
+
 def _copilot_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs) -> None:
     if typed.get("analysis_kind") != "COPILOT_ANSWER":
         return
@@ -141,6 +150,7 @@ async def _claim_grounding(tot: Any, typed: dict[str, Any]) -> tuple[list[str], 
     if tot == "AdvisoryAnalysis":
         _list_grounding(typed, errors, refs)
         _copilot_grounding(typed, errors, refs)
+        _profile_grounding(typed, errors, refs)
         errors += await _reviewed_errors(ids(typed.get("reviewed_record_ids")))
     elif tot == "ExecutionAnalysis":
         refs.append(("typed_output.evidence_ids", ids(typed.get("evidence_ids"))))

@@ -128,6 +128,12 @@ class SnapshotType(str, Enum):
     # Counterfactual replays of breakouts an alt-agi skip lever vetoed (alt-backend drift
     # monitor, BAR_MODELED; source_type SHADOW_SIMULATION — research, never operational).
     SKIP_REPLAY = "SKIP_REPLAY"
+    # Read-only equity account: positions, cash, and fills the brokerage already reported.
+    EQUITY_BOOK = "EQUITY_BOOK"
+    # What a person already did or declined in their brokerage. Not an order.
+    PROFILE_DECISION = "PROFILE_DECISION"
+    # Join of a profile decision to book fills. Numbers are computed on read.
+    PROFILE_OUTCOME = "PROFILE_OUTCOME"
 
 
 # ── Candidate payload ─────────────────────────────────────────────────────────
@@ -903,11 +909,9 @@ class PositionSizeRecommendation(BaseModel):
 
 
 def _aware_utc(v: datetime | None) -> datetime | None:
-    if v is None:
-        return v
-    if v.tzinfo is None:
+    if v is not None and v.tzinfo is None:
         raise ValueError("timestamps must be timezone-aware")
-    return v.astimezone(UTC)
+    return None if v is None else v.astimezone(UTC)
 
 
 class EventImportance(str, Enum):
@@ -1178,5 +1182,4 @@ class TradeOutcomeFeedback(BaseModel):
 
 def content_digest(obj: Any) -> str:
     """SHA-256 hex digest of JSON-serialized object (sort_keys, default=str)."""
-    serialized = json.dumps(obj, sort_keys=True, default=str, ensure_ascii=True)
-    return hashlib.sha256(serialized.encode()).hexdigest()
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str, ensure_ascii=True).encode()).hexdigest()

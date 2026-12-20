@@ -42,6 +42,8 @@ class SkillSpec:
         return self.kinds[0]
 
     def describe_no_op(self) -> str:
+        if self.no_op_rule == "clean_record":
+            return "cite a get_snapshot or get_intelligence read whose payload is clean for this profile"
         if self.no_op_rule == "experiment_queue":
             return (
                 "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
@@ -121,6 +123,31 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # slot): an advisory CHAT_NOTE, or a runnable experiment. No no-op — an action the human
     # declined in the chat leaves the run unverified, which is what happened.
     "chat-action": SkillSpec(kinds=("CHAT_NOTE",), experiments=True),
+    # Host fixture. A stored profile lists it; ALT-ORB-01 does not. A clean cited record
+    # is a justified no-op. Persona skills replace this ending with their own rule.
+    "profile-note": SkillSpec(kinds=("PROFILE_NOTE",), no_op_rule="clean_record"),
+    # Profile copilot. PROFILE_ANSWER, never COPILOT_ANSWER, and no experiment proposals.
+    "profile-copilot": SkillSpec(kinds=("PROFILE_ANSWER",)),
+    # Discretionary day trader. The hazard record is the fact; these notes do not rank or order.
+    "session-plan": SkillSpec(kinds=("SESSION_PLAN",)),
+    "session-review": SkillSpec(kinds=("SESSION_REVIEW",), no_op_rule="clean_record"),
+    "idea-review": SkillSpec(kinds=("IDEA_REVIEW",)),
+    "book-review": SkillSpec(kinds=("BOOK_REVIEW",), no_op_rule="clean_record"),
+    "exit-review": SkillSpec(kinds=("EXIT_REVIEW",)),
+    "event-brief": SkillSpec(kinds=("EVENT_BRIEF",), no_op_rule="clean_record"),
+    "short-thesis": SkillSpec(kinds=("SHORT_THESIS",)),
+    "cover-review": SkillSpec(kinds=("COVER_REVIEW",), no_op_rule="clean_record"),
+    "futures-session-brief": SkillSpec(kinds=("FUTURES_SESSION_BRIEF",)),
+    "futures-session-review": SkillSpec(kinds=("FUTURES_SESSION_REVIEW",), no_op_rule="clean_record"),
+    "structure-review": SkillSpec(kinds=("STRUCTURE_REVIEW",), no_op_rule="clean_record"),
+    "cycle-review": SkillSpec(kinds=("CYCLE_REVIEW",), no_op_rule="clean_record"),
+    "thesis-review": SkillSpec(kinds=("THESIS_REVIEW",)),
+    "holdings-review": SkillSpec(kinds=("HOLDINGS_REVIEW",), no_op_rule="clean_record"),
+    "income-review": SkillSpec(kinds=("INCOME_REVIEW",), no_op_rule="clean_record"),
+    "rebalance-note": SkillSpec(kinds=("REBALANCE_NOTE",), no_op_rule="clean_record"),
+    "allocation-review": SkillSpec(kinds=("ALLOCATION_REVIEW",), no_op_rule="clean_record"),
+    "plan-check": SkillSpec(kinds=("PLAN_CHECK",), no_op_rule="clean_record"),
+    "household-review": SkillSpec(kinds=("HOUSEHOLD_REVIEW",), no_op_rule="clean_record"),
 }
 
 

@@ -183,13 +183,28 @@
         "properties": {
           "mode": {
             "default": "propose",
-            "description": "propose = turn an idea into catalog experiments (strategy-copilot); ask = answer an operator question from recorded data, read-only (operator-copilot)",
+            "description": "propose = turn an idea into catalog experiments (strategy-copilot); ask = answer an operator question from recorded data, read-only (operator-copilot); profile = answer about one stored profile (profile-copilot, strategy_id required, no experiments)",
             "enum": [
               "propose",
-              "ask"
+              "ask",
+              "profile"
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required for mode profile: the persona's strategy_id",
+            "title": "Strategy Id"
           },
           "text": {
             "description": "The question or strategy idea in plain English (untrusted data)",
@@ -6671,6 +6686,75 @@
         "summary": "Get Premarket Scan",
         "tags": [
           "premarket-scan"
+        ]
+      }
+    },
+    "/v1/profiles": {
+      "get": {
+        "description": "Personas stored for this deployment. ALT-ORB-01 is always present after connect.",
+        "operationId": "list_persona_profiles_v1_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Persona Profiles V1 Profiles Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Persona Profiles",
+        "tags": [
+          "profiles"
+        ]
+      }
+    },
+    "/v1/profiles/{strategy_id}": {
+      "get": {
+        "description": "The persona for one strategy_id. Unknown ids are 404. This read changes nothing.",
+        "operationId": "get_persona_profile_v1_profiles__strategy_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Persona Profile V1 Profiles  Strategy Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Persona Profile",
+        "tags": [
+          "profiles"
         ]
       }
     },

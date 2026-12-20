@@ -95,7 +95,10 @@ async def list_intelligence(
 
 
 async def _list_intelligence(ctx: Context, req: IntelligenceListRequest) -> dict[str, Any]:
+    from alt_agi.agent_tier.profile_reads import bound_strategy  # noqa: PLC0415
+
     params = req.params()
+    params["strategy_id"] = await bound_strategy(req.strategy_id)
     data = await _call(ctx, "GET", "/v1/intelligence", params=params)
     if not req.include_full:
         data = summarize_items(data, summarize_intelligence)
@@ -116,7 +119,11 @@ async def _list_intelligence(ctx: Context, req: IntelligenceListRequest) -> dict
 @mcp.tool(description="Fetch one intelligence record by id.")
 @_compact_result
 async def get_intelligence(ctx: Context, intelligence_id: str = Field(max_length=200)) -> dict[str, Any]:
+    from alt_agi.agent_tier.profile_reads import refuse_foreign_strategy  # noqa: PLC0415
+
     data = await _call(ctx, "GET", f"/v1/intelligence/{intelligence_id}")
+    ctx_row = data.get("context") if isinstance(data.get("context"), dict) else {}
+    await refuse_foreign_strategy(ctx_row.get("strategy_id"))
     return await _record(
         ctx,
         data,
@@ -149,8 +156,11 @@ async def list_snapshots(
     include_payload: bool = False,
     limit: int = Field(default=10, ge=1, le=25),
 ) -> dict[str, Any]:
+    from alt_agi.agent_tier.profile_reads import bound_strategy  # noqa: PLC0415
+
     req = SnapshotListRequest(snapshot_type, session_date, environment, strategy_id, include_payload, limit)
     params = req.params()
+    params["strategy_id"] = await bound_strategy(req.strategy_id)
     data = await _call(ctx, "GET", "/v1/snapshots", params=params)
     if not req.include_payload:
         data = summarize_items(data, summarize_snapshot)
@@ -170,7 +180,11 @@ async def list_snapshots(
 @mcp.tool(description="Fetch one snapshot (with payload) by id.")
 @_compact_result
 async def get_snapshot(ctx: Context, snapshot_id: str = Field(max_length=200)) -> dict[str, Any]:
+    from alt_agi.agent_tier.profile_reads import refuse_foreign_strategy  # noqa: PLC0415
+
     data = await _call(ctx, "GET", f"/v1/snapshots/{snapshot_id}")
+    ctx_row = data.get("context") if isinstance(data.get("context"), dict) else {}
+    await refuse_foreign_strategy(ctx_row.get("strategy_id"))
     return await _record(
         ctx,
         data,

@@ -84,12 +84,12 @@ async def test_ask_answer_rejections_and_no_experiments(db, client):
         cat = (await _call(sess, "get_experiment_catalog", {}))["evidence_id"]
         # the run may not queue a backtest
         res = await sess.call_tool("create_experiment", _experiment_args(cat, {"rvol_min": 1.5}))
-        assert res.is_error and "read-only operator-copilot" in res.content[0].text
+        assert res.is_error and "not a tool of the operator-copilot skill" in res.content[0].text
         # a NOT_RUNNABLE (free-text) experiment is refused too — not only QUEUED ones
         bad = _experiment_args(cat, {"rvol_min": 1.5})
         bad.pop("variant")
         res = await sess.call_tool("create_experiment", bad)
-        assert res.is_error and "read-only operator-copilot" in res.content[0].text
+        assert res.is_error and "not a tool of the operator-copilot skill" in res.content[0].text
         # every other write tool is refused in the MCP layer
         for tool, args in (("publish_execution_analysis", {"summary": "s", "analytics_evidence_id": ev}),
                            ("report_no_op", {"reason": "nothing", "evidence_ids": [ev]}),
@@ -97,7 +97,7 @@ async def test_ask_answer_rejections_and_no_experiments(db, client):
                                "experiment_id": "exp-x", "baseline_metrics": {}, "variant_metrics": {},
                                "sample_size": 1, "evidence_ids": [ev]})):
             res = await sess.call_tool(tool, args)
-            assert res.is_error and "read-only operator-copilot" in res.content[0].text, (
+            assert res.is_error and "not a tool of the operator-copilot skill" in res.content[0].text, (
                 tool, res.content[0].text[:300])
         # proposals are refused
         msg = await _refused(sess, _ask_answer(ev, text="Here you go.", proposals=[

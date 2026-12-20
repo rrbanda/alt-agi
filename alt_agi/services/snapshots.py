@@ -17,6 +17,22 @@ from pydantic import ValidationError
 
 from alt_agi.contracts.core import SnapshotType, SourceSnapshot, SourceType
 from alt_agi.contracts.errors import NotFound, ValidationFailed
+from alt_agi.services.book import equity_book_errors
+from alt_agi.services.journal import attach_outcome, profile_record_errors, reference_errors
+from alt_agi.services.allocation import allocation_policy_errors
+from alt_agi.services.fundamental import fundamental_thesis_errors
+from alt_agi.services.household import household_errors, household_link_errors
+from alt_agi.services.income import income_policy_errors
+from alt_agi.services.retirement import retirement_plan_errors
+from alt_agi.services.tactical import tactical_rule_errors
+from alt_agi.services.trader_research import (
+    event_card_errors,
+    futures_plan_errors,
+    option_calendar_errors,
+    session_sheet_errors,
+)
+from alt_agi.services.short_thesis import short_thesis_errors
+from alt_agi.services.swing import swing_idea_errors
 from alt_agi.services.principals import enforce_record_access
 from alt_agi.services.provenance import (
     candidate_snapshot_producers,
@@ -143,6 +159,20 @@ def validate_snapshot(body: dict[str, Any]) -> list[str]:
     errors += _source_type_errors(body, ctx)
     if "payload" not in body:
         errors.append("payload required")
+    errors += equity_book_errors(body)
+    errors += profile_record_errors(body)
+    errors += swing_idea_errors(body)
+    errors += short_thesis_errors(body)
+    errors += fundamental_thesis_errors(body)
+    errors += income_policy_errors(body)
+    errors += allocation_policy_errors(body)
+    errors += tactical_rule_errors(body)
+    errors += retirement_plan_errors(body)
+    errors += household_errors(body)
+    errors += session_sheet_errors(body)
+    errors += event_card_errors(body)
+    errors += futures_plan_errors(body)
+    errors += option_calendar_errors(body)
     if not errors:
         errors += _contract_model_errors(body)
     return errors
@@ -253,10 +283,14 @@ async def create_snapshot(body: dict[str, Any], principal: Any) -> dict[str, Any
     trusted producers for account-evidence types 403, ConflictError 409."""
     forbid_agent_principal(principal, "snapshots (observations)")
     errors = validate_snapshot(body)
+    errors += await household_link_errors(body)
     ctx = ctx_raw if isinstance(ctx_raw := body.get("context"), dict) else {}
     enforce_record_access(principal, ctx.get("source_type"), ctx.get("environment"))
     if errors:
         raise ValidationFailed(detail={"errors": errors})
+    missing = await reference_errors(body)
+    if missing:
+        raise ValidationFailed(detail={"errors": missing})
     # TRADE_OUTCOME / DECISION / SIGNALS / SKIP_REPLAY feed the lever / gate value verdicts:
     # trusted producers only (a leaked write token must not forge a HURTS verdict).
     forbid_untrusted_evidence_producer(principal, body.get("snapshot_type"))
@@ -312,6 +346,7 @@ async def list_snapshots(q: SnapshotQuery) -> dict[str, Any]:
         limit=q.limit,
         offset=q.offset,
     )
+    rows = [await attach_outcome(row) for row in rows]
     return {
         "items": rows,
         "count": len(rows),
@@ -329,4 +364,4 @@ async def get_snapshot(snapshot_id: str, principal: Any) -> dict[str, Any]:
         raise NotFound(detail=f"Snapshot {snapshot_id!r} not found")
     ctx = row.get("context") or {}
     enforce_record_access(principal, ctx.get("source_type"), ctx.get("environment"))
-    return row
+    return await attach_outcome(row)

@@ -39,3 +39,12 @@ class ProviderSettings(BaseModel):
     # checked per rolling window — each uncached symbol costs up to two SEC EDGAR requests.
     CATALYST_VETO_SYMBOL_BUDGET: int = Field(default=300, ge=1)
     CATALYST_VETO_BUDGET_WINDOW_SECONDS: int = Field(default=60, ge=1)
+    # Read-only paper account for one advise profile. Empty strategy id disables the 16:02 import.
+    # The host must be the Alpaca paper API. This client never submits an order.
+    PAPER_ACCOUNT_STRATEGY_ID: str = ""
+    ALPACA_API_KEY: SecretStr = SecretStr("")
+    ALPACA_API_SECRET: SecretStr = SecretStr("")
+    ALPACA_BASE_URL: str = "https://paper-api.alpaca.markets"
+    # The paper account number this import is allowed to read. Unset disables the import,
+    # so it cannot silently read the account the opening-range worker trades.
+    ALPACA_EXPECTED_ACCOUNT_NUMBER: str = ""

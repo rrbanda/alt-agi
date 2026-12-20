@@ -40,6 +40,42 @@ class AdvisoryKind(str, Enum):
     WEEKLY_REVIEW = "WEEKLY_REVIEW"
     # One human-approved note asked for in chat (skills/chat-action, Hermes' Mattermost platform).
     CHAT_NOTE = "CHAT_NOTE"
+    # Host fixture (skills/profile-note). A profile-scoped note, never an order.
+    PROFILE_NOTE = "PROFILE_NOTE"
+    # Profile copilot (skills/profile-copilot). Not COPILOT_ANSWER and not an experiment.
+    PROFILE_ANSWER = "PROFILE_ANSWER"
+    # Discretionary day trader (skills/session-plan). The session sheet, never an order.
+    SESSION_PLAN = "SESSION_PLAN"
+    # Discretionary day trader (skills/session-review).
+    SESSION_REVIEW = "SESSION_REVIEW"
+    # Swing trader (skills/idea-review, book-review, exit-review).
+    IDEA_REVIEW = "IDEA_REVIEW"
+    BOOK_REVIEW = "BOOK_REVIEW"
+    EXIT_REVIEW = "EXIT_REVIEW"
+    # Event-driven trader (skills/event-brief). Take or fade is judgment.
+    EVENT_BRIEF = "EVENT_BRIEF"
+    # Short seller (skills/short-thesis, cover-review). No locate and no borrow fee.
+    SHORT_THESIS = "SHORT_THESIS"
+    COVER_REVIEW = "COVER_REVIEW"
+    # Index futures day trader. Not the equity session-plan or session-review.
+    FUTURES_SESSION_BRIEF = "FUTURES_SESSION_BRIEF"
+    FUTURES_SESSION_REVIEW = "FUTURES_SESSION_REVIEW"
+    # Directional options and premium seller. Neither chooses a strike.
+    STRUCTURE_REVIEW = "STRUCTURE_REVIEW"
+    CYCLE_REVIEW = "CYCLE_REVIEW"
+    # Fundamental investor. The thesis text is stored as written.
+    THESIS_REVIEW = "THESIS_REVIEW"
+    HOLDINGS_REVIEW = "HOLDINGS_REVIEW"
+    # Equity-income investor. Payout is dollars per share, not a yield.
+    INCOME_REVIEW = "INCOME_REVIEW"
+    # Asset allocator. Inside the band is a complete result.
+    REBALANCE_NOTE = "REBALANCE_NOTE"
+    # Tactical allocator. Stay is a complete result. The signal is not a market regime.
+    ALLOCATION_REVIEW = "ALLOCATION_REVIEW"
+    # Retirement investor. On plan is a complete result.
+    PLAN_CHECK = "PLAN_CHECK"
+    # Investment advisor. A household whose stored checks are all clean is a complete result.
+    HOUSEHOLD_REVIEW = "HOUSEHOLD_REVIEW"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).
@@ -270,6 +306,15 @@ class CopilotAnswer(BaseModel):
         return self
 
 
+class ProfileAnswer(BaseModel):
+    """The profile copilot's answer. It carries no experiment proposals."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    answer_text: str = Field(min_length=1, max_length=4000)
+    grounded_in: list[str] = Field(min_length=1, max_length=50)
+
+
 class AdvisoryAnalysis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -293,6 +338,8 @@ class AdvisoryAnalysis(BaseModel):
     explanation_coverage: ExplanationCoverage | None = None
     # COPILOT_ANSWER only (required there): the Strategy Copilot's answer.
     copilot_answer: CopilotAnswer | None = None
+    # PROFILE_ANSWER only (required there): the profile copilot's answer.
+    profile_answer: ProfileAnswer | None = None
 
     @model_validator(mode="after")
     def _copilot_shape(self):
@@ -307,7 +354,19 @@ class AdvisoryAnalysis(BaseModel):
                 )
         elif self.copilot_answer is not None:
             raise ValueError("copilot_answer is only allowed on a COPILOT_ANSWER analysis")
+        self._profile_answer_shape()
         return self
+
+    def _profile_answer_shape(self) -> None:
+        if self.analysis_kind == AdvisoryKind.PROFILE_ANSWER:
+            if self.profile_answer is None:
+                raise ValueError("a PROFILE_ANSWER analysis needs profile_answer")
+            if self.observations or self.hypotheses or self.disagreements or self.open_questions:
+                raise ValueError("a PROFILE_ANSWER carries only profile_answer")
+            if self.copilot_answer is not None:
+                raise ValueError("a PROFILE_ANSWER does not carry copilot_answer")
+        elif self.profile_answer is not None:
+            raise ValueError("profile_answer is only allowed on a PROFILE_ANSWER analysis")
 
     @model_validator(mode="after")
     def _explanations_shape(self):

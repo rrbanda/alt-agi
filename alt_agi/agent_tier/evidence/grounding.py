@@ -327,12 +327,18 @@ def _item_errors(field: str, key: str, item: dict[str, Any], entries: Entries, a
     return _unsupported(field, str(item.get(key) or ""), ids(item.get("grounded_in")), entries, args_values)
 
 
-def _advisory_number_errors(typed: dict[str, Any], entries: Entries, args_values: set[Decimal] | None) -> list[str]:
+def _statement_errors(
+    typed: dict[str, Any], field: str, entries: Entries, args_values: set[Decimal] | None
+) -> list[str]:
     errors: list[str] = []
-    for field in CLAIM_FIELDS:
-        for i, item in enumerate(typed.get(field) or []):
-            if isinstance(item, dict):
-                errors += _item_errors(f"{field}[{i}].statement", "statement", item, entries, args_values)
+    for i, item in enumerate(typed.get(field) or []):
+        if isinstance(item, dict):
+            errors += _item_errors(f"{field}[{i}].statement", "statement", item, entries, args_values)
+    return errors
+
+
+def _defect_and_check_errors(typed: dict[str, Any], entries: Entries, args_values: set[Decimal] | None) -> list[str]:
+    errors: list[str] = []
     for i, item in enumerate(typed.get("defects") or []):
         if isinstance(item, dict):
             for key in DEFECT_TEXT_FIELDS:
@@ -340,6 +346,23 @@ def _advisory_number_errors(typed: dict[str, Any], entries: Entries, args_values
     for i, item in enumerate(typed.get("checks") or []):
         if isinstance(item, dict) and item.get("outcome") != "not_checked":
             errors += _item_errors(f"checks[{i}].note", "note", item, entries, args_values)
+    return errors
+
+
+def _advisory_number_errors(typed: dict[str, Any], entries: Entries, args_values: set[Decimal] | None) -> list[str]:
+    errors: list[str] = []
+    for field in CLAIM_FIELDS:
+        errors += _statement_errors(typed, field, entries, args_values)
+    errors += _defect_and_check_errors(typed, entries, args_values)
+    answer = typed.get("profile_answer")
+    if isinstance(answer, dict):
+        errors += _unsupported(
+            "profile_answer.answer_text",
+            str(answer.get("answer_text") or ""),
+            ids(answer.get("grounded_in")),
+            entries,
+            args_values,
+        )
     return errors
 
 

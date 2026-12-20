@@ -177,7 +177,7 @@ async def test_list_snapshots_returns_metadata_and_shape(db, client):
 
 
 async def test_daily_market_data_drops_unused_columns(db, monkeypatch):
-    await _activate()
+    await _activate(skill="pipeline-audit")
     from alt_agi.api import market_data
 
     seen = {}
@@ -209,7 +209,7 @@ async def test_daily_market_data_drops_unused_columns(db, monkeypatch):
 
 
 async def test_news_payload_is_clipped(db, monkeypatch):
-    await _activate()
+    await _activate(skill="catalyst-review")
     from alt_agi.api import market_data
 
     async def _news(symbols, max_articles):

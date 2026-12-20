@@ -7,6 +7,18 @@ from pydantic import BaseModel
 from alt_agi.api import intelligence, provenance
 from alt_agi.contracts import core
 from alt_agi.contracts.advisory import AdvisoryAnalysis
+from alt_agi.contracts.hazard import SessionHazard
+from alt_agi.contracts.event_exposure import EventExposure
+from alt_agi.contracts.allocation import AllocationDrift
+from alt_agi.contracts.household import HouseholdReview
+from alt_agi.contracts.retirement import PlanCheck
+from alt_agi.contracts.tactical import TacticalSignal
+from alt_agi.contracts.fundamental import FundamentalReview
+from alt_agi.contracts.futures_session import FuturesSession
+from alt_agi.contracts.income import IncomeReview
+from alt_agi.contracts.option_book import OptionExposure, PremiumCycle
+from alt_agi.contracts.short_thesis import CoverNote
+from alt_agi.contracts.swing import HoldCalendar
 from alt_agi.contracts.registry import (
     TYPED_OUTPUT_SPECS,
     TypedOutputCategory,
@@ -20,7 +32,9 @@ OLD_VALID = {
     "StrategyProfileRecommendation", "ExecutionProfileRecommendation", "ExperimentSpecification",
     "ExperimentResult", "PerformanceEvaluation", "PremktScanResult", "TradeSignal",
     "PositionSizeRecommendation", "ExecutionAnalysis", "EventCalendar", "EligibilityAssessment",
-    "AdvisoryAnalysis", "",
+    "AdvisoryAnalysis", "SessionHazard", "HoldCalendar", "EventExposure", "CoverNote", "FuturesSession",
+    "OptionExposure", "PremiumCycle", "FundamentalReview", "IncomeReview", "AllocationDrift",
+    "TacticalSignal", "PlanCheck", "HouseholdReview", "",
 }  # fmt: skip
 OLD_ADVISORY = {
     "AdvisoryAnalysis", "ExecutionAnalysis", "PerformanceEvaluation", "ExperimentSpecification", "ExperimentResult",
@@ -47,7 +61,36 @@ def test_every_type_resolves_to_the_same_model_as_before():
         assert model is spec.model
         assert issubclass(model, BaseModel)
         assert model.__name__ == name
-        expected = AdvisoryAnalysis if name == "AdvisoryAnalysis" else getattr(core, name)
+        if name == "AdvisoryAnalysis":
+            expected = AdvisoryAnalysis
+        elif name == "SessionHazard":
+            expected = SessionHazard
+        elif name == "HoldCalendar":
+            expected = HoldCalendar
+        elif name == "EventExposure":
+            expected = EventExposure
+        elif name == "CoverNote":
+            expected = CoverNote
+        elif name == "FuturesSession":
+            expected = FuturesSession
+        elif name == "OptionExposure":
+            expected = OptionExposure
+        elif name == "PremiumCycle":
+            expected = PremiumCycle
+        elif name == "FundamentalReview":
+            expected = FundamentalReview
+        elif name == "IncomeReview":
+            expected = IncomeReview
+        elif name == "AllocationDrift":
+            expected = AllocationDrift
+        elif name == "TacticalSignal":
+            expected = TacticalSignal
+        elif name == "PlanCheck":
+            expected = PlanCheck
+        elif name == "HouseholdReview":
+            expected = HouseholdReview
+        else:
+            expected = getattr(core, name)
         assert model is expected
     assert typed_output_model("") is None
     assert typed_output_model("Nope") is None

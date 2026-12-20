@@ -65,11 +65,18 @@ class CopilotRequest(BaseModel):
         max_length=_TEXT_CEILING,
         description="The question or strategy idea in plain English (untrusted data)",
     )
-    mode: Literal["propose", "ask"] = Field(
+    mode: Literal["propose", "ask", "profile"] = Field(
         "propose",
         description="propose = turn an idea into catalog experiments (strategy-copilot); "
         "ask = answer an operator question from recorded data, read-only "
-        "(operator-copilot)",
+        "(operator-copilot); profile = answer about one stored profile "
+        "(profile-copilot, strategy_id required, no experiments)",
+    )
+    strategy_id: str | None = Field(
+        default=None,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+        description="Required for mode profile: the persona's strategy_id",
     )
 
 
@@ -131,12 +138,21 @@ async def create_copilot_request(
     # quota is checked here but consumed only once a run actually starts (a refused 409 /
     # 429 / 503 below must not use up the principal's copilot requests)
     _check_quota(key)
+    if body.mode == "profile" and not body.strategy_id:
+        raise ValidationFailed(detail="mode profile needs strategy_id")
+    if body.mode != "profile" and body.strategy_id:
+        raise ValidationFailed(detail="strategy_id is only accepted for mode profile")
     request_id = copilot.new_request_id()
     args = {
         **copilot.copilot_args(request_id, text, settings.COPILOT_MAX_PROPOSALS, body.mode),
         "environment": environment,
     }
-    skill = service.OPERATOR_COPILOT_SKILL if body.mode == "ask" else service.COPILOT_SKILL
+    if body.strategy_id:
+        args["strategy_id"] = body.strategy_id
+    skill = {
+        "ask": service.OPERATOR_COPILOT_SKILL,
+        "profile": service.PROFILE_COPILOT_SKILL,
+    }.get(body.mode, service.COPILOT_SKILL)
     run_id = await _start_copilot_run(skill, args, key, _in_flight)
     ratelimit.hit("copilot", settings.RATE_LIMIT_COPILOT, key)
     return JSONResponse(
