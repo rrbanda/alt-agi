@@ -804,7 +804,10 @@ creates the advisory pot with the person's `plan` (purpose, loss scenario, drawd
 agent-written rule may carry only numbers that appear in `source_message` (422 `THRESHOLD_NOT_STATED`,
 `analytics/rule_words.py`). **Before a decision:** `GET /v1/persons/me/decision-check` / MCP `check_decision`
 (owner only, read-only, nothing stored) evaluates the pot's rules on the book as it would be after the considered
-trade against fetched facts and returns what it changes (`services/decision_check.py`); never a recommendation.
+trade against fetched facts and returns what it changes (`services/decision_check.py`); never a recommendation;
+a trade that reduces risk also returns `your_plan`. **Drawdown plan:** with the person's `plan.drawdown_trigger_pct` the
+daily check carries `plan:drawdown` (attention) when their holdings are that far below the window high
+(`analytics/profile_plan.py`); the review quotes their plan verbatim.
 **Quiet daily review:** Hermes cron `altagi-pot-reviews` (weekdays 18:05 ET) reads `get_pot_reviews`
 (`GET /v1/profiles/reviews`: per-pot stored checks, review runs, `due`, `heartbeat_due`), begins a `profile-review`
 run per due pot with `begin_run(subject=<pot>)`, and replies `[SILENT]` on a clean day (Hermes suppresses

@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from alt_agi.contracts.profile import ProfilePlan
 from alt_agi.contracts.profile_check import RuleResult, RuleStatus
 
 DecisionSide = Literal["buy", "sell", "sell_short", "buy_to_cover"]
@@ -61,4 +62,7 @@ class DecisionCheck(BaseModel):
     data_gaps: list[str]
     reason_missing: bool
     needs_quantity: bool = Field(description="True when concentration could not be checked without a quantity")
+    your_plan: ProfilePlan | None = Field(
+        default=None, description="Shown when the trade reduces risk: the person's plan in their own words"
+    )
     notice: str = NOTICE

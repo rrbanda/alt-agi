@@ -2845,6 +2845,29 @@
             ],
             "title": "Drawdown Plan"
           },
+          "drawdown_trigger_pct": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 90.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown Trigger Pct"
+          },
+          "drawdown_window_sessions": {
+            "default": 63,
+            "maximum": 252.0,
+            "minimum": 5.0,
+            "title": "Drawdown Window Sessions",
+            "type": "integer"
+          },
           "loss_scenario": {
             "anyOf": [
               {

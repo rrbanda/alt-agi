@@ -79,6 +79,12 @@ class _Need:
     lookback: int
 
 
+def _plan_lookback(profile: PersonaProfile) -> int:
+    """Sessions of closes the person's drawdown trigger looks back over (0: no trigger)."""
+    plan = profile.plan
+    return plan.drawdown_window_sessions if plan is not None and plan.drawdown_trigger_pct is not None else 0
+
+
 def _needs(profile: PersonaProfile, book: EquityBook | None, ideas: list[ProfileIdea]) -> _Need:
     held = {pos.symbol for pos in book.positions} if book is not None else set()
     open_ideas = {i.symbol for i in ideas if i.status == "open"}
@@ -91,6 +97,7 @@ def _needs(profile: PersonaProfile, book: EquityBook | None, ideas: list[Profile
         macro=False,
         lookback=5,
     )
+    need.lookback = max(need.lookback, _plan_lookback(profile))
     for rule in profile.rules:
         if rule.kind == "stand_down_names":
             need.earnings |= set(rule.symbols)

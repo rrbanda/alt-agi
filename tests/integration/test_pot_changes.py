@@ -280,3 +280,17 @@ async def test_a_note_is_kept_at_once_and_undone_within_the_window(client, db): 
         assert listed["changes"][0]["diff"][0]["new"]["text"] == "Patience paid off."
         end = (await chat.call_tool("end_run", {})).structured_content
         assert end["verified"] is True, end
+
+
+async def test_the_plans_trigger_is_the_persons_number_too(client, db):  # noqa: F811
+    await _setup(client)
+    async with mcp_session(CHAT_TOK) as chat:
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "p"})
+        plan = {"drawdown_plan": "keep calm", "drawdown_trigger_pct": "20"}
+        change = {"strategy_id": POT, "plan": {"new": plan}, "source_message": "remind me of my plan in a big fall"}
+        refused = await chat.call_tool("change_profile", {"change": change})
+        assert refused.is_error and "THRESHOLD_NOT_STATED" in refused.content[0].text
+        ok = await chat.call_tool("change_profile", {"change": {**change, "source_message":
+                                  "show me my plan if I'm down 20% from the high over the last 63 days"}})  # fmt: skip
+        assert not ok.is_error, ok.content
+        await chat.call_tool("end_run", {})

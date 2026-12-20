@@ -13,6 +13,7 @@ from typing import Any
 from alt_agi.analytics import profile_rules_portfolio as portfolio
 from alt_agi.analytics import profile_rules_trading as trading
 from alt_agi.analytics.profile_ideas import idea_results
+from alt_agi.analytics.profile_plan import plan_results
 from alt_agi.analytics.profile_rule_kit import CheckInputs
 from alt_agi.contracts.profile_check import ProfileCheck, RuleResult
 
@@ -40,6 +41,7 @@ def evaluate(x: CheckInputs) -> dict[str, Any]:
     for rule in x.profile.rules:
         results += _EVALUATORS[rule.kind](rule, x)
     results += idea_results(x.ideas, x.book, x.facts, x.on)
+    results += plan_results(x.profile.plan, x.book, x.facts, x.on)
     counts = {s: sum(1 for r in results if r.status == s) for s in ("ok", "attention", "breach", "unknown")}
     check = ProfileCheck(
         strategy_id=x.profile.strategy_id,

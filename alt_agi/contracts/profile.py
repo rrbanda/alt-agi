@@ -206,6 +206,10 @@ class ProfilePlan(BaseModel):
     purpose: str | None = Field(default=None, max_length=200)
     loss_scenario: str | None = Field(default=None, max_length=500)
     drawdown_plan: str | None = Field(default=None, max_length=1000)
+    # The person's own trigger: show the drawdown plan when their holdings are this far below their
+    # high over the window (both numbers are theirs; none → the daily check does not look).
+    drawdown_trigger_pct: Decimal | None = Field(default=None, gt=0, le=90)
+    drawdown_window_sessions: int = Field(default=63, ge=5, le=252)
 
 
 class PersonaProfile(BaseModel):

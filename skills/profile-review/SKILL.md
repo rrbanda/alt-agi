@@ -1,7 +1,7 @@
 ---
 name: profile-review
 description: "After the daily profile check: explain an advisory profile's day — which of the person's rules broke or need a look, which ideas changed, and what to look at next — grounded in the deterministic ProfileCheck and its facts (advisory; never an order)"
-version: 2.1.0
+version: 2.2.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -42,6 +42,9 @@ It is not a skill of ALT-ORB-01.
      income investor's minimum). Lead with breaches.
    - `observations`: one per result worth the person's attention, citing the get_profile
      evidence id (and any read that explains it). Copy numbers from the cited evidence only.
+   - a `plan:drawdown` result (attention) means the person's own trigger was hit: lead with
+     it and quote their `drawdown_plan` from the profile verbatim, in quotation marks — their
+     words, not yours; add nothing about what to do.
    - `open_questions`: each `unknown` result — the fact that could not be fetched — so the
      person knows what was not checked.
 5. `end_run` if the job began with `begin_run`.

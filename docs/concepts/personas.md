@@ -97,6 +97,15 @@ person and the label). **Thresholds are the person's**: when an agent writes a r
 `THRESHOLD_NOT_STATED` (`analytics/rule_words.py`); the agent asks instead of choosing. The plan is shown
 back to them later (a sell-off, a quarterly re-confirmation) and changes only as a card.
 
+## The drawdown plan, shown back
+
+The person writes their drawdown plan while the market is calm, with their own trigger
+(`plan.drawdown_trigger_pct`, over `drawdown_window_sessions`, default 63). The daily check values their
+current stock holdings at each fetched close over that window; at or past the trigger it carries a
+`plan:drawdown` result (attention) and the review quotes their plan verbatim (`analytics/profile_plan.py`).
+Before any trade that reduces risk, the decision check returns `your_plan`. An agent may set the trigger
+only from a number the person stated.
+
 ## Before a decision
 
 "I'm thinking of buying NVDA": `GET /v1/persons/me/decision-check` (MCP `check_decision`, owner only,
