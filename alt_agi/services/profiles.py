@@ -8,7 +8,7 @@ This service never submits an order.
 
 from __future__ import annotations
 
-from alt_agi.contracts.profile import ORB_IMPLEMENTATION_ID, ORB_STRATEGY_ID, PersonaProfile
+from alt_agi.contracts.profile import BUILTIN_PROFILES, ORB_STRATEGY_ID, PersonaProfile
 from alt_agi.storage.duckdb_database import DuckDatabase, get_duck
 from alt_agi.storage.repos.profiles import ProfileRepo
 
@@ -18,22 +18,23 @@ ORB_GATE_ONLY = (
 )
 
 
-def _is_orb_gate(profile: PersonaProfile | None) -> bool:
-    return (
-        profile is not None
-        and profile.strategy_id == ORB_STRATEGY_ID
-        and profile.implementation_id == ORB_IMPLEMENTATION_ID
-        and profile.decision_right == "gate"
-        and profile.builtin
-    )
+# Builtin profiles are code: ALT-ORB-01 and the other builtins never depend on a database row
+# (a missing / failed seed or a lookup error cannot stop the opening-range gate, its runs,
+# or the lever and gate reports alt-backend reads). The table holds custom profiles.
+_BUILTIN = {profile.strategy_id: profile for profile in BUILTIN_PROFILES}
 
 
 async def get_profile(strategy_id: str) -> PersonaProfile | None:
+    builtin = _BUILTIN.get(strategy_id)
+    if builtin is not None:
+        return builtin
     return await ProfileRepo(get_duck()).get(strategy_id)
 
 
 async def list_profiles() -> list[PersonaProfile]:
-    return await ProfileRepo(get_duck()).list_profiles()
+    """Builtins from code, then custom profiles from the table."""
+    custom = [p for p in await ProfileRepo(get_duck()).list_profiles() if p.strategy_id not in _BUILTIN]
+    return [*BUILTIN_PROFILES, *custom]
 
 
 class ProfileSkillRefused(ValueError):
@@ -42,7 +43,7 @@ class ProfileSkillRefused(ValueError):
 
 async def require_skill(strategy_id: str, skill: str) -> PersonaProfile:
     """The profile for ``strategy_id`` must list ``skill``. Missing profile refuses."""
-    profile = await get_profile(strategy_id)
+    profile = await get_profile(strategy_id)  # builtins (ALT-ORB-01 included) come from code
     if profile is None:
         raise ProfileSkillRefused(f"no persona profile for strategy_id {strategy_id!r}")
     if skill not in profile.skill_ids:
@@ -55,8 +56,8 @@ async def save_profile(profile: PersonaProfile) -> None:
     await ProfileRepo(get_duck()).insert_profile(profile)
 
 
-async def is_orb_gate(db: DuckDatabase, strategy_id: str | None) -> bool:
-    """True only for the seeded ALT-ORB-01 profile. Any other id is not the gate."""
-    if not strategy_id:
-        return False
-    return _is_orb_gate(await ProfileRepo(db).get(strategy_id))
+async def is_orb_gate(db: DuckDatabase | None, strategy_id: str | None) -> bool:
+    """True only for ALT-ORB-01 (a code constant: no database read). ``db`` is accepted for
+    the callers' signature and not used."""
+    del db
+    return strategy_id == ORB_STRATEGY_ID

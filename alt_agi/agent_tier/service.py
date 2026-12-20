@@ -602,11 +602,6 @@ async def schedule_job() -> None:
         if run_id:
             logger.info("agent_tier: scheduled run started run=%s", run_id)
             return
-        from alt_agi.agent_tier.profile_reviews import maybe_start_profile_review  # noqa: PLC0415
-
-        review_id = await maybe_start_profile_review()
-        if review_id:
-            logger.info("agent_tier: profile review started run=%s", review_id)
     except Exception:
         logger.error("agent_tier: scheduler error", exc_info=True)
 

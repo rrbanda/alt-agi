@@ -17,7 +17,8 @@ from alt_agi.contracts.profile import ADV_STRATEGY_ID
 from alt_agi.market_calendar import session_date_et
 from alt_agi.services.intelligence.publish import PublishIntelligence, publish_intelligence
 from alt_agi.services.principals import Principal
-from alt_agi.services.profiles import _is_orb_gate, get_profile, list_profiles
+from alt_agi.contracts.profile import ORB_STRATEGY_ID
+from alt_agi.services.profiles import get_profile, list_profiles
 from alt_agi.services.provenance import is_deterministic_producer, pipeline_principal_name
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.snapshots import SnapshotRepo
@@ -101,7 +102,7 @@ async def publish_profile_check(
     profile = await get_profile(strategy_id)
     if profile is None:
         return _result(strategy_id, published=False, reason="no_profile")
-    if _is_orb_gate(profile):
+    if profile.strategy_id == ORB_STRATEGY_ID:
         return _result(strategy_id, published=False, reason="opening_range_gate")
     evidence = _check_name(profile.evidence_types)
     try:
@@ -129,7 +130,7 @@ async def publish_due_checks(on: date | None = None) -> list[dict[str, Any]]:
     profiles = sorted(await list_profiles(), key=lambda row: row.strategy_id == ADV_STRATEGY_ID)
     results: list[dict[str, Any]] = []
     for profile in profiles:
-        if _is_orb_gate(profile):
+        if profile.strategy_id == ORB_STRATEGY_ID:
             continue
         for environment in ("paper", "live"):
             results.append(await _one(profile.strategy_id, environment, day))

@@ -203,7 +203,11 @@ class DuckDatabase:
         from alt_agi.storage.repos.profiles import seed_builtin_profiles  # noqa: PLC0415
 
         assert self._conn is not None
-        seed_builtin_profiles(self._conn)
+        try:
+            seed_builtin_profiles(self._conn)
+        except duckdb.Error:
+            # A display copy only (builtins are read from code): it must never stop startup.
+            logger.error("duckdb: builtin persona profiles were not seeded", exc_info=True)
 
     # ── Connection lifecycle ──────────────────────────────────────────────────
 

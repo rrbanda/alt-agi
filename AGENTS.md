@@ -135,7 +135,6 @@ alt_agi/
 │   ├── post_close_import.py # shim → services/post_close_import.py (post-close backend import)
 │   ├── escalation.py     # findings → GitHub issue title/body/labels (public-only, redaction, daily caps)
 │   ├── harness_runs.py   # runs Hermes starts (cron / webhook): begin_run / end_run admission, verification, timeout
-│   ├── tool_allowlist.py # per-skill MCP tool set; enforced once a run is active
 │   ├── tool_failures.py  # tool-failure telemetry (failed MCP calls of active runs, normalised error_class)
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
@@ -686,9 +685,9 @@ AST-whitelisted arithmetic; `publish_execution_analysis` copies numbers server-s
 `publish_advisory_analysis` also takes `copilot_answer` for `analysis_kind=COPILOT_ANSWER` (Strategy
 Copilot; no separate tool). Write tools stamp `producer_run_id`, `model_id=agent:<model>`, skill, kind, session date,
 strategy and environment from the run. No raw SQL, no generic HTTP, no operational typed outputs.
-Once a run is active, a tool outside that skill's set (`agent_tier/tool_allowlist.py`) is refused;
-`begin_run` stays callable so admission (busy, duplicate, wrong principal) is unchanged. The catalogue
-advertised by `/mcp` stays the full list.
+Which tools a skill may call is the harness's guardrail (Hermes per-server `tools.include`,
+per-platform toolsets, per-job `enabled_toolsets`), not alt-agi's; alt-agi enforces data scope
+(environment, run scope, an advise profile's own strategy) on every call.
 Read results are compact by default (`include_full`, `include_payload`, `include_ohlcv` to expand).
 
 **Evidence ledger** (`agent_evidence`): every agent-principal MCP read during an active run is recorded
@@ -1015,7 +1014,7 @@ PlanCheck (`contracts/retirement.py`) and HouseholdReview (`contracts/household.
 are general-category records for advise profiles.
 The 16:05 check builds each one from research and the book already stored for that profile.
 At 16:02 a read-only paper account can be stored as that profile's book when a strategy id, paper credentials, and the expected account number are set.
-alt-agi starts that profile's review after 18:05 ET only once the check is stored. It is not a Hermes cron job.
+A profile's review runs on demand (POST /v1/agent/runs or a Hermes job's begin_run) and only once that check is stored; alt-agi does not start it (it would take the run slot ALT-ORB-01's jobs use).
 The opening-range worker does not read them.
 
 **Snapshot payloads:** CandidatesPayload, UniversePayload, PortfolioPayload, ExecutionsPayload,

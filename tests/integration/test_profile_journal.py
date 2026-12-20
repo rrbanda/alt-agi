@@ -154,10 +154,12 @@ async def test_decision_and_outcome_are_scored_from_the_book(client):
     scored = {row["strategy_id"]: row for row in value["profile_outcomes"]}["ALT-SWING-01"]
     assert scored["verdict"] == "SCORED" and scored["realized_pnl"] == "100" and scored["open_excluded"] == 1
 
-    future = {**link, "window_start": "2026-12-01", "window_end": "2026-12-31"}
+    # a window that has not ended yet does not hide the scored ones; it is excluded until it ends
+    future = {**link, "window_start": "2099-12-01", "window_end": "2099-12-31"}
     assert (await client.post("/v1/snapshots", json=_snap("o-future", "PROFILE_OUTCOME", future))).status_code == 201
-    later = (await client.get("/v1/agent/value")).json()
-    assert later["profile_outcomes"][0]["verdict"] == "COLLECTING"
+    later = {row["strategy_id"]: row for row in (await client.get("/v1/agent/value")).json()["profile_outcomes"]}
+    swing = later["ALT-SWING-01"]
+    assert swing["verdict"] == "SCORED" and swing["realized_pnl"] == "100" and swing["open_excluded"] == 2
 
     orb_levers = await client.get("/v1/analytics/levers", params={"strategy_id": "ALT-ORB-01", "environment": "paper"})
     assert orb_levers.json()["caveats"] == list(CAVEATS)

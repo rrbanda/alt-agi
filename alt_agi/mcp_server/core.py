@@ -50,7 +50,6 @@ class AltAgiMCP(MCPServer):
 
         caller = CALLER.set(_caller_name(context) if context is not None else None)
         try:
-            _enforce_skill_tools(name)
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
             failure_id = await _record_failure(context, name, str(exc), arguments) if context is not None else None
@@ -62,24 +61,6 @@ class AltAgiMCP(MCPServer):
         finally:
             CALLER.reset(caller)
 
-
-def _enforce_skill_tools(name: str) -> None:
-    """Refuse a tool the caller's own active run does not list.
-
-    A dashboard token, a caller with no run, and ``begin_run`` are unchanged: admission
-    (busy, duplicate, wrong principal) stays the tool's own answer, and a non-agent read
-    during someone else's run is not that run's skill.
-    """
-    from alt_agi.agent_tier.scope import CALLER  # noqa: PLC0415
-    from alt_agi.agent_tier.service import ledger_run_for  # noqa: PLC0415
-    from alt_agi.agent_tier.tool_allowlist import refusal, tool_allowed  # noqa: PLC0415
-
-    if name == "begin_run":
-        return
-    run = ledger_run_for(CALLER.get())
-    if run is None or tool_allowed(run.skill, name):
-        return
-    raise ToolError(refusal(run.skill, name))
 
 
 def _caller_name(ctx: Context) -> str | None:

@@ -40,11 +40,7 @@ async def _eval_run_publishing(client, monkeypatch, *, label="cand-a"):
                 "hypothesis": "h", "observed_problem": "p", "proposed_change": "c", "evaluation_metrics": ["m"],
                 "acceptance_criteria": ["a"], "supporting_evidence": [ev],
             })
-            assert exp.is_error
-            # session-debrief has no create_experiment tool, so the allowlist refuses
-            # before the eval-replay check. Either refusal keeps the experiment uncreated.
-            text = exp.content[0].text
-            assert "evaluation replay" in text or "not a tool of the session-debrief skill" in text
+            assert exp.is_error and "evaluation replay" in exp.content[0].text
         return RunResult(run_id="run_eval1", status="completed", skill_loaded=True, skill_sha256="a" * 64)
 
     monkeypatch.setattr(service.agent_harness, "run_skill", _fake)
