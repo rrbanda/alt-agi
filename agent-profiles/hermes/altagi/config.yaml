@@ -78,9 +78,10 @@ skills:
 # alt-agi MCP server — streamable HTTP (the default transport for url-based servers;
 # Hermes docs reference/mcp-config-reference.md). ${VAR} is resolved from the
 # environment at connect time (user-guide/features/mcp.md "Runtime ${ENV_VAR}
-# substitution"). trust: full — alt-agi is our own server and every write tool is
-# advisory and provenance-stamped; `untrusted` would park each write in
-# waiting_for_approval, which alt-agi's harness denies.
+# substitution"). trust: full for the cron / API-server servers — alt-agi is our own server
+# and every write tool is advisory and provenance-stamped; `untrusted` would park each write in
+# waiting_for_approval, which alt-agi's harness denies. Only the chat write server (below) is
+# untrusted, because in chat a human is there to approve.
 mcp_servers:
   # Two entries for the same alt-agi /mcp endpoint and principal, split by kind, so a delegated
   # subagent (red-team reviewer) can be given the READ tools only (delegate_task toolsets=["altagi"],
@@ -133,6 +134,63 @@ mcp_servers:
         - end_run
       resources: false
       prompts: false
+  # CHAT (Mattermost platform only): the same /mcp endpoint with the chat principal's own
+  # token (hermes-chat, ALT_AGI_AGENT_CHAT_PRINCIPALS): its reads land in, and its writes are
+  # attributed to, alt-agi's CHAT run slot, so a chat action never blocks a scheduled run.
+  # altagi_chat — reads + run registration (begin_run / end_run hold no domain effect): trusted.
+  altagi_chat:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_CHAT_TOKEN}"
+    trust: full
+    timeout: 120
+    tools:
+      include:
+        - get_session_summary
+        - list_intelligence
+        - get_intelligence
+        - list_snapshots
+        - get_snapshot
+        - get_performance
+        - get_execution_analytics
+        - get_portfolio_analytics
+        - list_experiments
+        - get_experiment
+        - get_experiment_catalog
+        - get_experiment_proof
+        - get_market_data
+        - calc
+        - get_intelligence_gate_value
+        - get_lever_registry
+        - get_ops_status
+        - begin_run
+        - end_run
+      resources: false
+      prompts: false
+  # altagi_chat_write — the two writes chat may make. `trust: untrusted` is Hermes' own
+  # human-in-the-loop: every call is posted in the thread with its arguments and runs only
+  # after an approver (approvals.approvers) answers; silence = not run (approvals.timeout).
+  # Cron / API-server sessions never see this server (platform_toolsets).
+  altagi_chat_write:
+    url: ${ALT_AGI_MCP_URL}
+    headers:
+      Authorization: "Bearer ${ALT_AGI_HERMES_CHAT_TOKEN}"
+    trust: untrusted
+    timeout: 120
+    tools:
+      include:
+        - create_experiment
+        - publish_advisory_analysis
+      resources: false
+      prompts: false
+
+# Who may answer an approval in chat: the Mattermost user ids in MATTERMOST_APPROVERS (comma
+# list, wired by alt-infra from its reviewed owners config); approvers_only — a listed approver
+# or an admin, never just the requester. Unset → the literal placeholder matches nobody.
+# cron_mode / unattended_mode stay at Hermes' default (deny): no prompt outside chat.
+approvals:
+  approvers: ${MATTERMOST_APPROVERS}
+  approvers_only: true
 
 compression:
   enabled: true
@@ -156,14 +214,14 @@ memory:
 platform_toolsets:
   api_server: [altagi, altagi_write, memory, skills, session_search, delegation]
   cron: [altagi, altagi_write, memory, skills, session_search, delegation]
-  # Chat (Hermes' native Mattermost platform; user decision 2026-12-19). READ tools only:
-  # never altagi_write — a chat `begin_run` would take alt-agi's single run slot and block the
-  # scheduled jobs, and chat answers are not grounding-verified (MCP reads outside an alt-agi
-  # run are not recorded). No delegation, no shell. Verified answers / experiment proposals go
-  # through alt-agi's Copilot API (POST /v1/copilot/requests) from a UI that needs them.
+  # Chat (Hermes' native Mattermost platform; user decisions 2026-12-19): the chat principal's
+  # servers — reads, plus the two writes held for human approval in the thread
+  # (altagi_chat_write, trust: untrusted). Never the cron/API servers (altagi, altagi_write),
+  # delegation or a shell. A write runs as one `chat-action` run (skills/chat-action) in
+  # alt-agi's chat slot and is grounding-verified like any run; plain answers are not.
   # Connection (MATTERMOST_URL / _TOKEN / _ALLOWED_USERS / _REQUIRE_MENTION …) is container env,
   # wired by alt-infra; without it the platform stays off.
-  mattermost: [altagi, memory, skills, session_search]
+  mattermost: [altagi_chat, altagi_chat_write, memory, skills, session_search]
 
 # Defense in depth: no terminal toolset is enabled (disabled_toolsets), but Hermes' default
 # terminal backend is `local` (shell inside the pod) and the API server warns about it. A

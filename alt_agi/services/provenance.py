@@ -42,7 +42,7 @@ from alt_agi.config import settings
 from alt_agi.config.roles import ANONYMOUS_TEST_PRINCIPAL, Role, role_registry
 from alt_agi.contracts.errors import AgentWriteForbidden, Forbidden
 from alt_agi.contracts import registry as _registry
-from alt_agi.services.agent_runs import OPERATOR_COPILOT_SKILL, current_run
+from alt_agi.services.agent_runs import OPERATOR_COPILOT_SKILL, active_run_by_id, current_run
 import contextlib
 
 # Both sets are derived from the typed-output registry (alt_agi/contracts/registry.py):
@@ -92,9 +92,9 @@ def read_only_run_error(
     """A read-only agent run (operator-copilot) may write exactly one thing: its
     AdvisoryAnalysis COPILOT_ANSWER. Any other write citing it is refused server-side
     (not left to the prompt or to verification after the record exists)."""
-    run = current_run()
     ref = (run_ref or "").strip()
-    if run is None or not ref or run.run_id != ref or run.skill != OPERATOR_COPILOT_SKILL:
+    run = active_run_by_id(ref)
+    if run is None or run.skill != OPERATOR_COPILOT_SKILL:
         return None
     if typed_output_type == "AdvisoryAnalysis" and analysis_kind == "COPILOT_ANSWER":
         return None
@@ -141,7 +141,20 @@ async def _agent_write_errors(producer: str | None, run_ref: str, typed_output_t
         )
     if run_ref and not await _run_is_active(run_ref):
         errors.append(f"producer_run_id {run_ref!r} is not an active alt-agi agent run")
+    elif run_ref and _cites_other_slot(producer, run_ref):
+        errors.append(
+            f"producer_run_id {run_ref!r} is another agent principal's active run (chat runs and "
+            f"scheduled/harness runs have separate run slots); principal={producer!r}"
+        )
     return errors
+
+
+def _cites_other_slot(producer: str | None, run_ref: str) -> bool:
+    """True when ``run_ref`` is an active run of the OTHER slot than ``producer``'s (a chat
+    principal citing the main run, or any other agent principal citing the chat run)."""
+    cited = active_run_by_id(run_ref)
+    own = current_run(producer)
+    return cited is not None and (own is None or own.run_id != cited.run_id)
 
 
 GroundingCheck = Callable[[str, dict[str, Any], str], Awaitable[list[str]]]
@@ -174,10 +187,9 @@ def _cites_agent_run(run_ref: str) -> bool:
     if run_ref.startswith(AGENT_RUN_ID_PREFIX):
         return True
     try:
-        active = current_run()
+        return active_run_by_id(run_ref) is not None
     except Exception:
         return False
-    return active is not None and active.run_id == run_ref
 
 
 async def _run_is_active(run_id: str) -> bool:

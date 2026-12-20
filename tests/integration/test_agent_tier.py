@@ -66,9 +66,11 @@ def auth_on(monkeypatch):
     from alt_agi.api import ratelimit
     ratelimit.reset()
     service.state().active = None
+    service.state().chat = None
     service.state().ledger_owner = None
     yield
     service.state().active = None
+    service.state().chat = None
     service.state().ledger_owner = None
 
 
@@ -1034,18 +1036,31 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     assert cfg["providers"]["openai"] == {"base_url": "${LLM_BASE_URL}", "key_env": "LLM_API_KEY"}
 
 
-def test_mattermost_chat_gets_read_tools_only():
-    """Direct Hermes ↔ Mattermost chat: the alt-agi READ server, memory, skills and session
-    search; never the write server (begin_run would block scheduled runs), delegation or a shell."""
+def test_mattermost_chat_writes_need_human_approval_in_hermes():
+    """Direct Hermes ↔ Mattermost chat: the chat principal's servers only — reads + run
+    registration (trusted) and exactly two writes behind Hermes' own approval gate
+    (trust: untrusted; approvers from MATTERMOST_APPROVERS, approvers_only). Never the cron /
+    API-server servers, delegation or a shell; cron never sees the chat servers."""
     import pathlib
 
     import yaml
 
+    from alt_agi.mcp_server.server import TOOL_NAMES
     cfg = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi/config.yaml").read_text())
     chat = cfg["platform_toolsets"]["mattermost"]
-    assert set(chat) == {"altagi", "memory", "skills", "session_search"}
-    assert "altagi_write" not in chat and "delegation" not in chat
-    assert not {"terminal", "file", "web", "code_execution"} & set(chat)
+    assert set(chat) == {"altagi_chat", "altagi_chat_write", "memory", "skills", "session_search"}
+    assert not {"altagi", "altagi_write", "delegation", "terminal", "file", "web", "code_execution"} & set(chat)
+    servers = cfg["mcp_servers"]
+    read, write = servers["altagi_chat"], servers["altagi_chat_write"]
+    for srv in (read, write):
+        assert "${ALT_AGI_HERMES_CHAT_TOKEN}" in srv["headers"]["Authorization"]   # its own principal / run slot
+    assert read["trust"] == "full" and write["trust"] == "untrusted"            # Hermes' human-in-the-loop
+    assert set(write["tools"]["include"]) == {"create_experiment", "publish_advisory_analysis"}
+    reads = set(servers["altagi"]["tools"]["include"])
+    assert set(read["tools"]["include"]) == reads | {"begin_run", "end_run"} and reads | {"begin_run", "end_run"} <= set(TOOL_NAMES)
+    assert cfg["approvals"] == {"approvers": "${MATTERMOST_APPROVERS}", "approvers_only": True}   # never ["*"]
+    for platform in ("cron", "api_server"):
+        assert not {"altagi_chat", "altagi_chat_write"} & set(cfg["platform_toolsets"][platform])
     public = yaml.safe_load(pathlib.Path("agent-profiles/hermes/altagi-public/config.yaml").read_text())
     assert "mattermost" not in (public.get("platform_toolsets") or {})   # only the account profile chats
 

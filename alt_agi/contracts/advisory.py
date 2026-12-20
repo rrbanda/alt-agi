@@ -38,6 +38,8 @@ class AdvisoryKind(str, Enum):
     PREMARKET_CHECK = "PREMARKET_CHECK"
     # Friday review of the strategy's week (skills/weekly-review).
     WEEKLY_REVIEW = "WEEKLY_REVIEW"
+    # One human-approved note asked for in chat (skills/chat-action, Hermes' Mattermost platform).
+    CHAT_NOTE = "CHAT_NOTE"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).

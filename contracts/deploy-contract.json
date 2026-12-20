@@ -34,6 +34,10 @@
       "source": "settings",
       "default": "blocker,high"
     },
+    "ALT_AGI_AGENT_CHAT_PRINCIPALS": {
+      "source": "settings",
+      "default": "hermes-chat"
+    },
     "ALT_AGI_AGENT_DEBRIEF_ENVIRONMENT": {
       "source": "settings",
       "default": "paper",
@@ -70,7 +74,7 @@
     },
     "ALT_AGI_AGENT_PRINCIPALS": {
       "source": "settings",
-      "default": "hermes,hermes-public"
+      "default": "hermes,hermes-public,hermes-chat"
     },
     "ALT_AGI_AGENT_PUBLIC_PRINCIPALS": {
       "source": "settings",

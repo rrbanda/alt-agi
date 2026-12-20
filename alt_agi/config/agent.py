@@ -124,6 +124,12 @@ class AgentSettings(BaseModel):
     # public data. false = profiles without memory (exposure from reads only).
     AGENT_MEMORY_ENABLED: bool = True
     AGENT_PUBLIC_PRINCIPALS: CsvNames = "hermes-public"
+    # Agent principals of the CHAT surface (Hermes' Mattermost platform, its own token): they
+    # get their own run slot (a chat-action run never blocks scheduled / harness runs) and
+    # may begin only the chat-action skill; other agent principals may not begin it. Only names
+    # also in AGENT_PRINCIPALS count (others are ignored). Human approval of each write is Hermes' (an untrusted MCP
+    # server in the profile), never alt-agi's.
+    AGENT_CHAT_PRINCIPALS: CsvNames = "hermes-chat"
     AGENT_WEBHOOK_SECRET: SecretStr = SecretStr("")
     AGENT_ALERT_INVESTIGATION_SEVERITIES: str = "critical"
     AGENT_ALERT_INVESTIGATIONS_PER_DAY: int = Field(default=3, ge=0, le=50)
@@ -136,6 +142,10 @@ class AgentSettings(BaseModel):
     @property
     def agent_public_principals(self) -> frozenset[str]:
         return frozenset(n.strip() for n in (self.AGENT_PUBLIC_PRINCIPALS or "").split(",") if n.strip())
+
+    @property
+    def agent_chat_principals(self) -> frozenset[str]:
+        return frozenset(n.strip() for n in (self.AGENT_CHAT_PRINCIPALS or "").split(",") if n.strip())
 
     @property
     def alert_investigation_severities(self) -> frozenset[str]:

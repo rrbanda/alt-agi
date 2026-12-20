@@ -59,10 +59,11 @@ ADDED_FIELDS = {
     "INFRA_WORKER_ALERT_PRINCIPALS": "db-maintenance",
     "AGENT_MEMORY_ENABLED": True,
     "AGENT_PUBLIC_PRINCIPALS": "hermes-public",
+    "AGENT_CHAT_PRINCIPALS": "hermes-chat",
 }
 # Defaults changed on purpose since the snapshot (with the reason).
 CHANGED_DEFAULTS = {
-    "AGENT_PRINCIPALS": "hermes,hermes-public",  # + the public-only Hermes profile principal
+    "AGENT_PRINCIPALS": "hermes,hermes-public,hermes-chat",  # + public-only and chat Hermes principals
 }
 EXPECTED = json.loads((Path(__file__).parents[1] / "fixtures" / "settings_backcompat_expected.json").read_text())
 

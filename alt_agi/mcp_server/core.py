@@ -46,6 +46,9 @@ class AltAgiMCP(FastMCP):
     the failure id in the error text (telemetry: agent_tier/tool_failures.py)."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        from alt_agi.agent_tier.scope import CALLER  # noqa: PLC0415
+
+        caller = CALLER.set(_caller_name(self.get_context()))
         try:
             return await super().call_tool(name, arguments)
         except ToolError as exc:
@@ -55,6 +58,16 @@ class AltAgiMCP(FastMCP):
             # Prefixed, so the original message (which may end with an evidence id the agent
             # must cite, e.g. a queue-full refusal) is left exactly as it was.
             raise ToolError(f"[failure_id: {failure_id}] {exc}") from None  # noqa: TRY003 — agent-facing text
+        finally:
+            CALLER.reset(caller)
+
+
+def _caller_name(ctx: Context) -> str | None:
+    """The calling principal, or None outside an HTTP request (main run slot)."""
+    try:
+        return _principal_name(ctx)
+    except (LookupError, ValueError, AttributeError):
+        return None
 
 
 async def _record_failure(ctx: Context, tool: str, message: str, arguments: Any) -> str | None:
@@ -158,9 +171,10 @@ def _raise_for(method: str, path: str, status: int, data: Any) -> None:
 def _log_write_rejection(method: str, path: str, status: int, detail: Any) -> None:
     """INFO log of a refused agent write (422 grounding / validation, 403 scope, 409):
     run id, endpoint, status and the reason, truncated. Never headers or tokens."""
+    from alt_agi.agent_tier.scope import CALLER  # noqa: PLC0415
     from alt_agi.agent_tier.service import current_run  # noqa: PLC0415
 
-    run = current_run()
+    run = current_run(CALLER.get())
     reason = json.dumps(detail, default=str)
     if len(reason) > _REJECTION_LOG_CHARS:
         reason = reason[:_REJECTION_LOG_CHARS] + f"… (+{len(reason) - _REJECTION_LOG_CHARS} chars)"

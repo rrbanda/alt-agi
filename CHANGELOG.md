@@ -4,6 +4,13 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Chat writes with a human in the loop: Hermes' Mattermost platform gets the chat principal's MCP servers
+  (`altagi_chat` reads + run registration; `altagi_chat_write` = `create_experiment` /
+  `publish_advisory_analysis` behind Hermes' own approval gate, `trust: untrusted`,
+  `approvals.approvers: ${MATTERMOST_APPROVERS}`). alt-agi adds the `chat-action` skill (kind `CHAT_NOTE`),
+  `ALT_AGI_AGENT_CHAT_PRINCIPALS` (default `hermes-chat`, added to the `AGENT_PRINCIPALS` default) and a
+  separate chat run slot so a chat action never blocks a scheduled run. Deploy: a `hermes-chat` token
+  (`["write"]`, `["paper"]`) as `ALT_AGI_HERMES_CHAT_TOKEN` on the Hermes pod, and `MATTERMOST_APPROVERS`.
 - Pi engineer: the engineer agent's engine moves to the Pi coding-agent harness (image
   `ghcr.io/rrbanda/alt-agi-engineer`, stdlib runner `alt_agi/engineer/`, deploy contract). The
   safety envelope is unchanged.

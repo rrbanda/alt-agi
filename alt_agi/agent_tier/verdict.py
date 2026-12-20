@@ -19,6 +19,7 @@ from alt_agi.storage.repos.agent_value import AgentValueQueries
 VALUE_START_META_KEY = "agent_value_start_date"
 
 COPILOT_SKILL = "strategy-copilot"
+CHAT_SKILL = "chat-action"  # human-requested in chat (services.agent_runs.CHAT_SKILL)
 
 
 def _rate(num: int, den: int) -> float | None:
@@ -225,11 +226,12 @@ def _aggregate_findings(findings: list) -> tuple[dict[str, dict[str, Any]], dict
 def _experiment_status_counts(exps: list) -> tuple[dict[str, int], dict[str, int]]:
     """Lifecycle status (the spec's status is the proposal-time value, never updated)."""
     exp_status: dict[str, int] = {}
-    by_origin = {"copilot": 0, "autonomous": 0}
+    by_origin = {"copilot": 0, "chat": 0, "autonomous": 0}
     for _e, st, _rid, exp_skill in exps:
         st = str(st or "UNKNOWN")
         exp_status[st] = exp_status.get(st, 0) + 1
-        by_origin["copilot" if exp_skill == COPILOT_SKILL else "autonomous"] += 1
+        origin = {COPILOT_SKILL: "copilot", CHAT_SKILL: "chat"}.get(exp_skill, "autonomous")
+        by_origin[origin] += 1
     return exp_status, by_origin
 
 

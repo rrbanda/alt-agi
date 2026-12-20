@@ -41,9 +41,14 @@ class ScheduleEntry:
         return self.at.strftime("%H:%M")
 
 
+_CHAT_NOT_SCHEDULABLE = "AGENT_SCHEDULE skill 'chat-action' is begun only from chat"
+
+
 def _check_skill(skill: str) -> None:
     if skill not in AGENT_SKILLS:
         raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is not an agent skill {sorted(AGENT_SKILLS)}")
+    if skill == "chat-action":
+        raise ValueError(_CHAT_NOT_SCHEDULABLE)
     if skill in COPILOT_SKILLS:
         raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is on-demand only (POST /v1/copilot/requests)")
     if load_skill_text(skill) is None:
