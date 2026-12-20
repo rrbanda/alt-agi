@@ -132,6 +132,8 @@ def fix_pr(deps: Deps, dry_run: bool = False) -> Outcome:
         branch = f"agent/fix-{number}-{slug(issue.get('title', ''))}"
         if any(references_issue(pr, number) for pr in open_prs) or deps.github.pulls_for_branch(branch):
             continue  # one PR per issue, ever (a human-closed one is not re-proposed)
+        status = _IssueStatus(deps, number, dry_run)
+        status.post("started: the engineer agent is working on this issue (branch `" + branch + "`).")
         repo = deps.clone(deps.settings.work_dir / "clones" / f"fix-{number}")
         repo.new_branch(branch)
         prompt = _fill(
@@ -143,13 +145,41 @@ def fix_pr(deps: Deps, dry_run: bool = False) -> Outcome:
         )
         result = _run_pi(deps, repo, prompt)
         if result.timed_out:
-            return Outcome(task, "failed", f"Pi timed out after {deps.settings.pi_timeout}s on #{number} (no PR)")
-        if reason := result.declined:
-            return Outcome(task, "declined", f"#{number}: {reason}")
-        title = f"fix: {issue.get('title', '').strip()[:72]} (#{number})"
-        body = f"{result.final_text}\n\nFixes #{number}"
-        return _publish(deps, repo, Change(task, branch, title, body), dry_run)
+            out = Outcome(task, "failed", f"Pi timed out after {deps.settings.pi_timeout}s on #{number} (no PR)")
+        elif reason := result.declined:
+            out = Outcome(task, "declined", f"#{number}: {reason}")
+        else:
+            title = f"fix: {issue.get('title', '').strip()[:72]} (#{number})"
+            body = f"{result.final_text}\n\nFixes #{number}"
+            out = _publish(deps, repo, Change(task, branch, title, body), dry_run)
+        status.post(_status_text(out))
+        return out
     return Outcome(task, "skipped", "no agent-fix issues")
+
+
+class _IssueStatus:
+    """Status comments on the handoff issue (no comments in a dry run)."""
+
+    def __init__(self, deps: Deps, number: int, dry_run: bool) -> None:
+        self.deps, self.number, self.dry_run = deps, number, dry_run
+
+    def post(self, text: str) -> None:
+        if not self.dry_run:
+            self.deps.github.comment_issue(self.number, f"**alt-agi engineer** — {redact(text)}")
+
+
+def _status_text(out: Outcome) -> str:
+    """One line per outcome; runner text, with only the first line of any detail (no test logs)."""
+    first = (out.detail or "").strip().splitlines()[0] if (out.detail or "").strip() else ""
+    if out.status == "opened":
+        return f"PR opened: {out.pr_url or first} — it needs human review; the agent never merges."
+    if out.status == "declined":
+        return f"declined, no PR: {first}"
+    if out.status == "skipped":
+        return f"no PR: {first}"
+    if out.status == "dry-run":
+        return f"dry run: {first}"
+    return f"failed, no PR: {first}"
 
 
 # ── skill graduation ──────────────────────────────────────────────────────────

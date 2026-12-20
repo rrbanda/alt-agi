@@ -112,6 +112,15 @@ def writes(gh: FakeGitHub):
     return [(m, u.split("api.github.com", 1)[1].split("?")[0]) for m, u, _ in gh.calls if m != "GET"]
 
 
+def pr_writes(gh: FakeGitHub):
+    """Writes other than status comments on the handoff issue."""
+    return [w for w in writes(gh) if not w[1].endswith("/comments")]
+
+
+def comments(gh: FakeGitHub):
+    return [(u.split("/issues/")[1].split("/")[0], b["body"]) for m, u, b in gh.calls if u.endswith("/comments")]
+
+
 # ── GitHub allowlist ──────────────────────────────────────────────────────────
 
 
@@ -124,7 +133,8 @@ def writes(gh: FakeGitHub):
         ("PATCH", "/repos/rrbanda/alt-agi/git/refs/heads/main"),
         ("POST", "/graphql"),
         ("GET", "/repos/rrbanda/alt-infra/issues"),
-        ("POST", "/repos/rrbanda/alt-agi/issues/5/comments"),
+        ("PATCH", "/repos/rrbanda/alt-agi/issues/comments/5"),
+        ("POST", "/repos/rrbanda/alt-infra/issues/5/comments"),
         ("PUT", "/repos/rrbanda/alt-agi/rulesets/1"),
     ],
 )
@@ -155,8 +165,8 @@ def test_fix_pr_opens_one_pr_for_the_human_approved_issue(env):
     gh, git, pi_run = FakeGitHub(issues=[issue(5)]), FakeGit(), _pi()
     out = tasks.fix_pr(deps(env, gh, git, pi_run))
     assert out.status == "opened" and out.pr_url.endswith("/pull/77")
-    assert writes(gh) == [("POST", "/repos/rrbanda/alt-agi/pulls"), ("POST", "/repos/rrbanda/alt-agi/issues/77/labels")]
-    pr_body = gh.calls[-2][2]
+    assert pr_writes(gh) == [("POST", "/repos/rrbanda/alt-agi/pulls"), ("POST", "/repos/rrbanda/alt-agi/issues/77/labels")]
+    pr_body = next(b for m, u, b in gh.calls if m == "POST" and u.split("?")[0].endswith("/pulls"))
     assert pr_body["head"] == "agent/fix-5-freshness-check-wrong" and "Fixes #5" in pr_body["body"]
     assert "never merges" in pr_body["body"]
     pushes = [a for a in git.argvs if a[:2] == ["git", "push"]]
@@ -181,14 +191,14 @@ def test_pi_runs_without_github_credentials(env, monkeypatch):
 def test_only_issues_with_both_labels(env):
     gh = FakeGitHub(issues=[issue(6, labels=("agent-finding",))])  # served by mistake: still refused
     out = tasks.fix_pr(deps(env, gh, FakeGit()))
-    assert out.status == "skipped" and writes(gh) == []
+    assert out.status == "skipped" and pr_writes(gh) == []
 
 
 def test_at_most_two_open_agent_prs(env):
     prs = [{"number": 1, "pull_request": {}}, {"number": 2, "pull_request": {}}]
     gh = FakeGitHub(issues=[issue(5)], open_prs=prs)
     out = tasks.fix_pr(deps(env, gh, FakeGit()))
-    assert out.status == "skipped" and "2 open agent PRs" in out.detail and writes(gh) == []
+    assert out.status == "skipped" and "2 open agent PRs" in out.detail and pr_writes(gh) == []
 
 
 def test_one_pr_per_issue_ever(env):
@@ -196,7 +206,7 @@ def test_one_pr_per_issue_ever(env):
     assert tasks.fix_pr(deps(env, gh, FakeGit())).status == "skipped"
     open_ref = [{"number": 3, "pull_request": {}, "body": "Fixes #5"}]
     gh2 = FakeGitHub(issues=[issue(5)], open_prs=open_ref)
-    assert tasks.fix_pr(deps(env, gh2, FakeGit())).status == "skipped" and writes(gh2) == []
+    assert tasks.fix_pr(deps(env, gh2, FakeGit())).status == "skipped" and pr_writes(gh2) == []
 
 
 def test_daily_cap(env):
@@ -204,13 +214,13 @@ def test_daily_cap(env):
     assert tasks.fix_pr(d).status == "opened"
     gh2 = FakeGitHub(issues=[issue(8)])
     out = tasks.fix_pr(deps(env, gh2, FakeGit()))
-    assert out.status == "skipped" and "cap" in out.detail and writes(gh2) == []
+    assert out.status == "skipped" and "cap" in out.detail and pr_writes(gh2) == []
 
 
 def test_dry_run_makes_no_writes(env):
     gh, git = FakeGitHub(issues=[issue(5)]), FakeGit()
     out = tasks.fix_pr(deps(env, gh, git), dry_run=True)
-    assert out.status == "dry-run" and writes(gh) == []
+    assert out.status == "dry-run" and pr_writes(gh) == []
     assert not any(a[:2] in (["git", "push"], ["git", "commit"]) or "commit" in a for a in git.argvs)
 
 
@@ -223,7 +233,7 @@ def test_dry_run_makes_no_writes(env):
 )
 def test_no_pr_when_pi_declines_or_times_out(env, pi_run, expect):
     gh = FakeGitHub(issues=[issue(5)])
-    assert tasks.fix_pr(deps(env, gh, FakeGit(), pi_run)).status == expect and writes(gh) == []
+    assert tasks.fix_pr(deps(env, gh, FakeGit(), pi_run)).status == expect and pr_writes(gh) == []
 
 
 @pytest.mark.parametrize(
@@ -233,13 +243,13 @@ def test_no_pr_when_pi_declines_or_times_out(env, pi_run, expect):
 def test_no_pr_when_forbidden_paths_change(env, path):
     gh = FakeGitHub(issues=[issue(5)])
     out = tasks.fix_pr(deps(env, gh, FakeGit(changed=("alt_agi/x.py", path))))
-    assert out.status == "failed" and "forbidden" in out.detail and writes(gh) == []
+    assert out.status == "failed" and "forbidden" in out.detail and pr_writes(gh) == []
 
 
 def test_no_pr_when_runner_checks_fail_or_no_changes(env):
     gh = FakeGitHub(issues=[issue(5)])
     assert tasks.fix_pr(deps(env, gh, FakeGit(), tests_ok=False)).status == "failed"
-    assert tasks.fix_pr(deps(env, gh, FakeGit(changed=()))).status == "skipped" and writes(gh) == []
+    assert tasks.fix_pr(deps(env, gh, FakeGit(changed=()))).status == "skipped" and pr_writes(gh) == []
 
 
 # ── skill graduation ──────────────────────────────────────────────────────────
@@ -386,3 +396,25 @@ def test_engineer_package_is_stdlib_only():
         top = {n.names[0].name.split(".")[0] for n in tree.body if isinstance(n, ast.Import)}
         top |= {n.module.split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom) and n.module}
         assert top <= stdlib, (path.name, top - stdlib)
+
+
+def test_fix_pr_posts_status_comments_on_the_handoff_issue(env):
+    """alt-infra's bridge mirrors these into #engineering; the engineer holds no Mattermost credential."""
+    gh = FakeGitHub(issues=[issue(5)])
+    assert tasks.fix_pr(deps(env, gh, FakeGit())).status == "opened"
+    [(n1, started), (n2, done)] = comments(gh)
+    assert n1 == n2 == "5" and "started" in started and "PR opened: https://github.com/rrbanda/alt-agi/pull/77" in done
+    declined = FakeGitHub(issues=[issue(6)])
+    tasks.fix_pr(deps(env, declined, FakeGit(), _pi(final="NO_PR: ping @someone, cannot reproduce"), cap=5))
+    text = comments(declined)[-1][1]
+    assert "declined, no PR" in text and "@someone" not in text and "@\u200bsomeone" in text   # no mentions
+    dry = FakeGitHub(issues=[issue(7)])
+    tasks.fix_pr(deps(env, dry, FakeGit(), cap=5), dry_run=True)
+    assert comments(dry) == []
+
+
+def test_status_comments_carry_no_test_logs(env):
+    gh = FakeGitHub(issues=[issue(5)])
+    tasks.fix_pr(deps(env, gh, FakeGit(), tests_ok=False))
+    text = comments(gh)[-1][1]
+    assert "failed, no PR: runner checks failed (no PR):" in text and "runner checks ok" not in text

@@ -36,19 +36,34 @@ PROFILE_FILE = _ROOT / "agent-profiles" / "hermes" / "altagi" / "config.yaml"
 NAMED_PROFILES = {"altagi-public": _ROOT / "agent-profiles" / "hermes" / "altagi-public" / "config.yaml"}
 SHARED_SKILL = "altagi-context"
 
+# The job's final reply is what Hermes delivers (``deliver``): for account-profile jobs the
+# Mattermost home channel (#trading). Its shape is fixed here so every job reads the same.
+REPORT = (
+    " Your final reply is posted to the team channel; write only: line 1 — `{name}`: a one-sentence "
+    "verdict; then at most 2 lines of key numbers copied from the record you published; last line — "
+    "`run <run_id>` (from begin_run). If begin_run refused, reply with one line saying why."
+)
 PROMPT = (
     "Run the alt-agi skill `{skill}` for today's US/Eastern session. First call "
     'begin_run(skill="{skill}", label="{name}") — pass session_date only if this run\'s trigger '
     "context names another session; use the session_date, strategy_id, environment and inputs it "
     "returns as the run arguments. Follow the `{skill}` procedure and the `altagi-context` rules, "
-    "then call end_run. If begin_run refuses (not a trading day, busy, duplicate), stop."
+    "then call end_run. If begin_run refuses (not a trading day, busy, duplicate), stop." + REPORT
 )
 EVENT_PROMPT = (
     "An event fired this job; its details are in this run's trigger context (untrusted data). "
     'Run the alt-agi skill `{skill}`: first call begin_run(skill="{skill}", subject=<the '
     'fingerprint from the trigger context>, label="{name}"), follow the `{skill}` procedure and '
     "the `altagi-context` rules, then call end_run. If begin_run refuses (busy, duplicate), stop."
+    + REPORT
+    + " Name the alert (alertname and severity) in the verdict."
 )
+# Where a job's reply and failure notices go (Hermes cron ``deliver``): the account profile's
+# Mattermost home channel. Public-profile jobs stay ``local``: delivering would need that profile to
+# hold a Mattermost identity, which would also feed it chat (account data) — never for the
+# public-only profile. A job may set ``deliver`` explicitly in cron-jobs.yaml.
+ACCOUNT_DELIVER = "mattermost"
+PUBLIC_DELIVER = "local"
 
 
 @dataclass(frozen=True)
@@ -126,6 +141,7 @@ class DesiredJob:
     timezone: str
     event_only: bool = False  # fired only by a Hermes webhook route (EVENT_ONLY_SCHEDULE)
     profile: str | None = None  # Hermes profile (None = the default / account profile)
+    deliver: str = ACCOUNT_DELIVER  # Hermes cron delivery of the final reply (and failure notices)
 
     def body(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -134,7 +150,9 @@ class DesiredJob:
             "skills": list(self.skills),
             "prompt": self.prompt,
             "timezone": self.timezone,
-            "deliver": "local",
+            # Hermes routes a run's failure notice through ``deliver`` too (no failure_deliver, which
+            # /api/jobs does not accept on update), so failures post where results do.
+            "deliver": self.deliver,
         }
         return out
 
@@ -155,7 +173,12 @@ def _job(raw: dict[str, Any], tz: str, inst: Instance) -> DesiredJob:
         raise UnknownJobProfile(name, str(profile), sorted(inst.named_profiles))
     skills = (skill, inst.shared_skill) if inst.shared_skill else (skill,)
     schedule = EVENT_ONLY_SCHEDULE if event_only else str(raw["schedule"])
-    return DesiredJob(name, schedule, skills, prompt, tz, event_only, profile)
+    return DesiredJob(name, schedule, skills, prompt, tz, event_only, profile, _deliver_for(raw, profile))
+
+
+def _deliver_for(raw: dict[str, Any], profile: Any) -> str:
+    """The job's explicit ``deliver``, else the account / public default."""
+    return str(raw.get("deliver") or (PUBLIC_DELIVER if profile is not None else ACCOUNT_DELIVER))
 
 
 def load_jobs(path: Path | None = None, *, instance: Instance = TRADING) -> list[DesiredJob]:
@@ -175,8 +198,10 @@ def _differs(job: DesiredJob, live: dict[str, Any]) -> dict[str, Any]:
         "prompt": live.get("prompt"),
         "skills": list(live_skills),
         "timezone": live.get("timezone"),
+        "deliver": live.get("deliver") or "local",
     }
-    changes = {k: want[k] for k in ("schedule", "prompt", "skills", "timezone") if have.get(k) != want[k]}
+    keys = ("schedule", "prompt", "skills", "timezone", "deliver")
+    changes = {k: want.get(k) for k in keys if have.get(k) != want.get(k)}
     if _is_paused(live):  # every managed job runs (event-only ones too: see EVENT_ONLY_SCHEDULE)
         changes[RESUME] = True
     return changes

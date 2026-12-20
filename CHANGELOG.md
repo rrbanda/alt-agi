@@ -4,6 +4,8 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Hermes cron results to Mattermost: account-profile jobs post their result (job, verdict, ≤ 2 lines of numbers, run id) and failure notices to the home channel (#trading) via Hermes `deliver: mattermost`; `hermes-cron-sync` switches live `local` jobs. Public-profile jobs stay local.
+- Pi engineer: runner-written status comments on the handoff issue (started / PR opened / declined / failed; no mentions, no logs); allowlist gains `POST issues/{n}/comments`.
 - MCP SDK 2.x (`mcp>=2.4,<3`): alt-agi's `/mcp` server now answers `server/discover` at protocol 2026-07-28, so Hermes' SDK 2.x client connects modern with no legacy fallback (the legacy `initialize` handshake still works). Tool input/output schemas unchanged apart from the SDK no longer emitting cosmetic `title` keys.
 - Chat writes with a human in the loop: Hermes' Mattermost platform gets the chat principal's MCP servers
   (`altagi_chat` reads + run registration; `altagi_chat_write` = `create_experiment` /

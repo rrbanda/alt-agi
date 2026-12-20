@@ -24,8 +24,11 @@ GitHub App (alt-agi only, cannot merge), `protect-main`, and the `agent-fix` lab
   - forbidden-path checks and the runner's own tests;
   - commit, push (explicit refspec, `agent/*` only), and the PR with its `agent-pr` label.
 
-  Its GitHub client is an allowlist: list issues and PRs, open a PR, add labels. Merge, review
-  and everything else raise. **Pi only edits and tests code** in the clone. It runs headless
+  Its GitHub client is an allowlist: list issues and PRs, open a PR, add labels, and comment on
+  an issue. The runner (never Pi verbatim) posts one status comment per change on the handoff issue
+  it works on — started, PR opened, declined, failed — with @-mentions neutralised and no test logs;
+  alt-infra's bridge mirrors those into Mattermost #engineering (the engineer holds no Mattermost
+  credential). Merge, review and everything else raise. **Pi only edits and tests code** in the clone. It runs headless
   (`pi -p --mode json --no-session --no-extensions --no-skills --no-prompt-templates
   --no-themes --tools read,bash,edit,write,grep,find,ls`) with a scrubbed environment and a git
   config **without** the credential helper, so Pi itself cannot push.
