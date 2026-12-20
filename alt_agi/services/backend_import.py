@@ -21,7 +21,6 @@ from alt_agi.adapters.backend import BackendAdapter, BackendUnavailableError
 from alt_agi.config import settings
 from alt_agi.contracts.errors import DomainError, ServiceUnavailable, ValidationFailed
 from alt_agi.services import provenance
-from alt_agi.services.household import household_link_errors
 from alt_agi.services.snapshots import pipeline_import_row, snapshot_repo, snapshot_row, validate_snapshot
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.duckdb_repositories import ConflictError
@@ -126,8 +125,6 @@ async def store_backend_snapshots(
             continue
         # Run the same validation as normal snapshot publication
         errors: list[str] | None = validate_snapshot(snap)
-        if not errors:
-            errors = await household_link_errors(snap)
         result = None
         if not errors:
             result, errors = await _store_one(repo, snap, producer, row_builder or backend_row)

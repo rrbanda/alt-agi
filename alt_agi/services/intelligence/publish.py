@@ -13,7 +13,7 @@ from alt_agi.contracts.errors import Forbidden, ServiceUnavailable, ValidationFa
 from alt_agi.services.intelligence.validation import validate_record
 from alt_agi.services.principals import LEGACY_PRINCIPAL, enforce_record_access
 from alt_agi.services.provenance import (
-    OPERATIONAL_TYPED_OUTPUTS,
+    DETERMINISTIC_ONLY_TYPED_OUTPUTS,
     GroundingCheck,
     deterministic_producers,
     grounding_errors,
@@ -177,10 +177,10 @@ async def check_provenance(
 
 
 def check_operational_writer(producer: Producer, body: dict[str, Any]) -> None:
-    """Operational records (shared market-wide / consumed by the ORB worker) come only
-    from the deterministic producers' identity, whatever model_id they declare (403)."""
+    """Operational records (shared market-wide / consumed by the ORB worker) and the persona
+    checks come only from the deterministic producers' identity, whatever model_id they declare (403)."""
     tot = body.get("typed_output_type", "")
-    if tot in OPERATIONAL_TYPED_OUTPUTS and not producer.is_deterministic:
+    if tot in DETERMINISTIC_ONLY_TYPED_OUTPUTS and not producer.is_deterministic:
         raise Forbidden(
             detail=(
                 f"principal {producer.name!r} may not publish operational typed output {tot!r} "

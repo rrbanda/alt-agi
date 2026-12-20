@@ -40,42 +40,11 @@ class AdvisoryKind(str, Enum):
     WEEKLY_REVIEW = "WEEKLY_REVIEW"
     # One human-approved note asked for in chat (skills/chat-action, Hermes' Mattermost platform).
     CHAT_NOTE = "CHAT_NOTE"
-    # Host fixture (skills/profile-note). A profile-scoped note, never an order.
-    PROFILE_NOTE = "PROFILE_NOTE"
+    # An advisory profile's review of its day (skills/profile-review): the deterministic
+    # ProfileCheck explained, never an order.
+    PROFILE_REVIEW = "PROFILE_REVIEW"
     # Profile copilot (skills/profile-copilot). Not COPILOT_ANSWER and not an experiment.
     PROFILE_ANSWER = "PROFILE_ANSWER"
-    # Discretionary day trader (skills/session-plan). The session sheet, never an order.
-    SESSION_PLAN = "SESSION_PLAN"
-    # Discretionary day trader (skills/session-review).
-    SESSION_REVIEW = "SESSION_REVIEW"
-    # Swing trader (skills/idea-review, book-review, exit-review).
-    IDEA_REVIEW = "IDEA_REVIEW"
-    BOOK_REVIEW = "BOOK_REVIEW"
-    EXIT_REVIEW = "EXIT_REVIEW"
-    # Event-driven trader (skills/event-brief). Take or fade is judgment.
-    EVENT_BRIEF = "EVENT_BRIEF"
-    # Short seller (skills/short-thesis, cover-review). No locate and no borrow fee.
-    SHORT_THESIS = "SHORT_THESIS"
-    COVER_REVIEW = "COVER_REVIEW"
-    # Index futures day trader. Not the equity session-plan or session-review.
-    FUTURES_SESSION_BRIEF = "FUTURES_SESSION_BRIEF"
-    FUTURES_SESSION_REVIEW = "FUTURES_SESSION_REVIEW"
-    # Directional options and premium seller. Neither chooses a strike.
-    STRUCTURE_REVIEW = "STRUCTURE_REVIEW"
-    CYCLE_REVIEW = "CYCLE_REVIEW"
-    # Fundamental investor. The thesis text is stored as written.
-    THESIS_REVIEW = "THESIS_REVIEW"
-    HOLDINGS_REVIEW = "HOLDINGS_REVIEW"
-    # Equity-income investor. Payout is dollars per share, not a yield.
-    INCOME_REVIEW = "INCOME_REVIEW"
-    # Asset allocator. Inside the band is a complete result.
-    REBALANCE_NOTE = "REBALANCE_NOTE"
-    # Tactical allocator. Stay is a complete result. The signal is not a market regime.
-    ALLOCATION_REVIEW = "ALLOCATION_REVIEW"
-    # Retirement investor. On plan is a complete result.
-    PLAN_CHECK = "PLAN_CHECK"
-    # Investment advisor. A household whose stored checks are all clean is a complete result.
-    HOUSEHOLD_REVIEW = "HOUSEHOLD_REVIEW"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).

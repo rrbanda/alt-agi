@@ -135,3 +135,64 @@ def recent_actions(symbol: str) -> dict[str, Any]:
         }
 
     return _ACTION_CACHE.get_or_load(symbol, _load)
+
+
+_DATES_CACHE = TTLCache(ttl=6 * 3600.0, fail_ttl=600.0)
+
+
+def earnings_dates(symbol: str) -> dict[str, Any]:
+    """Past and scheduled earnings report dates (US/Eastern) for ``symbol`` — the profile check
+    takes the next one on or after its session. Cached 6 hours; failures are ``available=False``."""
+
+    def _load() -> dict[str, Any]:
+        retrieved_at = now_utc().isoformat()
+        try:
+            import yfinance as yf  # noqa: PLC0415
+
+            df = yf.Ticker(symbol).get_earnings_dates(limit=12)
+            stamps = [] if df is None or df.empty else [t.to_pydatetime() for t in df.index]
+        except Exception as exc:  # noqa: BLE001 — any provider failure is a data gap, never "no earnings"
+            observability.record_provider_call("yfinance_events", ok=False)
+            return {
+                "available": False,
+                "symbol": symbol,
+                "dates": [],
+                "retrieved_at": retrieved_at,
+                "error": f"YFINANCE_EARNINGS_ERROR: {type(exc).__name__}: {str(exc)[:80]}",
+            }
+        observability.record_provider_call("yfinance_events", ok=True)
+        days = sorted({(s.astimezone(ET) if s.tzinfo else s).date().isoformat() for s in stamps})
+        return {"available": True, "symbol": symbol, "dates": days, "retrieved_at": retrieved_at, "error": None}
+
+    return _DATES_CACHE.get_or_load(symbol, _load)
+
+
+def dividends_1y(symbol: str) -> dict[str, Any]:
+    """Cash dividends (ex-date, amount per share) over the trailing year. Cached 6 hours."""
+
+    def _load() -> dict[str, Any]:
+        retrieved_at = now_utc().isoformat()
+        try:
+            import yfinance as yf  # noqa: PLC0415
+
+            df = yf.Ticker(symbol).history(period="1y", actions=True, auto_adjust=False, timeout=_timeout())
+        except Exception as exc:  # noqa: BLE001 — a provider failure is a data gap, never "no dividends"
+            observability.record_provider_call("yfinance_events", ok=False)
+            return {
+                "available": False,
+                "symbol": symbol,
+                "dividends": [],
+                "retrieved_at": retrieved_at,
+                "error": f"YFINANCE_ACTIONS_ERROR: {type(exc).__name__}: {str(exc)[:80]}",
+            }
+        observability.record_provider_call("yfinance_events", ok=True)
+        rows = [r for r in actions_from_frame(df) if r["action_type"] == "DIVIDEND"]
+        return {
+            "available": True,
+            "symbol": symbol,
+            "retrieved_at": retrieved_at,
+            "error": None,
+            "dividends": [{"ex_date": r["ex_date"], "amount": r["value"]} for r in rows],
+        }
+
+    return _DATES_CACHE.get_or_load(f"div:{symbol}", _load)

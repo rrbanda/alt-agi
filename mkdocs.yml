@@ -60,6 +60,7 @@ nav:
   - Concepts:
     - Overview: concepts/index.md
     - Architecture: concepts/architecture.md
+    - Personas: concepts/personas.md
     - Intelligence Lifecycle: concepts/intelligence-lifecycle.md
     - Source Isolation: concepts/source-isolation.md
     - Typed Outputs: concepts/typed-outputs.md

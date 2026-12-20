@@ -1,84 +1,92 @@
-"""The ALT-ORB-01 persona profile is identity data. It matches the live skill and lever
-catalogs, it is seeded on connect, and the opening-range pipeline does not read it.
-"""
+"""Persona profiles are data: typed rules + a template. ALT-ORB-01 is the only builtin and the
+only gate, defined in code and locked to the live skill / lever catalogs."""
 
 from __future__ import annotations
 
 import asyncio
-import json
+from decimal import Decimal
 from pathlib import Path
 
-import httpx
 import pytest
+from pydantic import ValidationError
 
-from alt_agi.agent_tier.catalog import AGENT_SKILLS, PERSONA_SKILLS, PROFILE_HOST_SKILLS
-from alt_agi.analytics.lever_value import LEVER_CATALOG
-from alt_agi.api import ratelimit
-from alt_agi.config import settings
-from alt_agi.analytics.lever_value import CAVEATS
-from alt_agi.contracts.profile import ORB_PROFILE, ORB_STRATEGY_ID
+from alt_agi.agent_tier.catalog import AGENT_SKILLS, PROFILE_SKILLS
+from alt_agi.analytics.lever_value import CAVEATS, LEVER_CATALOG
+from alt_agi.contracts.profile import (
+    ADVISE_SKILLS,
+    BUILTIN_PROFILES,
+    ORB_PROFILE,
+    ORB_STRATEGY_ID,
+    TEMPLATES,
+    MaxWeightRule,
+    PersonaProfile,
+    TargetAllocationRule,
+    profile_from_template,
+)
 from alt_agi.contracts.registry import OPERATIONAL_TYPED_OUTPUTS
-from alt_agi.main import app
 from alt_agi.services.profiles import ORB_GATE_ONLY, is_orb_gate
 from alt_agi.services.value_analytics import intelligence_gate_value, lever_registry
 from alt_agi.storage.duckdb_database import DuckDatabase, set_duck
 
 ROOT = Path(__file__).resolve().parents[2]
-READ_TOK = "profile-reader-token-0123456789"
-RUNNER_TOK = "profile-runner-token-0123456789"
-TOKENS = [
-    {"name": "dashboard", "token": READ_TOK, "scopes": ["read"]},
-    {"name": "experiment-runner", "token": RUNNER_TOK, "scopes": ["write"]},
-]
-
-
-def _without_clock(profile: dict) -> dict:
-    body = dict(profile)
-    body.pop("recorded_at", None)
-    return body
 
 
 def test_orb_profile_matches_the_live_skill_and_lever_catalogs():
-    non_orb = PROFILE_HOST_SKILLS | PERSONA_SKILLS
-    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - non_orb
-    assert non_orb.isdisjoint(ORB_PROFILE.skill_ids)
+    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - PROFILE_SKILLS
+    assert PROFILE_SKILLS.isdisjoint(ORB_PROFILE.skill_ids) and set(ADVISE_SKILLS) == PROFILE_SKILLS
     assert list(ORB_PROFILE.lever_ids) == [lever["lever_id"] for lever in LEVER_CATALOG]
     assert set(ORB_PROFILE.evidence_types) <= set(OPERATIONAL_TYPED_OUTPUTS)
-    assert "TradeSignal" not in ORB_PROFILE.evidence_types
-    assert "PositionSizeRecommendation" not in ORB_PROFILE.evidence_types
-    assert ORB_PROFILE.persona == "Systematic day trader"
-    assert ORB_PROFILE.decision_right == "gate"
-    assert ORB_PROFILE.implementation_id == "orb-v1"
-    assert ORB_PROFILE.strategy_id == ORB_STRATEGY_ID
-    assert ORB_PROFILE.setup == "Opening-range breakout"
-    assert ORB_PROFILE.style is None
+    assert ORB_PROFILE.decision_right == "gate" and ORB_PROFILE.builtin and ORB_PROFILE.rules == ()
+    assert BUILTIN_PROFILES == (ORB_PROFILE,)   # no fake builtin personas
 
 
-def test_market_wide_orb_clock_does_not_branch_on_the_profile():
-    """Premarket freshness and the veto math stay the ORB worker's clock and read."""
+def test_orb_pipeline_and_reports_never_read_profiles():
+    """The ORB worker's inputs, freshness clock and lever / gate math never branch on a profile."""
     roots = [
-        ROOT / "alt_agi" / "mcp_server",
+        ROOT / "alt_agi" / "pipeline",
         ROOT / "alt_agi" / "analytics" / "lever_value.py",
         ROOT / "alt_agi" / "analytics" / "intel_gate_value.py",
         ROOT / "alt_agi" / "ops" / "freshness.py",
-        ROOT / "alt_agi" / "pipeline" / "catalyst_veto.py",
     ]
-    offenders: list[str] = []
-    for root in roots:
-        paths = [root] if root.is_file() else root.rglob("*.py")
-        for path in paths:
-            if "persona_profile" in path.read_text(encoding="utf-8"):
-                offenders.append(str(path.relative_to(ROOT)))
+    offenders = [
+        str(path.relative_to(ROOT))
+        for root in roots
+        for path in ([root] if root.is_file() else root.rglob("*.py"))
+        if "contracts.profile" in path.read_text(encoding="utf-8") or "services.profiles" in path.read_text(encoding="utf-8")
+    ]
     assert offenders == []
 
 
-@pytest.fixture
-def auth_on(monkeypatch):
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    monkeypatch.setattr(settings, "API_TOKENS", json.dumps(TOKENS))
-    monkeypatch.setattr(settings, "API_TOKEN", "")
-    monkeypatch.setattr(settings, "EXPERIMENT_RUNNER_PRINCIPALS", "experiment-runner")
-    ratelimit.reset()
+def test_rules_are_validated_and_each_kind_appears_once():
+    with pytest.raises(ValidationError, match="more than 100"):
+        TargetAllocationRule(targets={"VTI": Decimal(70), "BND": Decimal(40)})
+    with pytest.raises(ValidationError, match="percent"):
+        MaxWeightRule(max_pct=Decimal(0))
+    with pytest.raises(ValidationError, match="once"):
+        profile_from_template(
+            "ME-1", "swing_trader", (MaxWeightRule(max_pct=Decimal(10)), MaxWeightRule(max_pct=Decimal(20)))
+        )
+    # a rule from JSON goes through the discriminator
+    p = PersonaProfile.model_validate({
+        "strategy_id": "ME-1", "persona": "x", "template": "income_investor", "category": "investor",
+        "horizon": "long_term", "rules": [{"kind": "min_income", "annual_amount": "1200"}],
+    })  # fmt: skip
+    assert p.rule("min_income").annual_amount == Decimal(1200)  # type: ignore[union-attr]
+
+
+def test_only_the_builtin_may_gate():
+    with pytest.raises(ValidationError, match="only the builtin"):
+        PersonaProfile(
+            strategy_id="X", persona="x", template="day_trader", category="trader", horizon="intraday",
+            decision_right="gate",
+        )  # fmt: skip
+
+
+def test_every_template_builds_a_valid_advisory_profile():
+    for name, template in TEMPLATES.items():
+        profile = profile_from_template(f"T-{name}", name, template.example_rules)
+        assert profile.decision_right == "advise" and profile.skill_ids == ADVISE_SKILLS
+        assert profile.persona == template.persona and not profile.builtin
 
 
 @pytest.fixture
@@ -90,145 +98,19 @@ async def db():
     database.close()
 
 
-async def test_connect_seeds_one_orb_profile(db):
-    rows = await db.run_async(lambda: db._db.execute("SELECT strategy_id, builtin FROM persona_profiles").fetchall())
-    assert sorted(rows) == [
-        ("ALT-ADV-01", True),
-        ("ALT-ALLOC-01", True),
-        ("ALT-DISC-01", True),
-        ("ALT-EVENT-01", True),
-        ("ALT-FUND-01", True),
-        ("ALT-FUT-01", True),
-        ("ALT-INC-01", True),
-        ("ALT-OPT-01", True),
-        ("ALT-ORB-01", True),
-        ("ALT-PREM-01", True),
-        ("ALT-RET-01", True),
-        ("ALT-SHORT-01", True),
-        ("ALT-SWING-01", True),
-        ("ALT-TACT-01", True),
-    ]
-    from alt_agi.services.profiles import get_profile
-
-    profile = await get_profile(ORB_STRATEGY_ID)
-    assert profile is not None
-    assert _without_clock(profile.model_dump(mode="json")) == _without_clock(ORB_PROFILE.model_dump(mode="json"))
-    # builtins are read from code (no table dependency); the seeded row is a display copy
-    assert profile == ORB_PROFILE
-    seeded = await db.run_async(
-        lambda: db._db.execute("SELECT recorded_at FROM persona_profiles WHERE strategy_id=?", [ORB_STRATEGY_ID]).fetchone()
-    )
-    assert seeded is not None and seeded[0] is not None
-
-
-async def test_profile_read_is_identity_only(auth_on, db):
-    del auth_on
-    headers = {"Authorization": f"Bearer {READ_TOK}"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        listed = await client.get("/v1/profiles", headers=headers)
-        one = await client.get("/v1/profiles/ALT-ORB-01", headers=headers)
-        missing = await client.get("/v1/profiles/ALT-NONE-01", headers=headers)
-        denied = await client.get("/v1/profiles", headers={"Authorization": f"Bearer {RUNNER_TOK}"})
-        anonymous = await client.get("/v1/profiles/ALT-ORB-01")
-    assert listed.status_code == 200
-    assert listed.json()["count"] == 14
-    personas = {row["persona"] for row in listed.json()["profiles"]}
-    assert personas == {
-        "Systematic day trader",
-        "Discretionary day trader",
-        "Swing trader",
-        "Event-driven trader",
-        "Short seller",
-        "Index futures day trader",
-        "Directional options trader",
-        "Premium seller",
-        "Fundamental investor",
-        "Equity-income investor",
-        "Asset allocator",
-        "Tactical allocator",
-        "Retirement investor",
-        "Investment advisor",
-    }
-    assert one.status_code == 200
-    body = one.json()
-    assert body["decision_right"] == "gate"
-    assert body["implementation_id"] == "orb-v1"
-    assert "order" not in body
-    assert missing.status_code == 404
-    assert denied.status_code == 403
-    assert denied.json()["detail"]["error"] == "ROLE_PRINCIPAL_FORBIDDEN"
-    assert anonymous.status_code == 401
-
-
-async def test_only_the_seeded_profile_is_the_opening_range_gate(db):
+async def test_only_alt_orb_01_is_the_opening_range_gate(db):
     assert await is_orb_gate(db, ORB_STRATEGY_ID) is True
-    assert await is_orb_gate(db, "ALT-DISC-01") is False
-    assert await is_orb_gate(db, "ALT-FUT-01") is False
-    assert await is_orb_gate(db, "ALT-TACT-01") is False
-    assert await is_orb_gate(db, "ALT-RET-01") is False
-    assert await is_orb_gate(db, "ALT-ADV-01") is False
-    assert await is_orb_gate(db, "ALT-SWING-01") is False
-    assert await is_orb_gate(db, None) is False
-    assert await is_orb_gate(db, "") is False
+    for other in ("ALT-SWING-01", "ME-1", "", None):
+        assert await is_orb_gate(db, other) is False
 
 
 async def test_lever_and_gate_reports_do_not_score_another_strategy(db):
-    foreign_levers = await lever_registry(db, environment="paper", strategy_id="ALT-SWING-01")
-    assert foreign_levers["levers"] == []
-    assert foreign_levers["trades"] == []
-    assert foreign_levers["missing"] == [ORB_GATE_ONLY]
-
+    foreign_levers = await lever_registry(db, environment="paper", strategy_id="ME-1")
+    assert foreign_levers["levers"] == [] and foreign_levers["missing"] == [ORB_GATE_ONLY]
     orb_levers = await lever_registry(db, environment="paper", strategy_id=ORB_STRATEGY_ID)
     assert [row["lever_id"] for row in orb_levers["levers"]] == list(ORB_PROFILE.lever_ids)
     assert orb_levers["caveats"] == CAVEATS
-
-    foreign_gate = await intelligence_gate_value(db, environment="paper", strategy_id="ALT-SWING-01")
-    assert foreign_gate["verdict"]["verdict"] == "COLLECTING"
+    foreign_gate = await intelligence_gate_value(db, environment="paper", strategy_id="ME-1")
     assert foreign_gate["verdict"]["reason"] == ORB_GATE_ONLY
-
     orb_gate = await intelligence_gate_value(db, environment="paper", strategy_id=ORB_STRATEGY_ID)
     assert orb_gate["verdict"]["reason"] != ORB_GATE_ONLY
-
-
-async def test_snapshot_chain_skips_only_the_advise_personas(monkeypatch, db):
-    """Every CANDIDATES snapshot is ranked as before the personas existed (ALT-ORB-01, a future
-    ORB variant, a snapshot without a strategy_id); only a builtin advise persona is skipped."""
-    del db
-    import alt_agi.pipeline.runner as runner_mod
-
-    ran: list[str] = []
-
-    async def _noop(*_a, **_k):
-        return None
-
-    async def _list(*_a, **_k):
-        return [
-            {"snapshot_id": "orb", "context": {"strategy_id": "ALT-ORB-01"}},
-            {"snapshot_id": "swing", "context": {"strategy_id": "ALT-SWING-01"}},
-            {"snapshot_id": "variant", "context": {"strategy_id": "ALT-ORB-02"}},
-            {"snapshot_id": "blank", "context": {}},
-        ]
-
-    async def _open(*_a, **_k):
-        return False
-
-    async def _chain(snap, *_a, **_k):
-        ran.append(snap["snapshot_id"])
-
-    monkeypatch.setattr(runner_mod, "session_date_et", lambda: "2026-12-16")
-    monkeypatch.setattr(runner_mod, "is_trading_day", lambda _d: True)
-    monkeypatch.setattr(runner_mod, "_chain_window_open", lambda _d: True)
-    for name in (
-        "_auto_import_if_needed",
-        "_run_premarket_scan_if_needed",
-        "_run_premarket_regime_if_needed",
-        "_run_event_calendar_if_needed",
-        "_run_eligibility_if_needed",
-    ):
-        monkeypatch.setattr(runner_mod, name, _noop)
-    monkeypatch.setattr(runner_mod, "_list_candidate_snapshots", _list)
-    monkeypatch.setattr(runner_mod, "_ranking_exists", _open)
-    monkeypatch.setattr(runner_mod, "_run_pipeline_for_snapshot", _chain)
-
-    await runner_mod._poll_and_run()
-    assert ran == ["orb", "variant", "blank"]

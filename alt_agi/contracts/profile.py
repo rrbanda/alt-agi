@@ -1,29 +1,189 @@
-"""Persona profile: who a ``strategy_id`` is.
+"""Persona profile: who a ``strategy_id`` is and the rules they trade or invest by.
 
-The profile is identity. It names the persona, the strategy or style, the horizon,
-and which evidence, skills, and levers belong to that identity. It is not an order
-and it does not carry ranking weights, freshness deadlines, or a broker route.
+A profile is data. It names the persona, a template, the decision right and a list of typed
+**rules**; the deterministic profile check evaluates those rules against the person's book,
+their ideas and public facts alt-agi fetches itself. A new persona is a stored profile
+(``PUT /v1/profiles/{strategy_id}``), not code.
 
-``ORB_PROFILE`` is the systematic day trader. Its ``implementation_id`` is ``orb-v1``,
-which means the existing opening-range code remains the implementation. The per-snapshot
-chain and the lever and gate reports run only for that profile. Market-wide premarket
-records and the catalyst-veto read stay available to the ORB worker.
+``ORB_PROFILE`` (ALT-ORB-01, the systematic day trader alt-backend trades) is the only builtin
+profile and the only ``gate``: its identity is this module, never a database row. Every other
+profile is ``advise``: alt-agi records and advises, the person acts in their own brokerage.
+Nothing here is an order, a position size or a broker route.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProfileCategory = Literal["trader", "investor"]
 DecisionRight = Literal["gate", "advise"]
-ProfileSide = Literal["long", "short", "long_short"]
+Horizon = Literal["intraday", "swing", "position", "long_term"]
+AccountEnvironment = Literal["paper", "live"]
 
-_MAX_BLACKOUT_MINUTES = 30
-_MAX_TICKER_CHARS = 10
+SYMBOL_PATTERN = r"^[A-Z][A-Z0-9.-]{0,9}$"
+STRATEGY_PATTERN = r"^[A-Za-z0-9._:-]{1,64}$"
+_MAX_PCT = Decimal(100)
+
+
+def _positive(value: Decimal, label: str) -> Decimal:
+    if not value.is_finite() or value <= 0:
+        msg = f"{label} must be a positive finite number"
+        raise ValueError(msg)
+    return value
+
+
+def _percent(value: Decimal, label: str) -> Decimal:
+    if not value.is_finite() or not 0 < value <= _MAX_PCT:
+        msg = f"{label} must be a percent in (0, 100]"
+        raise ValueError(msg)
+    return value
+
+
+class _Rule(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class LossLimitRule(_Rule):
+    """Realized P&L for the day (from the book's fills) must stay above minus ``amount``."""
+
+    kind: Literal["loss_limit"] = "loss_limit"
+    amount: Decimal
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, value: Decimal) -> Decimal:
+        return _positive(value, "amount")
+
+
+class StandDownNamesRule(_Rule):
+    """A halt, earnings today or a new SEC filing on any of these names stands the day down."""
+
+    kind: Literal["stand_down_names"] = "stand_down_names"
+    symbols: tuple[Annotated[str, Field(pattern=SYMBOL_PATTERN)], ...] = Field(min_length=1, max_length=50)
+
+
+class FlatIntoEventsRule(_Rule):
+    """No open position into these events (earnings of the held name, scheduled macro prints)."""
+
+    kind: Literal["flat_into_events"] = "flat_into_events"
+    events: tuple[Literal["earnings", "macro"], ...] = Field(min_length=1)
+    within_days: int = Field(default=1, ge=0, le=10, description="calendar days before the event")
+
+
+class MacroBlackoutRule(_Rule):
+    """Minutes before and after a scheduled macro print the person stands aside."""
+
+    kind: Literal["macro_blackout"] = "macro_blackout"
+    minutes: int = Field(ge=1, le=120)
+
+
+class MaxWeightRule(_Rule):
+    """No single long position above ``max_pct`` of the book (marked at the latest close)."""
+
+    kind: Literal["max_weight"] = "max_weight"
+    max_pct: Decimal
+
+    @field_validator("max_pct")
+    @classmethod
+    def _pct(cls, value: Decimal) -> Decimal:
+        return _percent(value, "max_pct")
+
+
+class TargetAllocationRule(_Rule):
+    """Target weights per holding; a weight outside target +/- ``band_pct`` needs a rebalance."""
+
+    kind: Literal["target_allocation"] = "target_allocation"
+    targets: dict[Annotated[str, Field(pattern=SYMBOL_PATTERN)], Decimal] = Field(min_length=1, max_length=50)
+    band_pct: Decimal = Decimal(5)
+
+    @model_validator(mode="after")
+    def _weights(self) -> TargetAllocationRule:
+        for symbol, pct in self.targets.items():
+            _percent(pct, f"target for {symbol}")
+        if sum(self.targets.values(), Decimal(0)) > _MAX_PCT:
+            msg = "targets add up to more than 100 percent"
+            raise ValueError(msg)
+        _percent(self.band_pct, "band_pct")
+        return self
+
+
+class MinIncomeRule(_Rule):
+    """Dividends received over the trailing year on what is held must reach ``annual_amount``."""
+
+    kind: Literal["min_income"] = "min_income"
+    annual_amount: Decimal
+
+    @field_validator("annual_amount")
+    @classmethod
+    def _amount(cls, value: Decimal) -> Decimal:
+        return _positive(value, "annual_amount")
+
+
+class CoveredCallsOnlyRule(_Rule):
+    """Every short call is covered by shares of the underlying already held."""
+
+    kind: Literal["covered_calls_only"] = "covered_calls_only"
+
+
+class PremiumBudgetRule(_Rule):
+    """Premium paid for long options still open stays within ``amount``."""
+
+    kind: Literal["premium_budget"] = "premium_budget"
+    amount: Decimal
+
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, value: Decimal) -> Decimal:
+        return _positive(value, "amount")
+
+
+class TrendFilterRule(_Rule):
+    """Stay in risk while ``symbol``'s trailing return over the lookback is above ``min_return_pct``."""
+
+    kind: Literal["trend_filter"] = "trend_filter"
+    symbol: str = Field(pattern=SYMBOL_PATTERN)
+    lookback_sessions: int = Field(ge=5, le=252)
+    min_return_pct: Decimal = Decimal(0)
+
+
+class ContributionPlanRule(_Rule):
+    """Contributions recorded on the book this calendar month must reach ``monthly_amount``."""
+
+    kind: Literal["contribution_plan"] = "contribution_plan"
+    monthly_amount: Decimal
+
+    @field_validator("monthly_amount")
+    @classmethod
+    def _amount(cls, value: Decimal) -> Decimal:
+        return _positive(value, "monthly_amount")
+
+
+class HouseholdRule(_Rule):
+    """An advisor's household: clean only when every member profile's check is clean."""
+
+    kind: Literal["household"] = "household"
+    members: tuple[Annotated[str, Field(pattern=STRATEGY_PATTERN)], ...] = Field(min_length=1, max_length=20)
+
+
+Rule = Annotated[
+    LossLimitRule
+    | StandDownNamesRule
+    | FlatIntoEventsRule
+    | MacroBlackoutRule
+    | MaxWeightRule
+    | TargetAllocationRule
+    | MinIncomeRule
+    | CoveredCallsOnlyRule
+    | PremiumBudgetRule
+    | TrendFilterRule
+    | ContributionPlanRule
+    | HouseholdRule,
+    Field(discriminator="kind"),
+]
 
 
 class ProfileUniverse(BaseModel):
@@ -31,77 +191,53 @@ class ProfileUniverse(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    asset_class: Literal["us_equity", "index_future"]
-    calendar: Literal["NYSE", "CME"]
-    timezone: Literal["US/Eastern"]
-    venue: str = Field(min_length=1, max_length=200)
+    asset_class: Literal["us_equity", "index_future"] = "us_equity"
+    calendar: Literal["NYSE", "CME"] = "NYSE"
+    timezone: Literal["US/Eastern"] = "US/Eastern"
+    venue: str = Field(default="US listed equities", min_length=1, max_length=200)
 
 
 class PersonaProfile(BaseModel):
-    """One stored persona, keyed by ``strategy_id``."""
+    """One persona, keyed by ``strategy_id``."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    strategy_id: str = Field(min_length=1, max_length=64)
+    strategy_id: str = Field(pattern=STRATEGY_PATTERN)
     persona: str = Field(min_length=1, max_length=80)
+    template: str = Field(min_length=1, max_length=40)
     category: ProfileCategory
-    strategy: str | None = Field(default=None, max_length=80)
-    setup: str | None = Field(default=None, max_length=120)
-    style: str | None = Field(default=None, max_length=120)
-    horizon: str = Field(min_length=1, max_length=200)
-    universe: ProfileUniverse
-    side: ProfileSide | None = None
-    decision_right: DecisionRight
-    outcome_window: str = Field(min_length=1, max_length=200)
-    implementation_id: str = Field(min_length=1, max_length=64)
-    evidence_types: tuple[str, ...]
-    skill_ids: tuple[str, ...]
-    lever_ids: tuple[str, ...]
-    # Positive dollars. None means this profile has no loss-limit rule.
-    loss_limit: Decimal | None = None
-    # Names whose halt, earnings or new filing stands the session down.
-    hard_stop_symbols: tuple[str, ...] = ()
-    # When true, an open position into the event is a breach. Take or fade stays judgment.
-    always_flat: bool = False
-    # Minutes before and after a macro print that this profile treats as closed. None means no such rule.
-    macro_blackout_minutes: int | None = None
-    builtin: bool
+    horizon: Horizon
+    universe: ProfileUniverse = ProfileUniverse()
+    decision_right: DecisionRight = "advise"
+    # The account environment the person's records (book, ideas, decisions) are stored in.
+    environment: AccountEnvironment = "paper"
+    rules: tuple[Rule, ...] = Field(default=(), max_length=20)
+    skill_ids: tuple[str, ...] = ()
+    lever_ids: tuple[str, ...] = ()
+    evidence_types: tuple[str, ...] = ()
+    builtin: bool = False
     recorded_at: datetime | None = None
 
-    @field_validator("loss_limit")
-    @classmethod
-    def loss_limit_amount(cls, value: Decimal | None) -> Decimal | None:
-        if value is None:
-            return None
-        if not value.is_finite() or value <= 0:
-            msg = "loss_limit must be a positive finite amount"
+    @model_validator(mode="after")
+    def _shape(self) -> PersonaProfile:
+        kinds = [rule.kind for rule in self.rules]
+        if len(kinds) != len(set(kinds)):
+            msg = "each rule kind may appear once"
             raise ValueError(msg)
-        return value
-
-    @field_validator("macro_blackout_minutes")
-    @classmethod
-    def blackout_minutes(cls, value: int | None) -> int | None:
-        if value is None:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= _MAX_BLACKOUT_MINUTES:
-            msg = "macro_blackout_minutes must be from 1 to 30"
+        if self.decision_right == "gate" and not self.builtin:
+            msg = "only the builtin opening-range profile may gate a trade"
             raise ValueError(msg)
-        return value
+        return self
 
-    @field_validator("hard_stop_symbols")
-    @classmethod
-    def hard_stop_tickers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        for symbol in value:
-            if not symbol.isascii() or not symbol.isupper() or len(symbol) > _MAX_TICKER_CHARS:
-                msg = "hard_stop_symbols must be listed equity tickers"
-                raise ValueError(msg)
-        return value
+    def rule(self, kind: str) -> Rule | None:
+        return next((r for r in self.rules if r.kind == kind), None)
 
 
-# The systematic day trader's skills and the lever catalog are locked to these tuples by
-# tests/unit/test_persona_profile.py. A profile-host skill is not added here. A new
-# opening-range skill or lever updates this profile in the same change.
-# Order of lever_ids is application order.
+# ── ALT-ORB-01: the only builtin, the only gate ───────────────────────────────
+
+# The systematic day trader's skills and levers are locked to these tuples by
+# tests/unit/test_persona_profile.py. A new opening-range skill or lever updates this profile
+# in the same change. Order of lever_ids is application order.
 _ORB_SKILL_IDS = (
     "alert-investigation",
     "catalyst-review",
@@ -119,7 +255,6 @@ _ORB_SKILL_IDS = (
     "strategy-optimization",
     "weekly-review",
 )
-
 _ORB_LEVER_IDS = (
     "doubtful_sizing",
     "market_regime_rule",
@@ -130,9 +265,7 @@ _ORB_LEVER_IDS = (
     "eligibility_exclusion",
     "catalyst_veto",
 )
-
-# Operational records the opening-range gate actually publishes. TradeSignal and
-# PositionSizeRecommendation stay reserved and are not part of this profile.
+# Operational records the opening-range gate publishes.
 _ORB_EVIDENCE_TYPES = (
     "CandidateRanking",
     "CatalystAssessment",
@@ -142,395 +275,181 @@ _ORB_EVIDENCE_TYPES = (
     "PremktScanResult",
 )
 
-ORB_IMPLEMENTATION_ID = "orb-v1"
 ORB_STRATEGY_ID = "ALT-ORB-01"
 
 ORB_PROFILE = PersonaProfile(
     strategy_id=ORB_STRATEGY_ID,
-    persona="Systematic day trader",
+    persona="Systematic day trader (opening-range breakout)",
+    template="systematic_orb",
     category="trader",
-    strategy=ORB_STRATEGY_ID,
-    setup="Opening-range breakout",
-    style=None,
-    horizon="one NYSE cash session, flat by the close",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long",
+    horizon="intraday",
     decision_right="gate",
-    outcome_window="same-session gross P&L and close reason",
-    implementation_id=ORB_IMPLEMENTATION_ID,
-    evidence_types=_ORB_EVIDENCE_TYPES,
+    environment="paper",
     skill_ids=_ORB_SKILL_IDS,
     lever_ids=_ORB_LEVER_IDS,
+    evidence_types=_ORB_EVIDENCE_TYPES,
     builtin=True,
 )
 
-DISC_STRATEGY_ID = "ALT-DISC-01"
+BUILTIN_PROFILES: tuple[PersonaProfile, ...] = (ORB_PROFILE,)
 
-DISC_PROFILE = PersonaProfile(
-    strategy_id=DISC_STRATEGY_ID,
-    persona="Discretionary day trader",
-    category="trader",
-    strategy="Intraday momentum",
-    setup="Gap-and-go",
-    style=None,
-    horizon="One NYSE cash session, flat by the close",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long_short",
-    decision_right="advise",
-    outcome_window="That session's realized P&L from stored fills",
-    implementation_id="advise-v1",
-    evidence_types=("SessionHazard",),
-    skill_ids=("session-plan", "session-review"),
-    lever_ids=(),
-    loss_limit=Decimal("500"),
-    hard_stop_symbols=("AAPL",),
-    builtin=True,
-)
+# Skills every advisory profile has: the scheduled review and copilot answers.
+ADVISE_SKILLS: tuple[str, ...] = ("profile-review", "profile-copilot")
 
-SWING_STRATEGY_ID = "ALT-SWING-01"
 
-SWING_PROFILE = PersonaProfile(
-    strategy_id=SWING_STRATEGY_ID,
-    persona="Swing trader",
-    category="trader",
-    strategy="Swing trading",
-    setup="Trend continuation",
-    style=None,
-    horizon="Several sessions to a few weeks",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Realized P&L over the intended hold, from stored fills",
-    implementation_id="advise-v1",
-    evidence_types=("HoldCalendar",),
-    skill_ids=("idea-review", "book-review", "exit-review"),
-    lever_ids=(),
-    builtin=True,
-)
+# ── Templates: the common personas, as starting points ─────────────────────────
 
-EVENT_STRATEGY_ID = "ALT-EVENT-01"
 
-EVENT_PROFILE = PersonaProfile(
-    strategy_id=EVENT_STRATEGY_ID,
-    persona="Event-driven trader",
-    category="trader",
-    strategy="Earnings trades",
-    setup=None,
-    style=None,
-    horizon="The session of the event",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long_short",
-    decision_right="advise",
-    outcome_window="Realized P&L from the event session's stored fills",
-    implementation_id="advise-v1",
-    evidence_types=("EventExposure",),
-    skill_ids=("event-brief",),
-    lever_ids=(),
-    always_flat=True,
-    builtin=True,
-)
+class ProfileTemplate(BaseModel):
+    """A starting point: persona, horizon and the rules that usually fit, with example values."""
 
-SHORT_STRATEGY_ID = "ALT-SHORT-01"
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-SHORT_PROFILE = PersonaProfile(
-    strategy_id=SHORT_STRATEGY_ID,
-    persona="Short seller",
-    category="trader",
-    strategy="Catalyst short",
-    setup=None,
-    style=None,
-    horizon="Until the cover condition already written on the thesis",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="short",
-    decision_right="advise",
-    outcome_window="Realized P&L from the short fill to the cover fill",
-    implementation_id="advise-v1",
-    evidence_types=("ShortThesis", "CoverNote"),
-    skill_ids=("short-thesis", "cover-review"),
-    lever_ids=(),
-    builtin=True,
-)
+    template: str
+    persona: str
+    category: ProfileCategory
+    horizon: Horizon
+    universe: ProfileUniverse = ProfileUniverse()
+    example_rules: tuple[Rule, ...]
+    description: str
 
-FUT_STRATEGY_ID = "ALT-FUT-01"
 
-FUT_PROFILE = PersonaProfile(
-    strategy_id=FUT_STRATEGY_ID,
-    persona="Index futures day trader",
-    category="trader",
-    strategy="Intraday index futures",
-    setup="Opening drive",
-    style=None,
-    horizon="The overnight and the cash session, flat by the cash close",
-    universe=ProfileUniverse(
-        asset_class="index_future",
-        calendar="CME",
-        timezone="US/Eastern",
-        venue="CME equity index futures",
-    ),
-    side="long_short",
-    decision_right="advise",
-    outcome_window="That session's realized P&L from stored fills",
-    implementation_id="advise-v1",
-    evidence_types=("FuturesSession",),
-    skill_ids=("futures-session-brief", "futures-session-review"),
-    lever_ids=(),
-    macro_blackout_minutes=5,
-    builtin=True,
-)
+_FUTURES = ProfileUniverse(asset_class="index_future", calendar="CME", venue="CME index futures")
 
-OPT_STRATEGY_ID = "ALT-OPT-01"
+TEMPLATES: dict[str, ProfileTemplate] = {
+    t.template: t
+    for t in (
+        ProfileTemplate(
+            template="day_trader",
+            persona="Discretionary day trader",
+            category="trader",
+            horizon="intraday",
+            example_rules=(
+                LossLimitRule(amount=Decimal(500)),
+                StandDownNamesRule(symbols=("SPY",)),
+                MacroBlackoutRule(minutes=5),
+            ),
+            description="Intraday momentum / gap-and-go; a daily loss limit and stand-down names.",
+        ),
+        ProfileTemplate(
+            template="swing_trader",
+            persona="Swing trader",
+            category="trader",
+            horizon="swing",
+            example_rules=(FlatIntoEventsRule(events=("earnings",), within_days=1), MaxWeightRule(max_pct=Decimal(20))),
+            description="Multi-day holds from written ideas (thesis, planned hold, invalidation level).",
+        ),
+        ProfileTemplate(
+            template="event_trader",
+            persona="Event-driven trader",
+            category="trader",
+            horizon="swing",
+            example_rules=(FlatIntoEventsRule(events=("earnings", "macro"), within_days=0),),
+            description="Trades around earnings and macro prints; flat into the event when the rule says so.",
+        ),
+        ProfileTemplate(
+            template="short_seller",
+            persona="Short seller",
+            category="trader",
+            horizon="swing",
+            example_rules=(MaxWeightRule(max_pct=Decimal(10)), FlatIntoEventsRule(events=("earnings",))),
+            description="Catalyst shorts from written theses with a cover level (no locate, no borrow data).",
+        ),
+        ProfileTemplate(
+            template="futures_day_trader",
+            persona="Index futures day trader",
+            category="trader",
+            horizon="intraday",
+            universe=_FUTURES,
+            example_rules=(LossLimitRule(amount=Decimal(1000)), MacroBlackoutRule(minutes=10)),
+            description="Intraday index futures; stands aside around scheduled macro prints.",
+        ),
+        ProfileTemplate(
+            template="options_trader",
+            persona="Directional options trader",
+            category="trader",
+            horizon="swing",
+            example_rules=(PremiumBudgetRule(amount=Decimal(2000)), FlatIntoEventsRule(events=("earnings",))),
+            description="Long options and debit spreads; a premium budget, earnings before expiry flagged.",
+        ),
+        ProfileTemplate(
+            template="premium_seller",
+            persona="Premium seller",
+            category="trader",
+            horizon="position",
+            example_rules=(CoveredCallsOnlyRule(), FlatIntoEventsRule(events=("earnings",), within_days=0)),
+            description="Covered calls / cash-secured puts; calls must be covered, earnings inside a cycle flagged.",
+        ),
+        ProfileTemplate(
+            template="fundamental_investor",
+            persona="Fundamental investor",
+            category="investor",
+            horizon="long_term",
+            example_rules=(MaxWeightRule(max_pct=Decimal(15)),),
+            description="Quality holdings from written theses; new filings and weight drift flagged.",
+        ),
+        ProfileTemplate(
+            template="income_investor",
+            persona="Equity-income investor",
+            category="investor",
+            horizon="long_term",
+            example_rules=(MinIncomeRule(annual_amount=Decimal(5000)), MaxWeightRule(max_pct=Decimal(10))),
+            description="Dividend income; trailing-year dividends on holdings against a minimum.",
+        ),
+        ProfileTemplate(
+            template="asset_allocator",
+            persona="Strategic asset allocator",
+            category="investor",
+            horizon="long_term",
+            example_rules=(
+                TargetAllocationRule(targets={"VTI": Decimal(60), "BND": Decimal(40)}, band_pct=Decimal(5)),
+            ),
+            description="Target weights per sleeve; a weight outside its band needs a rebalance.",
+        ),
+        ProfileTemplate(
+            template="tactical_allocator",
+            persona="Tactical asset allocator",
+            category="investor",
+            horizon="position",
+            example_rules=(TrendFilterRule(symbol="SPY", lookback_sessions=200, min_return_pct=Decimal(0)),),
+            description="Stays in risk while a trend filter holds, rotates to defense when it does not.",
+        ),
+        ProfileTemplate(
+            template="retirement_investor",
+            persona="Retirement investor",
+            category="investor",
+            horizon="long_term",
+            example_rules=(
+                ContributionPlanRule(monthly_amount=Decimal(1000)),
+                TargetAllocationRule(targets={"VTI": Decimal(70), "BND": Decimal(30)}, band_pct=Decimal(5)),
+            ),
+            description="A fixed plan: monthly contributions and target weights.",
+        ),
+        ProfileTemplate(
+            template="advisor",
+            persona="Investment advisor (household)",
+            category="investor",
+            horizon="long_term",
+            example_rules=(HouseholdRule(members=("CLIENT-A-IRA", "CLIENT-A-TAXABLE")),),
+            description="A household of client profiles; clean only when every member's check is clean.",
+        ),
+    )
+}
 
-OPT_PROFILE = PersonaProfile(
-    strategy_id=OPT_STRATEGY_ID,
-    persona="Directional options trader",
-    category="trader",
-    strategy="Long options or debit spreads",
-    setup=None,
-    style=None,
-    horizon="Until expiration",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equity options",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Premium paid and the fill P&L through expiration",
-    implementation_id="advise-v1",
-    evidence_types=("OptionExposure",),
-    skill_ids=("structure-review",),
-    lever_ids=(),
-    loss_limit=Decimal("2000"),
-    builtin=True,
-)
 
-PREM_STRATEGY_ID = "ALT-PREM-01"
-
-PREM_PROFILE = PersonaProfile(
-    strategy_id=PREM_STRATEGY_ID,
-    persona="Premium seller",
-    category="trader",
-    strategy="Covered calls, cash-secured puts, or short premium",
-    setup=None,
-    style=None,
-    horizon="The option cycle through expiration",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equity options",
-    ),
-    side="short",
-    decision_right="advise",
-    outcome_window="Premium kept and assignment through expiration",
-    implementation_id="advise-v1",
-    evidence_types=("PremiumCycle",),
-    skill_ids=("cycle-review",),
-    lever_ids=(),
-    builtin=True,
-)
-
-FUND_STRATEGY_ID = "ALT-FUND-01"
-
-FUND_PROFILE = PersonaProfile(
-    strategy_id=FUND_STRATEGY_ID,
-    persona="Fundamental investor",
-    category="investor",
-    strategy=None,
-    setup=None,
-    style="Quality",
-    horizon="Multi-year",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Result versus the named benchmark over the thesis window",
-    implementation_id="advise-v1",
-    evidence_types=("FundamentalReview",),
-    skill_ids=("thesis-review", "holdings-review"),
-    lever_ids=(),
-    builtin=True,
-)
-
-ALLOC_STRATEGY_ID = "ALT-ALLOC-01"
-
-ALLOC_PROFILE = PersonaProfile(
-    strategy_id=ALLOC_STRATEGY_ID,
-    persona="Asset allocator",
-    category="investor",
-    strategy=None,
-    setup=None,
-    style="Strategic asset allocation",
-    horizon="Multi-year",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities and bonds",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Drift from the stored target weights",
-    implementation_id="advise-v1",
-    evidence_types=("AllocationDrift",),
-    skill_ids=("rebalance-note",),
-    lever_ids=(),
-    builtin=True,
-)
-
-ADV_STRATEGY_ID = "ALT-ADV-01"
-
-ADV_PROFILE = PersonaProfile(
-    strategy_id=ADV_STRATEGY_ID,
-    persona="Investment advisor",
-    category="investor",
-    strategy=None,
-    setup=None,
-    style="The client's style, per household",
-    horizon="The household",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed funds and equities",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="The household's stored checks",
-    implementation_id="advise-v1",
-    evidence_types=("HouseholdReview",),
-    skill_ids=("household-review",),
-    lever_ids=(),
-    builtin=True,
-)
-
-TACT_STRATEGY_ID = "ALT-TACT-01"
-
-TACT_PROFILE = PersonaProfile(
-    strategy_id=TACT_STRATEGY_ID,
-    persona="Tactical allocator",
-    category="investor",
-    strategy="Tactical asset allocation",
-    setup=None,
-    style=None,
-    horizon="The lookback the rule names",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed ETFs",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Stay or rotate on the stored absolute-momentum rule",
-    implementation_id="advise-v1",
-    evidence_types=("TacticalSignal",),
-    skill_ids=("allocation-review",),
-    lever_ids=(),
-    builtin=True,
-)
-
-RET_STRATEGY_ID = "ALT-RET-01"
-
-RET_PROFILE = PersonaProfile(
-    strategy_id=RET_STRATEGY_ID,
-    persona="Retirement investor",
-    category="investor",
-    strategy=None,
-    setup=None,
-    style="The fixed allocation they fund",
-    horizon="The contribution month",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed funds",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="This month's contribution against the stored plan",
-    implementation_id="advise-v1",
-    evidence_types=("PlanCheck",),
-    skill_ids=("plan-check",),
-    lever_ids=(),
-    builtin=True,
-)
-
-INC_STRATEGY_ID = "ALT-INC-01"
-
-INC_PROFILE = PersonaProfile(
-    strategy_id=INC_STRATEGY_ID,
-    persona="Equity-income investor",
-    category="investor",
-    strategy=None,
-    setup=None,
-    style="Dividend investing",
-    horizon="Multi-year",
-    universe=ProfileUniverse(
-        asset_class="us_equity",
-        calendar="NYSE",
-        timezone="US/Eastern",
-        venue="US listed equities",
-    ),
-    side="long",
-    decision_right="advise",
-    outcome_window="Trailing payout against the stated dollars per share",
-    implementation_id="advise-v1",
-    evidence_types=("IncomeReview",),
-    skill_ids=("income-review",),
-    lever_ids=(),
-    builtin=True,
-)
-
-BUILTIN_PROFILES: tuple[PersonaProfile, ...] = (
-    ORB_PROFILE,
-    DISC_PROFILE,
-    SWING_PROFILE,
-    EVENT_PROFILE,
-    SHORT_PROFILE,
-    FUT_PROFILE,
-    OPT_PROFILE,
-    PREM_PROFILE,
-    FUND_PROFILE,
-    INC_PROFILE,
-    ALLOC_PROFILE,
-    TACT_PROFILE,
-    RET_PROFILE,
-    ADV_PROFILE,
-)
-
-# Builtin advise personas (every builtin except the ALT-ORB-01 gate). The opening-range chain
-# skips their CANDIDATES; any other strategy_id is ranked as before the personas existed.
-ADVISE_STRATEGY_IDS: frozenset[str] = frozenset(
-    profile.strategy_id for profile in BUILTIN_PROFILES if profile.decision_right == "advise"
-)
+def profile_from_template(
+    strategy_id: str, template: str, rules: tuple[Rule, ...], environment: AccountEnvironment = "paper"
+) -> PersonaProfile:
+    """A new advisory profile from a template (persona / category / horizon) and its rules."""
+    base = TEMPLATES[template]
+    return PersonaProfile(
+        strategy_id=strategy_id,
+        persona=base.persona,
+        template=template,
+        category=base.category,
+        horizon=base.horizon,
+        universe=base.universe,
+        environment=environment,
+        rules=rules,
+        skill_ids=ADVISE_SKILLS,
+    )

@@ -30,7 +30,7 @@ import hashlib
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, UTC
+from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -135,29 +135,44 @@ def _skill_sha256(skill: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-async def _refuse_duplicate(skill: str, session_date: str, subject: str | None) -> None:
-    # A verified run of this skill for this session from either path (Hermes cron or
-    # alt-agi's own schedule, during the migration) means the slot is done.
+async def _refuse_duplicate(skill: str, session_date: str, subject: str | None, strategy_id: str) -> None:
+    # A verified run of this skill for this session AND strategy from either path (Hermes cron or
+    # alt-agi's own schedule, during the migration) means the slot is done. Per strategy: every
+    # advisory profile has its own daily review (ALT-ORB-01's jobs have one strategy, unchanged).
     attempts = []
     for trigger in (HARNESS_TRIGGER, "schedule"):
         attempts += await _repo().attempts_for(skill=skill, trigger=trigger, session_date=session_date)
     done = [
         a
         for a in attempts
-        if a.get("verified") and (subject is None or (a.get("args") or {}).get("subject") == subject)
+        if a.get("verified")
+        and (subject is None or (a.get("args") or {}).get("subject") == subject)
+        and (a.get("args") or {}).get("strategy_id", strategy_id) == strategy_id
     ]
     if done:
         raise DuplicateRun(skill, session_date, done[-1]["run_id"])
 
 
-async def _require_stored_check(skill: str, strategy_id: str, day: str) -> None:
-    from alt_agi.agent_tier.profile_schedule import is_profile_review  # noqa: PLC0415
-    from alt_agi.storage.repos.intelligence import IntelligenceRepo  # noqa: PLC0415
+async def _run_args(skill: str, day: str, strategy_id: str | None) -> dict[str, Any]:
+    """Scheduled args; a profile run takes the profile's strategy and its own account environment."""
+    raw = scheduled_args(skill, day)
+    if strategy_id:
+        from alt_agi.services.profiles import get_profile  # noqa: PLC0415
 
-    if not is_profile_review(skill, strategy_id):
+        raw["strategy_id"] = strategy_id
+        profile = await get_profile(strategy_id)
+        if profile is not None and profile.decision_right == "advise":
+            raw["environment"] = profile.environment
+    return raw
+
+
+async def _require_stored_check(skill: str, strategy_id: str, day: str, environment: str) -> None:
+    """A profile review starts only once that day's deterministic ProfileCheck is stored."""
+    if skill != "profile-review":
         return
-    row = await IntelligenceRepo(get_duck()).get_by_id(f"profile-check-{strategy_id}-{day}")
-    if row is None:
+    from alt_agi.services.profile_checks import latest_check  # noqa: PLC0415
+
+    if await latest_check(strategy_id, environment, date.fromisoformat(day)) is None:
         raise NoStoredCheck(strategy_id, day)
 
 
@@ -204,18 +219,15 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     if skill in EVENT_SKILLS and not subject:
         raise MissingSubject(skill)
     sha = _skill_sha256(skill)
-    raw = scheduled_args(skill, day)
-    if strategy_id:
-        raw["strategy_id"] = strategy_id
-    args = normalize_args(skill, raw, day)
+    args = normalize_args(skill, await _run_args(skill, day, strategy_id), day)
     await _profile_allows(str(args["strategy_id"]), skill)
-    await _require_stored_check(skill, str(args["strategy_id"]), day)
+    await _require_stored_check(skill, str(args["strategy_id"]), day, str(args["environment"]))
     if subject:
         args["subject"] = subject[:200]
     async with st.lock:
         if st.active is not None:
             raise RunBusy(st.active)
-        await _refuse_duplicate(skill, day, args.get("subject"))
+        await _refuse_duplicate(skill, day, args.get("subject"), str(args["strategy_id"]))
         run_id = f"agr_{uuid.uuid4().hex}"
         repo = _repo()
         await repo.create(

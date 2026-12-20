@@ -35,6 +35,8 @@ class TypedOutputCategory(StrEnum):
     OPERATIONAL = "operational"
     ADVISORY = "advisory"
     GENERAL = "general"
+    # Deterministic persona checks: deterministic producers only, never read by an execution system.
+    PROFILE = "profile"
 
 
 class TypedOutputWriters(StrEnum):
@@ -47,22 +49,12 @@ _WRITERS = {
     TypedOutputCategory.OPERATIONAL: TypedOutputWriters.DETERMINISTIC,
     TypedOutputCategory.ADVISORY: TypedOutputWriters.ANY,
     TypedOutputCategory.GENERAL: TypedOutputWriters.NON_AGENT,
+    TypedOutputCategory.PROFILE: TypedOutputWriters.DETERMINISTIC,
 }
 
 _CORE = "alt_agi.contracts.core"
 _ADVISORY = "alt_agi.contracts.advisory"
-_HAZARD = "alt_agi.contracts.hazard"
-_SWING = "alt_agi.contracts.swing"
-_EVENT = "alt_agi.contracts.event_exposure"
-_SHORT = "alt_agi.contracts.short_thesis"
-_FUTURES = "alt_agi.contracts.futures_session"
-_OPTION = "alt_agi.contracts.option_book"
-_FUND = "alt_agi.contracts.fundamental"
-_INCOME = "alt_agi.contracts.income"
-_ALLOC = "alt_agi.contracts.allocation"
-_TACT = "alt_agi.contracts.tactical"
-_RETIRE = "alt_agi.contracts.retirement"
-_HOUSE = "alt_agi.contracts.household"
+_PROFILE_CHECK = "alt_agi.contracts.profile_check"
 
 
 @dataclass(frozen=True)
@@ -89,6 +81,7 @@ def _resolve(module: str, name: str) -> type[BaseModel]:
 _OP = TypedOutputCategory.OPERATIONAL
 _ADV = TypedOutputCategory.ADVISORY
 _GEN = TypedOutputCategory.GENERAL
+_PROF = TypedOutputCategory.PROFILE
 
 TYPED_OUTPUT_SPECS: dict[str, TypedOutputSpec] = {
     s.name: s
@@ -110,20 +103,9 @@ TYPED_OUTPUT_SPECS: dict[str, TypedOutputSpec] = {
         TypedOutputSpec("PerformanceEvaluation", _ADV),
         TypedOutputSpec("ExperimentSpecification", _ADV),
         TypedOutputSpec("ExperimentResult", _ADV),
+        # Profile: the deterministic persona check (deterministic producers only).
+        TypedOutputSpec("ProfileCheck", _PROF, module=_PROFILE_CHECK),
         # General: any non-agent writer.
-        TypedOutputSpec("SessionHazard", _GEN, module=_HAZARD),
-        TypedOutputSpec("HoldCalendar", _GEN, module=_SWING),
-        TypedOutputSpec("EventExposure", _GEN, module=_EVENT),
-        TypedOutputSpec("CoverNote", _GEN, module=_SHORT),
-        TypedOutputSpec("FuturesSession", _GEN, module=_FUTURES),
-        TypedOutputSpec("OptionExposure", _GEN, module=_OPTION),
-        TypedOutputSpec("PremiumCycle", _GEN, module=_OPTION),
-        TypedOutputSpec("FundamentalReview", _GEN, module=_FUND),
-        TypedOutputSpec("IncomeReview", _GEN, module=_INCOME),
-        TypedOutputSpec("AllocationDrift", _GEN, module=_ALLOC),
-        TypedOutputSpec("TacticalSignal", _GEN, module=_TACT),
-        TypedOutputSpec("PlanCheck", _GEN, module=_RETIRE),
-        TypedOutputSpec("HouseholdReview", _GEN, module=_HOUSE),
         TypedOutputSpec("PortfolioContext", _GEN),
         TypedOutputSpec("StrategyProfileRecommendation", _GEN),
         TypedOutputSpec("ExecutionProfileRecommendation", _GEN),
@@ -137,6 +119,10 @@ def typed_output_names(category: TypedOutputCategory | None = None) -> frozenset
 
 OPERATIONAL_TYPED_OUTPUTS = typed_output_names(TypedOutputCategory.OPERATIONAL)
 ADVISORY_TYPED_OUTPUTS = typed_output_names(TypedOutputCategory.ADVISORY)
+# Every typed output only DETERMINISTIC_PRODUCERS may write (operational + profile checks).
+DETERMINISTIC_ONLY_TYPED_OUTPUTS = frozenset(
+    n for n, s in TYPED_OUTPUT_SPECS.items() if s.writers is TypedOutputWriters.DETERMINISTIC
+)
 MARKET_WIDE_TYPED_OUTPUT_TYPES = frozenset(n for n, s in TYPED_OUTPUT_SPECS.items() if s.market_wide)
 
 

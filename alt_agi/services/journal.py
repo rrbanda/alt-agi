@@ -1,4 +1,4 @@
-"""Validate and score profile decisions and outcomes.
+"""Validate profile ideas, decisions and outcomes; score outcomes.
 
 The snapshot row stores the client's link. P&L is computed from the book on read,
 so a client field cannot supply it. ALT-ORB-01 is refused: that profile keeps
@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from alt_agi.analytics.profile_outcome import profile_verdict, score_payloads
 from alt_agi.contracts.core import SnapshotType
-from alt_agi.contracts.journal import ProfileDecision, ProfileOutcomeLink
+from alt_agi.contracts.journal import ProfileDecision, ProfileIdea, ProfileOutcomeLink
 from alt_agi.contracts.profile import ORB_STRATEGY_ID
 from alt_agi.market_calendar import session_date_et
 from alt_agi.storage.duckdb_database import get_duck
@@ -21,6 +21,12 @@ from alt_agi.storage.repos.snapshots import SnapshotRepo
 
 PROFILE_DECISION = SnapshotType.PROFILE_DECISION.value
 PROFILE_OUTCOME = SnapshotType.PROFILE_OUTCOME.value
+PROFILE_IDEA = SnapshotType.PROFILE_IDEA.value
+_MODELS: dict[str, type[ProfileDecision] | type[ProfileOutcomeLink] | type[ProfileIdea]] = {
+    PROFILE_DECISION: ProfileDecision,
+    PROFILE_OUTCOME: ProfileOutcomeLink,
+    PROFILE_IDEA: ProfileIdea,
+}
 _ACCOUNT = frozenset({"PAPER_ACTUAL", "LIVE_ACTUAL"})
 _ORB = f"ALT-ORB-01 records its decisions and outcomes as SIGNALS, DECISION and TRADE_OUTCOME ({ORB_STRATEGY_ID})"
 
@@ -30,7 +36,9 @@ def _ctx(body: dict[str, Any]) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _model_errors(model: type[ProfileDecision] | type[ProfileOutcomeLink], payload: dict[str, Any]) -> list[str]:
+def _model_errors(
+    model: type[ProfileDecision] | type[ProfileOutcomeLink] | type[ProfileIdea], payload: dict[str, Any]
+) -> list[str]:
     try:
         model.model_validate(payload)
     except ValidationError as exc:
@@ -43,9 +51,9 @@ def _model_errors(model: type[ProfileDecision] | type[ProfileOutcomeLink], paylo
 
 
 def profile_record_errors(body: dict[str, Any]) -> list[str]:
-    """422 texts for a profile decision or outcome. Empty for every other snapshot type."""
+    """422 texts for a profile idea, decision or outcome. Empty for every other snapshot type."""
     kind = body.get("snapshot_type")
-    if kind not in (PROFILE_DECISION, PROFILE_OUTCOME):
+    if kind not in _MODELS:
         return []
     errors: list[str] = []
     ctx = _ctx(body)
@@ -57,8 +65,7 @@ def profile_record_errors(body: dict[str, Any]) -> list[str]:
     if not isinstance(payload, dict):
         errors.append(f"{kind} payload must be an object")
         return errors
-    model = ProfileDecision if kind == PROFILE_DECISION else ProfileOutcomeLink
-    return errors + _model_errors(model, payload)
+    return errors + _model_errors(_MODELS[kind], payload)
 
 
 def _same_account(outcome: dict[str, Any], other: dict[str, Any]) -> bool:

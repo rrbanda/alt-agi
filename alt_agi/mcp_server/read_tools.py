@@ -344,3 +344,40 @@ async def get_portfolio_analytics(ctx: Context, portfolio_snapshot_id: str = Fie
         body={"positions": p.get("positions", []), "equity": p.get("account_equity") or 0},
         inputs=inputs,
     )
+
+
+@mcp.tool(
+    description=(
+        "One persona profile (who the strategy_id is, its template and its rules) and, for an advisory "
+        "profile, that session's deterministic ProfileCheck: every rule and open idea evaluated against the "
+        "book and public facts (status ok | attention | breach | unknown, the values and sources used, data "
+        "gaps). Omit strategy_id to read the active run's profile. Cite the evidence_id when you explain a result."
+    )
+)
+@_compact_result
+async def get_profile(
+    ctx: Context,
+    strategy_id: STRATEGY | None = None,
+    session_date: DATE | None = None,
+) -> dict[str, Any]:
+    from alt_agi.agent_tier.profile_reads import bound_strategy  # noqa: PLC0415
+
+    sid = await bound_strategy(strategy_id)
+    if sid is None:
+        msg = "strategy_id is required outside an advisory-profile run"
+        raise ToolError(msg)
+    params = {"session_date": session_date} if session_date else None
+    data = await _call(ctx, "GET", f"/v1/profiles/{sid}", params=params)
+    check = data.get("check") or {}
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_profile",
+            {"strategy_id": sid, "session_date": session_date},
+            source="alt-agi:profile",
+            source_reference=check.get("intelligence_id") or f"profile:{sid}",
+            known_at=check.get("recorded_at"),
+            derived_from=[check["intelligence_id"]] if check.get("intelligence_id") else [],
+        ),
+    )

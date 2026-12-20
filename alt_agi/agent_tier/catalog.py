@@ -13,32 +13,9 @@ from alt_agi.services import agent_runs as _agent_runs
 
 # Skills the agent tier may run (directories under skills/). The former ORB hot-path
 # skills (market-regime, catalyst-research, opportunity-ranking) are retired.
-# The host skills. They are not on the ALT-ORB-01 profile. A run starts only when the
-# stored profile lists the skill.
-PROFILE_HOST_SKILLS = frozenset({"profile-note", "profile-copilot"})
-PERSONA_SKILLS = frozenset(
-    {
-        "session-plan",
-        "session-review",
-        "idea-review",
-        "book-review",
-        "exit-review",
-        "event-brief",
-        "short-thesis",
-        "cover-review",
-        "futures-session-brief",
-        "futures-session-review",
-        "structure-review",
-        "cycle-review",
-        "thesis-review",
-        "holdings-review",
-        "income-review",
-        "rebalance-note",
-        "allocation-review",
-        "plan-check",
-        "household-review",
-    }
-)
+# Advisory-profile skills (contracts.profile.ADVISE_SKILLS). Not on ALT-ORB-01; a run starts only
+# when the stored profile lists the skill.
+PROFILE_SKILLS = frozenset({"profile-review", "profile-copilot"})
 
 AGENT_SKILLS = frozenset(
     {
@@ -57,8 +34,7 @@ AGENT_SKILLS = frozenset(
         "premarket-check",
         "weekly-review",
         "chat-action",
-        *PROFILE_HOST_SKILLS,
-        *PERSONA_SKILLS,
+        *PROFILE_SKILLS,
     }
 )
 

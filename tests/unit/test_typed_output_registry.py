@@ -7,18 +7,6 @@ from pydantic import BaseModel
 from alt_agi.api import intelligence, provenance
 from alt_agi.contracts import core
 from alt_agi.contracts.advisory import AdvisoryAnalysis
-from alt_agi.contracts.hazard import SessionHazard
-from alt_agi.contracts.event_exposure import EventExposure
-from alt_agi.contracts.allocation import AllocationDrift
-from alt_agi.contracts.household import HouseholdReview
-from alt_agi.contracts.retirement import PlanCheck
-from alt_agi.contracts.tactical import TacticalSignal
-from alt_agi.contracts.fundamental import FundamentalReview
-from alt_agi.contracts.futures_session import FuturesSession
-from alt_agi.contracts.income import IncomeReview
-from alt_agi.contracts.option_book import OptionExposure, PremiumCycle
-from alt_agi.contracts.short_thesis import CoverNote
-from alt_agi.contracts.swing import HoldCalendar
 from alt_agi.contracts.registry import (
     TYPED_OUTPUT_SPECS,
     TypedOutputCategory,
@@ -32,10 +20,10 @@ OLD_VALID = {
     "StrategyProfileRecommendation", "ExecutionProfileRecommendation", "ExperimentSpecification",
     "ExperimentResult", "PerformanceEvaluation", "PremktScanResult", "TradeSignal",
     "PositionSizeRecommendation", "ExecutionAnalysis", "EventCalendar", "EligibilityAssessment",
-    "AdvisoryAnalysis", "SessionHazard", "HoldCalendar", "EventExposure", "CoverNote", "FuturesSession",
-    "OptionExposure", "PremiumCycle", "FundamentalReview", "IncomeReview", "AllocationDrift",
-    "TacticalSignal", "PlanCheck", "HouseholdReview", "",
+    "AdvisoryAnalysis", "",
 }  # fmt: skip
+# Added since: the deterministic persona check (deterministic producers only, never operational).
+NEW_PROFILE = {"ProfileCheck"}
 OLD_ADVISORY = {
     "AdvisoryAnalysis", "ExecutionAnalysis", "PerformanceEvaluation", "ExperimentSpecification", "ExperimentResult",
 }  # fmt: skip
@@ -47,7 +35,7 @@ OLD_MARKET_WIDE = {"MarketRegimeAssessment", "PremktScanResult", "EventCalendar"
 
 
 def test_aliases_equal_the_old_literal_sets():
-    assert intelligence._VALID_TYPED_OUTPUT_TYPES == OLD_VALID
+    assert intelligence._VALID_TYPED_OUTPUT_TYPES == OLD_VALID | NEW_PROFILE
     assert provenance.ADVISORY_TYPED_OUTPUTS == OLD_ADVISORY
     assert provenance.OPERATIONAL_TYPED_OUTPUTS == OLD_OPERATIONAL
     assert core.MARKET_WIDE_TYPED_OUTPUT_TYPES == OLD_MARKET_WIDE
@@ -61,36 +49,12 @@ def test_every_type_resolves_to_the_same_model_as_before():
         assert model is spec.model
         assert issubclass(model, BaseModel)
         assert model.__name__ == name
-        if name == "AdvisoryAnalysis":
-            expected = AdvisoryAnalysis
-        elif name == "SessionHazard":
-            expected = SessionHazard
-        elif name == "HoldCalendar":
-            expected = HoldCalendar
-        elif name == "EventExposure":
-            expected = EventExposure
-        elif name == "CoverNote":
-            expected = CoverNote
-        elif name == "FuturesSession":
-            expected = FuturesSession
-        elif name == "OptionExposure":
-            expected = OptionExposure
-        elif name == "PremiumCycle":
-            expected = PremiumCycle
-        elif name == "FundamentalReview":
-            expected = FundamentalReview
-        elif name == "IncomeReview":
-            expected = IncomeReview
-        elif name == "AllocationDrift":
-            expected = AllocationDrift
-        elif name == "TacticalSignal":
-            expected = TacticalSignal
-        elif name == "PlanCheck":
-            expected = PlanCheck
-        elif name == "HouseholdReview":
-            expected = HouseholdReview
-        else:
-            expected = getattr(core, name)
+        if name in NEW_PROFILE:
+            from alt_agi.contracts.profile_check import ProfileCheck
+
+            assert model is ProfileCheck
+            continue
+        expected = AdvisoryAnalysis if name == "AdvisoryAnalysis" else getattr(core, name)
         assert model is expected
     assert typed_output_model("") is None
     assert typed_output_model("Nope") is None
@@ -102,7 +66,16 @@ def test_writers_follow_category():
             TypedOutputCategory.OPERATIONAL: TypedOutputWriters.DETERMINISTIC,
             TypedOutputCategory.ADVISORY: TypedOutputWriters.ANY,
             TypedOutputCategory.GENERAL: TypedOutputWriters.NON_AGENT,
+            TypedOutputCategory.PROFILE: TypedOutputWriters.DETERMINISTIC,
         }[spec.category]
         # market-wide records are operational (deterministic pipeline only)
         if spec.market_wide:
             assert spec.category is TypedOutputCategory.OPERATIONAL
+
+
+def test_profile_check_is_deterministic_only_and_not_operational():
+    from alt_agi.contracts.registry import DETERMINISTIC_ONLY_TYPED_OUTPUTS
+
+    assert "ProfileCheck" in DETERMINISTIC_ONLY_TYPED_OUTPUTS
+    assert "ProfileCheck" not in provenance.OPERATIONAL_TYPED_OUTPUTS  # the ORB worker never reads it
+    assert "ProfileCheck" not in provenance.ADVISORY_TYPED_OUTPUTS  # agents may not publish it

@@ -1,8 +1,8 @@
-"""A clean deterministic profile check is a justified no-op for a profile skill.
+"""A clean deterministic ProfileCheck is a justified no-op for a profile review.
 
-The cited read must be this run's ``get_intelligence`` of the profile-check record
-(``skill_name=profile-check``, ``model_id=deterministic``) whose typed output is clean.
-A snapshot the client posted, including one with ``clean: true``, does not count.
+The cited read must be this run's ``get_profile`` for this run's strategy whose ``check`` is the
+deterministic profile check (``skill_name=profile-check``, ``model_id=deterministic``) with
+``clean`` true. The flag is computed by the check, never by agent text or a posted snapshot.
 """
 
 from __future__ import annotations
@@ -12,20 +12,13 @@ from typing import Any
 from alt_agi.agent_tier.evidence import ledger, load_run_scope
 
 
-def deterministic_check_is_clean(payload: dict[str, Any]) -> bool:
-    """True only for the 16:05 profile-check record whose typed output is clean."""
-    if payload.get("skill_name") != "profile-check" or payload.get("model_id") != "deterministic":
+def deterministic_check_is_clean(check: Any) -> bool:
+    if not isinstance(check, dict):
         return False
-    typed = payload.get("typed_output")
+    if check.get("skill_name") != "profile-check" or check.get("model_id") != "deterministic":
+        return False
+    typed = check.get("typed_output")
     return isinstance(typed, dict) and typed.get("clean") is True
-
-
-def _strategy(payload: dict[str, Any]) -> str | None:
-    ctx = payload.get("context")
-    if isinstance(ctx, dict) and isinstance(ctx.get("strategy_id"), str):
-        return ctx["strategy_id"]
-    strategy = payload.get("strategy_id")
-    return strategy if isinstance(strategy, str) else None
 
 
 async def clean_record_no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
@@ -33,14 +26,17 @@ async def clean_record_no_op_problems(run_id: str, evidence_ids: list[str]) -> l
     if scope is None:
         return [f"unknown run {run_id!r}"]
     entries = await ledger().get_many(list(dict.fromkeys(evidence_ids)))
-    own = [e for e in entries.values() if e["run_id"] == run_id and e.get("payload_kept")]
-    for entry in own:
-        payload = entry.get("payload")
-        if entry.get("tool") != "get_intelligence" or not isinstance(payload, dict):
+    for entry in entries.values():
+        if not isinstance(entry, dict):
             continue
-        if deterministic_check_is_clean(payload) and _strategy(payload) == scope.strategy_id:
+        payload = entry.get("payload")
+        if entry["run_id"] != run_id or entry.get("tool") != "get_profile" or not isinstance(payload, dict):
+            continue
+        raw = payload.get("profile")
+        profile: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        if profile.get("strategy_id") == scope.strategy_id and deterministic_check_is_clean(payload.get("check")):
             return []
     return [
-        "no-op not justified: cite this run's get_intelligence read of the clean profile-check record "
-        f"for strategy_id {scope.strategy_id!r}"
+        "no-op not justified: cite this run's get_profile read showing the day's deterministic ProfileCheck "
+        f"clean for strategy_id {scope.strategy_id!r}"
     ]

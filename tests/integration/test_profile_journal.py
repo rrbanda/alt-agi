@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import os
 
 import pytest
@@ -12,12 +13,14 @@ os.environ.setdefault("ALT_AGI_ENVIRONMENT", "test")
 os.environ.setdefault("ALT_AGI_DB_PATH", ":memory:")
 os.environ.setdefault("ALT_AGI_API_TOKEN", "")
 
-from alt_agi.agent_tier.harness_runs import BeginRequest, SkillNotOnProfile, begin_harness_run  # noqa: E402
+from alt_agi.agent_tier.harness_runs import BeginRequest, NoStoredCheck, SkillNotOnProfile, begin_harness_run  # noqa: E402
 from alt_agi.agent_tier.profile_reads import bound_strategy  # noqa: E402
 from alt_agi.agent_tier.scope import CALLER, AgentToolRefused  # noqa: E402
 from alt_agi.agent_tier.service import state  # noqa: E402
 from alt_agi.analytics.lever_value import CAVEATS  # noqa: E402
-from alt_agi.contracts.profile import ProfileUniverse, PersonaProfile  # noqa: E402
+from alt_agi.contracts.profile import PersonaProfile, profile_from_template  # noqa: E402
+from alt_agi.services.profile_checks import check_strategy  # noqa: E402
+from alt_agi.services.profile_facts import FactProviders  # noqa: E402
 from alt_agi.main import app  # noqa: E402
 from alt_agi.services.profiles import ORB_GATE_ONLY, require_skill, save_profile  # noqa: E402
 from alt_agi.services.provenance import TRADE_EVIDENCE_SNAPSHOT_TYPES  # noqa: E402
@@ -168,37 +171,22 @@ async def test_decision_and_outcome_are_scored_from_the_book(client):
 
 
 def _advise_profile() -> PersonaProfile:
-    return PersonaProfile(
-        strategy_id="ALT-HOST-01",
-        persona="Swing trader",
-        category="trader",
-        strategy="Swing trading",
-        setup="Trend continuation",
-        style=None,
-        horizon="the intended hold",
-        universe=ProfileUniverse(
-            asset_class="us_equity", calendar="NYSE", timezone="US/Eastern", venue="US listed equities"
-        ),
-        side="long",
-        decision_right="advise",
-        outcome_window="entry fill to exit fill",
-        implementation_id="advise-v1",
-        evidence_types=("EQUITY_BOOK", "PROFILE_DECISION", "PROFILE_OUTCOME"),
-        skill_ids=("profile-note", "profile-copilot"),
-        lever_ids=(),
-        builtin=False,
-    )
+    return profile_from_template("ALT-HOST-01", "swing_trader", ())
 
 
 async def test_a_skill_absent_from_the_profile_cannot_start(client):
     assert (await require_skill("ALT-ORB-01", "session-debrief")).decision_right == "gate"
     with pytest.raises(SkillNotOnProfile, match="not a skill of the ALT-ORB-01 profile"):
-        await begin_harness_run("hermes", BeginRequest("profile-note", "2026-12-18"))
+        await begin_harness_run("hermes", BeginRequest("profile-review", "2026-12-18"))
     await save_profile(_advise_profile())
+    with pytest.raises(NoStoredCheck):  # the review needs that day's ProfileCheck
+        await begin_harness_run("hermes", BeginRequest("profile-review", "2026-12-18", strategy_id="ALT-HOST-01"))
+    published = await check_strategy("ALT-HOST-01", date(2026, 12, 18), providers=FactProviders())
+    assert published["published"] is True, published
     st = state()
     try:
-        begun = await begin_harness_run("hermes", BeginRequest("profile-note", "2026-12-18", strategy_id="ALT-HOST-01"))
-        assert begun["strategy_id"] == "ALT-HOST-01" and begun["skill"] == "profile-note"
+        begun = await begin_harness_run("hermes", BeginRequest("profile-review", "2026-12-18", strategy_id="ALT-HOST-01"))
+        assert begun["strategy_id"] == "ALT-HOST-01" and begun["skill"] == "profile-review"
         token = CALLER.set("hermes")
         try:
             with pytest.raises(AgentToolRefused, match="ALT-ORB-01"):

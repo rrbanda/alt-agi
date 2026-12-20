@@ -61,11 +61,6 @@ ADDED_FIELDS = {
     "AGENT_PUBLIC_PRINCIPALS": "hermes-public",
     "AGENT_CHAT_PRINCIPALS": "hermes-chat",
     "RUN_READER_PRINCIPALS": "altinfra-bridge",
-    "PAPER_ACCOUNT_STRATEGY_ID": "",
-    "ALPACA_API_KEY": "",
-    "ALPACA_API_SECRET": "",
-    "ALPACA_BASE_URL": "https://paper-api.alpaca.markets",
-    "ALPACA_EXPECTED_ACCOUNT_NUMBER": "",
 }
 # Defaults changed on purpose since the snapshot (with the reason).
 CHANGED_DEFAULTS = {

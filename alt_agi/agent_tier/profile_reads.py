@@ -2,7 +2,7 @@
 
 A systematic-day-trader run is unchanged. An advise profile cannot pass another
 strategy_id and receive that profile's rankings, levers or vetoes as its own records.
-The investment advisor may also name an investor profile linked on a stored household.
+An advisor profile (a ``household`` rule) may also read its member profiles.
 Market-wide public records (strategy ``__market__``) stay readable.
 """
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from alt_agi.agent_tier.scope import CALLER, AgentToolRefused
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
-from alt_agi.contracts.profile import ADV_STRATEGY_ID
 from alt_agi.services.agent_runs import ActiveRun
 from alt_agi.services.profiles import get_profile
 
@@ -29,10 +28,10 @@ async def _advise_run() -> ActiveRun | None:
 
 async def _allowed(run: ActiveRun) -> set[str]:
     allowed = {run.strategy_id}
-    if run.strategy_id == ADV_STRATEGY_ID:
-        from alt_agi.services.household import linked_investor_ids  # noqa: PLC0415
-
-        allowed |= await linked_investor_ids(run.environment)
+    profile = await get_profile(run.strategy_id)
+    household = profile.rule("household") if profile is not None else None
+    if household is not None:
+        allowed |= set(household.members)  # type: ignore[union-attr]
     return allowed
 
 

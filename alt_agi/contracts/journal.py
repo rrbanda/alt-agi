@@ -96,3 +96,37 @@ class ProfileOutcomeLink(BaseModel):
             msg = "window is longer than 10 years"
             raise ValueError(msg)
         return self
+
+
+class ProfileIdea(BaseModel):
+    """An idea the person wrote down: the thesis, the side, the planned hold and the level that
+    proves it wrong. Public facts (closes, earnings, filings) are never typed here — the profile
+    check fetches them. Not an order and not a position size."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    symbol: str = Field(pattern=_SYMBOL)
+    side: Literal["long", "short"]
+    thesis: str = Field(min_length=1, max_length=2000)
+    opened_on: date
+    hold_until: date | None = None
+    invalidation_price: Decimal | None = None
+    benchmark: str | None = Field(default=None, pattern=_SYMBOL)
+    status: Literal["open", "closed"] = "open"
+
+    @field_validator("invalidation_price")
+    @classmethod
+    def positive_level(cls, value: Decimal | None) -> Decimal | None:
+        if value is None:
+            return None
+        if _finite(value) <= 0:
+            msg = "invalidation_price must be a positive price"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def hold_after_open(self) -> ProfileIdea:
+        if self.hold_until is not None and self.hold_until < self.opened_on:
+            msg = "hold_until is before opened_on"
+            raise ValueError(msg)
+        return self

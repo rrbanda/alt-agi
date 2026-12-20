@@ -221,7 +221,7 @@
     "body": {
       "detail": {
         "errors": [
-          "snapshot_type must be one of ['CANDIDATES', 'DECISION', 'EQUITY_BOOK', 'EXECUTIONS', 'MARKET', 'NEWS', 'PERFORMANCE', 'PORTFOLIO', 'PROFILE_DECISION', 'PROFILE_OUTCOME', 'RESEARCH', 'SESSION', 'SIGNALS', 'SKIP_REPLAY', 'TRADE_OUTCOME', 'UNIVERSE']"
+          "snapshot_type must be one of ['CANDIDATES', 'DECISION', 'EQUITY_BOOK', 'EXECUTIONS', 'MARKET', 'NEWS', 'PERFORMANCE', 'PORTFOLIO', 'PROFILE_DECISION', 'PROFILE_IDEA', 'PROFILE_OUTCOME', 'RESEARCH', 'SESSION', 'SIGNALS', 'SKIP_REPLAY', 'TRADE_OUTCOME', 'UNIVERSE']"
         ]
       }
     },

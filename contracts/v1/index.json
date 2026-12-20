@@ -1,7 +1,7 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "advisory_analysis": "0d50c59276e359c0",
+    "advisory_analysis": "02c00ec6dc4ad8d4",
     "candidate_ranking": "bd6b70ac96c03b4d",
     "catalyst_assessment": "6ec2bbf149148b4f",
     "copilot_answer": "e79688c269b56930",
@@ -22,7 +22,7 @@
     "portfolio_context": "fd610776ebef88f2",
     "position_size_recommendation": "5223299ef9badc7c",
     "premkt_scan_result": "3b43e69d72385b53",
-    "source_snapshot": "2ea12a3b6b63c6ff",
+    "source_snapshot": "f906cc3f1ab32c1f",
     "strategy_profile_recommendation": "3d02e7df93ff664b",
     "trade_outcome_feedback": "82b34c6b79e04bc0",
     "trade_signal": "4bbc00640b8b544f"

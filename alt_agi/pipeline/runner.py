@@ -28,14 +28,14 @@ from zoneinfo import ZoneInfo
 
 import httpx  # noqa: F401  (tests patch runner.httpx.AsyncClient)
 
-from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID, SourceType
+from alt_agi.contracts.core import SourceType
 from alt_agi.config import settings
 from alt_agi.pipeline.transport import HTTP_OK, api_get
 from alt_agi.services import backend_import
 from alt_agi.market_calendar import is_trading_day, session_close_et, session_date_et
 from alt_agi.pipeline.deterministic import DeterministicSkillRunner
 from alt_agi.storage.duckdb_database import register_generation, complete_generation
-from alt_agi.pipeline.candidates import rankable
+from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 from alt_agi import events as event_bus
 from alt_agi import observability
 from alt_agi.pipeline.state import state
@@ -634,7 +634,7 @@ async def _poll_and_run(*, manual: bool = False) -> None:
         logger.debug("pipeline: no CANDIDATES snapshots for session=%s", today)
         return
 
-    for snap in rankable(snapshots):  # builtin advise personas' snapshots are skipped
+    for snap in snapshots:
         snap_id = snap.get("snapshot_id", "")
         try:
             if await _ranking_exists(snap, base, headers, today):
