@@ -24,6 +24,7 @@
     "get_lever_registry",
     "get_ops_status",
     "get_profile",
+    "get_strategy",
     "begin_run",
     "end_run"
   ],
@@ -1151,6 +1152,42 @@
         "type": "object"
       },
       "name": "get_snapshot",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "A strategy's tear sheet (omit strategy_id for the shelf: every strategy with its stage). The tear sheet has the plain-language description, its stage (research / backtest / paper / live), the current configuration and engine fidelity, the backtest of that configuration (in-sample, out-of-sample, replication), the forward paper/live record (sessions, win rate, expectancy, drawdown, worst sessions), the AI layer's measured value, the experiment loop and what evidence is still missing before a paper -> live decision. Information about recorded evidence — never a recommendation.",
+      "input_schema": {
+        "properties": {
+          "environment": {
+            "default": "paper",
+            "enum": [
+              "paper",
+              "live"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_strategy",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

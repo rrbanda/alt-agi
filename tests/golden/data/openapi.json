@@ -8550,6 +8550,88 @@
           "snapshots"
         ]
       }
+    },
+    "/v1/strategies": {
+      "get": {
+        "description": "Every strategy on the shelf with its stage (research → backtest → paper → live) and a plain summary.",
+        "operationId": "list_strategies_v1_strategies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Strategies V1 Strategies Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Strategies",
+        "tags": [
+          "strategies"
+        ]
+      }
+    },
+    "/v1/strategies/{strategy_id}": {
+      "get": {
+        "description": "The strategy's tear sheet: configuration, backtest (in / out of sample, replication), forward\nrecord, the AI layer's measured value, the improvement loop, and what evidence is still missing.\nEvery section cites its records. Information, not a recommendation.",
+        "operationId": "get_strategy_tear_sheet_v1_strategies__strategy_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "paper | live: whose forward record to read",
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "default": "paper",
+              "description": "paper | live: whose forward record to read",
+              "title": "Environment",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Strategy Tear Sheet V1 Strategies  Strategy Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Strategy Tear Sheet",
+        "tags": [
+          "strategies"
+        ]
+      }
     }
   }
 }

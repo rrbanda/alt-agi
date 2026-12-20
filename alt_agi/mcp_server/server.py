@@ -70,6 +70,7 @@ TOOL_NAMES = (
     "get_lever_registry",
     "get_ops_status",
     "get_profile",
+    "get_strategy",
     "begin_run",
     "end_run",
 )

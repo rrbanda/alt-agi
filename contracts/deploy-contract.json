@@ -869,6 +869,7 @@
     "get_profile",
     "get_session_summary",
     "get_snapshot",
+    "get_strategy",
     "list_experiments",
     "list_intelligence",
     "list_snapshots",

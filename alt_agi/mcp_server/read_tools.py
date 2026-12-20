@@ -381,3 +381,43 @@ async def get_profile(
             derived_from=[check["intelligence_id"]] if check.get("intelligence_id") else [],
         ),
     )
+
+
+@mcp.tool(
+    description=(
+        "A strategy's tear sheet (omit strategy_id for the shelf: every strategy with its stage). The tear "
+        "sheet has the plain-language description, its stage (research / backtest / paper / live), the current "
+        "configuration and engine fidelity, the backtest of that configuration (in-sample, out-of-sample, "
+        "replication), the forward paper/live record (sessions, win rate, expectancy, drawdown, worst sessions), "
+        "the AI layer's measured value, the experiment loop and what evidence is still missing before a "
+        "paper -> live decision. Information about recorded evidence — never a recommendation."
+    )
+)
+@_compact_result
+async def get_strategy(
+    ctx: Context,
+    strategy_id: STRATEGY | None = None,
+    environment: Literal["paper", "live"] = "paper",
+) -> dict[str, Any]:
+    if strategy_id is None:
+        data = await _call(ctx, "GET", "/v1/strategies")
+        ref = "strategies"
+    else:
+        data = await _call(ctx, "GET", f"/v1/strategies/{strategy_id}", params={"environment": environment})
+        ref = f"strategy:{strategy_id}:{environment}"
+    derived = list((data.get("forward") or {}).get("source_snapshot_ids") or [])
+    for phase in ("primary", "replication"):
+        rid = ((data.get("backtest") or {}).get(phase) or {}).get("result_id")
+        if rid:
+            derived.append(rid)
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_strategy",
+            {"strategy_id": strategy_id, "environment": environment},
+            source="alt-agi:strategy",
+            source_reference=ref,
+            derived_from=derived,
+        ),
+    )
