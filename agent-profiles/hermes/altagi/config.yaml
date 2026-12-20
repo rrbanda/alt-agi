@@ -115,6 +115,7 @@ mcp_servers:
         - get_ops_status
         - get_profile
         - get_strategy
+        - get_my_pots
       resources: false
       prompts: false
   altagi_write:
@@ -167,6 +168,7 @@ mcp_servers:
         - get_ops_status
         - get_profile
         - get_strategy
+        - get_my_pots
         - begin_run
         - end_run
       resources: false

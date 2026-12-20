@@ -867,6 +867,7 @@
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_market_data",
+    "get_my_pots",
     "get_ops_status",
     "get_performance",
     "get_portfolio_analytics",

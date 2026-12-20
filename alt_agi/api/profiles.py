@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alt_agi.api.auth import require_token
 from alt_agi.config import settings
-from alt_agi.contracts.errors import Forbidden, NotFound
+from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.profile import STRATEGY_PATTERN, TEMPLATES, ProfileUniverse, Rule, profile_from_template
 from alt_agi.market_calendar import session_date_et
 from alt_agi.services.principals import Principal
@@ -39,6 +39,10 @@ class ProfileInput(BaseModel):
     environment: Literal["paper", "live"] = "paper"
     persona: str | None = Field(default=None, min_length=1, max_length=80)
     universe: ProfileUniverse | None = None
+    owner: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,64}$", description="person_id of the owner")
+    label: str | None = Field(
+        default=None, min_length=1, max_length=80, description="how the pot is shown, e.g. Retirement (IRA)"
+    )
 
 
 def require_person_writer(principal: Principal | None) -> None:
@@ -101,8 +105,14 @@ async def put_persona_profile(
     require_person_writer(_principal)
     if body.template not in TEMPLATES:
         raise NotFound(detail=f"unknown template {body.template!r}; known: {sorted(TEMPLATES)}")
+    if body.owner is not None:
+        from alt_agi.services.persons import get_person  # noqa: PLC0415
+
+        if await get_person(body.owner) is None:
+            raise ValidationFailed(detail=f"owner {body.owner!r} is not a known person")
     profile = profile_from_template(strategy_id, body.template, tuple(body.rules), body.environment)
-    updates = {k: v for k, v in (("persona", body.persona), ("universe", body.universe)) if v is not None}
+    fields = (("persona", body.persona), ("universe", body.universe), ("owner", body.owner), ("label", body.label))
+    updates = {k: v for k, v in fields if v is not None}
     if updates:
         profile = profile.model_validate({**profile.model_dump(), **updates})
     created = await save_profile(profile)

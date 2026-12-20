@@ -211,6 +211,9 @@ class PersonaProfile(BaseModel):
     decision_right: DecisionRight = "advise"
     # The account environment the person's records (book, ideas, decisions) are stored in.
     environment: AccountEnvironment = "paper"
+    # The person who owns this pot (``contracts.person.Person.person_id``) and how it is shown to them.
+    owner: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,64}$")
+    label: str | None = Field(default=None, min_length=1, max_length=80)
     rules: tuple[Rule, ...] = Field(default=(), max_length=20)
     skill_ids: tuple[str, ...] = ()
     lever_ids: tuple[str, ...] = ()

@@ -51,6 +51,7 @@ _KNOWN_TOOL_LABELS = frozenset(
         "get_ops_status",
         "get_profile",
         "get_strategy",
+        "get_my_pots",
         "publish_advisory_analysis",
         "publish_session_debrief",
         "publish_execution_analysis",

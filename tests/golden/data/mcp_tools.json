@@ -25,6 +25,7 @@
     "get_ops_status",
     "get_profile",
     "get_strategy",
+    "get_my_pots",
     "begin_run",
     "end_run"
   ],
@@ -914,6 +915,19 @@
         "type": "object"
       },
       "name": "get_market_data",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Who you are talking for and their pots: the person mapped to this connection's principal, the strategies alt-backend runs for them (autonomous) and the profiles they own (advisory), each with its label. Use it to know which pot a request is about; ask the person when it is ambiguous.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_my_pots",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

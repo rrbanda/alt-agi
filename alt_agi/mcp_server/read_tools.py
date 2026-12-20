@@ -421,3 +421,21 @@ async def get_strategy(
             derived_from=derived,
         ),
     )
+
+
+@mcp.tool(
+    description=(
+        "Who you are talking for and their pots: the person mapped to this connection's principal, the "
+        "strategies alt-backend runs for them (autonomous) and the profiles they own (advisory), each with "
+        "its label. Use it to know which pot a request is about; ask the person when it is ambiguous."
+    )
+)
+@_compact_result
+async def get_my_pots(ctx: Context) -> dict[str, Any]:
+    data = await _call(ctx, "GET", "/v1/persons/me")
+    person_id = (data.get("person") or {}).get("person_id")
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence("get_my_pots", {}, source="alt-agi:person", source_reference=f"person:{person_id}"),
+    )
