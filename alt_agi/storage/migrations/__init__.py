@@ -42,6 +42,7 @@ from alt_agi.storage.migrations import (
     m0017_snapshot_produced_by,
     m0018_ops_alerts,
     m0019_agent_learning,
+    m0020_persona_profiles,
 )
 from alt_agi.storage.migrations.m0001_base_schema import SCHEMA as BASE_SCHEMA
 
@@ -63,6 +64,7 @@ MODULES = (
     m0017_snapshot_produced_by,
     m0018_ops_alerts,
     m0019_agent_learning,
+    m0020_persona_profiles,
 )
 
 # Ordered (version, description, apply).

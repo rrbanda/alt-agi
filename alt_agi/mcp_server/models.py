@@ -86,6 +86,15 @@ AgentSkill = Literal[
 ]
 
 
+class ProfileAnswerInput(BaseModel):
+    """PROFILE_ANSWER payload (skill profile-copilot). No experiment proposals."""
+
+    model_config = {"extra": "forbid"}
+
+    answer_text: str = Field(min_length=1, max_length=4000, description="Plain-English answer for this profile")
+    grounded_in: EVIDENCE_IDS = Field(min_length=1, description="Evidence ids of this run's reads of this profile")
+
+
 class CopilotAnswerInput(BaseModel):
     """COPILOT_ANSWER payload (skill strategy-copilot). request_id is stamped from the run."""
 

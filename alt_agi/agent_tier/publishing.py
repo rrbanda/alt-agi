@@ -186,6 +186,12 @@ async def prepare_record(draft: RecordDraft) -> PreparedRecord:
     typed = {**draft.typed_output, "session_date": session_date}
     as_of = now()
     evidence = await rendered_evidence(run.run_id, draft.cited_evidence, as_of)
+    from alt_agi.services.profiles import get_profile  # noqa: PLC0415
+
+    profile = await get_profile(scope.strategy_id)
+    metrics: dict[str, Any] = {}
+    if profile is not None and profile.decision_right == "advise":
+        metrics["profile_horizon"] = profile.horizon
     intelligence_id = f"{run.run_id}-{draft.typed_output_type.lower()}-{uuid.uuid4().hex[:8]}"
     if draft.typed_output_type == "AdvisoryAnalysis" and typed.get("trade_explanations"):
         typed["explanation_coverage"] = await _explanation_coverage(run.run_id, scope, draft, typed, session_date)
@@ -202,7 +208,7 @@ async def prepare_record(draft: RecordDraft) -> PreparedRecord:
         "status": "COMPLETE",
         "evidence": evidence,
         "findings": [],
-        "metrics": {},
+        "metrics": metrics,
         "typed_output_type": draft.typed_output_type,
         "typed_output": typed,
         "summary": draft.summary,
@@ -246,6 +252,7 @@ class AdvisoryRequest:
     defects: list[Any] = field(default_factory=list)
     trade_explanations: list[Any] = field(default_factory=list)
     copilot_answer: Any = None  # mcp_server.server.CopilotAnswerInput
+    profile_answer: Any = None
 
 
 def _resolve_kind(run: ActiveRun, requested: AdvisoryKind | None) -> str | None:
@@ -273,6 +280,19 @@ def _check_kind_fields(kind: str | None, req: AdvisoryRequest) -> None:
         )
 
 
+def _profile_payload(kind: str | None, answer: Any) -> dict[str, Any] | None:
+    """PROFILE_ANSWER carries the answer text and its citations. It proposes no experiment."""
+    if kind != AdvisoryKind.PROFILE_ANSWER.value:
+        if answer is not None:
+            msg = "profile_answer is only accepted for analysis_kind PROFILE_ANSWER (skill profile-copilot)"
+            raise AgentToolRefused(msg)
+        return None
+    if answer is None:
+        msg = "analysis_kind PROFILE_ANSWER needs profile_answer"
+        raise AgentToolRefused(msg)
+    return answer.model_dump()
+
+
 async def _copilot_payload(run: ActiveRun, kind: str | None, answer: Any) -> dict[str, Any] | None:
     """The COPILOT_ANSWER payload with request_id stamped from the run."""
     if kind != AdvisoryKind.COPILOT_ANSWER.value:
@@ -296,7 +316,9 @@ def _reviewed_ids(req: AdvisoryRequest) -> list[str]:
     return list(dict.fromkeys([*req.reviewed_record_ids, *(r for item in items for r in item.record_ids)]))
 
 
-def _advisory_typed(kind: str | None, req: AdvisoryRequest, copilot: dict[str, Any] | None) -> dict[str, Any]:
+def _advisory_typed(
+    kind: str | None, req: AdvisoryRequest, copilot: dict[str, Any] | None, profile: dict[str, Any] | None
+) -> dict[str, Any]:
     typed: dict[str, Any] = {
         "advisory_only": True,
         "analysis_kind": kind,
@@ -313,6 +335,8 @@ def _advisory_typed(kind: str | None, req: AdvisoryRequest, copilot: dict[str, A
         typed["trade_explanations"] = [t.model_dump() for t in req.trade_explanations]
     if copilot is not None:
         typed["copilot_answer"] = copilot
+    if profile is not None:
+        typed["profile_answer"] = profile
     return typed
 
 
@@ -322,14 +346,16 @@ async def advisory_draft(req: AdvisoryRequest) -> RecordDraft:
     kind = _resolve_kind(run, req.analysis_kind)
     _check_kind_fields(kind, req)
     copilot = await _copilot_payload(run, kind, req.copilot_answer)
+    profile = _profile_payload(kind, req.profile_answer)
     cited = (
         claim_ids(req.observations, req.hypotheses, req.disagreements, req.checks, req.defects, req.trade_explanations)
         + list((copilot or {}).get("grounded_in") or [])
+        + list((profile or {}).get("grounded_in") or [])
         + list(req.evidence_ids)
     )
     return RecordDraft(
         typed_output_type="AdvisoryAnalysis",
-        typed_output=_advisory_typed(kind, req, copilot),
+        typed_output=_advisory_typed(kind, req, copilot, profile),
         summary=req.summary,
         cited_evidence=cited,
         limitations=req.limitations,

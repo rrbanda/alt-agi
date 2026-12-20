@@ -198,6 +198,17 @@ class DuckDatabase:
         assert self._conn is not None
         init_ops_schema(self._conn)
 
+    def _seed_builtin_profiles(self) -> None:
+        # Identity only. The opening-range pipeline does not read this row.
+        from alt_agi.storage.repos.profiles import seed_builtin_profiles  # noqa: PLC0415
+
+        assert self._conn is not None
+        try:
+            seed_builtin_profiles(self._conn)
+        except duckdb.Error:
+            # A display copy only (builtins are read from code): it must never stop startup.
+            logger.error("duckdb: builtin persona profiles were not seeded", exc_info=True)
+
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
     def connect(self) -> None:
@@ -205,6 +216,7 @@ class DuckDatabase:
         self._conn = duckdb.connect(self._path)
         self._init_schema()
         self._init_ops_schema()
+        self._seed_builtin_profiles()
         logger.info("duckdb connected path=%s", self._path)
 
     def _reconnect(self) -> None:
@@ -218,6 +230,7 @@ class DuckDatabase:
         self._conn = duckdb.connect(self._path)
         self._init_schema()
         self._init_ops_schema()
+        self._seed_builtin_profiles()
         logger.info("duckdb reconnected path=%s", self._path)
 
     def close(self) -> None:

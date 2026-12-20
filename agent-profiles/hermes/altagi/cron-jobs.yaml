@@ -44,6 +44,8 @@ jobs:
   # trigger context). It must be ENABLED (Hermes refuses to fire a paused job), so its schedule
   # is a ~10-year interval (hermes_cron.EVENT_ONLY_SCHEDULE) and webhook runs are "extra fires"
   # that leave that slot alone; a schedule given here is ignored.
+  # Advise-profile reviews are not cron jobs. alt-agi starts one only after that
+  # profile's 16:05 check is stored, so an empty profile does not fire a run.
   - name: altagi-alert-investigation
     skill: alert-investigation
     event_only: true

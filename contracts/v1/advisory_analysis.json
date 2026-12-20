@@ -15,7 +15,28 @@
         "INCIDENT_NOTE",
         "PREMARKET_CHECK",
         "WEEKLY_REVIEW",
-        "CHAT_NOTE"
+        "CHAT_NOTE",
+        "PROFILE_NOTE",
+        "PROFILE_ANSWER",
+        "SESSION_PLAN",
+        "SESSION_REVIEW",
+        "IDEA_REVIEW",
+        "BOOK_REVIEW",
+        "EXIT_REVIEW",
+        "EVENT_BRIEF",
+        "SHORT_THESIS",
+        "COVER_REVIEW",
+        "FUTURES_SESSION_BRIEF",
+        "FUTURES_SESSION_REVIEW",
+        "STRUCTURE_REVIEW",
+        "CYCLE_REVIEW",
+        "THESIS_REVIEW",
+        "HOLDINGS_REVIEW",
+        "INCOME_REVIEW",
+        "REBALANCE_NOTE",
+        "ALLOCATION_REVIEW",
+        "PLAN_CHECK",
+        "HOUSEHOLD_REVIEW"
       ],
       "title": "AdvisoryKind",
       "type": "string"
@@ -417,6 +438,33 @@
       "title": "Observation",
       "type": "object"
     },
+    "ProfileAnswer": {
+      "additionalProperties": false,
+      "description": "The profile copilot's answer. It carries no experiment proposals.",
+      "properties": {
+        "answer_text": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Answer Text",
+          "type": "string"
+        },
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Grounded In",
+          "type": "array"
+        }
+      },
+      "required": [
+        "answer_text",
+        "grounded_in"
+      ],
+      "title": "ProfileAnswer",
+      "type": "object"
+    },
     "TradeExplanation": {
       "additionalProperties": false,
       "description": "\"Explain my day\": one plain-English, evidence-grounded explanation of a trade the\nsession took (``entered``) or a notable signal it did not take (``skipped``).\n\nSESSION_DEBRIEF only. Account data (paper/live) \u2014 never published as public data.\nServer-side (agent_tier/trade_explanations.py, agent writes): an entered trade must be\nin the session's TRADE_OUTCOME the item cites, ``exit_reason`` must equal its\n``close_reason`` and ``pnl`` its ``gross_pnl`` (to the cent); the symbol, any ticker\nand every number in the text must appear in the cited evidence; a ``tier`` must be\nrecorded for that symbol in the cited evidence. Unknown reasons are written as\n\"reason not recorded\", never guessed.",
@@ -599,6 +647,17 @@
       "maxItems": 20,
       "title": "Open Questions",
       "type": "array"
+    },
+    "profile_answer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileAnswer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "reviewed_record_ids": {
       "items": {

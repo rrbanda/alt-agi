@@ -178,6 +178,13 @@ def _experiment_stats(exps: list) -> dict[str, Any]:
     }
 
 
+async def _profile_outcomes(environments: frozenset[str] | set[str] | None) -> list[dict[str, Any]]:
+    """Non-ORB profiles scored only from their own outcome records."""
+    from alt_agi.services.journal import profile_outcome_report  # noqa: PLC0415
+
+    return await profile_outcome_report(environments)
+
+
 async def agent_value(
     window_days: int = 30,
     now: datetime | None = None,
@@ -216,6 +223,7 @@ async def agent_value(
         "experiments": _experiment_stats(exps),
         "tool_failures": tool_failures,
         "assessment": assessment,
+        "profile_outcomes": await _profile_outcomes(environments),
     }
 
 

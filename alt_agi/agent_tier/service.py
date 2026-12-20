@@ -49,6 +49,7 @@ from alt_agi.agent_tier.catalog import (
     AGENT_SKILLS,
     COPILOT_SKILL,
     OPERATOR_COPILOT_SKILL,
+    PROFILE_COPILOT_SKILL,
     AgentBusy,
     AgentGatewayBusy,
     AgentTierDisabled,
@@ -100,6 +101,7 @@ __all__ = [
     "COPILOT_SKILL",
     "MISSED_REASON",
     "OPERATOR_COPILOT_SKILL",
+    "PROFILE_COPILOT_SKILL",
     "SCHEDULE_MAX_ATTEMPTS",
     "SCHEDULE_RETRY_BACKOFF_SECONDS",
     "SCHEDULE_RETRY_CUTOFF",
@@ -213,6 +215,12 @@ async def start_run(
     if timeout_seconds is not None:
         timeout = min(timeout, max(1.0, float(timeout_seconds)))
     args = normalize_args(skill, args, session_date)
+    from alt_agi.services.profiles import ProfileSkillRefused, require_skill  # noqa: PLC0415
+
+    try:
+        await require_skill(str(args["strategy_id"]), skill)
+    except ProfileSkillRefused as exc:
+        raise InvalidRunArgs(str(exc)) from None
     session_date = session_date or args.get("session_date")
     async with st.lock:
         if st.active is not None:
@@ -593,6 +601,7 @@ async def schedule_job() -> None:
         run_id = await maybe_start_scheduled()
         if run_id:
             logger.info("agent_tier: scheduled run started run=%s", run_id)
+            return
     except Exception:
         logger.error("agent_tier: scheduler error", exc_info=True)
 

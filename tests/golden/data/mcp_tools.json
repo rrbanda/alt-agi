@@ -1304,7 +1304,10 @@
               "TRADE_OUTCOME",
               "UNIVERSE",
               "SIGNALS",
-              "SKIP_REPLAY"
+              "SKIP_REPLAY",
+              "EQUITY_BOOK",
+              "PROFILE_DECISION",
+              "PROFILE_OUTCOME"
             ],
             "type": "string"
           },
@@ -1336,7 +1339,7 @@
     },
     {
       "annotations": null,
-      "description": "Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). Never supersedes or replaces deterministic records; reviewed records are referenced by id only. skill_name, session_date, strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each statement must appear in the evidence it cites (use calc for derived values). checks / defects are for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skills strategy-copilot / operator-copilot; operator-copilot answers list no proposals): the answer to the user's request, listing exactly the experiments this run created (parameters = their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in incl. the get_experiment_catalog read; request_id is stamped from the run.",
+      "description": "Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). Never supersedes or replaces deterministic records; reviewed records are referenced by id only. skill_name, session_date, strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each statement must appear in the evidence it cites (use calc for derived values). checks / defects are for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skills strategy-copilot / operator-copilot; operator-copilot answers list no proposals): the answer to the user's request, listing exactly the experiments this run created (parameters = their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in incl. the get_experiment_catalog read; request_id is stamped from the run. profile_answer is for PROFILE_ANSWER only (skill profile-copilot): answer_text and grounded_in, with no experiment proposals.",
       "input_schema": {
         "$defs": {
           "AdvisoryKind": {
@@ -1354,7 +1357,28 @@
               "INCIDENT_NOTE",
               "PREMARKET_CHECK",
               "WEEKLY_REVIEW",
-              "CHAT_NOTE"
+              "CHAT_NOTE",
+              "PROFILE_NOTE",
+              "PROFILE_ANSWER",
+              "SESSION_PLAN",
+              "SESSION_REVIEW",
+              "IDEA_REVIEW",
+              "BOOK_REVIEW",
+              "EXIT_REVIEW",
+              "EVENT_BRIEF",
+              "SHORT_THESIS",
+              "COVER_REVIEW",
+              "FUTURES_SESSION_BRIEF",
+              "FUTURES_SESSION_REVIEW",
+              "STRUCTURE_REVIEW",
+              "CYCLE_REVIEW",
+              "THESIS_REVIEW",
+              "HOLDINGS_REVIEW",
+              "INCOME_REVIEW",
+              "REBALANCE_NOTE",
+              "ALLOCATION_REVIEW",
+              "PLAN_CHECK",
+              "HOUSEHOLD_REVIEW"
             ],
             "title": "AdvisoryKind",
             "type": "string"
@@ -1674,6 +1698,34 @@
             "title": "Observation",
             "type": "object"
           },
+          "ProfileAnswerInput": {
+            "additionalProperties": false,
+            "description": "PROFILE_ANSWER payload (skill profile-copilot). No experiment proposals.",
+            "properties": {
+              "answer_text": {
+                "description": "Plain-English answer for this profile",
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "grounded_in": {
+                "description": "Evidence ids of this run's reads of this profile",
+                "items": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "answer_text",
+              "grounded_in"
+            ],
+            "title": "ProfileAnswerInput",
+            "type": "object"
+          },
           "TradeExplanation": {
             "additionalProperties": false,
             "description": "\"Explain my day\": one plain-English, evidence-grounded explanation of a trade the\nsession took (``entered``) or a notable signal it did not take (``skipped``).\n\nSESSION_DEBRIEF only. Account data (paper/live) — never published as public data.\nServer-side (agent_tier/trade_explanations.py, agent writes): an entered trade must be\nin the session's TRADE_OUTCOME the item cites, ``exit_reason`` must equal its\n``close_reason`` and ``pnl`` its ``gross_pnl`` (to the cent); the symbol, any ticker\nand every number in the text must appear in the cited evidence; a ``tier`` must be\nrecorded for that symbol in the cited evidence. Unknown reasons are written as\n\"reason not recorded\", never guessed.",
@@ -1853,6 +1905,17 @@
             },
             "maxItems": 20,
             "type": "array"
+          },
+          "profile_answer": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProfileAnswerInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "reviewed_record_ids": {
             "items": {

@@ -23,7 +23,10 @@
         "TRADE_OUTCOME",
         "UNIVERSE",
         "SIGNALS",
-        "SKIP_REPLAY"
+        "SKIP_REPLAY",
+        "EQUITY_BOOK",
+        "PROFILE_DECISION",
+        "PROFILE_OUTCOME"
       ],
       "title": "SnapshotType",
       "type": "string"

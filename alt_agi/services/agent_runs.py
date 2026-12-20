@@ -21,9 +21,10 @@ from alt_agi.runtime import get_runtime
 # Runs only through POST /v1/copilot/requests (trigger "copilot"): it needs a request id and
 # the user's text, so it is neither schedulable nor startable via POST /v1/agent/runs.
 COPILOT_SKILL = "strategy-copilot"
+PROFILE_COPILOT_SKILL = "profile-copilot"
 # Operator Copilot (mode "ask"): read-only answers to operator questions over recorded data.
 OPERATOR_COPILOT_SKILL = "operator-copilot"
-COPILOT_SKILLS = frozenset({COPILOT_SKILL, OPERATOR_COPILOT_SKILL})
+COPILOT_SKILLS = frozenset({COPILOT_SKILL, OPERATOR_COPILOT_SKILL, PROFILE_COPILOT_SKILL})
 COPILOT_TRIGGER = "copilot"
 # Begun from chat (Hermes' Mattermost platform) by an AGENT_CHAT_PRINCIPALS principal: one
 # human-approved action (an experiment proposal or an advisory note), in the chat slot.
@@ -96,6 +97,7 @@ __all__ = [
     "COPILOT_SKILLS",
     "COPILOT_TRIGGER",
     "OPERATOR_COPILOT_SKILL",
+    "PROFILE_COPILOT_SKILL",
     "ActiveRun",
     "AgentTierState",
     "active_run_by_id",

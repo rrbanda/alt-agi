@@ -13,6 +13,33 @@ from alt_agi.services import agent_runs as _agent_runs
 
 # Skills the agent tier may run (directories under skills/). The former ORB hot-path
 # skills (market-regime, catalyst-research, opportunity-ranking) are retired.
+# The host skills. They are not on the ALT-ORB-01 profile. A run starts only when the
+# stored profile lists the skill.
+PROFILE_HOST_SKILLS = frozenset({"profile-note", "profile-copilot"})
+PERSONA_SKILLS = frozenset(
+    {
+        "session-plan",
+        "session-review",
+        "idea-review",
+        "book-review",
+        "exit-review",
+        "event-brief",
+        "short-thesis",
+        "cover-review",
+        "futures-session-brief",
+        "futures-session-review",
+        "structure-review",
+        "cycle-review",
+        "thesis-review",
+        "holdings-review",
+        "income-review",
+        "rebalance-note",
+        "allocation-review",
+        "plan-check",
+        "household-review",
+    }
+)
+
 AGENT_SKILLS = frozenset(
     {
         "session-debrief",
@@ -30,6 +57,8 @@ AGENT_SKILLS = frozenset(
         "premarket-check",
         "weekly-review",
         "chat-action",
+        *PROFILE_HOST_SKILLS,
+        *PERSONA_SKILLS,
     }
 )
 
@@ -37,6 +66,7 @@ AGENT_SKILLS = frozenset(
 # services can read them without importing the agent tier; re-exported here.
 COPILOT_SKILL = _agent_runs.COPILOT_SKILL
 OPERATOR_COPILOT_SKILL = _agent_runs.OPERATOR_COPILOT_SKILL
+PROFILE_COPILOT_SKILL = _agent_runs.PROFILE_COPILOT_SKILL
 
 
 class AgentTierDisabled(RuntimeError):

@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from alt_agi.agent_tier import publishing
-from alt_agi.agent_tier.harness_runs import begin_harness_run, end_harness_run
+from alt_agi.agent_tier.harness_runs import BeginRequest, begin_harness_run, end_harness_run
 from alt_agi.agent_tier.read_evidence import ReadEvidence
 from alt_agi.agent_tier.refs import InputRef
 from alt_agi.agent_tier.scope import run_scope, writable_run
@@ -34,6 +34,7 @@ from alt_agi.mcp_server.models import (
     STRATEGY,
     AgentSkill,
     CopilotAnswerInput,
+    ProfileAnswerInput,
     ExperimentCreated,
     RunBegun,
     RunEnded,
@@ -57,7 +58,9 @@ from alt_agi.mcp_server.models import (
         "operator-copilot; operator-copilot answers list no proposals): "
         "the answer to the user's request, listing exactly the experiments this run created (parameters = "
         "their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in "
-        "incl. the get_experiment_catalog read; request_id is stamped from the run."
+        "incl. the get_experiment_catalog read; request_id is stamped from the run. "
+        "profile_answer is for PROFILE_ANSWER only (skill profile-copilot): answer_text and "
+        "grounded_in, with no experiment proposals."
     )
 )
 @_refusals_as_tool_errors
@@ -81,6 +84,7 @@ async def publish_advisory_analysis(
     defects: list[Defect] = Field(default_factory=list, max_length=30),
     trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60),
     copilot_answer: CopilotAnswerInput | None = None,
+    profile_answer: ProfileAnswerInput | None = None,
 ) -> PublishResult:
     req = publishing.AdvisoryRequest(
         summary=summary,
@@ -101,6 +105,7 @@ async def publish_advisory_analysis(
         defects=defects,
         trade_explanations=trade_explanations,
         copilot_answer=copilot_answer,
+        profile_answer=profile_answer,
     )
     return await _publish(ctx, await publishing.advisory_draft(req))
 
@@ -418,6 +423,7 @@ def _agent_caller(ctx: Context, tool: str) -> str:
 @_refusals_as_tool_errors
 async def begin_run(
     ctx: Context,
+    *,
     skill: str = Field(min_length=1, max_length=64),
     session_date: DATE | None = None,
     label: str | None = Field(default=None, max_length=200, description="The harness job name (for the run log)"),
@@ -426,7 +432,7 @@ async def begin_run(
     ),
 ) -> RunBegun:
     principal = _agent_caller(ctx, "begin_run")
-    out = await begin_harness_run(principal, skill, session_date, label, subject)
+    out = await begin_harness_run(principal, BeginRequest(skill, session_date, label, subject))
     return RunBegun.model_validate({k: out.get(k) for k in RunBegun.model_fields})
 
 

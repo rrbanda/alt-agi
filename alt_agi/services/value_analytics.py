@@ -13,6 +13,7 @@ from typing import Any
 
 from alt_agi.analytics import intel_gate_value as gate
 from alt_agi.analytics import lever_value as levers
+from alt_agi.services.profiles import ORB_GATE_ONLY, is_orb_gate
 from alt_agi.services.provenance import trusted_evidence_sql
 from alt_agi.storage.duckdb_repositories import AccountEvidenceQueries, EvidenceWindow, isolation_clause
 
@@ -76,6 +77,11 @@ async def intelligence_gate_value(
     end: str | None = None,
     cfg: gate.GateValueConfig | None = None,
 ) -> dict[str, Any]:
+    if not await is_orb_gate(db, strategy_id):
+        report = gate.evaluate((), (), (), cfg, environment=environment, strategy_id=strategy_id, start=start, end=end)
+        report["verdict"]["verdict"] = "COLLECTING"
+        report["verdict"]["reason"] = ORB_GATE_ONLY
+        return report
     inputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
     return gate.evaluate(
         inputs.trade_snapshots,
@@ -99,6 +105,15 @@ async def lever_registry(
     lever_id: str | None = None,
     cfg: levers.LeverValueConfig | None = None,
 ) -> dict[str, Any]:
+    if not await is_orb_gate(db, strategy_id):
+        report = levers.evaluate(
+            (), (), cfg, environment=environment, strategy_id=strategy_id, start=start, end=end, lever_id=lever_id
+        )
+        report["levers"] = []
+        report["trades"] = []
+        report["missing"] = [ORB_GATE_ONLY]
+        report["caveats"] = [ORB_GATE_ONLY, *report["caveats"]]
+        return report
     inputs = await load_inputs(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
     signals = await load_signal_snapshots(db, environment=environment, strategy_id=strategy_id, start=start, end=end)
     replays = await load_signal_snapshots(

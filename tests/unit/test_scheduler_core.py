@@ -148,7 +148,12 @@ def test_build_scheduler_registers_the_enabled_jobs(monkeypatch):
         "agent.schedule",
     ]
     monkeypatch.setattr(settings, "PIPELINE_ENABLED", False)
-    assert build_scheduler(lambda: None, file_db=False).job_names == ["ops.freshness_monitor", *agent]
+    assert build_scheduler(lambda: None, file_db=False).job_names == [
+        "ops.freshness_monitor",
+        "paper.book",
+        "profile.checks",
+        *agent,
+    ]
     monkeypatch.setattr(settings, "PIPELINE_ENABLED", True)
     monkeypatch.setattr(settings, "BACKUP_SCHEDULE_ENABLED", True)
     monkeypatch.setattr(settings, "PURGE_SCHEDULE_ENABLED", True)
@@ -156,6 +161,8 @@ def test_build_scheduler_registers_the_enabled_jobs(monkeypatch):
         "backup",
         "purge",
         "ops.freshness_monitor",
+        "paper.book",
+        "profile.checks",
         "pipeline.poll",
         *agent,
     ]
