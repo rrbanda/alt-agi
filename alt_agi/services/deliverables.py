@@ -229,8 +229,9 @@ async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs
     profiles = await advisory_profiles()
     order = sorted(p.strategy_id for p in profiles)
     # when each pot came into existence (persona_profiles.recorded_at, set once on create): never judged
-    # from the query window, so a session read before its check is stored still owes the feedback
-    created = {p.strategy_id: p.recorded_at.astimezone(ET).date() for p in profiles if p.recorded_at}
+    # from the query window, so a session read before its check is stored still owes the feedback. The
+    # time matters, not only the date: a pot created after its own job fired that day owes nothing then.
+    created = {p.strategy_id: p.recorded_at.astimezone(ET) for p in profiles if p.recorded_at}
     report = await pot_reviews(principal, days[-1], len(days))
     out = []
     for pot in report["pots"]:
@@ -242,7 +243,8 @@ async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs
             if day.weekday() not in slot.weekdays:
                 continue
             owed = [REVIEW_SKILL] if clean.get(day.isoformat()) is False else []
-            owed += [FEEDBACK_SKILL] if _first_of_month(day) and (born is None or day >= born) else []
+            fires = _at(day, slot.start, extra - slot.deadline_minutes)  # this pot's job that day
+            owed += [FEEDBACK_SKILL] if _first_of_month(day) and (born is None or born <= fires) else []
             for skill in owed:
                 deadline = _at(day, slot.start, extra)
                 row = _row((slot.job_name(sid), skill, slot.role), day, deadline, subject=sid)
