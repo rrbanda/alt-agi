@@ -49,6 +49,8 @@ _KNOWN_TOOL_LABELS = frozenset(
         "get_intelligence_gate_value",
         "get_lever_registry",
         "get_ops_status",
+        "get_briefing",
+        "get_role_scorecards",
         "get_product_signals",
         "list_product_proposals",
         "get_profile",

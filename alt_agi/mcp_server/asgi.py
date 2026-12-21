@@ -4,7 +4,9 @@
 - The connecting principal must hold a valid alt-agi token (read scope or higher). The
   same token is forwarded by each tool to the REST API, so write tools additionally need
   the write scope and agent principals are subject to api/provenance.py.
-- In production only agent principals (ALT_AGI_AGENT_PRINCIPALS) may connect: /mcp is the
+- In production only agent principals (ALT_AGI_AGENT_PRINCIPALS), the office's @chief
+  (ALT_AGI_CHIEF_PRINCIPALS: its own office runs, spec 0009) and HolmesGPT
+  (ALT_AGI_HOLMESGPT_PRINCIPALS: two ops read tools, ``core._ROLE_TOOLS``) may connect: /mcp is the
   agent tier's interface, every other consumer uses the REST API (403 otherwise).
 - Per-principal rate limit ``ALT_AGI_RATE_LIMIT_MCP`` (429 + Retry-After).
 """
@@ -18,6 +20,7 @@ from alt_agi.api import ratelimit
 from alt_agi.api.auth import authenticate, configured_tokens
 from alt_agi.services.provenance import is_agent_principal
 from alt_agi.config import settings
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.mcp_server.core import HTTP_TRANSPORT_OPTIONS
 from alt_agi.mcp_server.server import mcp
 
@@ -57,9 +60,15 @@ def _authorize(scope) -> tuple[str | None, tuple[int, str]]:
         return None, (401, "Unauthorized")
     if not principal.has("read"):
         return None, (403, "INSUFFICIENT_SCOPE")
-    if settings.ENVIRONMENT == "production" and not is_agent_principal(principal.name):
-        return None, (403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent principals")
+    if settings.ENVIRONMENT == "production" and not _mcp_principal(principal.name):
+        return None, (403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent, chief and HolmesGPT principals")
     return principal.name, _OK
+
+
+def _mcp_principal(name: str) -> bool:
+    """May connect to /mcp in production: agent, chief and HolmesGPT principals."""
+    registry = role_registry()
+    return is_agent_principal(name) or registry.has(name, Role.CHIEF) or registry.has(name, Role.HOLMESGPT)
 
 
 class McpEndpoint:

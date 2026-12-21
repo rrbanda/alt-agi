@@ -48,15 +48,19 @@ class AuthSettings(BaseModel):
     # GET /v1/intelligence/{id}); exactly the READ scope. They post job summaries and chat-action
     # approval outcomes into Mattermost; token ``environments`` still apply.
     RUN_READER_PRINCIPALS: CsvNames = "altinfra-bridge"
-    # CHIEF_PRINCIPALS: the agent office's @chief (spec 0003) — READ-ONLY across alt-agi: every GET
-    # and the pure POST /v1/analytics/{market,ranking,portfolio,execution,performance}; any other
-    # request → 403 READ_ONLY_PRINCIPAL whatever its scopes. Exactly the read scope; never an agent,
-    # role, copilot or worker principal or a producer (startup refuses in production). It is NOT an
-    # agent principal: it starts no run and its reads never enter a run's evidence ledger.
+    # CHIEF_PRINCIPALS: the agent office's @chief (specs 0003, 0009) — its own class, READ-ONLY across
+    # alt-agi: every GET and the pure POST /v1/analytics/{market,ranking,portfolio,execution,performance};
+    # any other request → 403 READ_ONLY_PRINCIPAL whatever its scopes, except POST /v1/intelligence of its
+    # office skill's advisory output while it holds the active office run (begin_run of a chief skill:
+    # alt-agi's office slot, bound to the chief that began it). Exactly the read scope, and an
+    # `environments` list with exactly one account environment (paper or live, optionally plus public)
+    # that its office runs take; never an agent, role, copilot or worker principal or a producer
+    # (startup refuses in production). Its reads enter only its own office run's evidence ledger.
     CHIEF_PRINCIPALS: CsvNames = "chief"
     # HOLMESGPT_PRINCIPALS: alt-infra's HolmesGPT (@sre) — a role principal (read scope) confined to
     # ops facts: GET /v1/session/today, /v1/ops/freshness, /v1/ops/alerts, /v1/pipeline/status,
-    # /v1/agent/status and GET /v1/briefing?role=sre (kill switch, positions at risk).
+    # /v1/agent/status and GET /v1/briefing?role=sre (kill switch, positions at risk). Over /mcp (admitted
+    # in production, spec 0009) only the get_ops_status and get_briefing (role sre) tools; it never runs.
     HOLMESGPT_PRINCIPALS: CsvNames = "holmesgpt"
     WORKER_ALERT_PRINCIPALS: CsvNames = "orb-worker"
     # Principals whose CANDIDATES snapshots the pipeline ranks (snapshots.produced_by).

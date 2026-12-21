@@ -73,7 +73,9 @@ CANDIDATES snapshots, read intelligence or create experiments. ``HOLMESGPT_PRINC
 
 Read-only principal (@chief, ``CHIEF_PRINCIPALS``): reads every GET route (environment rules
 apply) and the pure analytics POSTs; anything else → 403 ``READ_ONLY_PRINCIPAL`` whatever its
-scopes (``enforce_read_only``).
+scopes (``enforce_read_only``) — except exactly ``POST /v1/intelligence`` while it holds the
+active office run it began (spec 0009; ``office_write_allowed``): its read token passes both the
+read-only and the scope check there, and provenance (rules 1 to 7) holds the write to that run.
 
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
@@ -269,11 +271,27 @@ def read_only_allows(method: str, path: str) -> bool:
     return method == "POST" and bool(_CHIEF_POST.fullmatch(path.rstrip("/") or "/"))
 
 
+_OFFICE_WRITE_PATH = "/v1/intelligence"
+
+
+def office_write_allowed(request: Request, principal: Principal) -> bool:
+    """True for exactly ``POST /v1/intelligence`` by a chief principal holding the active office
+    run it began (spec 0009). Provenance then requires producer_run_id = that run."""
+    if not principal.authenticated or not role_registry().has(principal.name, Role.CHIEF):
+        return False
+    if request.method.upper() != "POST" or (request.url.path.rstrip("/") or "/") != _OFFICE_WRITE_PATH:
+        return False
+    from alt_agi.services.agent_runs import office_run_of  # noqa: PLC0415
+
+    return office_run_of(principal.name) is not None
+
+
 def enforce_read_only(request: Request, principal: Principal) -> None:
-    """403 READ_ONLY_PRINCIPAL when @chief attempts anything but a read, whatever its scopes."""
+    """403 READ_ONLY_PRINCIPAL when @chief attempts anything but a read (or its office write),
+    whatever its scopes."""
     if not principal.authenticated or not role_registry().has(principal.name, Role.CHIEF):
         return
-    if not read_only_allows(request.method, request.url.path):
+    if not read_only_allows(request.method, request.url.path) and not office_write_allowed(request, principal):
         raise Forbidden(
             detail={
                 "error": "READ_ONLY_PRINCIPAL",
@@ -365,7 +383,8 @@ async def require_token(request: Request) -> Principal:
         request.state.admin_audit.update(actor=principal.name, authenticated=principal.authenticated)
     enforce_role_confinement(request, principal)
     enforce_read_only(request, principal)
-    _enforce(request, principal, scope)
+    if not office_write_allowed(request, principal):  # chief's read token, inside its own office run
+        _enforce(request, principal, scope)
     _enforce_environment_query(request, principal)
     return principal
 

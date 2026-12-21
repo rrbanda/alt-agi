@@ -4,6 +4,7 @@ when a run cannot start."""
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,64 @@ AGENT_SKILLS = frozenset(
 COPILOT_SKILL = _agent_runs.COPILOT_SKILL
 OPERATOR_COPILOT_SKILL = _agent_runs.OPERATOR_COPILOT_SKILL
 PROFILE_COPILOT_SKILL = _agent_runs.PROFILE_COPILOT_SKILL
+
+
+# The office role whose skills run in the office slot (spec 0009): begun only by a CHIEF_PRINCIPALS
+# principal through begin_run, never by alt-agi (start_run, POST /v1/agent/runs, AGENT_SCHEDULE).
+OFFICE_ROLE = "chief"
+
+
+@functools.cache
+def office_registry() -> tuple[dict[str, Any], dict[str, Any]]:
+    """(roles.yaml roles, cron-jobs.yaml jobs by name) of this release — the office schedule
+    (``api.briefing`` builds its deliverables from it) and the office skills / subjects."""
+    from alt_agi.agent_tier import roles as office  # noqa: PLC0415
+    from alt_agi.ops import hermes_cron  # noqa: PLC0415 — imports agent_tier.roles
+
+    jobs = hermes_cron.load_jobs()
+    roles = office.load_roles(jobs=[j.name for j in jobs])
+    return roles, {j.name: j for j in jobs}
+
+
+def office_skills() -> frozenset[str]:
+    """The office skills: the chief role's ``skills`` in roles.yaml."""
+    roles, _jobs = office_registry()
+    role = roles.get(OFFICE_ROLE)
+    return frozenset(role.skills) if role is not None else frozenset()
+
+
+def office_subjects(skill: str) -> frozenset[str]:
+    """The subjects ``begin_run`` accepts for office skill ``skill``: those of the chief role's
+    schedule entries whose cron job runs ``skill``."""
+    roles, jobs = office_registry()
+    role = roles.get(OFFICE_ROLE)
+    if role is None:
+        return frozenset()
+    return frozenset(
+        slot.subject
+        for slot in role.schedule
+        if slot.subject and (job := jobs.get(slot.job)) is not None and skill in job.skills
+    )
+
+
+def office_environment(principal: str) -> str | None:
+    """The account environment an office run of ``principal`` takes: its token's one account
+    environment (None when the token has none, two or another name); auth off: the schedule
+    environment."""
+    from alt_agi.config.roles import chief_account_environment  # noqa: PLC0415
+    from alt_agi.services.principals import configured_tokens  # noqa: PLC0415
+
+    if not settings.require_auth:
+        return settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
+    entry = next((e for e in configured_tokens() if e.name == principal), None)
+    return chief_account_environment(entry.environments if entry is not None else None)
+
+
+def office_job_subjects() -> dict[str, str]:
+    """job name → declared subject of the chief role's schedule entries (the office jobs)."""
+    roles, _jobs = office_registry()
+    role = roles.get(OFFICE_ROLE)
+    return {slot.job: slot.subject for slot in role.schedule if slot.subject} if role is not None else {}
 
 
 class AgentTierDisabled(RuntimeError):

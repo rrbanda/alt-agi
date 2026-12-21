@@ -238,8 +238,13 @@ def hermes_roles() -> dict[str, Any]:
         "notes": {
             POTS_TOKEN_ENV: "a read-scoped principal with NO environments restriction (a restricted token "
             "silently sees fewer pots, and --prune would disable the others' jobs)",
-            "chief": "an agent principal with read scope (production /mcp admits agent principals only); "
-            "added by spec 0003 — until then the chief profile cannot connect in production",
+            "chief": "its own class (ALT_AGI_CHIEF_PRINCIPALS, never an agent / role / copilot / worker principal "
+            'or a producer): a token with exactly ["read"] and an environments list holding exactly one account '
+            'environment (paper or live), optionally plus public, e.g. ["paper", "public"] — production refuses '
+            "to start otherwise, so set it before deploying spec 0009. Production /mcp admits it; its office "
+            "skills run in alt-agi's office run slot, which takes that environment",
+            "holmesgpt": "production /mcp admits ALT_AGI_HOLMESGPT_PRINCIPALS for the get_ops_status and "
+            "get_briefing (role sre) tools only; every other tool is refused server-side",
             "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product "
             "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
             "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile "

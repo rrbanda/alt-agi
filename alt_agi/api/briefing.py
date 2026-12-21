@@ -15,12 +15,12 @@ registry ``agent-profiles/hermes/roles.yaml`` and the job file ``cron-jobs.yaml`
 
 from __future__ import annotations
 
-import functools
 from datetime import date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 
+from alt_agi.agent_tier import catalog
 from alt_agi.agent_tier import roles as office
 from alt_agi.agent_tier.skill_outputs import SKILL_SPECS
 from alt_agi.api.auth import require_token
@@ -40,11 +40,10 @@ BriefingRole = Literal["chief", "pm", "analyst", "coach", "product", "sre"]
 CHAT_SKILL = "chat-action"
 
 
-@functools.cache
 def _registry() -> tuple[dict[str, office.OfficeRole], dict[str, hermes_cron.DesiredJob]]:
-    jobs = hermes_cron.load_jobs()
-    roles = office.load_roles(jobs=[j.name for j in jobs])
-    return roles, {j.name: j for j in jobs}
+    """roles.yaml + cron-jobs.yaml of this release (cached; the same registry ``begin_run`` takes the
+    office skills and their subjects from)."""
+    return catalog.office_registry()
 
 
 def _clock(hhmm: str):
@@ -56,9 +55,12 @@ def _scheduled_jobs(
 ) -> tuple[ScheduledJob, ...]:
     """Every clock-deadline job (event-only jobs have none; the job the per-pot jobs replace is
     counted per pot instead)."""
-    env = settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
+    schedule_env = settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
     out = []
     for role in roles.values():
+        # office jobs (chief) run in the office slot, in the chief token's account environment
+        office_env = catalog.office_environment(role.principal) if role.name == catalog.OFFICE_ROLE else None
+        env = office_env or schedule_env
         for slot in role.schedule:
             job = jobs.get(slot.job)
             if slot.deadline is None or job is None or job.event_only or slot.job == replaced:
@@ -67,7 +69,10 @@ def _scheduled_jobs(
             skill = job.skills[0]
             scope = SKILL_SPECS[skill].scope if skill in SKILL_SPECS else "account"
             visible_in = "public" if scope == "public" else env
-            out.append(ScheduledJob(role.name, slot.job, skill, _clock(slot.deadline), weekdays, visible_in))
+            # an office job (chief) matches only its own subject's attempts: one skill, two jobs a session
+            out.append(
+                ScheduledJob(role.name, slot.job, skill, _clock(slot.deadline), weekdays, visible_in, slot.subject)
+            )
     return tuple(out)
 
 

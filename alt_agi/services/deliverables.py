@@ -59,6 +59,9 @@ class ScheduledJob:
     deadline: time
     weekdays: frozenset[int]
     environment: str
+    # an office job's declared subject (spec 0009): only attempts whose args.subject is it count, so one
+    # office skill run twice a session is two deliverables (the row's own ``subject`` stays null)
+    subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,11 +182,17 @@ class _Runs:
             if r.get("trigger") in TRIGGERS and r.get("session_date"):
                 self._by.setdefault((str(r["session_date"]), str(r.get("skill"))), []).append(r)
 
-    def attempts(self, day: date, skill: str, subject: str | None = None) -> list[dict[str, Any]]:
+    def attempts(
+        self, day: date, skill: str, subject: str | None = None, *, arg_subject: str | None = None
+    ) -> list[dict[str, Any]]:
+        """``subject``: a pot's strategy_id (per-pot jobs); ``arg_subject``: an office job's
+        ``args.subject``."""
         rows = self._by.get((day.isoformat(), skill), [])
-        if subject is None:
-            return rows
-        return [r for r in rows if (r.get("args") or {}).get("strategy_id") == subject]
+        if subject is not None:
+            rows = [r for r in rows if (r.get("args") or {}).get("strategy_id") == subject]
+        if arg_subject is not None:
+            rows = [r for r in rows if (r.get("args") or {}).get("subject") == arg_subject]
+        return rows
 
 
 async def _load_runs(days: list[date]) -> _Runs:
@@ -205,7 +214,7 @@ def _job_rows(schedule: OfficeSchedule, principal: Any, days: list[date], runs: 
             deadline = _at(day, job.deadline)
             row = _row((job.job, job.skill, job.role), day, deadline)
             if _visible(principal, job.environment):
-                row |= judge(runs.attempts(day, job.skill), deadline, now)
+                row |= judge(runs.attempts(day, job.skill, arg_subject=job.subject), deadline, now)
             else:
                 row |= {"status": "not_visible", "run_id": None, "attempts": None}
             out.append(row)
@@ -220,8 +229,9 @@ async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs
     profiles = await advisory_profiles()
     order = sorted(p.strategy_id for p in profiles)
     # when each pot came into existence (persona_profiles.recorded_at, set once on create): never judged
-    # from the query window, so a session read before its check is stored still owes the feedback
-    created = {p.strategy_id: p.recorded_at.astimezone(ET).date() for p in profiles if p.recorded_at}
+    # from the query window, so a session read before its check is stored still owes the feedback. The
+    # time matters, not only the date: a pot created after its own job fired that day owes nothing then.
+    created = {p.strategy_id: p.recorded_at.astimezone(ET) for p in profiles if p.recorded_at}
     report = await pot_reviews(principal, days[-1], len(days))
     out = []
     for pot in report["pots"]:
@@ -233,7 +243,8 @@ async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs
             if day.weekday() not in slot.weekdays:
                 continue
             owed = [REVIEW_SKILL] if clean.get(day.isoformat()) is False else []
-            owed += [FEEDBACK_SKILL] if _first_of_month(day) and (born is None or day >= born) else []
+            fires = _at(day, slot.start, extra - slot.deadline_minutes)  # this pot's job that day
+            owed += [FEEDBACK_SKILL] if _first_of_month(day) and (born is None or born <= fires) else []
             for skill in owed:
                 deadline = _at(day, slot.start, extra)
                 row = _row((slot.job_name(sid), skill, slot.role), day, deadline, subject=sid)

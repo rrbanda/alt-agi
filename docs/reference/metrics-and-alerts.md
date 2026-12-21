@@ -116,5 +116,8 @@ both alt-agi's own `AGENT_SCHEDULE` slots and the runs **Hermes cron** is expect
 non-event jobs of `agent-profiles/hermes/altagi/cron-jobs.yaml` that fire today, on NYSE trading
 days). A Hermes-cron skill is *missing* when no harness run for today exists 30 minutes after its
 scheduled time, and *failed* when its latest harness run finished unverified. Event-only jobs
-(`alert-investigation`) are never expected.
+(`alert-investigation`) are never expected. Office jobs (@chief's, spec 0009) match only the harness
+runs of their own `subject`, and their gauges carry the **job name** as the `skill` label value
+(e.g. `skill="altagi-chief-brief"`), so two jobs of one office skill never mask each other; every
+other job keeps its skill as the label.
 

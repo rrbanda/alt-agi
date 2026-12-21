@@ -9,7 +9,8 @@ from typing import Any
 from alt_agi.adapters import agent_harness
 from alt_agi.agent_tier.catalog import NoOpRefused
 from alt_agi.config import settings
-from alt_agi.services.agent_runs import agent_tier_state
+from alt_agi.agent_tier.skill_outputs import NOTHING_TO_REPORT
+from alt_agi.services.agent_runs import active_run_by_id, agent_tier_state
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.agent_records import AgentRecordQueries
@@ -77,6 +78,19 @@ async def _own_entries(led: Any, run_id: str, evidence_ids: list[str]) -> tuple[
     return own, ([f"evidence ids {unknown} are not in this run's ledger"] if unknown else [])
 
 
+def _no_op_rule_check(rule: str | None):
+    """The named no-op rule's check (``SkillSpec.no_op_rule``), or None for the zero-row reads."""
+    from alt_agi.agent_tier import clean_no_op  # noqa: PLC0415
+    from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
+
+    return {
+        "experiment_queue": experiment_queue_no_op_problems,
+        "no_activity": clean_no_op.no_activity_no_op_problems,
+        "clean_record": clean_no_op.clean_record_no_op_problems,
+        NOTHING_TO_REPORT: clean_no_op.nothing_to_report_no_op_problems,
+    }.get(rule or "")
+
+
 async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     """Why a no-op outcome is not justified by the run's ledger ([] when it is)."""
     from alt_agi.agent_tier.evidence import ledger, load_run_scope  # noqa: PLC0415
@@ -86,18 +100,9 @@ async def no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
     if scope is None:
         return [f"unknown run {run_id!r}"]
     spec = spec_for(scope.skill)
-    if spec is not None and spec.no_op_rule == "experiment_queue":
-        from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
-
-        return await experiment_queue_no_op_problems(run_id, evidence_ids)
-    if spec is not None and spec.no_op_rule == "no_activity":
-        from alt_agi.agent_tier.clean_no_op import no_activity_no_op_problems  # noqa: PLC0415
-
-        return await no_activity_no_op_problems(run_id, evidence_ids)
-    if spec is not None and spec.no_op_rule == "clean_record":
-        from alt_agi.agent_tier.clean_no_op import clean_record_no_op_problems  # noqa: PLC0415
-
-        return await clean_record_no_op_problems(run_id, evidence_ids)
+    rule = _no_op_rule_check(spec.no_op_rule) if spec is not None else None
+    if rule is not None:
+        return await rule(run_id, evidence_ids)
     if spec is None or not spec.no_op_reads:
         return [f"skill {scope.skill!r} has no no-op outcome — publish its analysis"]
     own, problems = await _own_entries(ledger(), run_id, evidence_ids)
@@ -129,12 +134,12 @@ async def _pot_changes(skill: str | None, run_id: str) -> list[str]:
 
 
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
-    """Record a legitimate "nothing to review" outcome for the active run (MCP report_no_op)."""
-    st = agent_tier_state()
+    """Record a legitimate "nothing to review" outcome for an active run of any slot (MCP
+    report_no_op resolves the caller's own run)."""
     from alt_agi.agent_tier.skill_outputs import is_expected_output  # noqa: PLC0415
 
-    run = st.active
-    if run is None or run.run_id != run_id:
+    run = active_run_by_id(run_id)
+    if run is None:
         raise NoOpRefused("no active run")
     produced = await _produced_intelligence(run_id)
     if any(is_expected_output(run.skill, p["typed_output_type"], p["typed_output"]) for p in produced):

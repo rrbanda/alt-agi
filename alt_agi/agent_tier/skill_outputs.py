@@ -18,6 +18,9 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
   ``experiment_queue`` (agent_tier/experiment_no_op.py) — the run's ledger shows the
   experiment queue full, no catalog published, or a deduplicated (identical) proposal.
   ``no_activity`` (agent_tier/clean_no_op.py) — the run's get_habits read shows no fills and no trips.
+  ``nothing_to_report`` (agent_tier/clean_no_op.py, office skills, spec 0009) — the run's own
+  whole-office get_briefing read for its session is quiet: no decision, every deliverable on time /
+  late / pending (never not_visible), no firing alert, the kill switch allowing trading (a ``[SILENT]`` reply).
 * ``no_op_reads`` — the zero-row reads that justify a legitimate "nothing to review"
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
@@ -27,6 +30,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+
+
+NOTHING_TO_REPORT = "nothing_to_report"
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,12 @@ class SkillSpec:
     def describe_no_op(self) -> str:
         if self.no_op_rule == "clean_record":
             return "cite this run's get_profile read showing the day's ProfileCheck clean"
+        if self.no_op_rule == NOTHING_TO_REPORT:
+            return (
+                "cite this run's get_briefing read (role omitted or chief, the run's session) "
+                "showing no decision, every deliverable on time, late or pending, info.sre.alerts_firing 0 "
+                "and the kill switch allowing trading"
+            )
         if self.no_op_rule == "no_activity":
             return "cite this run's get_habits read for the run's pot showing no fills and no closed trips"
         if self.no_op_rule == "experiment_queue":

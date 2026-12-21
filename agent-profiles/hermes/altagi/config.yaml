@@ -124,6 +124,8 @@ mcp_servers:
         - get_person_overview
         - get_product_signals
         - list_product_proposals
+        - get_briefing
+        - get_role_scorecards
       resources: false
       prompts: false
   altagi_write:
@@ -186,6 +188,8 @@ mcp_servers:
         - get_person_overview
         - get_product_signals
         - list_product_proposals
+        - get_briefing
+        - get_role_scorecards
         - begin_run
         - end_run
       resources: false

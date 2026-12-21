@@ -39,17 +39,54 @@ INSTRUCTIONS = (
 )
 
 
+# Server-side per-principal tool allow-lists (spec 0009), by role: HolmesGPT (@sre) reaches only its
+# ops reads — get_briefing as role sre — whatever its MCP client asks for; every other tool (calc
+# included) is refused before it runs. Principals of no listed role are not restricted here.
+_ROLE_TOOLS: dict[str, frozenset[str]] = {"holmesgpt": frozenset({"get_ops_status", "get_briefing"})}
+_SRE_ROLE = "sre"
+
+
+def _tool_allowlist(principal: str | None) -> frozenset[str] | None:
+    from alt_agi.config.roles import role_registry  # noqa: PLC0415
+
+    if not principal:
+        return None
+    roles = {r.value for r in role_registry().roles_of(principal)}
+    lists = [tools for role, tools in _ROLE_TOOLS.items() if role in roles]
+    return frozenset().union(*lists) if lists else None
+
+
+class ToolNotAllowed(ToolError):
+    def __init__(self, name: str, principal: str | None, allowed: frozenset[str]) -> None:
+        super().__init__(f"{name} is not available to principal {principal!r}; allowed: {sorted(allowed)}")
+
+
+def _confine_call(principal: str | None, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The call's arguments for ``principal`` (HolmesGPT reads the briefing as sre), or ToolError."""
+    allowed = _tool_allowlist(principal)
+    if allowed is None:
+        return arguments
+    if name not in allowed:
+        raise ToolNotAllowed(name, principal, allowed)
+    if name == "get_briefing":
+        return {**arguments, "role": arguments.get("role") or _SRE_ROLE}
+    return arguments
+
+
 class AltAgiMCP(MCPServer):
     """MCPServer whose every tool call outcome passes through alt-agi: a failed call of an
     active agent run (argument validation, an alt-agi refusal, an HTTP error behind the
     tool) is recorded in the tool-failure ledger (agent_tier/tool_failures.py) and the agent sees
-    the failure id in the error text (telemetry: agent_tier/tool_failures.py)."""
+    the failure id in the error text (telemetry: agent_tier/tool_failures.py). A principal with a
+    tool allow-list (``_ROLE_TOOLS``: HolmesGPT) is refused every other tool before it runs."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None) -> Any:
         from alt_agi.agent_tier.scope import CALLER  # noqa: PLC0415
 
-        caller = CALLER.set(_caller_name(context) if context is not None else None)
+        principal = _caller_name(context) if context is not None else None
+        caller = CALLER.set(principal)
         try:
+            arguments = _confine_call(principal, name, arguments)
             return await super().call_tool(name, arguments, context)
         except ToolError as exc:
             failure_id = await _record_failure(context, name, str(exc), arguments) if context is not None else None
