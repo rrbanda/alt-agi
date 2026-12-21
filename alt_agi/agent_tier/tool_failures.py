@@ -72,6 +72,7 @@ _KNOWN_TOOL_LABELS = frozenset(
         "create_experiment",
         "publish_experiment_result",
         "report_no_op",
+        "report_capability_gap",
         "begin_run",
         "end_run",
     }

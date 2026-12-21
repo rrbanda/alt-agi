@@ -1,7 +1,8 @@
 """Research read tools — value checks (lever registry, intelligence gate), safe ``calc``,
 experiments and public market data. Registered right after ``read_tools`` (catalogue
 order); every result is recorded in the caller's active run evidence ledger like the
-other read tools."""
+other read tools. Also ``report_capability_gap`` (spec 0005): an agent run's "I cannot do this"
+note into the capability-gap ledger (services/signals.py) — no record, no domain effect."""
 
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ from urllib.parse import quote
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from alt_agi.agent_tier.read_evidence import ReadEvidence, query_ref
+from alt_agi.agent_tier.scope import AgentToolRefused, active_run
 from alt_agi.agent_tier.read_queries import MARKET_SOURCE, SESSION_KINDS, MarketDataRequest, ValueCheckRequest
 from alt_agi.agent_tier.read_views import (
     item_ids,
@@ -26,8 +28,10 @@ from alt_agi.agent_tier.read_views import (
     trim_news,
 )
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
-from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _record, _resolve, mcp
-from alt_agi.mcp_server.models import DATE, REF_HELP, STRATEGY, ExperimentStatusName
+from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _principal_name, _record, _resolve, mcp
+from alt_agi.mcp_server.models import DATE, EVIDENCE_IDS, REF_HELP, STRATEGY, ExperimentStatusName
+from alt_agi.services.signals import GapRefused
+from alt_agi.services.signals import report_capability_gap as record_gap
 
 
 async def _value_check(ctx: Context, tool: str, path: str, params: dict[str, Any], include_trades: bool) -> Any:
@@ -333,6 +337,43 @@ async def get_ops_status(ctx: Context, session_date: DATE | None = None) -> dict
             source_reference=f"ops:{session_date}",
         ),
     )
+
+
+class CapabilityGapReported(BaseModel):
+    gap_id: str
+    key: str
+    occurrences: int
+    producer_run_id: str
+
+
+@mcp.tool(
+    description=(
+        "Say that something was asked for (by the person, the task or the data) and alt-agi cannot do it: "
+        "`what` (the missing capability, one line), `why` (what you tried and what stopped you) and the "
+        "evidence_ids (ev_...) of this run's reads that show it. Recorded in the capability-gap ledger, "
+        "grouped with the same gap from other runs, and read by product discovery "
+        "(GET /v1/product/signals). Changes nothing else; only inside an alt-agi run; at most 10 per run."
+    )
+)
+async def report_capability_gap(
+    ctx: Context,
+    what: str = Field(min_length=1, max_length=500, description="The missing capability, one line"),
+    why: str = Field(min_length=1, max_length=2000, description="What was asked, what you tried, what stopped you"),
+    evidence_ids: EVIDENCE_IDS = Field(min_length=1, description="This run's evidence ids (ev_...) that show it"),
+) -> CapabilityGapReported:
+    try:
+        active_run()  # the standard "no active run" refusal
+        run = _ledger_run(ctx)  # agent principals only: the run whose ledger holds this caller's reads
+        if run is None:
+            message = "capability gap refused: only the agent principal of the active run may report one"
+            raise ToolError(message)
+        out = await record_gap(run, _principal_name(ctx), what, why, list(evidence_ids))
+    except AgentToolRefused as exc:
+        raise ToolError(str(exc)) from None
+    except GapRefused as exc:
+        message = f"capability gap refused: {exc.detail}"
+        raise ToolError(message) from None
+    return CapabilityGapReported(**out)
 
 
 def _trim_market_data(ctx: Context, req: MarketDataRequest, data: Any) -> Any:

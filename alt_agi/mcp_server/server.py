@@ -66,6 +66,7 @@ TOOL_NAMES = (
     "create_experiment",
     "publish_experiment_result",
     "report_no_op",
+    "report_capability_gap",
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
