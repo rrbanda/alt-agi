@@ -153,10 +153,14 @@ async def test_signals_group_gaps_failures_friction_and_unmeasured(client, db): 
     assert bad.status_code == 422
 
 
-def _proposal(pid: str, title: str, ids: list[str], *, signal: str = "capability_gaps", key: str | None = None) -> dict:
-    measure = {"signal": signal, "window_days": 7, **({"key": key} if key else {})}
+def _proposal(
+    pid: str, title: str, ids: list[str], *, signal: str = "capability_gaps", key: str | None = None, **opts
+) -> dict:
+    measure = {"signal": signal, "window_days": opts.get("window", 7), **({"key": key} if key else {})}
+    where = ("PUBLIC_OBSERVATION", "public") if opts.get("public") else ("PAPER_ACTUAL", "paper")
     return _intel(
         pid,
+        *where,
         model_id="agent:product-discovery",
         skill_name="product-discovery",
         producer_run_id="discovery-manual-1",
@@ -333,3 +337,104 @@ async def test_signals_and_proposals_are_mcp_read_tools(client, db):  # noqa: F8
         "get_product_signals",
         "list_product_proposals",
     }
+
+
+# ── review fixes: frozen before count, environments, eval replays, concurrent syncs ──
+
+
+async def _activate_in(run_id: str, environment: str, trigger: str = "test") -> None:
+    from alt_agi.agent_tier import service
+
+    repo = AgentRunRepo(get_duck())
+    await repo.create(run_id=run_id, skill="regime-review", trigger=trigger, args={"environment": environment},
+                      session_date="2026-12-15", requested_by="test")  # fmt: skip
+    await repo.update(run_id, status="running")
+    service.state().active = service.ActiveRun(
+        run_id, "regime-review", "agent:hermes-agent", "2026-12-15", environment=environment
+    )
+
+
+async def _release(client, pid: str):  # noqa: F811
+    return await client.post(f"/v1/product/proposals/{pid}/release", json={"reference": "v2"}, headers=H(UI_TOK))
+
+
+async def test_the_before_count_is_frozen_at_release_and_late_reads_are_inconclusive(client, db, monkeypatch):  # noqa: F811
+    t0 = datetime.now(UTC)
+    clock = {"now": t0}
+    monkeypatch.setattr(common, "now_utc", lambda: clock["now"])
+    too_long = _proposal("p-long", "x", ["g"], window=60)  # windows are <= 45 days
+    assert (await client.post("/v1/intelligence", json=too_long, headers=H(RESEARCH_TOK))).status_code == 422
+    await _activate(RUN)
+    async with mcp_session(HERMES_TOK) as sess:
+        gap = await _gap(sess)
+    runs = AgentRunRepo(get_duck())
+    await runs.create(run_id="agr_failed0009", skill="regime-review", trigger="schedule", args={},
+                      session_date="2026-12-15", requested_by="test")  # fmt: skip
+    await runs.update("agr_failed0009", status="failed")
+    clock["now"] = t0 + timedelta(hours=1)
+    await _publish(client, _proposal("p-gap", "Depth tool", [gap["gap_id"]], key=gap["key"]))
+    await _publish(client, _proposal("p-runs", "Fewer failed reviews", ["agr_failed0009"], signal="unverified_runs"))
+    for pid in ("p-gap", "p-runs"):
+        assert (await _decide(client, pid, "approve", reason="ok")).status_code == 200
+    clock["now"] = t0 + timedelta(days=1)
+    for pid in ("p-gap", "p-runs"):
+        released = (await _release(client, pid)).json()
+        assert released["outcome"]["verdict"] == "PENDING" and released["outcome"]["before"] == 1
+    # the before window's rows disappear (a purge): the frozen count still holds
+    await db.run_async(lambda: db._db.execute("DELETE FROM agent_capability_gaps WHERE gap_id = ?", [gap["gap_id"]]))
+    clock["now"] = t0 + timedelta(days=9)
+    depth = await _get(client, "p-gap")
+    assert (depth["outcome"]["verdict"], depth["outcome"]["before"], depth["outcome"]["after"]) == ("IMPROVED", 1, 0)
+    # read later than the signal's retention after the release: INCONCLUSIVE, not an undercount
+    monkeypatch.setattr(settings, "AGENT_AUDIT_RETENTION_DAYS", 10)
+    clock["now"] = t0 + timedelta(days=12)
+    late = (await _get(client, "p-runs"))["outcome"]
+    assert late["verdict"] == "INCONCLUSIVE" and late["after"] is None and "retention" in late["reason"]
+
+
+async def test_dedupe_and_counts_stay_in_the_proposal_environment(client, db):  # noqa: F811
+    await _activate(RUN)
+    async with mcp_session(HERMES_TOK) as sess:
+        paper_gap = await _gap(sess)
+    title = "Let agents read the Level 2 order book"
+    await _publish(client, _proposal("p-paper", title, [paper_gap["gap_id"]], key=paper_gap["key"]))
+    assert (await _decide(client, "p-paper", "reject", reason="paper-only reason")).status_code == 200
+    # a public proposal measured on a key that only paper rows carry: no public occurrence → ungrounded
+    await _publish(client, _proposal("p-pub-0", title, [paper_gap["gap_id"]], key=paper_gap["key"], public=True))
+    assert (await _get(client, "p-pub-0", PUBLIC_TOK))["status"] == "UNGROUNDED"
+    # a public gap; the same idea in public is its own card: no link to the paper card or its reason
+    await _activate_in("agr_public00001", "public")
+    async with mcp_session(HERMES_PUBLIC_TOK) as pub:
+        public_gap = await _gap(pub)
+    assert public_gap["key"] == paper_gap["key"]
+    await _publish(client, _proposal("p-pub", title, [public_gap["gap_id"]], key=public_gap["key"], public=True))
+    seen = await _get(client, "p-pub", PUBLIC_TOK)
+    assert seen["status"] == "OPEN" and seen["duplicate_of"] is None and seen["previously_rejected"] is None
+    assert seen["baseline"] == 1  # the public gap only, not the paper one
+    assert (await _get(client, "p-paper"))["occurrences"] == 1
+
+
+async def test_eval_replays_are_not_signals(client, db):  # noqa: F811
+    await _activate_in("agr_evalrun0001", "paper", trigger="eval")
+    async with mcp_session(HERMES_TOK) as sess:
+        await _gap(sess)
+        assert (await sess.call_tool("calc", {"expression": "import os"})).is_error
+        assert (await sess.call_tool("get_snapshot", {"snapshot_id": "nope-1"})).is_error
+    s = await _signals(client)
+    assert s["capability_gaps"]["count"] == 0 and s["tool_failures"]["count"] == 0 and s["refusals"]["count"] == 0
+
+
+async def test_concurrent_reads_record_and_count_a_duplicate_once(client, db):  # noqa: F811
+    import asyncio
+
+    await _activate(RUN)
+    async with mcp_session(HERMES_TOK) as sess:
+        gap = await _gap(sess)
+    for pid in ("p-1", "p-2", "p-3"):
+        await _publish(client, _proposal(pid, "Depth tool", [gap["gap_id"]], key=gap["key"]))
+    pages = await asyncio.gather(*[client.get("/v1/product/proposals", headers=H(READ_TOK)) for _ in range(6)])
+    assert all(p.status_code == 200 for p in pages)
+    first = await _get(client, "p-1")
+    assert first["status"] == "OPEN" and first["occurrences"] == 3  # itself + 2 duplicates, never more
+    assert (await client.get("/v1/product/proposals", headers=H(READ_TOK))).json()["count"] == 3
+    assert (await _get(client, "p-1"))["occurrences"] == 3

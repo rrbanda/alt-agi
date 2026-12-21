@@ -1019,6 +1019,8 @@ Full design: `docs/concepts/discovery-signals.md` (spec 0005). **Capability gaps
 `report_capability_gap(what, why, evidence_ids)` — only the agent principal of an active run, citing that
 run's own evidence ids (else refused), ≤ 10 per run, any skill (read-only runs too) — stores a row in
 `agent_capability_gaps` (migration 24), grouped by the normalised `what` hash. It changes nothing else.
+Hermes carries it on `altagi_write` (cron) and the trusted `altagi_chat_journal` (chat; no approval prompt,
+works inside a chat-action run only). Rows of eval replays (gaps, tool failures, runs) are never signals.
 **Signals:** `GET /v1/product/signals?window_days` (read; token environments honoured) groups, with counts
 and record ids: `capability_gaps`, `tool_failures` (non-refusal MCP failures), `refusals` (MCP failures
 alt-agi's REST layer refused, HTTP 4xx, by code), `unverified_runs` (not chat, not eval), `approval_health`
@@ -1027,17 +1029,20 @@ limitations, ProfileCheck data gaps), `findings` (by kind). MCP read tools `get_
 include_full)` (compact: top 10 groups per signal, 5 record ids each) and `list_product_proposals(status, limit)`
 return the same data, recorded in the run's evidence ledger like every read. **Proposals:** a proposal is an AdvisoryAnalysis
 `analysis_kind=PRODUCT_PROPOSAL` carrying `product_proposal {title, problem, proposed_change,
-success_measure {signal, key?, window_days 7–90}, signal_record_ids, grounded_in}` (no skill publishes it
+success_measure {signal, key?, window_days 7–45}, signal_record_ids, grounded_in}` (no skill publishes it
 yet: the product-discovery skill is a later spec). `services/proposals.py` fills `product_proposals` lazily on
-every read: `UNGROUNDED` when a cited id names no stored signal record or the measure's signal had no
-occurrence in the window before the proposal; deduplicated by sha256 of (signal, key, normalised title) —
-a repeat is `DUPLICATE` (the original's `occurrences` + 1), a repeat of a `REJECTED` idea carries
+every read, under one lock (runtime slot): `UNGROUNDED` when a cited id names no stored signal record or the
+measure's signal had no occurrence in the window before the proposal (counted in the proposal's environment);
+deduplicated by sha256 of (signal, key, normalised title) within the same environment only — a repeat is
+`DUPLICATE` (the original's `occurrences` = 1 + its stored duplicates), a repeat of a `REJECTED` idea carries
 `previously_rejected` and reopens (`OPEN`) only when it cites new signal records. The owner decides
 (`POST /v1/product/proposals/{id}/decision` approve | park | reject + reason) and marks an approved one
 released (`…/release` + reference): a `COPILOT_PRINCIPALS` name or an admin, never an agent principal or the
-proposal's publisher (403 `PROPOSAL_DECISION_FORBIDDEN`). After `window_days` from the release the outcome
-verdict is computed once and stored: `IMPROVED` when the measure's count in the window after the release is
-below the same span before it, else `NO_EFFECT` (`PENDING` until then). Proposals never change code or config.
+proposal's publisher (403 `PROPOSAL_DECISION_FORBIDDEN`). The measure's count over the `window_days` before
+the release is frozen at release (`PENDING`); once the window after it closes, its count is taken once and the
+verdict stored: `IMPROVED` when below the frozen count, else `NO_EFFECT`; read later than the signal's purge
+retention after the release → `INCONCLUSIVE` (never a silent undercount; product-discovery's weekly read keeps
+verdicts timely). Verdicts: `contracts/advisory.py::PROPOSAL_VERDICTS`. Proposals never change code or config.
 
 ### Which tier runs when
 

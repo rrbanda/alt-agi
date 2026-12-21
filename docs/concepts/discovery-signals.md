@@ -23,6 +23,9 @@ The rules are the same as for every agent write:
   principal, the call is refused;
 - any skill may report one, including read-only runs, because a gap report has no domain effect;
 - a run may report at most 10 gaps;
+- in chat, the tool is on the trusted `altagi_chat_journal` server, so there is no approval prompt.
+  It works only inside a `chat-action` run, because it needs an active run;
+- gaps and tool failures from evaluation replays are never counted as signals;
 - each gap is a row in `agent_capability_gaps` (migration 24) with the run, skill, environment
   and session. The same gap reported in other words (case, punctuation and dates normalised)
   gets the same group key.
@@ -82,9 +85,13 @@ It does this on every read, oldest first:
   success measure's signal must have occurred in the `window_days` before the proposal (the
   `baseline`). If either check fails, the proposal is `UNGROUNDED`, and `problems` says why. An
   ungrounded proposal cannot be decided.
+- **Environment.** The baseline and the outcome counts include only the proposal's own
+  environment and public rows. Deduplication compares proposals within the same environment
+  only, so a public reader never sees a paper proposal's id or rejection reason.
 - **Deduplication.** Proposals are compared by the sha256 of (signal, key, normalised title).
-  - A repeat of a live idea is a `DUPLICATE` (`duplicate_of`), and the original's `occurrences`
-    goes up.
+  - A repeat of a live idea is a `DUPLICATE` (`duplicate_of`). The original's `occurrences`
+    is 1 plus its stored duplicates, recomputed rather than incremented. The ledger sync runs
+    under one lock, so concurrent reads never count a duplicate twice.
   - A repeat of a `REJECTED` idea carries `previously_rejected` (reason, who, when). It stays a
     `DUPLICATE` unless it cites signal records the rejected one did not; then it is `OPEN` again,
     and the earlier rejection is shown next to it.
@@ -96,10 +103,17 @@ It does this on every read, oldest first:
   - Only `OPEN` or `PARKED` proposals can be decided; anything else returns 409.
 - **Release.** When the change ships, `POST /v1/product/proposals/{id}/release {"reference": "<PR / version>"}`
   marks the approved proposal `RELEASED`. The same principal rule applies.
-- **Outcome verdict.** Until `window_days` have passed since the release, the verdict is
-  `PENDING`. After that, the server counts the measure in the window after the release and in
-  the same span before it. The verdict is `IMPROVED` when the count fell, else `NO_EFFECT`. It is
-  stored once, with both counts and windows, and never recomputed.
+- **Outcome verdict.** `window_days` is at most 45.
+  - At release, the measure's count over the `window_days` before the release is frozen, and
+    the verdict is `PENDING`.
+  - Once the same span after the release has closed, its count is taken once. The verdict is
+    `IMPROVED` when that count is below the frozen one, else `NO_EFFECT`. It is stored with
+    both counts and windows and never recomputed.
+  - Tool failures, finished runs and non-actual intelligence are purged after their retention
+    (about 90 days). If the verdict is read later than that after the release, some after-window
+    rows may already be gone, so it is marked `INCONCLUSIVE` with the reason rather than
+    silently undercounting. Capability gaps and findings are never purged.
+  - The product-discovery skill's weekly read keeps verdicts timely.
 
 Reads:
 
