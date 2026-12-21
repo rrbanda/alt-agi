@@ -601,7 +601,7 @@ label?)` registers the run (`trigger=harness`, the skill text's sha256, the sing
 non-trading days, `busy`, a `duplicate` of a verified run from either path, non-agent principals, copilot
 skills) and its last, `end_run(note?)`, verifies it (expected output or justified no-op + grounding; the
 gateway checks do not apply) through the same finish path. A harness run without `end_run` times out after
-`AGENT_RUN_TIMEOUT_SECONDS`. Account-profile jobs deliver their final reply (job, one-sentence verdict, ≤ 2 lines of numbers, `run <run_id>`) and failure notices to the Mattermost home channel (#trading; cron `deliver: mattermost`, `cron.wrap_response: false`); public-profile jobs stay `deliver: local` — that profile never holds a Mattermost identity. An empty `AGENT_SCHEDULE` is valid (Hermes cron owns the schedule); during the
+`AGENT_RUN_TIMEOUT_SECONDS`. Account-profile jobs deliver their final reply (job, one-sentence verdict, ≤ 2 lines of numbers, `run <run_id>`) and failure notices to the Mattermost home channel (#trading; cron `deliver: mattermost`, `cron.wrap_response: false`); public-profile jobs stay `deliver: local` in single-profile mode (the `altagi-public` profile holds no Mattermost identity); in role mode (spec 0002, `docs/concepts/agent-office.md`) @analyst posts to #research through its own bot, post-only, never chatting. An empty `AGENT_SCHEDULE` is valid (Hermes cron owns the schedule); during the
 migration alt-agi's own schedule below still works.
 
 **Event triggers.** alt-agi forwards newly firing **domain** ops alerts (`team=domain` label; `team=infra` alerts — every alt-agi rule carries one, worker alerts from `INFRA_WORKER_ALERT_PRINCIPALS` are infra — belong to alt-infra's HolmesGPT and are never forwarded) (severity in `AGENT_ALERT_INVESTIGATION_SEVERITIES`,
@@ -869,7 +869,7 @@ quoted text is exempt only when it appears in the run's own evidence.
 schedule baked in (`engineer/schedule.toml`: `fix-pr` weekdays 18:30 ET, `skill-graduation` Saturdays 10:00 ET), prompts
 in `engineer/prompts/`. `fix-pr`: open issues labelled `agent-finding` **and** the human-applied `agent-fix` → one PR
 with a regression test; `skill-graduation`: a skill the `altagi-public` Hermes profile wrote itself → one PR. Output: PRs
-on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, daily cap, never merged. Status comments (started / PR opened / declined / failed) on the handoff issue, runner-written, mirrored into #engineering by alt-infra's bridge (no Mattermost credential). Guards: the runner's GitHub allowlist
+on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, daily cap, never merged. Status comments (started / PR opened / declined / failed) on the handoff issue, runner-written, to be mirrored into #engineering by alt-infra's bridge (planned: alt-infra I5; no Mattermost credential). Guards: the runner's GitHub allowlist
 (no merge/review/approve), pushes only `agent/*`, Pi has no push credentials, `protect-main`, public inputs only, the
 GitHub App `altoguarda-engineer` (alt-agi only, not an admin, 1-hour tokens in `/opt/engineer-secrets`, never env), an
 isolated network (alt-infra firewall). Entrypoints `python -m alt_agi.engineer scheduler|run|mint-once|mint-loop|models-json|next-runs`;

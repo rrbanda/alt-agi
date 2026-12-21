@@ -3,6 +3,57 @@
 Spec 0002 (tasks R1–R4 of spec 0001). alt-agi's Hermes agents work as an office of roles. Each role
 is one Hermes profile and one Mattermost bot, with its own persona, tools, principal and channel.
 
+## The workspace contract
+
+This page is the single description of the Mattermost workspace for agents: the **what**.
+alt-infra (`rrbanda/alt-infra`) implements the **how**: the server, the bots, channel creation,
+tokens in the vault, sidebar and notifications. Its documents point here instead of repeating this.
+The design of record is spec 0001 (owner-approved).
+
+| Channel | Kind | Owner and bot | alt-agi principal | Chat | State |
+|---|---|---|---|---|---|
+| `#decisions` | notifying | `@chief`; cards from alt-infra's bridge and actuator | `chief` (read; spec 0003) | none | live: digest and cards; `@chief` planned |
+| `#trading` | channel | `@pm` (today: the single Hermes bot `analyst`) | `hermes`; chat `hermes-chat` | actions, writes approved in the thread | live |
+| `#research` | channel | `@analyst` | `hermes-public` (public data only) | none, post only | planned (alt-infra I1) |
+| `#pot-<label>` | private, one per pot | `@coach` | `hermes`; chat `hermes-chat` | actions plus journal | planned (alt-infra I3); pot reviews post to `#trading` until then |
+| `#product` | channel | `@product` | `hermes` | none | planned (I1) |
+| `#ops`, `#ops-critical` | channel / notifying | `@sre` (HolmesGPT) | `holmesgpt` (confined; spec 0003) | HolmesGPT's own | live; principal planned |
+| `#engineering` | channel | `@engineer` (Pi) status, mirrored by alt-infra | none | none | live: incident handoffs; PR mirror planned (I5) |
+| `#deploys` | feed | alt-infra's release reconciler | none | none | live |
+| `#desk` | feed | alt-backend desk events (deterministic) | none | none | planned (I1) |
+| DM | direct | `@chief`, `@coach` | as above | as above | planned |
+
+Rules every channel follows (spec 0001, the workspace contract):
+
+- **One owner agent** per channel, with a declared schedule and triggers (`roles.yaml`). Its output
+  arrives, or `@chief` reports it missed (spec 0003 deliverables).
+- **Results only.** Anything that needs the owner becomes a card in `#decisions`.
+- **Approvals are the owner's, in Mattermost**, verified by account id:
+  - chat writes: Hermes' approval prompt in the thread (`approvals.approvers: ${MATTERMOST_APPROVERS}`,
+    `approvers_only`);
+  - cards in `#decisions` (alt-infra's actuator): ✅ approves (spec approvals, restarts, ALT-ORB-01
+    pause), ⏪ approves a rollback, kill and resume each need their own reaction, ❌ denies.
+- **Bots never act on other bots' posts.** Agents hand work to each other through records and MCP.
+- **Notifications:** only `#decisions` and `#ops-critical` notify; everything else is muted. The
+  sidebar groups Needs me / Desk / My money / Ops.
+- **One owner per install.** A second person runs their own install with their own workspace
+  (`docs/guides/own-install.md`), never a channel in yours.
+
+### Who builds what
+
+| Piece | Repo | Where |
+|---|---|---|
+| Roles, profiles, tools, jobs, deadlines, per-pot jobs | alt-agi | spec 0002 (this page) |
+| Pot cadence, pre-open check, pot `channel_id` (`PUT /v1/profiles/{id}/channel`, bridge only) | alt-agi | spec 0004 |
+| Briefing, deliverables, scorecards, `chief` / `holmesgpt` principals | alt-agi | spec 0003 |
+| Office skills (`chief-brief`, `chief-desk`, `staff-review`, `product-discovery`, `pot-preopen`) | alt-agi | spec 0007 |
+| Bots per role, `#research` / `#product` / `#desk`, sidebar, tokens, `CHANNEL_*` ids | alt-infra | I1 |
+| Deterministic brief fallback | alt-infra | I2 |
+| Pots → private channels (create, then record the id) | alt-infra | I3 |
+| ALT-ORB-01 pause / resume / kill cards (after alt-backend K1) | alt-infra | I4 |
+| `#engineering` PR mirror | alt-infra | I5 |
+| HolmesGPT's alt-agi principal over MCP | alt-infra | I6 |
+
 ## The role registry
 
 `agent-profiles/hermes/roles.yaml` lists the roles. `alt_agi/agent_tier/roles.py` loads and validates it.
