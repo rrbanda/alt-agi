@@ -26,7 +26,10 @@ applied to Hermes by `python -m alt_agi hermes-cron-sync`. Weekdays: premarket-c
 (public profile), session-debrief 16:20, regime-review 16:36 (public), catalyst-review 16:52
 (public), pipeline-audit 17:08, strategy-optimization 17:24; weekly-review Fridays 17:45;
 alert-investigation fired per forwarded domain alert. Each job calls alt-agi only through
-`/mcp` (`begin_run` first, `end_run` last).
+`/mcp` (`begin_run` first, `end_run` last). With `hermes-cron-sync --roles` (the agent office,
+`docs/concepts/agent-office.md`) the same jobs run in their role's profile and post to its
+channel, and the pot review becomes one job (plus a retry job) per advisory pot posted to the
+pot's channel.
 
 **Engineer (Pi coding agent).** Its own image (`ghcr.io/rrbanda/alt-agi-engineer`) with a
 baked-in schedule (`engineer/schedule.toml`): fix-pr weekdays 18:30, skill-graduation
@@ -96,7 +99,8 @@ alt-ui reads most of its data from alt-backend's reader (`/api/v1/intelligence-e
 
 | Method | Path | Caller |
 |---|---|---|
-| POST | `/mcp` | Hermes (profiles `altagi` / `altagi-public`): the only way agents reach alt-agi |
+| POST | `/mcp` | Hermes (profiles `altagi` / `altagi-public`, and the office role profiles `chief` / `pm` / `analyst` / `coach` / `product`): the only way agents reach alt-agi |
+| GET | `/v1/profiles/reviews` | `hermes-cron-sync --roles` (token `ALT_AGI_CRON_SYNC_TOKEN`, a read principal with **no environments restriction** — a restricted one silently sees fewer pots): the advisory pots, to generate each pot's job and retry job |
 | POST | `/v1/ops/alerts/webhook` | Alertmanager (`monitoring` principal) |
 | GET | `/metrics` | Prometheus (`monitoring` principal) |
 | POST | `/v1/ops/alerts/worker` | db-maintenance (backup / retention failures, labelled `team=infra`) |

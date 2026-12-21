@@ -1,0 +1,112 @@
+# The agent office: roles, profiles and jobs by role
+
+Spec 0002 (tasks R1–R4 of spec 0001). alt-agi's Hermes agents work as an office of roles. Each role
+is one Hermes profile and one Mattermost bot, with its own persona, tools, principal and channel.
+
+## The role registry
+
+`agent-profiles/hermes/roles.yaml` lists the roles. `alt_agi/agent_tier/roles.py` loads and validates it.
+
+| Role | Channel | Principal | Owns |
+|---|---|---|---|
+| `chief` | #decisions | `chief`: an agent principal with read scope, added by spec 0003 (production `/mcp` admits agent principals only) | the front door; no skills yet (spec 0007) |
+| `pm` | #trading | `hermes` (chat: `hermes-chat`) | session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation, the on-demand strategy skills and the strategy / operator copilots |
+| `analyst` | #research | `hermes-public` | premarket-check, regime-review, catalyst-review |
+| `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action; one job per pot |
+| `product` | #product | `hermes` | proposals; no skills yet (spec 0007) |
+
+The loader enforces these rules:
+
+- Every alt-agi skill (`AGENT_SKILLS`) and every cron job in `cron-jobs.yaml` belongs to exactly
+  one role.
+- Every tool is a real MCP tool.
+- Pot changes and journal entries (`CHAT_ONLY_TOOLS`) exist only on a role's chat servers.
+- A read-only role has no write tool, no chat write and no job.
+- Chat goes only through a role's own chat-slot principal (`chat: actions`, never the cron
+  principal). The cron read server on Mattermost would record chat reads in an active cron run's
+  evidence ledger (alt-agi has one main slot) and break that run's grounding. Only `pm` and
+  `coach` (chat principal `hermes-chat`) chat for now. A chatting `chief` or `product` needs its own
+  chat-slot principal first (a follow-up spec), so both are `chat: none`.
+- A role's workspace is a `${CHANNEL_<ROLE>}` placeholder, and no two roles share one.
+- Each scheduled job has a deadline (HH:MM ET). Spec 0003 measures deliverables against it.
+
+`pm` keeps `pipeline-audit`: the audit reads the paper-environment ranking, which the public-only
+analyst token cannot see.
+
+## One profile per role
+
+`alt-agi export-hermes-config DEST` still writes the single-profile files (`DEST/config.yaml`,
+`DEST/profiles/altagi-public/`, `DEST/skills/`) unchanged. It now also writes, for each role:
+
+- `DEST/roles/<role>/config.yaml`: the default profile's hardening (model, disabled toolsets, memory,
+  terminal backend, tool search off) with the role's own parts:
+  - `mcp_servers` exposing only the role's tools, under the role's token;
+  - explicit `platform_toolsets`. `api_server: []`, because only the default profile runs the API
+    server and the webhook. `mattermost` follows the role's `chat` mode: `none` = `[]`, `actions` =
+    the chat principal's servers, with writes behind Hermes' approval prompt;
+  - the role's `mattermost:` settings, with placeholders.
+- `DEST/roles/<role>/SOUL.md`: the persona. It covers who the agent is, where it posts, what it
+  owns (skills, jobs, deadlines), its limits and hand-offs, and the rest of the office.
+
+The deploy mounts each role directory at `/opt/data/profiles/<role>/`. It provides the tokens, the
+`CHANNEL_*` ids and the bot credentials. `contracts/deploy-contract.json` → `hermes_roles` lists,
+per role, the principal, the profile's env and its jobs. The analyst profile is delivery-only: its
+memory must stay public, so nobody chats with it (`MATTERMOST_ALLOWED_USERS` stays unset).
+
+## Jobs by role (`hermes-cron-sync --roles`)
+
+Without `--roles`, the sync behaves exactly as before (single profile). With `--roles`:
+
+- Every job in `cron-jobs.yaml` runs in its role's profile and delivers to
+  `mattermost:<CHANNEL_<ROLE>>`. Event-only jobs (alert-investigation) stay in the default profile,
+  which alone holds the webhook route, and still deliver to their role's channel.
+- The sync resolves placeholders from its own environment. An unset or malformed one fails the sync
+  before any write.
+- @coach's single `altagi-pot-reviews` job is replaced, per advisory pot, by a job
+  `altagi-pot-<slug>-<hash>` and its retry job `…-retry`. The hash of the exact strategy_id keeps
+  names collision-proof: ids differing only in case or `._:`, or a slug like `reviews`, never clash.
+- The sync reads the pots from `GET /v1/profiles/reviews` with `ALT_AGI_CRON_SYNC_TOKEN`. That
+  token **must be a read-scoped principal with no `environments` restriction**: alt-agi silently
+  leaves out the pots a restricted token cannot read. The sync fails if alt-agi cannot be read or
+  the body is malformed (no `pots` list, or missing `due` / `session_date`): pots are never
+  assumed empty.
+- Each pot job:
+  - delivers to the pot's own channel (`channel_id`, recorded by the deploy, spec 0004);
+  - asks `get_pot_reviews` what is due for that pot (review, monthly feedback, heartbeat,
+    re-confirmation) and replies `[SILENT]` when nothing is;
+  - is staggered from 18:05 ET by `stagger_minutes`, because alt-agi keeps one active run.
+- The retry job fires again `retry_after_minutes` later (1, 2 and 3 h). alt-agi refuses a second
+  run `busy` while one is active (900 s timeout; a feedback day runs a review and a feedback), so a
+  pot that was refused is redone that evening. A finished review leaves `due`, a finished feedback
+  is refused `duplicate`, and the retry stays `[SILENT]`. Capacity is about four runs an hour: raise
+  the retries if many pots are due on a feedback day.
+- A pot with no recorded channel, an invalid strategy_id or an invalid channel id is reported as
+  `skip` (with the reason) and keeps any job it already has. One bad pot never fails the sync. The
+  pot's free-text label never enters a job prompt.
+- While any pot has no job of its own, the single-profile `altagi-pot-reviews` job is **kept**
+  (reported as `keep`). That happens when no `channel_id` is recorded yet (spec 0004 adds it to
+  `GET /v1/profiles/reviews`) or the pot was skipped. The kept job:
+  - stays in the default profile and posts to the account home channel, as before;
+  - covers **only** the pots without a job, named by strategy_id in its prompt, never by label;
+  - fires at @coach's slot, with the same retry job (`altagi-pot-reviews-retry`, +1/+2/+3 h,
+    midnight-capped);
+  - takes the first stagger slot. The per-pot jobs then start one slot later and never fire in the
+    same minute. Switching to role mode early therefore never stops a pot's review or monthly
+    feedback.
+
+  Once every pot has its job, `--prune` disables both kept jobs, and the per-pot jobs start at
+  @coach's slot.
+- Fires never cross midnight ET: they would land on the next weekday's session, and Friday's would
+  never run. Retries that would are dropped, and a pot whose own slot would is skipped (`no slot
+  before midnight ET`).
+- The sync reads every profile's live jobs and plans everything before the first write. If any
+  profile cannot be read (not mounted: 404, restarting, 5xx), the sync fails with no write. Writes
+  then go creates and updates first, disables last, so the role profiles' jobs exist before the
+  default profile's copies stop.
+- `--prune` only **disables**: the jobs of a deleted pot, and the single-profile copies the role
+  profiles took over (in the default and `altagi-public` profiles). A sync that saw too few pots is
+  undone by the next good one, which resumes the jobs.
+
+To switch, the deploy runs `hermes-cron-sync --roles --apply --prune`, once the role profiles are
+mounted and the channels exist. To roll back, it runs the plain sync again, which resumes the
+disabled single-profile jobs, and unmounts the role profiles, which takes their jobs with them.

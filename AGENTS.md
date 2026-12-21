@@ -151,6 +151,8 @@ alt_agi/
 │   ├── harness_runs.py   # runs Hermes starts (cron / webhook): begin_run / end_run admission, verification, timeout
 │   ├── tool_failures.py  # tool-failure telemetry (failed MCP calls of active runs, normalised error_class)
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
+│   ├── roles.py          # the agent office's role registry (agent-profiles/hermes/roles.yaml): validation
+│   │                     # (every skill / job in exactly one role), one Hermes profile + SOUL.md per role
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
 │   ├── server.py         # facade: MCPServer instance (MCP SDK 2.x, protocol 2026-07-28 + legacy handshake) + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
@@ -210,7 +212,8 @@ alt_agi/
     ├── freshness.py      # expected-record freshness + 60 s monitor loop (gauges, stale-alert sweep)
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
-    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config
+    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync [--roles]: jobs by role profile,
+    │                     #   one altagi-pot-<strategy_id> job per advisory pot), export-skills, export-hermes-config
     ├── purge.py          # retention purge (manual + daily scheduled)
     ├── issue_filer.py    # HOST-side GitHub issue filer (stdlib + gh; `file-agent-issues`, exported by `export-issue-filer`)
     └── artifacts.py      # image-shipped ops artifacts alt-infra exports: alert rules, issue filer
@@ -220,6 +223,7 @@ contracts/deploy-contract.json  # what the image needs from / offers to a deploy
                            # export commands, health); scripts/gen_deploy_contract.py; alt-infra validates against it
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
+agent-profiles/hermes/roles.yaml  # the agent office: one role per profile (docs/concepts/agent-office.md)
 alt_agi/engineer/          # Pi engineer runner (stdlib only): GitHub allowlist client, git, Pi, tasks, scheduler, token mint
 engineer/                  # Pi pin (package.json + lock), prompts/, schedule.toml, git configs (image ghcr.io/rrbanda/alt-agi-engineer)
 Containerfile.engineer     # the engineer image; contracts/engineer-deploy-contract.json is its deploy contract

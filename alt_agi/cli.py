@@ -13,7 +13,16 @@ import uvicorn
 from alt_agi.config import settings
 from alt_agi.ops import issue_filer
 from alt_agi.ops.artifacts import export_alert_rules, export_issue_filer
-from alt_agi.ops.hermes_cron import export_hermes_config, export_skills, gateway_client, sync
+from alt_agi.ops.hermes_cron import (
+    JobFileError,
+    export_hermes_config,
+    export_skills,
+    fetch_pots,
+    gateway_client,
+    role_plan,
+    sync,
+    sync_roles,
+)
 
 
 @click.group()
@@ -130,13 +139,31 @@ def _gateway(url: str | None) -> tuple[str, str]:
 
 @cli.command("hermes-cron-sync")
 @click.option("--apply", is_flag=True, help="Execute the plan (default: print it only)")
-@click.option("--prune", is_flag=True, help="Disable altagi-* jobs that are no longer in the file")
+@click.option(
+    "--prune", is_flag=True, help="Disable altagi-* jobs that are no longer in the file (and delete deleted pots' jobs)"
+)
 @click.option("--url", default=None, help="Gateway base URL (default: ALT_AGI_AGENT_URL)")
-def hermes_cron_sync(apply: bool, prune: bool, url: str | None):
+@click.option(
+    "--roles",
+    "by_role",
+    is_flag=True,
+    help="Office role profiles (agent-profiles/hermes/roles.yaml): jobs by role, one job per advisory pot; "
+    "needs CHANNEL_* and ALT_AGI_CRON_SYNC_TOKEN in the environment",
+)
+def hermes_cron_sync(apply: bool, prune: bool, url: str | None, by_role: bool):
     """Apply agent-profiles/hermes/altagi/cron-jobs.yaml to the Hermes gateway (/api/jobs)."""
     base, key = _gateway(url)
-    with gateway_client(key) as client:
-        actions = sync(base, client, prune=prune, apply=apply)
+    try:
+        if by_role:
+            with gateway_client("") as alt_agi:
+                roles = role_plan(fetch_pots(settings.API_URL, alt_agi))
+            with gateway_client(key) as client:
+                actions = sync_roles(base, client, roles, prune=prune, apply=apply)
+        else:
+            with gateway_client(key) as client:
+                actions = sync(base, client, prune=prune, apply=apply)
+    except JobFileError as exc:
+        raise click.ClickException(str(exc)) from exc
     for profile, action, ref, body in actions:
         click.echo(f"{'applied' if apply else 'plan'}: [{profile or 'default'}] {action} {ref} {sorted(body)}")
     if not actions:
@@ -154,11 +181,15 @@ def export_skills_cmd(dest: str):
 @cli.command("export-hermes-config")
 @click.argument("dest", type=click.Path(file_okay=False))
 def export_hermes_config_cmd(dest: str):
-    """Write the Hermes profile (DEST/config.yaml) and the reviewed skills (DEST/skills/) of
-    this release — the deploy mounts them read-only into the Hermes pod."""
-    out = export_hermes_config(Path(dest))
+    """Write the Hermes profile (DEST/config.yaml), the reviewed skills (DEST/skills/) and one
+    profile per office role (DEST/roles/<role>/) of this release — the deploy mounts them read-only
+    into the Hermes pod."""
+    from alt_agi.mcp_server.server import TOOL_NAMES  # noqa: PLC0415 (heavy: only for this command)
+
+    out = export_hermes_config(Path(dest), tool_names=TOOL_NAMES)
     click.echo(
-        f"exported profile {out['config']}, profiles {out['profiles']} and {len(out['skills'])} skills to {dest}"
+        f"exported profile {out['config']}, profiles {out['profiles']}, role profiles {out['roles']} "
+        f"and {len(out['skills'])} skills to {dest}"
     )
 
 
