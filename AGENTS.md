@@ -484,7 +484,7 @@ constant time against every configured digest. `required_scope(method, path)`:
 | `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
 | `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
 | `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
-| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+`; PUT `/v1/profiles/[^/]+/channel` |
+| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+`; GET `/v1/profiles/reviews`; PUT `/v1/profiles/[^/]+/channel` |
 <!-- END GENERATED: roles -->
 
 ### Environment access
@@ -1365,7 +1365,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 | POST | `/v1/product/proposals/{proposal_id}/release` | write |  | Mark an APPROVED proposal released; its outcome verdict follows once the measure's window has passed. |
 | GET | `/v1/product/signals` | read |  | Product discovery signals over the window, each grouped by a stable key with counts and record ids. |
 | GET | `/v1/profiles` | read |  | ALT-ORB-01 (builtin gate) and the stored advisory profiles. |
-| GET | `/v1/profiles/reviews` | read |  | Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the pots whose latest check is not clean and not yet reviewed (th… |
+| GET | `/v1/profiles/reviews` | read | run-reader | Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the pots whose latest check is not clean and not yet reviewed (th… |
 | GET | `/v1/profiles/templates` | read |  | The persona templates a profile starts from, with example rules. |
 | GET | `/v1/profiles/{strategy_id}` | read |  | The profile and, for an advisory profile, that session's ProfileCheck (when the caller may read it). |
 | PUT | `/v1/profiles/{strategy_id}` | write |  | Create or replace an advisory profile from a template and its rules (201-like ``created``). |

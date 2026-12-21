@@ -226,7 +226,9 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(rf"/v1/agent/runs(/{_SEG})?")),
         # one record by id — never the collection routes under the same prefix (bulk export etc.)
         (frozenset({"GET"}), re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)[^/]+")),
-        # pots -> channels reconciliation: record the channel the bridge created for an advisory pot
+        # pots -> channels reconciliation: list the pots (strategy_id, label, channel_id; spec 0008) and
+        # record the channel the bridge created for an advisory pot (spec 0004)
+        (frozenset({"GET"}), re.compile(r"/v1/profiles/reviews")),
         (frozenset({"PUT"}), re.compile(rf"/v1/profiles/{_SEG}/channel")),
     ),
 }
