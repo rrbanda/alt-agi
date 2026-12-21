@@ -619,7 +619,7 @@ label?)` registers the run (`trigger=harness`, the skill text's sha256, the sing
 non-trading days, `busy`, a `duplicate` of a verified run from either path, non-agent principals, copilot
 skills) and its last, `end_run(note?)`, verifies it (expected output or justified no-op + grounding; the
 gateway checks do not apply) through the same finish path. A harness run without `end_run` times out after
-`AGENT_RUN_TIMEOUT_SECONDS`. Account-profile jobs deliver their final reply (job, one-sentence verdict, ≤ 2 lines of numbers, `run <run_id>`) and failure notices to the Mattermost home channel (#trading; cron `deliver: mattermost`, `cron.wrap_response: false`); public-profile jobs stay `deliver: local` — that profile never holds a Mattermost identity. An empty `AGENT_SCHEDULE` is valid (Hermes cron owns the schedule); during the
+`AGENT_RUN_TIMEOUT_SECONDS`. Account-profile jobs deliver their final reply (job, one-sentence verdict, ≤ 2 lines of numbers, `run <run_id>`) and failure notices to the Mattermost home channel (#trading; cron `deliver: mattermost`, `cron.wrap_response: false`); public-profile jobs stay `deliver: local` in single-profile mode (the `altagi-public` profile holds no Mattermost identity); in role mode (spec 0002, `docs/concepts/agent-office.md`) @analyst posts to #research through its own bot, post-only, never chatting. An empty `AGENT_SCHEDULE` is valid (Hermes cron owns the schedule); during the
 migration alt-agi's own schedule below still works.
 
 **Event triggers.** alt-agi forwards newly firing **domain** ops alerts (`team=domain` label; `team=infra` alerts — every alt-agi rule carries one, worker alerts from `INFRA_WORKER_ALERT_PRINCIPALS` are infra — belong to alt-infra's HolmesGPT and are never forwarded) (severity in `AGENT_ALERT_INVESTIGATION_SEVERITIES`,
@@ -889,7 +889,7 @@ quoted text is exempt only when it appears in the run's own evidence.
 schedule baked in (`engineer/schedule.toml`: `fix-pr` weekdays 18:30 ET, `skill-graduation` Saturdays 10:00 ET), prompts
 in `engineer/prompts/`. `fix-pr`: open issues labelled `agent-finding` **and** the human-applied `agent-fix` → one PR
 with a regression test; `skill-graduation`: a skill the `altagi-public` Hermes profile wrote itself → one PR. Output: PRs
-on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, daily cap, never merged. Status comments (started / PR opened / declined / failed) on the handoff issue, runner-written, mirrored into #engineering by alt-infra's bridge (no Mattermost credential). Guards: the runner's GitHub allowlist
+on rrbanda/alt-agi labelled `agent-pr`, at most 2 open, daily cap, never merged. Status comments (started / PR opened / declined / failed) on the handoff issue, runner-written, to be mirrored into #engineering by alt-infra's bridge (planned: alt-infra I5; no Mattermost credential). Guards: the runner's GitHub allowlist
 (no merge/review/approve), pushes only `agent/*`, Pi has no push credentials, `protect-main`, public inputs only, the
 GitHub App `altoguarda-engineer` (alt-agi only, not an admin, 1-hour tokens in `/opt/engineer-secrets`, never env), an
 isolated network (alt-infra firewall). Entrypoints `python -m alt_agi.engineer scheduler|run|mint-once|mint-loop|models-json|next-runs`;
@@ -1387,7 +1387,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 | POST | `/v1/product/proposals/{proposal_id}/release` | write |  | Mark an APPROVED proposal released; its outcome verdict follows once the measure's window has passed. |
 | GET | `/v1/product/signals` | read |  | Product discovery signals over the window, each grouped by a stable key with counts and record ids. |
 | GET | `/v1/profiles` | read |  | ALT-ORB-01 (builtin gate) and the stored advisory profiles. |
-| GET | `/v1/profiles/reviews` | read |  | Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the pots whose latest check is not clean and not yet reviewed (th… |
+| GET | `/v1/profiles/reviews` | read | run-reader | Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the pots whose latest check is not clean and not yet reviewed (th… |
 | GET | `/v1/profiles/templates` | read |  | The persona templates a profile starts from, with example rules. |
 | GET | `/v1/profiles/{strategy_id}` | read |  | The profile and, for an advisory profile, that session's ProfileCheck (when the caller may read it). |
 | PUT | `/v1/profiles/{strategy_id}` | write |  | Create or replace an advisory profile from a template and its rules (201-like ``created``). |
