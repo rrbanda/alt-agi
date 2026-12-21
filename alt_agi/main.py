@@ -19,6 +19,8 @@ from starlette.requests import Request as _Request
 
 from alt_agi.api.errors import register_exception_handlers
 from alt_agi.config import settings
+from alt_agi.contracts.errors import DomainError
+from alt_agi.services.persons import ensure_owner, owner_config_problems
 from alt_agi.config.retired import RETIRED_ENV_VARS
 
 # ---------------------------------------------------------------------------
@@ -276,6 +278,9 @@ def _validate_startup_config() -> None:
             )
     if settings.mcp_enabled and not settings.AGENT_URL:
         logger.info("config: MCP_ENABLED=true without AGENT_URL — /mcp is served for an external agent")
+    if settings.ENVIRONMENT != "production":
+        for problem in owner_config_problems():
+            logger.warning("config: %s", problem)
 
 
 def _warn_pipeline_environment_and_deprecations(tokens) -> None:
@@ -325,6 +330,7 @@ def _refuse_unsafe_production(tokens, defaults_in_use: list[str]) -> None:
         if pipeline_problem:
             problems.append(pipeline_problem)
     problems += _experiment_role_problems(tokens)
+    problems += owner_config_problems()
     if settings.agent_required:
         problems += [f"agent tier required: {p}" for p in _agent_tier_problems(tokens)]
     else:
@@ -354,6 +360,19 @@ def _warn_risky_config(tokens) -> None:
         logger.warning("config: ALT_AGI_SEC_EDGAR_USER_AGENT is unset — SEC EDGAR requests may be throttled")
 
 
+async def _ensure_install_owner() -> None:
+    """The single-owner install's person record from OWNER_* (a bad one refuses production start)."""
+    try:
+        outcome = await ensure_owner()
+    except DomainError as exc:
+        if settings.ENVIRONMENT == "production":
+            raise RuntimeError(f"Refusing to start in production: install owner: {exc.detail}") from None
+        logger.warning("config: install owner not applied: %s", exc.detail)
+        return
+    if outcome is not None:
+        logger.info("persons: install owner %s %s", settings.OWNER_PERSON_ID, outcome)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _validate_startup_config()
@@ -364,6 +383,7 @@ async def lifespan(app: FastAPI):
     # Restore the persisted kill-switch state (a halted system stays halted).
     halt_state = await load_halt_state(db, force=True)
     logger.info("risk: trading_allowed=%s (restored from DuckDB)", halt_state["trading_allowed"])
+    await _ensure_install_owner()
 
     # One scheduler runs every background job (alt_agi/scheduler/jobs.py has the table):
     # backup + purge after the close, freshness gauges, the pipeline poll and the agent

@@ -1,6 +1,6 @@
 """The engineer's GitHub client: an allowlist, not a general client.
 
-It can list issues and PRs, open a PR and add labels on rrbanda/alt-agi — nothing else. A merge,
+It can list issues and PRs, open a PR and add labels on ENGINEER_REPO — nothing else. A merge,
 review, approval, auto-merge, GraphQL, ref update, settings call or any other repository is refused
 before a request is made (:class:`SafetyError`). Auth: the 1-hour App installation token from the
 netrc the mint sidecar writes (never an env var, never logged).

@@ -64,3 +64,59 @@ async def pots(person: Person) -> list[dict[str, Any]]:
 
 async def person_view(person: Person) -> dict[str, Any]:
     return {"person": person.model_dump(mode="json"), "pots": await pots(person)}
+
+
+def owner_from_settings() -> Person | None:
+    """The install owner's person record as configured (OWNER_* settings), or None."""
+    from alt_agi.config import settings  # noqa: PLC0415
+
+    if not settings.OWNER_PERSON_ID:
+        return None
+    split = lambda raw: tuple(n.strip() for n in (raw or "").split(",") if n.strip())  # noqa: E731
+    return Person.model_validate(
+        {
+            "person_id": settings.OWNER_PERSON_ID,
+            "display_name": settings.OWNER_DISPLAY_NAME or settings.OWNER_PERSON_ID,
+            "principals": split(settings.OWNER_PRINCIPALS),
+            "strategies": split(settings.OWNER_STRATEGIES),
+            "mattermost_user_ids": split(settings.OWNER_MATTERMOST_USER_IDS),
+        }
+    )
+
+
+async def ensure_owner() -> str | None:
+    """At start: create or update the install owner's record from settings (settings are the truth
+    for a single-owner install). Returns "created" / "updated" / "unchanged", or None (no owner)."""
+    owner = owner_from_settings()
+    if owner is None:
+        return None
+    current = await get_person(owner.person_id)
+    keys = ("display_name", "principals", "strategies", "mattermost_user_ids")
+    if current is not None and all(getattr(current, k) == getattr(owner, k) for k in keys):
+        return "unchanged"
+    return "created" if await save_person(owner) else "updated"
+
+
+_CONFINED = ("EXPERIMENT_RUNNER", "EXPERIMENT_PROMOTER", "ISSUE_FILER", "MONITORING", "RUN_READER", "WORKER_ALERT")
+
+
+def owner_config_problems() -> list[str]:
+    """Why the OWNER_* settings are unsafe ([] = fine): an owner login may not be a role principal, a
+    deterministic producer or an agent principal other than a chat principal (the owner's own chat)."""
+    from alt_agi.config import settings  # noqa: PLC0415
+    from alt_agi.config.roles import Role, role_registry  # noqa: PLC0415
+
+    if not settings.OWNER_PERSON_ID:
+        return []
+    reg = role_registry()
+    owner = settings.owner_principals
+    bad = owner & reg.names(Role.DETERMINISTIC_PRODUCER)
+    bad |= owner & (reg.names(Role.AGENT) - settings.agent_chat_principals)
+    for role in _CONFINED:
+        bad |= owner & reg.names(Role[role])
+    problems = [f"OWNER_PRINCIPALS {sorted(bad)} are agent, role or deterministic principals"] if bad else []
+    try:
+        owner_from_settings()
+    except ValueError as exc:
+        problems.append(f"OWNER_* settings do not form a valid person: {exc}")
+    return problems

@@ -77,6 +77,7 @@ nav:
     - Dashboard Integration: guides/dashboard-integration.md
     - Pipeline Setup: guides/pipeline-setup.md
     - Skill Development: guides/skill-development.md
+    - Your Own Install: guides/own-install.md
   - Reference:
     - Overview: reference/index.md
     - Configuration: reference/configuration.md

@@ -4,10 +4,22 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO = "rrbanda/alt-agi"
+DEFAULT_REPO = "rrbanda/alt-agi"
+
+
+def _repo(value: str) -> str:
+    """owner/name of the repository the engineer works on (each install's own alt-agi or fork)."""
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}", value):
+        msg = f"ENGINEER_REPO must be owner/name, got {value!r}"
+        raise ValueError(msg)
+    return value
+
+
+REPO = _repo(os.environ.get("ENGINEER_REPO", DEFAULT_REPO))
 CLONE_URL = f"https://github.com/{REPO}.git"
 API = "https://api.github.com"
 BRANCH_PREFIX = "agent/"
@@ -17,6 +29,7 @@ MAX_OPEN_AGENT_PRS = 2
 
 # name -> (default or None, secret, description). Secrets never carry a default.
 ENV_SPEC: dict[str, tuple[str | None, bool, str]] = {
+    "ENGINEER_REPO": (DEFAULT_REPO, False, "owner/name of this install's alt-agi repository (its own fork)"),
     "LLM_BASE_URL": (None, False, "OpenAI-compatible endpoint for Pi (written into models.json)"),
     "LLM_MODEL": (None, False, "model id served by LLM_BASE_URL"),
     "LLM_API_KEY": (None, True, "API key; models.json references the variable NAME, never the value"),

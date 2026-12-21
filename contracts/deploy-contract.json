@@ -413,6 +413,26 @@
       "source": "settings",
       "default": true
     },
+    "ALT_AGI_OWNER_DISPLAY_NAME": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_OWNER_MATTERMOST_USER_IDS": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_OWNER_PERSON_ID": {
+      "source": "settings",
+      "default": ""
+    },
+    "ALT_AGI_OWNER_PRINCIPALS": {
+      "source": "settings",
+      "default": "alt-ui,hermes-chat"
+    },
+    "ALT_AGI_OWNER_STRATEGIES": {
+      "source": "settings",
+      "default": ""
+    },
     "ALT_AGI_PIPELINE_API_TOKEN": {
       "source": "settings",
       "secret": true
