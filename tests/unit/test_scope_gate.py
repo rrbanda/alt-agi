@@ -117,7 +117,7 @@ def _git(cwd, *args):
 
 
 def _repo(tmp_path):
-    """A throwaway checkout of 'this repo': the real gate.json, a draft spec 0042, one commit on main."""
+    """A throwaway checkout of 'this repo': the real gate.json, an approved but unsigned spec 0042, one commit on main."""
     repo = tmp_path / "repo"
     (repo / "specs").mkdir(parents=True)
     (repo / "specs" / "gate.json").write_text(json.dumps(CONFIG))

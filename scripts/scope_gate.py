@@ -290,7 +290,11 @@ def tool_check_file(target: str) -> str | None:
     tier, ref = tier_for(branch)
     spec = find_spec(ref, root) if tier == "feature" else None
     approved = approval_problem(spec, root=root) if spec is not None else None
-    return tool_check(branch, str(path.relative_to(root)), spec, config, approved)
+    try:
+        rel = str(path.relative_to(root))
+    except ValueError:  # e.g. other letter case on a case-insensitive filesystem: refuse, never fail open
+        return f"cannot place {target} inside its checkout {root} (use the path exactly as on disk)"
+    return tool_check(branch, rel, spec, config, approved)
 
 
 def staged_change() -> Change:
