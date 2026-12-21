@@ -64,7 +64,7 @@ from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
 from alt_agi.api.copilot import router as copilot_router
-from alt_agi.api import agent_value, onboarding, persons, profiles, strategies
+from alt_agi.api import agent_value, onboarding, persons, profiles, signals, strategies
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL,
     TokenConfigError,
@@ -546,6 +546,7 @@ app.include_router(strategies.router)
 app.include_router(persons.router)
 app.include_router(onboarding.router)
 app.include_router(agent_value.router)
+app.include_router(signals.router)
 
 # MCP server (streamable HTTP) — the agent tier's only interface to alt-agi. The route
 # is always registered; McpEndpoint answers 404 unless settings.mcp_enabled (MCP_ENABLED,
