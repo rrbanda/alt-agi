@@ -46,6 +46,17 @@ environments and public rows. Every signal is grouped by a stable `key`, and eac
 
 These are counts, not a verdict.
 
+Agents read the same data with the MCP read tools, and each read is recorded in the run's
+evidence ledger, so a proposal can cite it:
+
+- `get_product_signals(window_days, include_full)` is compact by default: the top 10 groups per
+  signal, the 5 newest record ids each, and `groups_total`.
+- `list_product_proposals(status, limit)` returns each proposal's status, measure, citations,
+  `previously_rejected`, decision and outcome. Read it before proposing, so that a rejected idea
+  is not repeated without new evidence.
+
+The caller's token environments apply: a public-only principal sees only public rows.
+
 ## Proposals
 
 A proposal is an AdvisoryAnalysis with `analysis_kind=PRODUCT_PROPOSAL`, published and grounded

@@ -33,6 +33,7 @@ from tests.integration.test_data_integrity import _intel
 
 UI_TOK = "alt-ui-token-0123456789abcdef"
 PUBLIC_TOK = "public-only-token-0123456789abcdef"
+HERMES_PUBLIC_TOK = "hermes-public-token-0123456789abcdef"
 RUN = "agr_discovery0001"
 WHAT = "Read the Level 2 order book for a symbol"
 
@@ -43,8 +44,10 @@ def product_principals(monkeypatch, auth_on):  # noqa: F811
         *json.loads(TOKENS),
         {"name": "alt-ui", "token": UI_TOK, "scopes": ["write"], "environments": ["paper"]},
         {"name": "public-reader", "token": PUBLIC_TOK, "scopes": ["read"], "environments": ["public"]},
+        {"name": "hermes-public", "token": HERMES_PUBLIC_TOK, "scopes": ["write"], "environments": ["public"]},
     ]
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(tokens))
+    monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes,hermes-public")
     monkeypatch.setattr(settings, "COPILOT_PRINCIPALS", "alt-ui")
 
 
@@ -291,3 +294,42 @@ async def test_a_shipped_proposal_gets_an_outcome_verdict(client, db, monkeypatc
         await _gap(sess)
     clock["now"] = t0 + timedelta(days=10)
     assert (await _get(client, "prop-depth"))["outcome"] == depth["outcome"]
+
+
+async def test_signals_and_proposals_are_mcp_read_tools(client, db):  # noqa: F811
+    from alt_agi.agent_tier.evidence import ledger
+
+    await _activate(RUN)
+    async with mcp_session(HERMES_TOK) as sess:
+        gap = await _gap(sess)
+        await _publish(client, _proposal("prop-mcp", "Level 2 depth tool", [gap["gap_id"]], key=gap["key"]))
+        assert (await _decide(client, "prop-mcp", "reject", reason="costs money")).status_code == 200
+        read = await sess.call_tool("get_product_signals", {"window_days": 7})
+        assert not read.is_error, read.content
+        signals = read.structured_content
+        assert signals["evidence_id"].startswith("ev_")
+        group = signals["signals"]["capability_gaps"]["groups"][0]
+        assert group["key"] == gap["key"] and group["record_ids"] == [gap["gap_id"]]
+        assert signals["signals"]["capability_gaps"]["groups_total"] == 1  # compact by default
+        props = (await sess.call_tool("list_product_proposals", {"status": "REJECTED"})).structured_content
+        assert [p["proposal_id"] for p in props["proposals"]] == ["prop-mcp"]
+        assert props["proposals"][0]["decision_reason"] == "costs money" and props["evidence_id"].startswith("ev_")
+        full = (await sess.call_tool("get_product_signals", {"include_full": True})).structured_content
+        assert "groups_total" not in full["signals"]["capability_gaps"]
+    entries = await ledger().list_for_run(RUN)
+    tools = [e["tool"] for e in entries]
+    assert "get_product_signals" in tools and "list_product_proposals" in tools
+    cited = {e["evidence_id"] for e in entries}
+    assert signals["evidence_id"] in cited and props["evidence_id"] in cited
+
+    # a public-only agent principal: the paper gap and the paper proposal are not shown to it
+    await _activate("agr_discovery0002", skill="regime-review")
+    async with mcp_session(HERMES_PUBLIC_TOK) as pub:
+        public = (await pub.call_tool("get_product_signals", {})).structured_content
+        assert public["signals"]["capability_gaps"]["count"] == 0
+        none = (await pub.call_tool("list_product_proposals", {})).structured_content
+        assert none["count"] == 0 and none["evidence_id"].startswith("ev_")
+    assert {e["tool"] for e in await ledger().list_for_run("agr_discovery0002")} == {
+        "get_product_signals",
+        "list_product_proposals",
+    }
