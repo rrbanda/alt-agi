@@ -12,7 +12,7 @@ The design of record is spec 0001 (owner-approved).
 
 | Channel | Kind | Owner and bot | alt-agi principal | Chat | State |
 |---|---|---|---|---|---|
-| `#decisions` | notifying | `@chief`; cards from alt-infra's bridge and actuator | `chief` (read; spec 0003) | none | live: digest and cards; `@chief` planned |
+| `#decisions` | notifying | `@chief`; cards from alt-infra's bridge and actuator | `chief` (read; its own office run slot, spec 0009) | none | live: digest and cards; `@chief` planned |
 | `#trading` | channel | `@pm` (today: the single Hermes bot `analyst`) | `hermes`; chat `hermes-chat` | actions, writes approved in the thread | live |
 | `#research` | channel | `@analyst` | `hermes-public` (public data only) | none, post only | planned (alt-infra I1) |
 | `#pot-<label>` | private, one per pot | `@coach` | `hermes`; chat `hermes-chat` | actions plus journal | planned (alt-infra I3); pot reviews post to `#trading` until then |
@@ -46,6 +46,7 @@ Rules every channel follows (spec 0001, the workspace contract):
 | Roles, profiles, tools, jobs, deadlines, per-pot jobs | alt-agi | spec 0002 (this page) |
 | Pot cadence, pre-open check, pot `channel_id` (`PUT /v1/profiles/{id}/channel`, bridge only) | alt-agi | spec 0004 |
 | Briefing, deliverables, scorecards, `chief` / `holmesgpt` principals | alt-agi | spec 0003 |
+| Office run slot for `@chief`, subjects, `nothing_to_report`; chief / HolmesGPT on `/mcp` | alt-agi | spec 0009 |
 | Office skills (`chief-brief`, `chief-desk`, `staff-review`, `product-discovery`, `pot-preopen`) | alt-agi | spec 0007 |
 | Bots per role, `#research` / `#product` / `#desk`, sidebar, tokens, `CHANNEL_*` ids | alt-infra | I1 |
 | Deterministic brief fallback | alt-infra | I2 |
@@ -60,7 +61,7 @@ Rules every channel follows (spec 0001, the workspace contract):
 
 | Role | Channel | Principal | Owns |
 |---|---|---|---|
-| `chief` | #decisions | `chief`: an agent principal with read scope, added by spec 0003 (production `/mcp` admits agent principals only) | the front door; no skills yet (spec 0007) |
+| `chief` | #decisions | `chief`: its own class — a read-only principal (spec 0003) whose office skills run in alt-agi's office run slot, bound to it (spec 0009; production `/mcp` admits it) | the front door; no skills yet (spec 0007) |
 | `pm` | #trading | `hermes` (chat: `hermes-chat`) | session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation, the on-demand strategy skills and the strategy / operator copilots |
 | `analyst` | #research | `hermes-public` | premarket-check, regime-review, catalyst-review |
 | `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action; one job per pot |
@@ -72,10 +73,15 @@ The loader enforces these rules:
   one role.
 - Every tool is a real MCP tool.
 - Pot changes and journal entries (`CHAT_ONLY_TOOLS`) exist only on a role's chat servers.
-- A read-only role has no write tool, no chat write and no job.
+- A read-only role (`chief`) carries only `begin_run`, `end_run`, `report_no_op`,
+  `publish_advisory_analysis` and scheduled jobs (its office runs, spec 0009) — never another write
+  tool, chat writes or `report_capability_gap`.
+- A `subject` sits on chief schedule entries only (`{job, deadline, subject}`), required there and
+  unique within the role: the subject the job's office run passes to `begin_run`, so one office
+  skill can run (and be owed) twice a session.
 - Chat goes only through a role's own chat-slot principal (`chat: actions`, never the cron
   principal). The cron read server on Mattermost would record chat reads in an active cron run's
-  evidence ledger (alt-agi has one main slot) and break that run's grounding. Only `pm` and
+  evidence ledger (the main slot) and break that run's grounding. Only `pm` and
   `coach` (chat principal `hermes-chat`) chat for now. A chatting `chief` or `product` needs its own
   chat-slot principal first (a follow-up spec), so both are `chat: none`.
 - A role's workspace is a `${CHANNEL_<ROLE>}` placeholder, and no two roles share one.

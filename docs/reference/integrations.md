@@ -99,7 +99,7 @@ alt-ui reads most of its data from alt-backend's reader (`/api/v1/intelligence-e
 
 | Method | Path | Caller |
 |---|---|---|
-| POST | `/mcp` | Hermes (profiles `altagi` / `altagi-public`, and the office role profiles `chief` / `pm` / `analyst` / `coach` / `product`): the only way agents reach alt-agi |
+| POST | `/mcp` | Hermes (profiles `altagi` / `altagi-public`, and the office role profiles `chief` / `pm` / `analyst` / `coach` / `product`): the only way agents reach alt-agi; alt-infra's HolmesGPT (`get_ops_status`, `get_briefing` as sre only; spec 0009) |
 | GET | `/v1/profiles/reviews` | `hermes-cron-sync --roles` (token `ALT_AGI_CRON_SYNC_TOKEN`, a read principal with **no environments restriction** — a restricted one silently sees fewer pots): the advisory pots, to generate each pot's job and retry job |
 | POST | `/v1/ops/alerts/webhook` | Alertmanager (`monitoring` principal) |
 | GET | `/metrics` | Prometheus (`monitoring` principal) |

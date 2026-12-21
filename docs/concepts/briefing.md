@@ -112,34 +112,62 @@ environments (and the experiments they proposed) and findings from them or publi
 return the same data as the endpoints and are recorded in the caller's run evidence ledger like
 every read, so `chief-brief` and `staff-review` can cite their numbers. Compact by default: the
 briefing keeps only deliverables that are not on time (the summary counts all); the scorecards keep
-the headline numbers. The default Hermes profiles get the tools with the skills that use them
-(spec 0007).
+the headline numbers. The default profile's read servers (`altagi`, `altagi_chat`) and @chief's
+role profile carry both tools (spec 0009).
 
 ## Read principals
 
-- **`chief`** (`ALT_AGI_CHIEF_PRINCIPALS`): read-only across alt-agi. Every GET route and the pure
-  analytics POSTs; anything else → 403 `READ_ONLY_PRINCIPAL` whatever its token's scopes. Its token
-  holds exactly `["read"]`. It is **not** an agent principal: it starts no run, and its reads never
-  enter (or bind) a run's evidence ledger — an agent principal reading during another principal's
-  run would take that run's ledger. Production refuses a `chief` that is also an agent, role,
-  copilot or worker principal or a producer, or that holds more than read.
+- **`chief`** (`ALT_AGI_CHIEF_PRINCIPALS`): its own class, read-only across alt-agi. Every GET
+  route and the pure analytics POSTs; anything else → 403 `READ_ONLY_PRINCIPAL` whatever its
+  token's scopes — except `POST /v1/intelligence` inside its own office run (below). Its token holds
+  exactly `["read"]` and an `environments` list with exactly one account environment (`paper` or
+  `live`, optionally plus `public`). It is **not** an agent principal: its reads never enter (or
+  bind) a main or chat run's evidence ledger — only its own office run's. Production refuses a
+  `chief` that is also an agent, role, copilot or worker principal or a producer, that holds more
+  than read, or whose token has no / two account environments.
 - **`holmesgpt`** (`ALT_AGI_HOLMESGPT_PRINCIPALS`): a confined, read-only role principal for
   alt-infra's HolmesGPT (@sre). Allowed: `GET /v1/session/today`, `/v1/ops/freshness`,
   `/v1/ops/alerts`, `/v1/pipeline/status`, `/v1/agent/status` and `GET /v1/briefing` as `role=sre`
   (no decisions; any other role → 403). Everything else → 403 `ROLE_PRINCIPAL_FORBIDDEN`.
 - The run reader (`altinfra-bridge`) also reads `GET /v1/briefing`.
 
-**MCP.** `/mcp` admits agent principals only in production (`mcp_server/asgi.py`), so neither
-`chief` nor `holmesgpt` can connect there: @chief has no `/mcp` in production until spec 0009 gives
-it its own run slot and admission; both read the REST endpoints. Outside production they can
-connect, and tools that call REST behind `/mcp` use the caller's token: read tools work within the
-REST rules (HolmesGPT only its allowlist), publish / experiment tools get 403, and `begin_run` is
-refused (not an agent principal). Not every write tool goes through REST: `report_no_op` records a
-no-op in-process against the main slot's active run whoever calls, and is stopped only by its
-evidence check (the cited ids must come from that run's ledger, which @chief never writes to). So
-@chief's read-only guarantee over `/mcp` is "no REST write, no run of its own", not a per-tool
-refusal; spec 0009 should close it with the run slot.
+**MCP (spec 0009).** Production `/mcp` (`mcp_server/asgi.py`) admits agent principals, `chief`
+and `holmesgpt`.
+
+- **HolmesGPT** may call only `get_ops_status` and `get_briefing` (as `role=sre`): a server-side
+  per-principal allow-list (`mcp_server/core.py`) refuses every other tool, `calc` included, before
+  it runs. It never begins a run.
+- **@chief** begins its office skills (the chief role's `skills` in roles.yaml, spec 0007) with
+  `begin_run`, in alt-agi's **office run slot**, beside the main and chat slots. The run is bound
+  to the chief principal that began it (`requested_by`): only that principal's reads, `calc` refs
+  and writes resolve to it; another chief's reads are not recorded and its writes are refused. An
+  office run never blocks, and is never blocked by, a main or chat run.
+  - `begin_run` needs a trading day and a `subject` declared by a chief schedule entry
+    (`{job, deadline, subject}`) whose cron job runs the skill; a second verified run of the same
+    skill, subject and session is a `duplicate`. The run keeps the default strategy (no ALT-ORB-01
+    profile check) and takes the chief token's one account environment. Only a chief principal may
+    begin an office skill (never `start_run`, `POST /v1/agent/runs` or `AGENT_SCHEDULE`), and a
+    chief principal begins nothing else.
+  - Inside its run, chief's only write is its skill's AdvisoryAnalysis kind through
+    `POST /v1/intelligence` (`producer_run_id` = that run; provenance rules 1–7, grounding, run
+    scope and number checks as for agents; no findings, no escalation) or a justified
+    `report_no_op`. `report_capability_gap` is refused for chief; every other write stays 403.
+  - The no-op rule `nothing_to_report`: the run's own `get_briefing` read of the whole office
+    (`role` omitted or `chief`) for its session, payload kept, with no decision, no `missed` /
+    `late_in_progress` deliverable, `info.sre.alerts_firing == 0` and the kill switch allowing
+    trading. That is what a `[SILENT]` reply records.
+  - Office runs time out like harness runs, are swept at startup, show as `office_run` in
+    `/v1/agent/status` and count in `/v1/agent/value` and the chief scorecard.
+- **Everyone else fails closed:** holmesgpt, the run reader, role principals and any other
+  non-agent principal resolve to no run — write tools, `report_no_op`, `end_run`,
+  `report_capability_gap` and `calc` refs are refused and their reads are not recorded. Calls
+  without a principal (in-process, e.g. `/v1/agent/status`) and the anonymous test principal keep
+  the main slot.
+
+A chief job's deliverable is matched per job by (skill, subject, session): one office skill run
+twice a session (a brief and a wrap) is two deliverables; the row's own `subject` stays null.
 
 ## Rollback
 
 Read-only additions. Removing a principal from its setting (or not issuing its token) turns it off.
+Removing the chief / holmesgpt names from `/mcp` admission turns the office slot's MCP path off.
