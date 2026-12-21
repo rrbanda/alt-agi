@@ -297,8 +297,43 @@ def tool_check_file(target: str) -> str | None:
     return tool_check(branch, rel, spec, config, approved)
 
 
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+FETCH_HINT = "if you merged main, run `git fetch origin main` and commit again"
+
+
+def merge_of_main() -> tuple[str | None, str | None]:
+    """(base, None) while a merge of main is in progress (spec 0010): the base `range_change` will use
+    once the merge is committed. (None, why) when a merge is in progress but judged against HEAD for a
+    reason a fetch may fix; (None, None) otherwise — no merge, an empty or unusable MERGE_HEAD, or no
+    merge base (fail closed: the diff against HEAD)."""
+    path = git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD").strip()
+    if not path or not Path(path).is_file():
+        return None, None
+    ids = Path(path).read_text().split()
+    heads = [git("rev-parse", "--verify", "--quiet", f"{i}^{{commit}}").strip() for i in ids]
+    if not heads or not all(_SHA.fullmatch(h) for h in heads):
+        return None, None
+    main = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}").strip()
+    if not _SHA.fullmatch(main):
+        return None, "origin/main is missing"
+    for given, sha in zip(ids, heads, strict=True):
+        is_ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", sha, main], cwd=ROOT,
+                                     capture_output=True, check=False).returncode == 0  # fmt: skip
+        if not is_ancestor:
+            return None, f"`{given[:9]}` is not in origin/main as this clone last fetched it (`{main[:9]}`)"
+    # Unrelated histories (the branch shares no commit with main): the diff against HEAD. With the merge
+    # heads included the base would be main's own commit, so check the branch alone first.
+    if not _SHA.fullmatch(git("merge-base", "refs/remotes/origin/main", "HEAD").strip()):
+        return None, None
+    base = git("merge-base", "refs/remotes/origin/main", "HEAD", *heads).strip()
+    return (base, None) if _SHA.fullmatch(base) else (None, None)
+
+
 def staged_change() -> Change:
-    return _numstat(["diff", "--cached", "--numstat"])
+    """The staged change: against HEAD, or during a merge of main against the base `--range origin/main`
+    judges once it is committed (so main's own changes are not counted as this branch's)."""
+    base, _ = merge_of_main()
+    return _numstat(["diff", "--cached", "--numstat", *([base] if base else [])])
 
 
 def range_change(base: str) -> Change:
@@ -347,7 +382,9 @@ def main(argv: list[str] | None = None) -> int:
     tier, ref = tier_for(branch)
     spec = find_spec(ref) if tier == "feature" else None
     change = staged_change() if args.staged else range_change(args.range)
-    staged = set(change.files) if args.staged else set()
+    # The approval reads the files staged against HEAD, never the merge-mode set: on a spec branch the
+    # signed spec differs from main, so it is always in that set (spec 0010).
+    staged = set(_numstat(["diff", "--cached", "--numstat"]).files) if args.staged else set()
     approved = approval_problem(spec, staged) if spec is not None else None
     signers_text = SIGNERS.read_text() if SIGNERS.is_file() else ""
     if first_key_only(change, signers_text):
@@ -358,7 +395,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         problems = push_problems(branch, change, spec, approved, config)
     if problems:
-        print("scope gate: blocked\n  - " + "\n  - ".join(problems) + f"\n{NEXT_STEP}", file=sys.stderr)
+        _, why = merge_of_main() if args.staged else (None, None)
+        hint = f"\nthe merge is judged against HEAD because {why}; {FETCH_HINT}." if why else ""
+        print("scope gate: blocked\n  - " + "\n  - ".join(problems) + f"{hint}\n{NEXT_STEP}", file=sys.stderr)
         return 1
     print(f"scope gate: ok ({tier}{' ' + ref if ref else ''}, {len(change.files)} files)")
     return 0
