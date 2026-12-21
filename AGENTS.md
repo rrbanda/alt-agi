@@ -1020,7 +1020,8 @@ Full design: `docs/concepts/discovery-signals.md` (spec 0005). **Capability gaps
 run's own evidence ids (else refused), ≤ 10 per run, any skill (read-only runs too) — stores a row in
 `agent_capability_gaps` (migration 24), grouped by the normalised `what` hash. It changes nothing else.
 Hermes carries it on `altagi_write` (cron) and the trusted `altagi_chat_journal` (chat; no approval prompt,
-works inside a chat-action run only). Rows of eval replays (gaps, tool failures, runs) are never signals.
+works inside a chat-action run only). Eval replays cannot report gaps (refused, nothing stored); their tool
+failures and runs are never signals.
 **Signals:** `GET /v1/product/signals?window_days` (read; token environments honoured) groups, with counts
 and record ids: `capability_gaps`, `tool_failures` (non-refusal MCP failures), `refusals` (MCP failures
 alt-agi's REST layer refused, HTTP 4xx, by code), `unverified_runs` (not chat, not eval), `approval_health`
@@ -1031,7 +1032,8 @@ return the same data, recorded in the run's evidence ledger like every read. **P
 `analysis_kind=PRODUCT_PROPOSAL` carrying `product_proposal {title, problem, proposed_change,
 success_measure {signal, key?, window_days 7–45}, signal_record_ids, grounded_in}` (no skill publishes it
 yet: the product-discovery skill is a later spec). `services/proposals.py` fills `product_proposals` lazily on
-every read, under one lock (runtime slot): `UNGROUNDED` when a cited id names no stored signal record or the
+every read, under one lock (runtime slot): `UNGROUNDED` when a cited id names no stored signal record in the
+proposal's environment or public, or the
 measure's signal had no occurrence in the window before the proposal (counted in the proposal's environment);
 deduplicated by sha256 of (signal, key, normalised title) within the same environment only — a repeat is
 `DUPLICATE` (the original's `occurrences` = 1 + its stored duplicates), a repeat of a `REJECTED` idea carries

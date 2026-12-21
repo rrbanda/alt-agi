@@ -25,7 +25,8 @@ The rules are the same as for every agent write:
 - a run may report at most 10 gaps;
 - in chat, the tool is on the trusted `altagi_chat_journal` server, so there is no approval prompt.
   It works only inside a `chat-action` run, because it needs an active run;
-- gaps and tool failures from evaluation replays are never counted as signals;
+- an evaluation replay cannot report a gap: the call is refused and nothing is stored. Tool
+  failures and runs from evaluation replays are never counted as signals;
 - each gap is a row in `agent_capability_gaps` (migration 24) with the run, skill, environment
   and session. The same gap reported in other words (case, punctuation and dates normalised)
   gets the same group key.
@@ -85,8 +86,9 @@ It does this on every read, oldest first:
   success measure's signal must have occurred in the `window_days` before the proposal (the
   `baseline`). If either check fails, the proposal is `UNGROUNDED`, and `problems` says why. An
   ungrounded proposal cannot be decided.
-- **Environment.** The baseline and the outcome counts include only the proposal's own
-  environment and public rows. Deduplication compares proposals within the same environment
+- **Environment.** The cited-record check, the baseline and the outcome counts include only the
+  proposal's own environment and public rows. A public proposal citing a paper id is
+  `UNGROUNDED`. Deduplication compares proposals within the same environment
   only, so a public reader never sees a paper proposal's id or rejection reason.
 - **Deduplication.** Proposals are compared by the sha256 of (signal, key, normalised title).
   - A repeat of a live idea is a `DUPLICATE` (`duplicate_of`). The original's `occurrences`

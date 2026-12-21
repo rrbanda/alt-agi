@@ -412,16 +412,30 @@ async def test_dedupe_and_counts_stay_in_the_proposal_environment(client, db):  
     assert seen["status"] == "OPEN" and seen["duplicate_of"] is None and seen["previously_rejected"] is None
     assert seen["baseline"] == 1  # the public gap only, not the paper one
     assert (await _get(client, "p-paper"))["occurrences"] == 1
+    # a public proposal whose measure has public occurrences but which cites a paper record id
+    other = "Read order-book depth"
+    await _publish(client, _proposal("p-pub-cites-paper", other, [paper_gap["gap_id"]], key=public_gap["key"],
+                                     public=True))  # fmt: skip
+    cites_paper = await _get(client, "p-pub-cites-paper", PUBLIC_TOK)
+    assert cites_paper["status"] == "UNGROUNDED" and cites_paper["baseline"] == 1
+    assert cites_paper["problems"] == [
+        f"signal_record_ids {[paper_gap['gap_id']]} name no stored signal record in 'public' or public"
+    ]
 
 
 async def test_eval_replays_are_not_signals(client, db):  # noqa: F811
     await _activate_in("agr_evalrun0001", "paper", trigger="eval")
     async with mcp_session(HERMES_TOK) as sess:
-        await _gap(sess)
+        ev = await _evidence(sess)
+        refused = await sess.call_tool("report_capability_gap", {"what": WHAT, "why": "w", "evidence_ids": [ev]})
+        assert refused.is_error and "eval runs don't report capability gaps" in refused.content[0].text
         assert (await sess.call_tool("calc", {"expression": "import os"})).is_error
         assert (await sess.call_tool("get_snapshot", {"snapshot_id": "nope-1"})).is_error
     s = await _signals(client)
     assert s["capability_gaps"]["count"] == 0 and s["tool_failures"]["count"] == 0 and s["refusals"]["count"] == 0
+    # nothing was stored: no gap row can resurface once the eval run row itself is purged
+    stored = await db.run_async(lambda: db._db.execute("SELECT COUNT(*) FROM agent_capability_gaps").fetchone()[0])
+    assert stored == 0
 
 
 async def test_concurrent_reads_record_and_count_a_duplicate_once(client, db):  # noqa: F811
