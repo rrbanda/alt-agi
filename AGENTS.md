@@ -71,7 +71,8 @@ alt_agi/
 │                      # modules use accessors (runner.state(), service.state(), events.bus(), ...), no globals
 ├── scheduler/         # ONE asyncio loop for every background job: core.py (Interval / DailyAtET triggers,
 │                      # Retry, groups, idempotency keys, one run in flight per job), jobs.py (the job table:
-│                      # backup, purge, ops.freshness_monitor, profile.checks, pipeline.poll, agent group)
+│                      # backup, purge, ops.freshness_monitor, profile.pre_open_checks, profile.checks,
+│                      # pipeline.poll, agent group)
 ├── events.py          # In-memory SSE event bus — 100 subscribers max, 100-event queues, 50-event replay ring
 ├── market_calendar.py # NYSE holidays + early closes (algorithmic): is_trading_day, next/previous_trading_day,
 │                      # session_date_et, session_close_et, monthly_opex_date, is_quarterly_expiration_month
@@ -394,7 +395,9 @@ constant time against every configured digest. `required_scope(method, path)`:
 
 - **read** — every GET/HEAD/OPTIONS, `POST /v1/analytics/*` (pure computations) and
   `POST /v1/ops/alerts/worker` (read at the policy layer; the endpoint requires a
-  `WORKER_ALERT_PRINCIPALS` name — 403 `PRINCIPAL_NOT_ALLOWED` otherwise).
+  `WORKER_ALERT_PRINCIPALS` name — 403 `PRINCIPAL_NOT_ALLOWED` otherwise), and
+  `PUT /v1/profiles/{id}/channel` (read at the policy layer; the endpoint requires a
+  `RUN_READER_PRINCIPALS` name — the alt-infra bridge — 403 `PRINCIPAL_NOT_ALLOWED` otherwise, admins included).
 - **admin** — `POST /v1/db/{purge,checkpoint,backup}`, `/v1/pipeline/trigger`, `/v1/risk/{halt,reinstate}`,
   `POST /v1/agent/runs`, `/v1/quarantine/*`, `/v1/import/*`, `POST /v1/agent/findings/{id}/review`,
   `POST /v1/experiments/{id}/promotion`; GET `/v1/audit/*` and `/v1/db/backups`. Every admin request
@@ -473,7 +476,7 @@ constant time against every configured digest. `required_scope(method, path)`:
 | `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
 | `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
 | `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
-| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+` |
+| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+`; PUT `/v1/profiles/[^/]+/channel` |
 <!-- END GENERATED: roles -->
 
 ### Environment access
@@ -983,7 +986,14 @@ halts, macro prints — through the `/v1/market-data` providers; a failed fetch 
 The 16:05 ET job `profile.checks` publishes one deterministic `ProfileCheck` per advisory profile
 (`analytics/profile_check.py`, rules in `profile_rules_trading.py` / `profile_rules_portfolio.py`,
 idea checks in `profile_ideas.py`); a same-day re-run with changed inputs supersedes;
-`POST /v1/profiles/{id}/check` (admin) runs it now. Agents read it with the MCP tool `get_profile`;
+`POST /v1/profiles/{id}/check` (admin) runs it now. **Cadence by template** (`contracts/profile.py::Cadence`,
+required on every template; default = the behaviour before cadences): the 08:45 ET job
+`profile.pre_open_checks` publishes the pre-open check of intraday pots (day_trader, futures_day_trader);
+on trading pots a holdings / idea change re-checks the pot and the change card carries the result
+(`check` diff line, before → now); `get_pot_reviews` lists per pot `cadence`, `due_by_cadence`
+(pre_open / daily / weekly / monthly / quarterly) and `channel_id`, which only the alt-infra bridge
+(`RUN_READER_PRINCIPALS`) records with `PUT /v1/profiles/{id}/channel` (read scope + named check;
+admins 403; stored on the profile document). Agents read the check with the MCP tool `get_profile`;
 `profile-review` explains it (a clean check is a justified `report_no_op`) and `profile-copilot`
 answers a person's question (`POST /v1/copilot/requests` `mode=profile`). An advisory run reads only
 its own strategy (an advisor's household members too). alt-agi holds no broker credentials.
@@ -1013,7 +1023,7 @@ MCP `get_strategy`. Information, never a recommendation.
 | `PIPELINE_ENABLED=false` (default) | no deterministic records | consumers fail open |
 | `PIPELINE_ENABLED=true` | deterministic pipeline (decision of record) | 08:00–09:28 premarket jobs, 09:35–10:00 import + chain, 5-min halt re-checks to the close |
 | `AGENT_URL` set (required in production) | + agent tier, off the order path | 16:15–16:40 schedule; on demand via `POST /v1/agent/runs` and `POST /v1/copilot/requests` |
-| always (non-`:memory:` DB) | backup 16:30, purge 16:45, freshness monitor every 60 s, advisory-profile checks 16:05 | |
+| always (non-`:memory:` DB) | backup 16:30, purge 16:45, freshness monitor every 60 s, advisory-profile checks 16:05 (pre-open checks of intraday pots 08:45) | |
 
 ---
 
@@ -1203,7 +1213,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 
 <!-- BEGIN GENERATED: endpoints -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-122 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
+123 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
 
 | Method | Path | Scope | Roles | Summary |
 |---|---|---|---|---|
@@ -1307,6 +1317,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 | GET | `/v1/profiles/templates` | read |  | The persona templates a profile starts from, with example rules. |
 | GET | `/v1/profiles/{strategy_id}` | read |  | The profile and, for an advisory profile, that session's ProfileCheck (when the caller may read it). |
 | PUT | `/v1/profiles/{strategy_id}` | write |  | Create or replace an advisory profile from a template and its rules (201-like ``created``). |
+| PUT | `/v1/profiles/{strategy_id}/channel` | read | run-reader | Record an advisory pot's chat channel (the alt-infra bridge only: RUN_READER_PRINCIPALS; anyone else, admins included, 403). |
 | POST | `/v1/profiles/{strategy_id}/check` | admin |  | Run this advisory profile's check now (admin). |
 | GET | `/v1/quarantine/log` | read |  | List all quarantined records for audit. |
 | POST | `/v1/quarantine/snapshots/{snapshot_id}` | admin |  | Reclassify a snapshot as QUARANTINED_FIXTURE with an auditable reason. |
