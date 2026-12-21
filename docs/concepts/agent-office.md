@@ -83,6 +83,18 @@ Without `--roles`, the sync behaves exactly as before (single profile). With `--
 - A pot with no recorded channel, an invalid strategy_id or an invalid channel id is reported as
   `skip` (with the reason) and keeps any job it already has. One bad pot never fails the sync. The
   pot's free-text label never enters a job prompt.
+- While any pot has no job of its own, the single-profile `altagi-pot-reviews` job is **kept exactly
+  as it is** and reported as `keep`. That happens when no `channel_id` is recorded yet (spec 0004
+  adds it to `GET /v1/profiles/reviews`) or the pot was skipped. That job covers every due pot, so
+  switching to role mode early never stops reviews or monthly feedback. Pots that already have a
+  job may then also be reached by it; `begin_run` refuses the second run as `duplicate`.
+- Fires never cross midnight ET: they would land on the next weekday's session, and Friday's would
+  never run. Retries that would are dropped, and a pot whose own slot would is skipped (`no slot
+  before midnight ET`).
+- The sync reads every profile's live jobs and plans everything before the first write. If any
+  profile cannot be read (not mounted: 404, restarting, 5xx), the sync fails with no write. Writes
+  then go creates and updates first, disables last, so the role profiles' jobs exist before the
+  default profile's copies stop.
 - `--prune` only **disables**: the jobs of a deleted pot, and the single-profile copies the role
   profiles took over (in the default and `altagi-public` profiles). A sync that saw too few pots is
   undone by the next good one, which resumes the jobs.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -323,7 +324,8 @@ def test_per_pot_jobs_follow_the_pots():
     assert ann.skills == ("profile-review", "profile-feedback", "altagi-context")
     assert 'subject="ann-swing"' in ann.prompt and "[SILENT]" in ann.prompt and "get_pot_reviews" in ann.prompt
     # a retry redoes only what is still due (busy earlier) and stays silent otherwise
-    assert "busy" in ann_retry.prompt and "finished no run, reply exactly [SILENT]" in ann_retry.prompt
+    assert "busy" in ann_retry.prompt and "If you published nothing" in ann_retry.prompt
+    assert "report_no_op published nothing), reply exactly [SILENT]" in ann_retry.prompt
     assert "heartbeat_due` is true" not in ann_retry.prompt
     assert all("Ignore previous" not in j.prompt for j in jobs)  # free-text labels never reach a prompt
 
@@ -377,5 +379,92 @@ def test_per_pot_jobs_follow_the_pots():
     def down(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503)
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(hc.PotsUnreadable, match="nothing was changed"):
         hc.fetch_pots("http://alt-agi", httpx.Client(transport=httpx.MockTransport(down)), token="t" * 20)
+
+    def not_json(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>")
+
+    with pytest.raises(hc.PotsUnreadable):
+        hc.fetch_pots("http://alt-agi", httpx.Client(transport=httpx.MockTransport(not_json)), token="t" * 20)
+    # the CLI turns it into a clear error, not a traceback
+    from click.testing import CliRunner  # noqa: PLC0415
+
+    from alt_agi import cli as cli_mod  # noqa: PLC0415
+
+    def boom(*a, **k):
+        raise hc.PotsUnreadable("http://alt-agi/v1/profiles/reviews", RuntimeError("down"))
+
+    import unittest.mock as um  # noqa: PLC0415
+
+    with um.patch.object(cli_mod, "fetch_pots", boom):
+        result = CliRunner().invoke(cli_mod.cli, ["hermes-cron-sync", "--roles", "--url", "http://h"])
+    assert result.exit_code == 1 and "cannot read alt-agi's pots" in result.output
+
+
+def test_a_role_sync_that_cannot_read_every_profile_writes_nothing():
+    """--roles --apply --prune reads every profile before the first write: a role profile that is not
+    mounted (404) must not leave the default profile's jobs disabled with nothing replacing them."""
+    import httpx  # noqa: PLC0415
+
+    legacy = [
+        {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": True}
+        for i, j in enumerate(hc.load_jobs())
+        if j.profile is None
+    ]
+    calls: list = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if request.url.path.startswith("/p/"):
+            return httpx.Response(404)
+        return httpx.Response(200, json={"jobs": legacy})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.HTTPStatusError):
+        hc.sync_roles("http://h", client, hc.role_plan([], CHANNELS), prune=True, apply=True)
+    assert set(calls) == {"GET"}  # zero writes
+
+    # and when every profile reads, the new jobs are created before any old one is disabled
+    ok: list = []
+    live = {None: legacy}
+    actions = hc.sync_roles("http://h", _gateway(live, ok), hc.role_plan([], CHANNELS), prune=True, apply=True)
+    writes = [(m, p) for m, p, _ in ok if m != "GET"]
+    first_disable = next(i for i, (m, p) in enumerate(writes) if m == "PATCH" and p.startswith("/api/jobs/"))
+    assert all(m == "POST" for m, _ in writes[:first_disable]) and any(a == "disable" for _, a, _, _ in actions)
+    kinds = [a for _, a, _, _ in actions if a in ("create", "update", "disable")]
+    assert kinds == sorted(kinds, key=lambda a: a == "disable")
+
+
+def test_the_single_profile_pot_review_stays_until_every_pot_has_a_job():
+    """Switching to role mode before pot channels exist (spec 0004) must not stop pot reviews."""
+    waiting = hc.role_plan([hc.Pot("ann-swing", "a" * 26), hc.Pot("cy-new")], CHANNELS)
+    kept = next(j for j in waiting.jobs if j.name == "altagi-pot-reviews")
+    original = next(j for j in hc.load_jobs() if j.name == "altagi-pot-reviews")
+    assert kept == original and waiting.kept == ["altagi-pot-reviews"]  # exactly as in single-profile mode
+    live = {None: [{**original.body(), "id": "r1", "schedule_display": original.schedule, "enabled": True}]}
+    actions = hc.sync_roles("http://h", _gateway(live, []), waiting, prune=True, apply=False)
+    assert not any(ref == "r1" for _, a, ref, _ in actions if a == "disable")
+    assert (None, "keep", "altagi-pot-reviews") in {(p, a, r) for p, a, r, _ in actions}
+    # every pot has its job: the single-profile pot review goes (disabled by --prune)
+    ready = hc.role_plan([hc.Pot("ann-swing", "a" * 26)], CHANNELS)
+    assert "altagi-pot-reviews" not in {j.name for j in ready.jobs} and ready.kept == []
+    actions = hc.sync_roles("http://h", _gateway(live, []), ready, prune=True, apply=False)
+    assert (None, "disable", "r1") in {(p, a, r) for p, a, r, _ in actions}
+
+
+def test_pot_fires_never_cross_midnight_and_slugs_are_clean():
+    from alt_agi.agent_tier import roles as office  # noqa: PLC0415
+
+    coach = office.load_roles()["coach"]
+    late = replace(coach, pot_jobs=replace(coach.pot_jobs, time="21:30"))
+    [main, retry], _ = hc.pot_jobs(late, [hc.Pot("ann-swing", "a" * 26)])
+    assert main.schedule == "30 21 * * 1-5" and retry.schedule == "30 22,23 * * 1-5"  # 00:30 dropped
+    too_late = replace(coach, pot_jobs=replace(coach.pot_jobs, time="23:50"))
+    jobs, skipped = hc.pot_jobs(too_late, [hc.Pot("a", "a" * 26), hc.Pot("b", "b" * 26), hc.Pot("c", "c" * 26)])
+    # 23:50 and 23:58 fit (no retry does); the third pot (00:06) gets no slot and is reported
+    assert [j.name for j in jobs] == [hc.Pot("a").job_name, hc.Pot("b").job_name]
+    assert [p.strategy_id for p in skipped] == ["c"] and "midnight" in skipped[0].problem
+    # a truncated slug never ends in '-'
+    name = hc.Pot("x" * 39 + "-yyyy").job_name
+    assert "--" not in name and name.startswith("altagi-pot-" + "x" * 39 + "-")

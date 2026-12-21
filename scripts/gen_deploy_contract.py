@@ -242,6 +242,10 @@ def hermes_roles() -> dict[str, Any]:
             "added by spec 0003 — until then the chief profile cannot connect in production",
             "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product "
             "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
+            "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile "
+            "= no write) and creates before it disables; mount the role profiles first. "
+            "altagi-pot-reviews is kept as is while any pot has no job of its own (no channel_id "
+            "recorded yet, spec 0004); per-pot fires never cross midnight ET",
         },
     }
 

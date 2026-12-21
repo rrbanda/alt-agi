@@ -160,6 +160,20 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
 
     with pytest.raises(office.RoleFileError, match="chat-slot principal"):
         office.load_roles(_variant(tmp_path, cron_principal_chats))
+    # nor another role's cron principal, nor any principal outside the chat-slot set
+    for principal in ("hermes-public", "chief", "someone-else"):
+
+        def other(r, p=principal):
+            r["coach"]["chat_servers"]["principal"] = p
+
+        with pytest.raises(office.RoleFileError, match="chat-slot principal"):
+            office.load_roles(_variant(tmp_path, other))
+    # the office's chat-slot principals are alt-agi's own (ALT_AGI_AGENT_CHAT_PRINCIPALS default)
+    from alt_agi.config import Settings  # noqa: PLC0415
+
+    default = Settings.model_fields["AGENT_CHAT_PRINCIPALS"].default
+    chat_principals = office.load_document()["office"]["chat_principals"]
+    assert set(chat_principals) <= {p.strip() for p in default.split(",")}
 
     def chief_writes(r):
         r["chief"]["tools"]["write"] = ["publish_advisory_analysis"]

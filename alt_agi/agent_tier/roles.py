@@ -35,6 +35,8 @@ CHAT_MODES = ("none", "actions")
 WORKSPACE = re.compile(r"^\$\{(CHANNEL_[A-Z0-9_]+)\}$")
 DEADLINE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_TOOLS = ("begin_run", "end_run")
+# alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS default); roles.yaml office.chat_principals
+DEFAULT_CHAT_PRINCIPALS: tuple[str, ...] = ("hermes-chat",)
 # A person's pot changes and journal entries: chat servers only (mirrors mcp_server.CHAT_ONLY_TOOLS,
 # checked by tests/unit/test_roles.py).
 CHAT_ONLY_TOOLS = frozenset(
@@ -249,7 +251,9 @@ def load_roles(
     ``jobs`` every one must belong to exactly one role (and no role may own an unknown one)."""
     doc = load_document(path)
     roles = {str(n): _role(str(n), raw) for n, raw in doc["roles"].items()}
-    validate(roles, tool_names=tool_names)
+    office = doc.get("office") or {}
+    chat_principals = _strs(office.get("chat_principals"), "office.chat_principals") or DEFAULT_CHAT_PRINCIPALS
+    validate(roles, tool_names=tool_names, chat_principals=chat_principals)
     if skills is not None or jobs is not None:
         check_ownership(roles, skills=skills, jobs=jobs)
     return roles
@@ -266,8 +270,6 @@ def _check_shape(role: OfficeRole) -> None:
         _fail(f"{where}: chat must be one of {CHAT_MODES}")
     if (role.chat == "actions") != (role.chat_servers is not None):
         _fail(f"{where}: chat_servers is required exactly when chat is `actions`")
-    if role.chat_servers is not None and role.chat_servers.principal == role.principal:
-        _fail(f"{where}: chat needs its own chat-slot principal, not the cron principal")
     if role.read_only and (role.write_tools or role.chat_servers is not None or role.schedule):
         _fail(f"{where}: a read-only role has no write tools, chat writes or jobs")
 
@@ -285,13 +287,29 @@ def _check_tools(role: OfficeRole, known_tools: frozenset[str] | None) -> None:
         _fail(f"{where}: unknown MCP tools {sorted(unknown)}")
 
 
-def validate(roles: dict[str, OfficeRole], *, tool_names: Iterable[str] | None = None) -> None:
+def _check_chat_principals(roles: dict[str, OfficeRole], chat_principals: frozenset[str]) -> None:
+    """Chat only through a chat-slot principal (``office.chat_principals``, mirrored in
+    ALT_AGI_AGENT_CHAT_PRINCIPALS): never any role's cron principal, never e.g. ``hermes-public``."""
+    cron = {r.principal for r in roles.values()}
+    for role in roles.values():
+        principal = role.chat_servers.principal if role.chat_servers else None
+        if principal is not None and (principal in cron or principal not in chat_principals):
+            _fail(f"role {role.name!r}: chat needs a chat-slot principal {sorted(chat_principals)}, not {principal!r}")
+
+
+def validate(
+    roles: dict[str, OfficeRole],
+    *,
+    tool_names: Iterable[str] | None = None,
+    chat_principals: Iterable[str] = DEFAULT_CHAT_PRINCIPALS,
+) -> None:
     if set(roles) != set(ROLE_NAMES):
         _fail(f"roles must be {list(ROLE_NAMES)}, got {list(roles)}")
     known = frozenset(tool_names) if tool_names is not None else None
     for role in roles.values():
         _check_shape(role)
         _check_tools(role, known)
+    _check_chat_principals(roles, frozenset(chat_principals))
     workspaces = Counter(r.workspace for r in roles.values())
     if shared := [w for w, n in workspaces.items() if n > 1]:
         _fail(f"workspaces shared by several roles {shared}")

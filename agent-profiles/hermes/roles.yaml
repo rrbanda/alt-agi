@@ -33,6 +33,9 @@
 office:
   timezone: America/New_York
   base_profile: altagi/config.yaml  # hardening (model, disabled toolsets, memory, terminal) shared by every role
+  # alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS): the only principals a role's chat
+  # servers may use — never a role's cron principal, never the public one
+  chat_principals: [hermes-chat]
 
 roles:
   chief:
