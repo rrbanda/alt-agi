@@ -41,11 +41,14 @@ def test_production_principals_hold_the_expected_roles():
     assert reg.confined_roles_of("experiment-runner") == {"experiment-runner"}
     assert reg.confined_roles_of("monitoring") == {"monitoring"}
     assert reg.confined_names() == {
-        "experiment-runner", "experiment-promoter", "issue-filer", "monitoring", "altinfra-bridge"
+        "experiment-runner", "experiment-promoter", "issue-filer", "monitoring", "altinfra-bridge", "holmesgpt"
     }
     assert reg.confined_roles_of("altinfra-bridge") == {"run-reader"}
-    tokens = [SimpleNamespace(name=n, scopes=frozenset({"read" if n == "altinfra-bridge" else "write"}))
-              for n in reg.confined_names()]
+    assert reg.confined_roles_of("holmesgpt") == {"holmesgpt"}
+    assert reg.roles_of("chief") == {Role.CHIEF} and reg.confined_roles_of("chief") == frozenset()
+    readers = ("altinfra-bridge", "holmesgpt", "chief")
+    tokens = [SimpleNamespace(name=n, scopes=frozenset({"read" if n in readers else "write"}))
+              for n in (*reg.confined_names(), "chief")]
     assert reg.problems(tokens) == []
 
 

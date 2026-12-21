@@ -16,10 +16,13 @@ splits), so runtime overrides take effect immediately and nothing caches a stale
     issue-filer                 ISSUE_FILER_PRINCIPALS            confined role
     monitoring                  MONITORING_PRINCIPALS             confined role
     run-reader                  RUN_READER_PRINCIPALS             confined role (read scope)
+    holmesgpt                   HOLMESGPT_PRINCIPALS              confined role (read scope, ops facts)
+    chief                       CHIEF_PRINCIPALS                  read-only everywhere (no write ever)
 
 Confined roles are dedicated identities limited to their own endpoints
-(``api.auth.ROLE_ALLOWLISTS``). :meth:`RoleRegistry.problems` holds every startup
-role-conflict rule.
+(``api.auth.ROLE_ALLOWLISTS``). ``chief`` is not confined to a list — it reads everything — but
+it never writes (``api.auth.enforce_read_only``). :meth:`RoleRegistry.problems` holds every
+startup role-conflict rule.
 """
 
 from __future__ import annotations
@@ -48,6 +51,8 @@ class Role(StrEnum):
     ISSUE_FILER = "issue-filer"
     MONITORING = "monitoring"
     RUN_READER = "run-reader"
+    HOLMESGPT = "holmesgpt"
+    CHIEF = "chief"
 
 
 ROLE_SETTINGS: Mapping[Role, str] = {
@@ -62,14 +67,23 @@ ROLE_SETTINGS: Mapping[Role, str] = {
     Role.ISSUE_FILER: "ISSUE_FILER_PRINCIPALS",
     Role.MONITORING: "MONITORING_PRINCIPALS",
     Role.RUN_READER: "RUN_READER_PRINCIPALS",
+    Role.HOLMESGPT: "HOLMESGPT_PRINCIPALS",
+    Role.CHIEF: "CHIEF_PRINCIPALS",
 }
 
 # Dedicated identities confined to their role's endpoints (api.auth.ROLE_ALLOWLISTS keys).
 CONFINED_ROLES: frozenset[Role] = frozenset(
-    {Role.EXPERIMENT_RUNNER, Role.EXPERIMENT_PROMOTER, Role.ISSUE_FILER, Role.MONITORING, Role.RUN_READER}
+    {
+        Role.EXPERIMENT_RUNNER,
+        Role.EXPERIMENT_PROMOTER,
+        Role.ISSUE_FILER,
+        Role.MONITORING,
+        Role.RUN_READER,
+        Role.HOLMESGPT,
+    }
 )
 # Confined roles that only read: their tokens hold exactly the read scope (the others: write).
-READ_ONLY_ROLES: frozenset[Role] = frozenset({Role.RUN_READER})
+READ_ONLY_ROLES: frozenset[Role] = frozenset({Role.RUN_READER, Role.HOLMESGPT})
 
 # Snapshot-producer roles whose list never grants the built-in test / legacy principals by
 # itself: anonymous-test counts only when auth is off and legacy-api-token only when
@@ -177,8 +191,34 @@ class RoleRegistry:
         if bad_scopes:
             problems.append(
                 f"role principal(s) {bad_scopes} must hold exactly their role's scope in ALT_AGI_API_TOKENS "
-                "(write; read for ALT_AGI_RUN_READER_PRINCIPALS; never admin)"
+                "(write; read for ALT_AGI_RUN_READER_PRINCIPALS / ALT_AGI_HOLMESGPT_PRINCIPALS; never admin)"
             )
+        return problems + self._office_problems(tokens)
+
+    def _office_problems(self, tokens: Iterable[TokenLike]) -> list[str]:
+        """The agent office's read principals (spec 0003): @chief reads everything and writes
+        nothing — never an agent (it would start / write runs), a producer, a copilot / worker
+        sender or a role principal, and its token holds exactly ``read``; HolmesGPT is a confined
+        read-only role, never an agent or deterministic producer."""
+        m = self.members
+        chief = m[Role.CHIEF]
+        writers = (
+            m[Role.AGENT]
+            | m[Role.DETERMINISTIC_PRODUCER]
+            | m[Role.COPILOT]
+            | m[Role.WORKER_ALERT]
+            | m[Role.TRADE_SNAPSHOT_PRODUCER]
+            | m[Role.CANDIDATE_SNAPSHOT_PRODUCER]
+            | self.confined_names()
+        )
+        problems = _overlap(Role.CHIEF, chief, writers, "agent / role / copilot / worker principals or producers")
+        problems += _overlap(
+            Role.HOLMESGPT, m[Role.HOLMESGPT], m[Role.AGENT] | m[Role.DETERMINISTIC_PRODUCER],
+            "agent principals / deterministic producers",
+        )  # fmt: skip
+        bad = sorted(t.name for t in tokens if t.name in chief and set(t.scopes) != {"read"})
+        if bad:
+            problems.append(f"ALT_AGI_CHIEF_PRINCIPALS {bad} must hold exactly the read scope in ALT_AGI_API_TOKENS")
         return problems
 
 

@@ -68,7 +68,12 @@ Principals named in ``EXPERIMENT_RUNNER_PRINCIPALS``, ``EXPERIMENT_PROMOTER_PRIN
 scrape) are automation identities. Whatever their scopes, they
 may call only their role's (method, path) allow-list (``ROLE_ALLOWLISTS``); any other
 request → 403 ``ROLE_PRINCIPAL_FORBIDDEN``. A leaked runner token therefore cannot post
-CANDIDATES snapshots, read intelligence or create experiments.
+CANDIDATES snapshots, read intelligence or create experiments. ``HOLMESGPT_PRINCIPALS``
+(alt-infra's HolmesGPT) and ``RUN_READER_PRINCIPALS`` are read-only confined roles.
+
+Read-only principal (@chief, ``CHIEF_PRINCIPALS``): reads every GET route (environment rules
+apply) and the pure analytics POSTs; anything else → 403 ``READ_ONLY_PRINCIPAL`` whatever its
+scopes (``enforce_read_only``).
 
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
@@ -82,6 +87,7 @@ from typing import Any
 
 from fastapi import Request
 
+from alt_agi.config.roles import Role, role_registry
 from alt_agi.contracts.errors import Forbidden
 from alt_agi.services.principals import (  # re-exported: back-compat for callers/tests
     _RANK,
@@ -228,8 +234,46 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)[^/]+")),
         # pots -> channels reconciliation: record the channel the bridge created for an advisory pot
         (frozenset({"PUT"}), re.compile(rf"/v1/profiles/{_SEG}/channel")),
+        # the office brief / wrap and decision cards (spec 0003; alt-infra I2 renders them)
+        (frozenset({"GET"}), re.compile(r"/v1/briefing")),
+    ),
+    # alt-infra's HolmesGPT (@sre, spec 0003): ops facts only — the session dashboard, record
+    # freshness, ops alerts, pipeline and agent-tier status, and the sre briefing (kill switch,
+    # positions at risk; api/briefing.py refuses any other role for it). Nothing else, no writes.
+    "holmesgpt": (
+        (frozenset({"GET"}), re.compile(r"/v1/session/today")),
+        (frozenset({"GET"}), re.compile(r"/v1/ops/(freshness|alerts)")),
+        (frozenset({"GET"}), re.compile(r"/v1/pipeline/status")),
+        (frozenset({"GET"}), re.compile(r"/v1/agent/status")),
+        (frozenset({"GET"}), re.compile(r"/v1/briefing")),
     ),
 }
+
+# @chief (CHIEF_PRINCIPALS, spec 0003) reads everything and writes nothing: GET / HEAD / OPTIONS and
+# the pure analytics computations (no persistence) — never skip-replays (it stores snapshots).
+_CHIEF_POST = re.compile(r"/v1/analytics/(market|ranking|portfolio|execution|performance)")
+
+
+def read_only_allows(method: str, path: str) -> bool:
+    """What a read-only principal (@chief) may call."""
+    method = method.upper()
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return required_scope(method, path) == "read"
+    return method == "POST" and bool(_CHIEF_POST.fullmatch(path.rstrip("/") or "/"))
+
+
+def enforce_read_only(request: Request, principal: Principal) -> None:
+    """403 READ_ONLY_PRINCIPAL when @chief attempts anything but a read, whatever its scopes."""
+    if not principal.authenticated or not role_registry().has(principal.name, Role.CHIEF):
+        return
+    if not read_only_allows(request.method, request.url.path):
+        raise Forbidden(
+            detail={
+                "error": "READ_ONLY_PRINCIPAL",
+                "principal": principal.name,
+                "detail": "this principal reads alt-agi and never writes",
+            },
+        )
 
 
 def role_allows(roles: frozenset[str], method: str, path: str) -> bool:
@@ -313,6 +357,7 @@ async def require_token(request: Request) -> Principal:
     if scope == "admin":
         request.state.admin_audit.update(actor=principal.name, authenticated=principal.authenticated)
     enforce_role_confinement(request, principal)
+    enforce_read_only(request, principal)
     _enforce(request, principal, scope)
     _enforce_environment_query(request, principal)
     return principal
