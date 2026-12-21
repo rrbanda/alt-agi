@@ -18,6 +18,11 @@ Rules:
   month's first session every pot created by then owes a ``profile-feedback``. Their
   deadline is the upper bound of the pot's staggered slot (start + stagger * (position + 1) +
   deadline minutes).
+- Pre-open per-pot jobs (@coach, spec 0007): every pot with a recorded channel and a pre-open cadence,
+  existing when its slot fires, owes one ``pot-preopen`` per trading day by the slot's absolute deadline
+  (a justified no-op counts).
+- A job whose roles.yaml entry carries ``first_session`` (staff-review) is owed only on the month's first
+  trading day.
 - Visibility: a public-scope job (``environment="public"``, @analyst's reviews) is visible to every
   reader. A principal whose token cannot read the job's account environment sees the deliverable
   (the schedule is configuration) with status ``not_visible`` and no run data; pots are listed only
@@ -62,6 +67,8 @@ class ScheduledJob:
     # an office job's declared subject (spec 0009): only attempts whose args.subject is it count, so one
     # office skill run twice a session is two deliverables (the row's own ``subject`` stays null)
     subject: str | None = None
+    # owed only on the month's first trading day (roles.yaml ``first_session``: staff-review, spec 0007)
+    first_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,12 +84,27 @@ class PotSlot:
 
 
 @dataclass(frozen=True)
+class PreOpenSlot:
+    """@coach's pre-open per-pot jobs (spec 0007): ``skill`` owed once per trading day by every pot with a
+    recorded channel and a pre-open cadence, staggered from ``start``, due by the absolute ``deadline``."""
+
+    role: str
+    skill: str
+    start: time
+    stagger_minutes: int
+    deadline: time
+    weekdays: frozenset[int]
+    job_name: Callable[[str], str]
+
+
+@dataclass(frozen=True)
 class OfficeSchedule:
     roles: tuple[str, ...]
     jobs: tuple[ScheduledJob, ...]
     pot_slot: PotSlot | None
     skill_roles: Mapping[str, str]  # skill → the role that owns it
     chat_roles: tuple[str, str] = ("pm", "coach")  # chat-action for the scheduled strategy / for a pot
+    pre_open_slot: PreOpenSlot | None = None
 
 
 def cron_weekdays(expression: str) -> frozenset[int]:
@@ -209,7 +231,7 @@ def _job_rows(schedule: OfficeSchedule, principal: Any, days: list[date], runs: 
     out = []
     for day in days:
         for job in schedule.jobs:
-            if day.weekday() not in job.weekdays:
+            if day.weekday() not in job.weekdays or (job.first_session and not _first_of_month(day)):
                 continue
             deadline = _at(day, job.deadline)
             row = _row((job.job, job.skill, job.role), day, deadline)
@@ -225,14 +247,50 @@ def _first_of_month(day: date) -> bool:
     return previous_trading_day(day).month != day.month
 
 
-async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs, now: datetime) -> list[dict]:
-    profiles = await advisory_profiles()
-    order = sorted(p.strategy_id for p in profiles)
+@dataclass(frozen=True)
+class _Pots:
+    """The pots as the per-pot deliverables need them: the advisory profiles (stagger order, creation
+    times) and the principal's pot-review report (only the pots it may read)."""
+
+    order: list[str]
     # when each pot came into existence (persona_profiles.recorded_at, set once on create): never judged
     # from the query window, so a session read before its check is stored still owes the feedback. The
     # time matters, not only the date: a pot created after its own job fired that day owes nothing then.
+    created: dict[str, datetime]
+    report: dict[str, Any]
+
+
+async def _load_pots(principal: Any, days: list[date]) -> _Pots:
+    profiles = await advisory_profiles()
     created = {p.strategy_id: p.recorded_at.astimezone(ET) for p in profiles if p.recorded_at}
     report = await pot_reviews(principal, days[-1], len(days))
+    return _Pots(sorted(p.strategy_id for p in profiles), created, report)
+
+
+def _pre_open_rows(slot: PreOpenSlot, pots: _Pots, days: list[date], runs: _Runs, now: datetime) -> list[dict]:
+    """One pre-open deliverable per pot with a recorded channel and a pre-open cadence per trading day
+    (spec 0007), by the absolute deadline; a pot created after its slot fired that day owes nothing then."""
+    channelled = [
+        p for p in pots.report["pots"] if p.get("channel_id") and (p.get("cadence") or {}).get("pre_open") is True
+    ]
+    order = sorted(p["strategy_id"] for p in channelled)
+    out = []
+    for sid in order:
+        born = pots.created.get(sid)  # unknown creation time: owed (reported, never silently absent)
+        for day in days:
+            if day.weekday() not in slot.weekdays:
+                continue
+            fires = _at(day, slot.start, slot.stagger_minutes * order.index(sid))
+            if born is not None and born > fires:
+                continue
+            deadline = _at(day, slot.deadline)
+            row = _row((slot.job_name(sid), slot.skill, slot.role), day, deadline, subject=sid)
+            out.append(row | judge(runs.attempts(day, slot.skill, sid), deadline, now))
+    return out
+
+
+def _pot_rows(slot: PotSlot, pots: _Pots, days: list[date], runs: _Runs, now: datetime) -> list[dict]:
+    order, created, report = pots.order, pots.created, pots.report
     out = []
     for pot in report["pots"]:
         sid = pot["strategy_id"]
@@ -262,8 +320,12 @@ async def deliverables(
         return []
     runs = await _load_runs(days)
     rows = _job_rows(schedule, principal, days, runs, now)
-    if schedule.pot_slot is not None:
-        rows += await _pot_rows(schedule.pot_slot, principal, days, runs, now)
+    if schedule.pot_slot is not None or schedule.pre_open_slot is not None:
+        pots = await _load_pots(principal, days)
+        if schedule.pot_slot is not None:
+            rows += _pot_rows(schedule.pot_slot, pots, days, runs, now)
+        if schedule.pre_open_slot is not None:
+            rows += _pre_open_rows(schedule.pre_open_slot, pots, days, runs, now)
     return sorted(rows, key=lambda r: (r["session_date"], r["deadline"], r["deliverable_id"]))
 
 
