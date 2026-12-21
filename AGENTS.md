@@ -498,11 +498,11 @@ constant time against every configured digest. `required_scope(method, path)`:
 | `candidate-snapshot-producer` | `ALT_AGI_CANDIDATE_SNAPSHOT_PRODUCERS` | `pipeline` | evidence trust (test / legacy principals only when auth is off / API_TOKEN is set) |
 | `experiment-runner` | `ALT_AGI_EXPERIMENT_RUNNER_PRINCIPALS` | `experiment-runner` | confined to: PUT `/v1/experiments/catalog`; POST `/v1/experiments/claim`; POST `/v1/experiments/[^/]+/runner-(result\|failure)`; GET `/v1/experiments(/.*)?`; POST `/v1/analytics/levers/skip-replays` |
 | `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
+| `holmesgpt` | `ALT_AGI_HOLMESGPT_PRINCIPALS` | `holmesgpt` | confined to: GET `/v1/session/today`; GET `/v1/ops/(freshness\|alerts)`; GET `/v1/pipeline/status`; GET `/v1/agent/status`; GET `/v1/briefing` |
+| `chief` | `ALT_AGI_CHIEF_PRINCIPALS` | `chief` |  |
 | `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
 | `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
 | `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)(?!profile-check-)[^/]+`; GET `/v1/profiles/reviews`; PUT `/v1/profiles/[^/]+/channel` |
-| `holmesgpt` | `ALT_AGI_HOLMESGPT_PRINCIPALS` | `holmesgpt` | confined to: GET `/v1/session/today`; GET `/v1/ops/(freshness\|alerts)`; GET `/v1/pipeline/status`; GET `/v1/agent/status`; GET `/v1/briefing` |
-| `chief` | `ALT_AGI_CHIEF_PRINCIPALS` | `chief` |  |
 <!-- END GENERATED: roles -->
 
 ### Environment access
