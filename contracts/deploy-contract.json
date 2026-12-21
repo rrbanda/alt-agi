@@ -216,6 +216,11 @@
       "source": "settings",
       "default": ""
     },
+    "ALT_AGI_CRON_SYNC_TOKEN": {
+      "source": "direct",
+      "read_in": "alt_agi/ops/hermes_cron.py",
+      "secret": true
+    },
     "ALT_AGI_DB_ALERT_ROW_THRESHOLD": {
       "source": "settings",
       "default": 100000
@@ -940,5 +945,104 @@
       "/health/trading-ready"
     ],
     "metrics": "/metrics"
+  },
+  "hermes_roles": {
+    "export_dir": "roles/<role>",
+    "files": [
+      "config.yaml",
+      "SOUL.md"
+    ],
+    "mount": "/opt/data/profiles/<role>/",
+    "roles": {
+      "chief": {
+        "principal": "chief",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_CHIEF",
+        "profile_env": [
+          "ALT_AGI_CHIEF_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_CHIEF"
+        ],
+        "chat": "read",
+        "jobs": [],
+        "pot_jobs": false
+      },
+      "pm": {
+        "principal": "hermes",
+        "chat_principal": "hermes-chat",
+        "workspace_env": "CHANNEL_PM",
+        "profile_env": [
+          "ALT_AGI_HERMES_CHAT_TOKEN",
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_PM",
+          "MATTERMOST_APPROVERS"
+        ],
+        "chat": "actions",
+        "jobs": [
+          "altagi-session-debrief",
+          "altagi-pipeline-audit",
+          "altagi-strategy-optimization",
+          "altagi-weekly-review",
+          "altagi-alert-investigation"
+        ],
+        "pot_jobs": false
+      },
+      "analyst": {
+        "principal": "hermes-public",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_ANALYST",
+        "profile_env": [
+          "ALT_AGI_HERMES_PUBLIC_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_ANALYST"
+        ],
+        "chat": "none",
+        "jobs": [
+          "altagi-premarket-check",
+          "altagi-regime-review",
+          "altagi-catalyst-review"
+        ],
+        "pot_jobs": false
+      },
+      "coach": {
+        "principal": "hermes",
+        "chat_principal": "hermes-chat",
+        "workspace_env": "CHANNEL_COACH",
+        "profile_env": [
+          "ALT_AGI_HERMES_CHAT_TOKEN",
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_COACH",
+          "MATTERMOST_APPROVERS"
+        ],
+        "chat": "actions",
+        "jobs": [
+          "altagi-pot-reviews"
+        ],
+        "pot_jobs": true
+      },
+      "product": {
+        "principal": "hermes",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_PRODUCT",
+        "profile_env": [
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_PRODUCT"
+        ],
+        "chat": "read",
+        "jobs": [],
+        "pot_jobs": false
+      }
+    },
+    "sync_env": [
+      "ALT_AGI_CRON_SYNC_TOKEN",
+      "CHANNEL_ANALYST",
+      "CHANNEL_CHIEF",
+      "CHANNEL_COACH",
+      "CHANNEL_PM",
+      "CHANNEL_PRODUCT"
+    ]
   }
 }

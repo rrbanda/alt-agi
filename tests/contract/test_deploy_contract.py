@@ -75,6 +75,17 @@ def test_mcp_tools_and_commands_match_the_code():
     assert CONTRACT["export_commands"] == sorted(cli.commands)
 
 
+def test_role_profiles_and_their_env_are_in_the_contract():
+    from alt_agi.agent_tier.roles import ROLE_NAMES  # noqa: PLC0415
+    from alt_agi.ops.hermes_cron import POTS_TOKEN_ENV  # noqa: PLC0415
+
+    office = CONTRACT["hermes_roles"]
+    assert list(office["roles"]) == list(ROLE_NAMES) and office["mount"] == "/opt/data/profiles/<role>/"
+    assert POTS_TOKEN_ENV in office["sync_env"] and CONTRACT["env"][POTS_TOKEN_ENV]["secret"] is True
+    for name, role in office["roles"].items():
+        assert role["workspace_env"] == f"CHANNEL_{name.upper()}" and role["workspace_env"] in office["sync_env"]
+
+
 @pytest.fixture
 def client():
     db = DuckDatabase(":memory:")
