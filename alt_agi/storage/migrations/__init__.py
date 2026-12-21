@@ -46,6 +46,7 @@ from alt_agi.storage.migrations import (
     m0021_strategy_live_criteria,
     m0022_persons,
     m0023_person_changes,
+    m0024_product_signals,
 )
 from alt_agi.storage.migrations.m0001_base_schema import SCHEMA as BASE_SCHEMA
 
@@ -71,6 +72,7 @@ MODULES = (
     m0021_strategy_live_criteria,
     m0022_persons,
     m0023_person_changes,
+    m0024_product_signals,
 )
 
 # Ordered (version, description, apply).

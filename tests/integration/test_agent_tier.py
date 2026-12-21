@@ -1332,7 +1332,9 @@ def test_mattermost_chat_writes_need_human_approval_in_hermes():
     assert read["trust"] == "full" and write["trust"] == "untrusted"  # Hermes' human-in-the-loop
     # tiers: explicit (rules, holdings, ideas) behind approval; implicit (journal, undo) trusted
     assert set(write["tools"]["include"]) == {"create_experiment", "publish_advisory_analysis", *CHAT_EXPLICIT_TOOLS}
-    assert journal["trust"] == "full" and set(journal["tools"]["include"]) == set(CHAT_IMPLICIT_TOOLS)
+    # + report_capability_gap (spec 0005): a gap note changes nothing, so it needs no approval
+    assert journal["trust"] == "full"
+    assert set(journal["tools"]["include"]) == {*CHAT_IMPLICIT_TOOLS, "report_capability_gap"}
     reads = set(servers["altagi"]["tools"]["include"])
     assert set(read["tools"]["include"]) == reads | {"begin_run", "end_run"} and reads | {
         "begin_run",

@@ -20,9 +20,12 @@
     "create_experiment",
     "publish_experiment_result",
     "report_no_op",
+    "report_capability_gap",
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
+    "get_product_signals",
+    "list_product_proposals",
     "get_profile",
     "get_strategy",
     "get_my_pots",
@@ -2774,6 +2777,30 @@
     },
     {
       "annotations": null,
+      "description": "Product discovery signals over the last window_days (read-only): capability gaps, tool failures, refusals, unverified runs, approval health, not_measured, data gaps and findings — each grouped by a stable key with a count and record ids (gap_/tf_/agr_/fnd_/intelligence ids). Cite its evidence_id and the record ids in a PRODUCT_PROPOSAL; a success measure names one signal and optionally one group key. Compact by default (top 10 groups per signal, 5 record ids each); include_full=true for all.",
+      "input_schema": {
+        "properties": {
+          "include_full": {
+            "default": false,
+            "type": "boolean"
+          },
+          "window_days": {
+            "default": 30,
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_product_signals",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "One persona profile (who the strategy_id is, its template and its rules) and, for an advisory profile, that session's deterministic ProfileCheck: every rule and open idea evaluated against the book and public facts (status ok | attention | breach | unknown, the values and sources used, data gaps). Omit strategy_id to read the active run's profile. Cite the evidence_id when you explain a result.",
       "input_schema": {
         "properties": {
@@ -3097,6 +3124,46 @@
     },
     {
       "annotations": null,
+      "description": "Product proposals, newest first (read-only): status OPEN | DUPLICATE | UNGROUNDED | APPROVED | PARKED | REJECTED | RELEASED, the success measure, cited signal records, grounding problems, duplicates and previously_rejected (the owner's reason), the decision and the outcome verdict (PENDING | IMPROVED | NO_EFFECT). Read it before proposing: do not repeat a rejected idea without new evidence.",
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 25,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "OPEN",
+                  "DUPLICATE",
+                  "UNGROUNDED",
+                  "APPROVED",
+                  "PARKED",
+                  "REJECTED",
+                  "RELEASED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_product_proposals",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "List observation snapshots (CANDIDATES, EXECUTIONS, PERFORMANCE, PORTFOLIO, DECISION, ...). Returns metadata and payload_shape (field sizes) — call get_snapshot(id) for the payload, or include_payload=true (costly).",
       "input_schema": {
         "properties": {
@@ -3202,7 +3269,8 @@
               "CHAT_NOTE",
               "PROFILE_REVIEW",
               "PROFILE_ANSWER",
-              "PROFILE_FEEDBACK"
+              "PROFILE_FEEDBACK",
+              "PRODUCT_PROPOSAL"
             ],
             "title": "AdvisoryKind",
             "type": "string"
@@ -5048,6 +5116,67 @@
           "recorded_at"
         ],
         "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Say that something was asked for (by the person, the task or the data) and alt-agi cannot do it: `what` (the missing capability, one line), `why` (what you tried and what stopped you) and the evidence_ids (ev_...) of this run's reads that show it. Recorded in the capability-gap ledger, grouped with the same gap from other runs, and read by product discovery (GET /v1/product/signals). Changes nothing else; only inside an alt-agi run; at most 10 per run.",
+      "input_schema": {
+        "properties": {
+          "evidence_ids": {
+            "description": "This run's evidence ids (ev_...) that show it",
+            "items": {
+              "maxLength": 80,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "what": {
+            "description": "The missing capability, one line",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "why": {
+            "description": "What was asked, what you tried, what stopped you",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "why",
+          "evidence_ids"
+        ],
+        "type": "object"
+      },
+      "name": "report_capability_gap",
+      "output_schema": {
+        "properties": {
+          "gap_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer"
+          },
+          "producer_run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "key",
+          "occurrences",
+          "producer_run_id"
+        ],
+        "title": "CapabilityGapReported",
         "type": "object"
       }
     },

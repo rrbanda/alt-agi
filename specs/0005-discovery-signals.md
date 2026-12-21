@@ -1,7 +1,7 @@
 ---
 id: "0005"
 title: "Agent office: capability gaps, product signals, proposals and outcome verdicts"
-status: draft
+status: approved
 areas:
   - alt_agi/services/signals.py
   - alt_agi/services/proposals.py

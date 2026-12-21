@@ -122,6 +122,8 @@ mcp_servers:
         - get_habits
         - list_my_changes
         - get_person_overview
+        - get_product_signals
+        - list_product_proposals
       resources: false
       prompts: false
   altagi_write:
@@ -139,6 +141,7 @@ mcp_servers:
         - create_experiment
         - publish_experiment_result
         - report_no_op
+        - report_capability_gap
         - begin_run
         - end_run
       resources: false
@@ -181,6 +184,8 @@ mcp_servers:
         - get_habits
         - list_my_changes
         - get_person_overview
+        - get_product_signals
+        - list_product_proposals
         - begin_run
         - end_run
       resources: false
@@ -221,6 +226,8 @@ mcp_servers:
         - record_note
         - confirm_rules
         - undo_change
+        # a capability-gap note changes nothing: no approval prompt (needs the chat-action run)
+        - report_capability_gap
       resources: false
       prompts: false
 

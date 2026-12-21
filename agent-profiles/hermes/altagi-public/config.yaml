@@ -117,6 +117,8 @@ mcp_servers:
         - get_intelligence_gate_value
         - get_lever_registry
         - get_ops_status
+        - get_product_signals
+        - list_product_proposals
       resources: false
       prompts: false
   altagi_write:
@@ -134,6 +136,7 @@ mcp_servers:
         - create_experiment
         - publish_experiment_result
         - report_no_op
+        - report_capability_gap
         - begin_run
         - end_run
       resources: false
