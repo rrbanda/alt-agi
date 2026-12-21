@@ -19,7 +19,7 @@ from alt_agi.contracts.book import BookFill
 from alt_agi.contracts.journal import ProfileDecision, ProfileIdea
 from alt_agi.contracts.profile import ProfilePlan
 
-ChangeKind = Literal["pot", "profile", "holdings", "idea", "decision", "note", "undo"]
+ChangeKind = Literal["pot", "profile", "holdings", "idea", "decision", "note", "confirm", "undo"]
 TIERS: dict[str, str] = {
     "pot": "explicit",
     "profile": "explicit",
@@ -27,6 +27,7 @@ TIERS: dict[str, str] = {
     "idea": "explicit",
     "decision": "implicit",
     "note": "implicit",
+    "confirm": "implicit",
     "undo": "implicit",
 }
 UNDO_HOURS = 24
@@ -207,6 +208,10 @@ class NoteEntry(_Request):
                 msg = f"tag {tag!r}: lowercase letters, digits and dashes, at most 30"
                 raise ValueError(msg)
         return self
+
+
+class ConfirmRules(_Request):
+    """The person says their rules still hold as written (implicit tier); quote their words."""
 
 
 UNDOABLE = frozenset({"decision", "note"})

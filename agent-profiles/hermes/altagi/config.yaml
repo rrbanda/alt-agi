@@ -219,6 +219,7 @@ mcp_servers:
       include:
         - record_decision
         - record_note
+        - confirm_rules
         - undo_change
       resources: false
       prompts: false

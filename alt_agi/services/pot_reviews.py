@@ -58,6 +58,15 @@ def _visible(principal: Any, environment: str) -> bool:
     return allowed is None or bool(allowed(source, environment))
 
 
+RECONFIRM_DAYS = 91
+
+
+def _reconfirm_due(profile: Any, session: date) -> bool:
+    """Rules unconfirmed for a quarter (or never confirmed) — asked on the weekly heartbeat."""
+    confirmed = profile.rules_confirmed_on
+    return confirmed is None or (session - confirmed).days >= RECONFIRM_DAYS
+
+
 async def _pot(profile: Any, days: list[date], reviewed: dict[date, dict[str, str]]) -> dict[str, Any]:
     rows = [
         _day(d, await latest_check(profile.strategy_id, profile.environment, d), reviewed[d].get(profile.strategy_id))
@@ -71,6 +80,8 @@ async def _pot(profile: Any, days: list[date], reviewed: dict[date, dict[str, st
         "environment": profile.environment,
         "days": rows,
         "due_review": latest["clean"] is False and latest["reviewed"] is None,
+        "rules_confirmed_on": profile.rules_confirmed_on.isoformat() if profile.rules_confirmed_on else None,
+        "reconfirm_due": _reconfirm_due(profile, days[-1]),
     }
 
 
@@ -102,5 +113,6 @@ async def pot_reviews(principal: Any, on: date, window_days: int) -> dict[str, A
         "feedback_due": previous_trading_day(session).month != session.month,
         "pots": pots,
         "due": [p["strategy_id"] for p in pots if p["due_review"]],
+        "reconfirm": [p["strategy_id"] for p in pots if p["reconfirm_due"]],
         "totals": _totals(pots),
     }

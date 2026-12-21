@@ -861,6 +861,7 @@
     "change_idea",
     "change_profile",
     "check_decision",
+    "confirm_rules",
     "create_experiment",
     "create_pot",
     "end_run",

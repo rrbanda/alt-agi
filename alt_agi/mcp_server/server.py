@@ -86,6 +86,7 @@ TOOL_NAMES = (
     "change_idea",
     "record_decision",
     "record_note",
+    "confirm_rules",
     "undo_change",
 )
 
@@ -93,7 +94,7 @@ TOOL_NAMES = (
 # servers carry them — explicit tier behind the untrusted (approval) server, implicit tier on the
 # trusted journal server. The cron / API-server servers never do.
 CHAT_EXPLICIT_TOOLS = ("create_pot", "change_profile", "change_holdings", "change_idea")
-CHAT_IMPLICIT_TOOLS = ("record_decision", "record_note", "undo_change")
+CHAT_IMPLICIT_TOOLS = ("record_decision", "record_note", "confirm_rules", "undo_change")
 CHAT_ONLY_TOOLS = CHAT_EXPLICIT_TOOLS + CHAT_IMPLICIT_TOOLS
 
 __all__ = [

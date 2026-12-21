@@ -40,6 +40,7 @@
     "change_idea",
     "record_decision",
     "record_note",
+    "confirm_rules",
     "undo_change"
   ],
   "tools": [
@@ -561,6 +562,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -835,6 +837,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -1196,6 +1199,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -1373,6 +1377,181 @@
       "name": "check_decision",
       "output_schema": {
         "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "The person says their pot's rules still hold as written (the weekly heartbeat asks once they are a quarter old): today becomes rules_confirmed_on (implicit tier). Quote their words in source_message. If they want a change instead, use change_profile.",
+      "input_schema": {
+        "$defs": {
+          "ConfirmRules": {
+            "additionalProperties": false,
+            "description": "The person says their rules still hold as written (implicit tier); quote their words.",
+            "properties": {
+              "source_message": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's."
+              },
+              "strategy_id": {
+                "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "strategy_id"
+            ],
+            "title": "ConfirmRules",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "confirm": {
+            "$ref": "#/$defs/ConfirmRules"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
+      "name": "confirm_rules",
+      "output_schema": {
+        "$defs": {
+          "DiffLine": {
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "new": {
+                "default": null
+              },
+              "old": {
+                "default": null
+              }
+            },
+            "required": [
+              "field"
+            ],
+            "title": "DiffLine",
+            "type": "object"
+          }
+        },
+        "description": "What was written: the diff (server-verified ``old``), where it landed, and how to undo it.",
+        "properties": {
+          "applied_ref": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/$defs/DiffLine"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "pot",
+              "profile",
+              "holdings",
+              "idea",
+              "decision",
+              "note",
+              "confirm",
+              "undo"
+            ],
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          },
+          "pot_label": {
+            "type": "string"
+          },
+          "producer_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "source_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "applied",
+            "enum": [
+              "applied",
+              "undone"
+            ],
+            "type": "string"
+          },
+          "strategy_id": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "explicit",
+              "implicit"
+            ],
+            "type": "string"
+          },
+          "undo_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "change_id",
+          "kind",
+          "tier",
+          "person_id",
+          "strategy_id",
+          "pot_label",
+          "diff",
+          "applied_ref",
+          "requested_by",
+          "recorded_at"
+        ],
+        "title": "ChangeCard",
         "type": "object"
       }
     },
@@ -1891,6 +2070,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -4584,6 +4764,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -4783,6 +4964,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"
@@ -4977,6 +5159,7 @@
               "idea",
               "decision",
               "note",
+              "confirm",
               "undo"
             ],
             "type": "string"

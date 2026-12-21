@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from alt_agi.agent_tier.scope import writable_run
 from alt_agi.contracts.pot_change import (
+    ConfirmRules,
     ChangeCard,
     DecisionEntry,
     HoldingsChange,
@@ -97,6 +98,18 @@ async def record_decision(ctx: Context, entry: DecisionEntry) -> ChangeCard:
 @_refusals_as_tool_errors
 async def record_note(ctx: Context, note: NoteEntry) -> ChangeCard:
     return await _post(ctx, "record_note", "note", note)
+
+
+@mcp.tool(
+    description=(
+        "The person says their pot's rules still hold as written (the weekly heartbeat asks once they are "
+        "a quarter old): today becomes rules_confirmed_on (implicit tier). Quote their words in "
+        "source_message. If they want a change instead, use change_profile."
+    )
+)
+@_refusals_as_tool_errors
+async def confirm_rules(ctx: Context, confirm: ConfirmRules) -> ChangeCard:
+    return await _post(ctx, "confirm_rules", "confirm", confirm)
 
 
 class _Undo(BaseModel):
