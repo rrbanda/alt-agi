@@ -77,7 +77,13 @@ like every advisory record. It carries `product_proposal`:
 }
 ```
 
-No skill publishes proposals yet; the `product-discovery` skill is a later spec.
+The `product-discovery` skill (@product, spec 0007; Mondays 12:00 ET, retries 13:00 and 14:00)
+publishes them with `publish_advisory_analysis(analysis_kind="PRODUCT_PROPOSAL", product_proposal=...)`:
+at most three per run; `grounded_in` cites a `get_product_signals` read of the same run, and the
+`signal_record_ids` and the success measure (signal, optional group key) must come from it — else a
+422 at write time. Its justified no-op (`no_new_signals`) is a full `get_product_signals` read
+(`include_full=true`, window ≥ 30 days) whose every record id some proposal of the run's
+`list_product_proposals` read already cites.
 
 `services/proposals.py` records every PRODUCT_PROPOSAL record in the `product_proposals` ledger.
 It does this on every read, oldest first:

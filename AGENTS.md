@@ -619,6 +619,23 @@ read of the run's session); `report_capability_gap` is refused. Timeouts (`expir
 startup orphan sweep cover it; `/v1/agent/status` shows `office_run`; office runs count in
 `/v1/agent/value` and the chief scorecard.
 
+**Office skills** (spec 0007, `docs/concepts/agent-office.md`). @chief: `chief-brief` (jobs `altagi-chief-brief`
+08:30 ET subject `brief`, deadline 08:50, and `altagi-chief-wrap` 17:45 subject `wrap`, deadline 18:05; kind
+`OFFICE_BRIEF`, citing only this run's `get_briefing` read of its session, under the no-personal-advice check;
+`nothing_to_report` → `[SILENT]`) and `staff-review` (`altagi-staff-review` 12:00, subject `monthly`, deadline
+12:30; `begin_run` refuses it `not due` except on the month's first trading day, roles.yaml `first_session:
+true`; kind `STAFF_REVIEW` citing a `get_role_scorecards` read, no no-op). The chief jobs carry their own prompts
+and run in role mode only (`hermes-cron-sync` without `--roles` omits them). @product: `product-discovery`
+(main slot, Mondays 12:00 / 13:00 / 14:00, deadline 15:00; ≤ 3 `PRODUCT_PROPOSAL`s per run via
+`publish_advisory_analysis(product_proposal=...)`, whose `signal_record_ids` and success measure come from a
+`get_product_signals` read of the same run cited in `grounded_in`; no-op `no_new_signals`: a full ≥ 30-day
+signals read with every record id cited by a proposal of the run's `list_product_proposals` read). @coach:
+`pot-preopen` (main slot; roles.yaml `pot_jobs.pre_open`: one `altagi-preopen-<slug>-<hash>` job + retry per
+pot with a recorded channel and `cadence.pre_open`, 09:05 staggered 3 min, retries +5 / +10 min, nothing at or
+after 09:28; `begin_run(subject=<pot>)` waits for the stored pre-open / event check; 240 s harness timeout;
+`PROFILE_REVIEW` only when that check is not clean, else no-op `clean_pre_open`; one deliverable per
+channelled pre-open pot per trading day).
+
 **Skill delivery.** Hermes does not expand `/skill` commands and the profile disables its `skills`
 toolset, so alt-agi sends `skills/<skill>/SKILL.md` + `skills/_shared/context.md` in the `/v1/runs`
 `instructions` field (after the system instructions, in a delimited `<alt_agi_skill>` block; sha256 in
@@ -682,15 +699,19 @@ Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-r
 | `strategy-optimization` | 16:40 ET | account | STRATEGY_PROPOSAL | Scheduled research slot: read the backtest parameter catalog, past experiments with their verdicts, recent debriefs and audit findings, and propose at most one runnable strategy-parameter variant (or report a justified no-op) |
 | `alert-investigation` | on demand | account | INCIDENT_NOTE | Event-triggered: investigate one ops alert (Alertmanager or worker) the moment it fires — read alt-agi's operational status and the affected records, find the probable cause and the trading impact, and publish a grounded incident note (advisory; never changes anything) |
 | `chat-action` | on demand | account | CHAT_NOTE | Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run |
+| `chief-brief` | on demand | account | OFFICE_BRIEF | @chief's office brief (morning) and wrap (evening) for one session, written only from the office briefing: the decisions waiting for the owner and the deliverables missed or late; a quiet office is a silent no-op (advisory; never an order) |
 | `execution-analysis` | on demand | account | EXECUTION_ANALYSIS / ExecutionAnalysis | Analyse execution quality for a session (fills, slippage, rejections) from the EXECUTIONS snapshot and publish an ExecutionAnalysis |
 | `operator-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Operator Copilot: answer one plain-English operator question about the ALT-ORB-01 paper strategy (a session, a trade, a skipped symbol, an AI lever, the intelligence gate, an experiment) strictly from recorded data, citing every record, read-only |
 | `performance-evaluation` | on demand | account | PERFORMANCE_ANALYSIS | Evaluate strategy performance over one or more sessions from PERFORMANCE snapshots (win rate, expectancy, drawdown, risk ratios) and publish an advisory performance analysis |
 | `portfolio-analysis` | on demand | account | PORTFOLIO_ANALYSIS | Analyse account exposure and concentration from a PORTFOLIO snapshot and publish an advisory portfolio analysis |
+| `pot-preopen` | on demand | account | PROFILE_REVIEW | Before the open: the pre-open voice of one advisory pot whose cadence has a pre-open check — silent when the deterministic pre-open check is clean, otherwise a short review of which of the person's rules need a look before the bell (advisory; never an order) |
 | `premarket-check` | on demand | public | PREMARKET_CHECK | Before the open on trading days: check the morning's deterministic records (premarket regime, premarket scan, event calendar, eligibility) for freshness, internal consistency and agreement with public data, and publish typed defects the same day — advisory only, the worker never reads it |
+| `product-discovery` | on demand | account | PRODUCT_PROPOSAL | @product's weekly discovery: read the evidence of what the office could not do or did badly (capability gaps, tool failures, refusals, unverified runs, friction) and publish at most three grounded product proposals, each citing the signal records it comes from and naming its success measure — or a justified no-op when no signal is new |
 | `profile-copilot` | copilot request only | account | PROFILE_ANSWER | Answer one plain-English question from a person about their own advisory profile — their rules, today's check, an idea, their book — strictly from recorded data and public facts, citing every read (advisory; never an order) |
 | `profile-feedback` | on demand | account | PROFILE_FEEDBACK | Monthly targeted feedback on one advisory pot from its own records — rule adherence and what breaking a rule cost, how long winners vs losers were held, turnover — as numbers and questions for the person, never advice |
 | `profile-review` | on demand | account | PROFILE_REVIEW | After the daily profile check: explain an advisory profile's day — which of the person's rules broke or need a look, which ideas changed, and what to look at next — grounded in the deterministic ProfileCheck and its facts (advisory; never an order) |
 | `quantitative-research` | on demand | account | RESEARCH | Turn an observed problem into a testable hypothesis and experiment proposal, or evaluate an existing experiment's results, using alt-agi records and analytics |
+| `staff-review` | on demand | account | STAFF_REVIEW | @chief's monthly staff review on the month's first trading day: each office role measured like staff from the deterministic role scorecards — deliverables on time, verified runs, confirmed defects, experiment verdicts, approval health and tokens (advisory; always published) |
 | `strategy-copilot` | copilot request only | account | COPILOT_ANSWER | On-demand Strategy Copilot: turn one plain-English strategy question or idea from a human into at most three runnable experiments strictly from the backtest parameter catalog, and answer in plain language with what was proposed, what was not possible and why, and where each proof card is |
 | `weekly-review` | on demand | account | WEEKLY_REVIEW | Friday after the close: review the strategy's week — results, the AI levers and intelligence gate, experiments and their verdicts, the week's debriefs and audit defects — and publish one grounded weekly review with the few things worth a human's attention (advisory) |
 <!-- END GENERATED: skills -->
@@ -902,7 +923,7 @@ run per due pot with `begin_run(subject=<pot>)`, and replies `[SILENT]` on a cle
 delivery); the week's last trading day adds a one-line heartbeat. **Targeted feedback:** `GET /v1/persons/me/habits` /
 MCP `get_habits` (owner only): round trips from the book's fills, winners' vs losers' holding time, turnover, and per-rule
 results while breached vs not, with `not_measured` (costs, attention buys) (`analytics/habits.py`). **No personal
-advice:** agent PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE text that reads as advice (should/recommend, a trade
+advice:** agent PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE / OFFICE_BRIEF text that reads as advice (should/recommend, a trade
 instruction, a size, "consider buying", suitability) → 422 on write and at verification (`agent_tier/advice_phrasing.py`);
 quoted text is exempt only when it appears in the run's own evidence.
 

@@ -119,3 +119,11 @@ cover it in `tests/integration/test_agent_tier.py`.
 | `portfolio-analysis/` | Exposure / concentration analysis |
 | `quantitative-research/` | Hypotheses → experiments; experiment evaluation |
 | `strategy-optimization/` | Prioritised experiment proposals |
+| `chief-brief/` | @chief's morning brief / evening wrap from `get_briefing` (OFFICE_BRIEF; a quiet office is a no-op) |
+| `staff-review/` | @chief's monthly review of the roles from `get_role_scorecards` (STAFF_REVIEW) |
+| `product-discovery/` | @product's weekly proposals from `get_product_signals` (≤ 3 PRODUCT_PROPOSAL) |
+| `pot-preopen/` | @coach's pre-open voice of a pot (PROFILE_REVIEW only when the pre-open check is not clean) |
+
+A skill owned by an office role (roles.yaml) may name only the MCP tools that role's profile exposes —
+`tests/contract/test_skills.py::test_office_skills_reference_only_their_role_tools` checks the office
+skills (spec 0007).

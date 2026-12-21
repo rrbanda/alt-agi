@@ -71,6 +71,12 @@ cron fires on.
   `pending`; a pot owes nothing for months before it existed). Their deadline is the upper bound of
   the pot's staggered slot: `pot_jobs.time + stagger_minutes × (position + 1) + deadline_minutes`.
   The single-profile `altagi-pot-reviews` job they replace is not counted separately.
+- Pre-open per-pot jobs (@coach, spec 0007): every pot with a recorded channel and a pre-open
+  cadence, existing when its slot fires, owes one `pot-preopen` per trading day by the absolute
+  `pot_jobs.pre_open.deadline` (09:28 ET); a justified no-op (a clean pre-open check) counts.
+- A roles.yaml entry with `first_session: true` (@chief's `altagi-staff-review`) is owed only on the
+  month's first trading day; @chief's `altagi-chief-brief` and `altagi-chief-wrap` run the same skill
+  and are two deliverables, matched by subject.
 - Event-only jobs (alert investigation) have no deadline and are not deliverables.
 - A missed deliverable is listed, never dropped. Public-scope jobs (@analyst's premarket check,
   regime and catalyst reviews) are visible to every reader. A token that cannot read an account
