@@ -104,7 +104,9 @@ async def report_capability_gap(
     if unknown:
         raise GapRefused(detail=f"evidence ids {unknown} are not in this run's ledger — cite this run's reads")
     row = await AgentRunRepo(get_duck()).get(run.run_id)
-    if row is not None and row.get("trigger") == "eval":
+    if row is None:  # fail closed: a gap is only ever tied to a recorded run
+        raise GapRefused(detail="this run is not in the run ledger — nothing was stored")
+    if row.get("trigger") == "eval":
         # an evaluation replay is not product evidence (and its run row is purged later while gaps stay)
         raise GapRefused(detail="eval runs don't report capability gaps — nothing was stored")
     repo = _repo()
