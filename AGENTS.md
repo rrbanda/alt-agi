@@ -484,7 +484,7 @@ constant time against every configured digest. `required_scope(method, path)`:
 | `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
 | `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
 | `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
-| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+`; GET `/v1/profiles/reviews`; PUT `/v1/profiles/[^/]+/channel` |
+| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)(?!profile-check-)[^/]+`; GET `/v1/profiles/reviews`; PUT `/v1/profiles/[^/]+/channel` |
 <!-- END GENERATED: roles -->
 
 ### Environment access

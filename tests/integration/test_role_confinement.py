@@ -524,6 +524,14 @@ async def test_the_bridge_can_list_pots_for_channel_reconciliation(client):
     assert pots["ANN-SWING"]["channel_id"] == "abcdefghijklmnopqrstuvwxyz"
     for path in ("/v1/profiles", "/v1/profiles/ANN-SWING", "/v1/persons/me", "/v1/profiles/templates"):
         assert _forbidden_role(await client.get(path, headers=H(BRIDGE_TOK))), path
+    # the list names each day's check id, but the checks themselves (book weights, rule content) stay
+    # closed to the bridge, while other single records remain readable as before
+    from alt_agi.api.auth import role_allows
+    reader = frozenset({"run-reader"})
+    for check_id in ("profile-check-ANN-SWING-2026-12-18", "profile-check-ANN-SWING-2026-12-18-r1766070000"):
+        assert not role_allows(reader, "GET", f"/v1/intelligence/{check_id}")
+        assert _forbidden_role(await client.get(f"/v1/intelligence/{check_id}", headers=H(BRIDGE_TOK)))
+    assert role_allows(reader, "GET", "/v1/intelligence/cop-answer-1")
 
 
 async def test_run_reader_reads_runs_and_nothing_else(client):
