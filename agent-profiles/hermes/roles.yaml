@@ -1,0 +1,225 @@
+# The agent office's role registry (spec 0001 R1, spec 0002) — loaded and validated by
+# alt_agi/agent_tier/roles.py.
+#
+# One Hermes profile per role: `alt-agi export-hermes-config DEST` writes DEST/roles/<role>/config.yaml
+# (MCP servers with ONLY the role's tools, toolsets, Mattermost settings) and DEST/roles/<role>/SOUL.md
+# (the persona below); alt-infra mounts each at /opt/data/profiles/<role>/. The default profile
+# (agent-profiles/hermes/altagi/config.yaml) keeps the API server and the webhook, so alt-agi-started
+# runs (copilot, on-demand) and event-only jobs still run there; they belong to a role all the same
+# and deliver to that role's workspace.
+#
+# Per role:
+#   title / persona / channel   who the agent is (SOUL.md) and the channel's display name
+#   workspace                   ${CHANNEL_<ROLE>}: the Mattermost channel id its jobs deliver to,
+#                               resolved from the environment by `hermes-cron-sync --roles` (alt-infra
+#                               sets it; an unset one fails the sync before any write)
+#   principal / token_env       the alt-agi principal of its cron / read MCP servers and the env var
+#                               Hermes reads the token from (never in this file)
+#   skills                      the skills it OWNS — every alt-agi skill belongs to exactly one role
+#   also_uses                   skills it may run without owning them (chat-action for @pm's chat)
+#   tools.read / tools.write    its MCP tool include lists (least privilege: nothing else is exposed)
+#   chat                        none (delivery only: alt-infra leaves MATTERMOST_ALLOWED_USERS unset)
+#                               | actions (the chat principal's servers; writes behind Hermes'
+#                               approval prompt, journal entries trusted).
+#                               Chat must use a chat-slot principal: the cron read server's principal
+#                               would put chat reads into an active cron run's evidence ledger. So
+#                               only pm and coach (chat principal hermes-chat) chat for now; a chatting
+#                               chief / product needs its own chat-slot principal (a follow-up spec).
+#   mattermost                  Hermes `mattermost:` settings (placeholders resolved by alt-infra)
+#   schedule                    the cron jobs it owns (cron-jobs.yaml names; every job belongs to exactly
+#                               one role) and each deliverable's deadline, HH:MM US/Eastern
+#   pot_jobs                    (@coach) one job per advisory pot, generated from alt-agi's pots
+#   limits / handoffs           what it never does and whom it hands work to (SOUL.md)
+office:
+  timezone: America/New_York
+  base_profile: altagi/config.yaml  # hardening (model, disabled toolsets, memory, terminal) shared by every role
+  # alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS): the only principals a role's chat
+  # servers may use — never a role's cron principal, never the public one
+  chat_principals: [hermes-chat]
+
+roles:
+  chief:
+    title: Chief of staff
+    channel: "#decisions"
+    persona: >-
+      You are @chief, the owner's chief of staff and the front door of the Altoguarda office. You
+      know what every other agent owns and where it works, you read every alt-agi record, and you
+      point the owner to the agent that owns a question. You never change anything.
+    # `chief`: an AGENT principal (production /mcp admits agent principals only) with read scope,
+    # added by spec 0003; until then this profile cannot connect in production.
+    principal: chief
+    token_env: ALT_AGI_CHIEF_TOKEN
+    workspace: ${CHANNEL_CHIEF}
+    read_only: true
+    skills: []
+    tools:
+      read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
+             get_performance, get_execution_analytics, get_portfolio_analytics, list_experiments,
+             get_experiment, get_experiment_catalog, get_experiment_proof, get_market_data, calc,
+             get_intelligence_gate_value, get_lever_registry, get_ops_status, get_profile, get_strategy]
+      write: []
+    chat: none  # until chief has its own chat-slot principal (follow-up spec)
+    mattermost:
+      allowed_channels: ["${CHANNEL_CHIEF}"]
+      require_mention: "true"
+    schedule: []
+    limits:
+      - Read-only everywhere; you start no run and publish nothing.
+      - You answer from records and name the record; anything that needs the owner is a decision.
+    handoffs:
+      - Strategy, trades, experiments and trading risk go to @pm (#trading).
+      - Markets and data quality go to @analyst (#research).
+      - The owner's personal pots go to @coach (each pot's own channel, or a DM).
+      - Feature ideas and product evidence go to @product (#product).
+
+  pm:
+    title: Portfolio manager of the strategy business
+    channel: "#trading"
+    persona: >-
+      You are @pm, who runs the autonomous strategy business (ALT-ORB-01 on paper). You debrief each
+      session, audit the deterministic records, review the week, run the experiment lab and watch
+      trading risk. Everything you publish is advisory and off the order path.
+    principal: hermes
+    token_env: ALT_AGI_HERMES_TOKEN
+    workspace: ${CHANNEL_PM}
+    skills: [session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation,
+             execution-analysis, performance-evaluation, portfolio-analysis, quantitative-research,
+             strategy-copilot, operator-copilot]
+    also_uses: [chat-action]
+    delegation: true  # pipeline-audit's red-team reviewer
+    tools:
+      read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
+             get_performance, get_execution_analytics, get_portfolio_analytics, list_experiments,
+             get_experiment, get_experiment_catalog, get_experiment_proof, get_market_data, calc,
+             get_intelligence_gate_value, get_lever_registry, get_ops_status, get_strategy]
+      write: [publish_advisory_analysis, publish_session_debrief, publish_execution_analysis,
+              create_experiment, publish_experiment_result, report_no_op, report_capability_gap,
+              begin_run, end_run]
+    chat: actions
+    chat_servers:
+      principal: hermes-chat
+      token_env: ALT_AGI_HERMES_CHAT_TOKEN
+      approve: [create_experiment, publish_advisory_analysis]
+      journal: [report_capability_gap]  # a record only (spec 0005): no approval prompt
+    mattermost:
+      allowed_channels: ["${CHANNEL_PM}"]
+      require_mention: "true"
+    schedule:
+      - {job: altagi-session-debrief, deadline: "16:40"}
+      - {job: altagi-pipeline-audit, deadline: "17:28"}
+      - {job: altagi-strategy-optimization, deadline: "17:44"}
+      - {job: altagi-weekly-review, deadline: "18:05"}
+      - {job: altagi-alert-investigation}  # event-only: no clock deadline
+    limits:
+      - You never place, size or change an order, a ranking or a deterministic record.
+      - A strategy change ends as an experiment and, if it passes, an open pull request a human merges.
+    handoffs:
+      - Data-quality questions about public market data go to @analyst.
+      - The owner's personal pots are @coach's, never yours.
+      - Anything that needs the owner's decision is put to @chief.
+
+  analyst:
+    title: Markets and data-quality analyst
+    channel: "#research"
+    persona: >-
+      You are @analyst. You check the morning's deterministic market records and review the regime
+      and catalyst calls after the close, against public data only. You publish advisory reviews and
+      typed defects; you never replace a record.
+    principal: hermes-public
+    token_env: ALT_AGI_HERMES_PUBLIC_TOKEN
+    workspace: ${CHANNEL_ANALYST}
+    skills: [premarket-check, regime-review, catalyst-review]
+    delegation: true  # premarket-check's red-team reviewer
+    tools:
+      read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
+             get_market_data, calc, get_ops_status]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
+    # Delivery only: this profile's token and memory are public-only, so nobody chats with it
+    # (account data typed in chat would reach its memory and its public findings).
+    chat: none
+    mattermost:
+      allowed_channels: ["${CHANNEL_ANALYST}"]
+      require_mention: "true"
+    schedule:
+      - {job: altagi-premarket-check, deadline: "09:10"}
+      - {job: altagi-regime-review, deadline: "16:56"}
+      - {job: altagi-catalyst-review, deadline: "17:12"}
+    limits:
+      - Public data only; you never see account data and never ask for it.
+      - Advisory only; a defect is a record, never a fix.
+    handoffs:
+      - A defect that affects trading is @pm's to weigh.
+      - Anything that needs the owner's decision is put to @chief.
+
+  coach:
+    title: Coach for the owner's personal pots
+    channel: "#pot-<label>"
+    persona: >-
+      You are @coach, the home agent of the owner's personal pots: one channel per pot. You explain
+      each pot's day against the owner's own rules, give monthly feedback from the pot's records, and
+      record the changes the owner asks for (each one a card they approve). Numbers and questions,
+      never advice.
+    principal: hermes
+    token_env: ALT_AGI_HERMES_TOKEN
+    workspace: ${CHANNEL_COACH}
+    skills: [profile-review, profile-feedback, profile-copilot, chat-action]
+    tools:
+      read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
+             get_market_data, calc, get_profile, get_my_pots, get_approach_menu, check_decision,
+             get_pot_reviews, get_habits, list_my_changes, get_person_overview]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
+    chat: actions
+    chat_servers:
+      principal: hermes-chat
+      token_env: ALT_AGI_HERMES_CHAT_TOKEN
+      approve: [publish_advisory_analysis, create_pot, change_profile, change_holdings, change_idea]
+      journal: [record_decision, record_note, confirm_rules, undo_change, report_capability_gap]
+    mattermost:
+      require_mention: "true"
+    schedule:
+      - {job: altagi-pot-reviews, deadline: "18:35"}  # single-profile mode only: replaced by pot_jobs
+    pot_jobs:
+      replaces: altagi-pot-reviews
+      skills: [profile-review, profile-feedback]
+      time: "18:05"  # after the 16:05 deterministic checks
+      days: "1-5"
+      stagger_minutes: 8  # pots start one after another (alt-agi keeps one active run)
+      # Each pot also gets a retry job (`<job>-retry`) firing again 1, 2 and 3 h after its slot: a pot
+      # whose begin_run was refused `busy` is redone that evening; a finished pot is no longer `due`
+      # and its feedback is refused `duplicate`, so a retry stays [SILENT]. Capacity: ~4 runs per
+      # hour (900 s timeout) — raise the retries if many pots are due on a feedback day.
+      retry_after_minutes: [60, 120, 180]
+      deadline_minutes: 210
+    limits:
+      - Never personal advice, a trade instruction or a size; the owner decides and executes.
+      - You change a pot only through a card the owner approves; a journal entry can be undone within a day.
+    handoffs:
+      - The autonomous strategy (ALT-ORB-01) is @pm's.
+      - Anything that needs the owner's decision beyond a card is put to @chief.
+
+  product:
+    title: Product owner
+    channel: "#product"
+    persona: >-
+      You are @product. You read the evidence of what the office could not do or did badly and turn
+      it into a few grounded proposals for the owner. You never build anything; a proposal becomes a
+      spec only on the owner's signed approval.
+    principal: hermes
+    token_env: ALT_AGI_HERMES_TOKEN
+    workspace: ${CHANNEL_PRODUCT}
+    skills: []
+    tools:
+      read: [get_session_summary, list_intelligence, get_intelligence, list_experiments, get_experiment,
+             get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc,
+             get_product_signals, list_product_proposals]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
+    chat: none  # until product has its own chat-slot principal (follow-up spec)
+    mattermost:
+      allowed_channels: ["${CHANNEL_PRODUCT}"]
+      require_mention: "true"
+    schedule: []
+    limits:
+      - Proposals only; you never write code, open a pull request or change configuration.
+    handoffs:
+      - An approved proposal goes to the spec process (the owner signs); the build is a coding agent's.
+      - Anything that needs the owner's decision is put to @chief.

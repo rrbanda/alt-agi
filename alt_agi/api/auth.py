@@ -30,6 +30,8 @@ modules only need ``Depends(require_token)``:
   pure computations over the request body (no persistence, no side effects),
   so a read-only dashboard or worker may call them. Their only cost is CPU,
   which is handled by the rate limiter on the heavy endpoint.
+- read (+ endpoint check: RUN_READER_PRINCIPALS only, admins included get 403):
+  PUT /v1/profiles/{id}/channel — the alt-infra bridge records a pot's chat channel.
 - write: every other mutating request (POST /v1/intelligence, /v1/snapshots,
   /v1/experiments, ...).
 - /mcp (MCP streamable HTTP, served only when ``settings.mcp_enabled``): authenticated
@@ -155,6 +157,9 @@ _READ_POST_PREFIX = ("/v1/analytics/",)
 # Worker alerts: read scope at the policy layer (orb-worker is read-only in most
 # deployments); the endpoint requires a WORKER_ALERT_PRINCIPALS name — the real gate.
 _READ_POST_EXACT = {"/v1/ops/alerts/worker"}
+# A pot's chat channel: read scope at the policy layer (the alt-infra bridge is a read-only role
+# principal); the endpoint requires a RUN_READER_PRINCIPALS name — the real gate (admins too get 403).
+_READ_PUT_PATTERN = re.compile(r"^/v1/profiles/[^/]+/channel$")
 
 
 def required_scope(method: str, path: str) -> str:
@@ -172,7 +177,11 @@ def required_scope(method: str, path: str) -> str:
         or (method == "POST" and _ADMIN_POST_PATTERN.match(path))
     ):
         return "admin"
-    if path.startswith(_READ_POST_PREFIX) or path in _READ_POST_EXACT:
+    if (
+        path.startswith(_READ_POST_PREFIX)
+        or path in _READ_POST_EXACT
+        or (method == "PUT" and _READ_PUT_PATTERN.match(path))
+    ):
         return "read"
     return "write"
 
@@ -217,6 +226,8 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(rf"/v1/agent/runs(/{_SEG})?")),
         # one record by id — never the collection routes under the same prefix (bulk export etc.)
         (frozenset({"GET"}), re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)[^/]+")),
+        # pots -> channels reconciliation: record the channel the bridge created for an advisory pot
+        (frozenset({"PUT"}), re.compile(rf"/v1/profiles/{_SEG}/channel")),
     ),
 }
 

@@ -1,7 +1,7 @@
 {
   "schema_version": "v1",
   "schemas": {
-    "advisory_analysis": "c47a803252870f97",
+    "advisory_analysis": "ff543001a2f9f65d",
     "candidate_ranking": "bd6b70ac96c03b4d",
     "catalyst_assessment": "6ec2bbf149148b4f",
     "copilot_answer": "e79688c269b56930",

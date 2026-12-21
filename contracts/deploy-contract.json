@@ -216,6 +216,11 @@
       "source": "settings",
       "default": ""
     },
+    "ALT_AGI_CRON_SYNC_TOKEN": {
+      "source": "direct",
+      "read_in": "alt_agi/ops/hermes_cron.py",
+      "secret": true
+    },
     "ALT_AGI_DB_ALERT_ROW_THRESHOLD": {
       "source": "settings",
       "default": 100000
@@ -901,6 +906,7 @@
     "get_person_overview",
     "get_portfolio_analytics",
     "get_pot_reviews",
+    "get_product_signals",
     "get_profile",
     "get_session_summary",
     "get_snapshot",
@@ -908,6 +914,7 @@
     "list_experiments",
     "list_intelligence",
     "list_my_changes",
+    "list_product_proposals",
     "list_snapshots",
     "publish_advisory_analysis",
     "publish_execution_analysis",
@@ -915,6 +922,7 @@
     "publish_session_debrief",
     "record_decision",
     "record_note",
+    "report_capability_gap",
     "report_no_op",
     "undo_change"
   ],
@@ -940,5 +948,110 @@
       "/health/trading-ready"
     ],
     "metrics": "/metrics"
+  },
+  "hermes_roles": {
+    "export_dir": "roles/<role>",
+    "files": [
+      "config.yaml",
+      "SOUL.md"
+    ],
+    "mount": "/opt/data/profiles/<role>/",
+    "roles": {
+      "chief": {
+        "principal": "chief",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_CHIEF",
+        "profile_env": [
+          "ALT_AGI_CHIEF_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_CHIEF"
+        ],
+        "chat": "none",
+        "jobs": [],
+        "pot_jobs": false
+      },
+      "pm": {
+        "principal": "hermes",
+        "chat_principal": "hermes-chat",
+        "workspace_env": "CHANNEL_PM",
+        "profile_env": [
+          "ALT_AGI_HERMES_CHAT_TOKEN",
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_PM",
+          "MATTERMOST_APPROVERS"
+        ],
+        "chat": "actions",
+        "jobs": [
+          "altagi-session-debrief",
+          "altagi-pipeline-audit",
+          "altagi-strategy-optimization",
+          "altagi-weekly-review",
+          "altagi-alert-investigation"
+        ],
+        "pot_jobs": false
+      },
+      "analyst": {
+        "principal": "hermes-public",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_ANALYST",
+        "profile_env": [
+          "ALT_AGI_HERMES_PUBLIC_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_ANALYST"
+        ],
+        "chat": "none",
+        "jobs": [
+          "altagi-premarket-check",
+          "altagi-regime-review",
+          "altagi-catalyst-review"
+        ],
+        "pot_jobs": false
+      },
+      "coach": {
+        "principal": "hermes",
+        "chat_principal": "hermes-chat",
+        "workspace_env": "CHANNEL_COACH",
+        "profile_env": [
+          "ALT_AGI_HERMES_CHAT_TOKEN",
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_COACH",
+          "MATTERMOST_APPROVERS"
+        ],
+        "chat": "actions",
+        "jobs": [
+          "altagi-pot-reviews"
+        ],
+        "pot_jobs": true
+      },
+      "product": {
+        "principal": "hermes",
+        "chat_principal": null,
+        "workspace_env": "CHANNEL_PRODUCT",
+        "profile_env": [
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "CHANNEL_PRODUCT"
+        ],
+        "chat": "none",
+        "jobs": [],
+        "pot_jobs": false
+      }
+    },
+    "sync_env": [
+      "ALT_AGI_CRON_SYNC_TOKEN",
+      "CHANNEL_ANALYST",
+      "CHANNEL_CHIEF",
+      "CHANNEL_COACH",
+      "CHANNEL_PM",
+      "CHANNEL_PRODUCT"
+    ],
+    "notes": {
+      "ALT_AGI_CRON_SYNC_TOKEN": "a read-scoped principal with NO environments restriction (a restricted token silently sees fewer pots, and --prune would disable the others' jobs)",
+      "chief": "an agent principal with read scope (production /mcp admits agent principals only); added by spec 0003 \u2014 until then the chief profile cannot connect in production",
+      "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product have chat=none until they get a chat-slot principal of their own (follow-up spec)",
+      "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile = no write) and creates before it disables; mount the role profiles first. altagi-pot-reviews (+ altagi-pot-reviews-retry) is kept, for only the pots without a job of their own (no channel_id recorded yet, spec 0004), in the first stagger slot; per-pot jobs start one slot later; no fire crosses midnight ET"
+    }
   }
 }

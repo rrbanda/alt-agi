@@ -501,6 +501,7 @@ def test_run_reader_allowlist_is_exactly_the_run_ledger_and_single_records():
         ("GET", "/v1/agent/runs"),
         ("GET", "/v1/agent/runs/{run_id}"),
         ("GET", "/v1/intelligence/{intelligence_id}"),
+        ("PUT", "/v1/profiles/{strategy_id}/channel"),  # pots -> channels (spec 0004)
     }
 
 

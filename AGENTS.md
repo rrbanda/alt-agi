@@ -71,7 +71,8 @@ alt_agi/
 │                      # modules use accessors (runner.state(), service.state(), events.bus(), ...), no globals
 ├── scheduler/         # ONE asyncio loop for every background job: core.py (Interval / DailyAtET triggers,
 │                      # Retry, groups, idempotency keys, one run in flight per job), jobs.py (the job table:
-│                      # backup, purge, ops.freshness_monitor, profile.checks, pipeline.poll, agent group)
+│                      # backup, purge, ops.freshness_monitor, profile.pre_open_checks, profile.checks,
+│                      # pipeline.poll, agent group)
 ├── events.py          # In-memory SSE event bus — 100 subscribers max, 100-event queues, 50-event replay ring
 ├── market_calendar.py # NYSE holidays + early closes (algorithmic): is_trading_day, next/previous_trading_day,
 │                      # session_date_et, session_close_et, monthly_opex_date, is_quarterly_expiration_month
@@ -86,6 +87,8 @@ alt_agi/
 │   ├── copilot.py        # copilot request guards + read rules (COPILOT_ANSWER visibility)
 │   ├── news.py           # symbol news: Marketaux, else the Yahoo headline RSS fallback (relevance-filtered, bounded)
 │   ├── risk.py, quarantine.py, db_admin.py, ops_alerts.py
+│   ├── signals.py        # discovery signals: capability-gap ledger writes, GET /v1/product/signals, signal counts
+│   ├── proposals.py      # PRODUCT_PROPOSAL ledger: grounding, dedupe, owner decision, release, outcome verdict
 ├── api/                  # thin HTTP adapters: parse → call a service → serialize (contracts.errors → HTTP
 │   │                     # in api/errors.py only; dict bodies kept where typing would change the OpenAPI golden)
 │   ├── auth.py           # HTTP side of auth: required_scope() policy, ROLE_ALLOWLISTS, require_token
@@ -105,6 +108,7 @@ alt_agi/
 │   ├── agent_runs.py     # GET /v1/agent/runs[/{id}], /v1/agent/status, POST /v1/agent/runs (admin)
 │   ├── copilot.py        # Strategy Copilot: POST /v1/copilot/requests, GET /v1/copilot/requests/{id}
 │   ├── agent_value.py    # /v1/agent/findings[...], escalations + issue callbacks, /v1/agent/value
+│   ├── signals.py        # GET /v1/product/signals, /v1/product/proposals[/{id}], POST …/{decision,release}
 │   ├── pipeline.py       # GET /v1/pipeline/{status,runs}, POST /v1/pipeline/trigger
 │   ├── session.py        # GET /v1/session/{today,stream,events/stats,history,dates} — dashboard + SSE
 │   ├── ops.py            # GET /v1/ops/freshness; ops alerts: POST /v1/ops/alerts/{webhook,worker}, GET /v1/ops/alerts
@@ -150,6 +154,8 @@ alt_agi/
 │   ├── harness_runs.py   # runs Hermes starts (cron / webhook): begin_run / end_run admission, verification, timeout
 │   ├── tool_failures.py  # tool-failure telemetry (failed MCP calls of active runs, normalised error_class)
 │   ├── value.py          # GET /v1/agent/value report + autonomous verdict + agent gauges
+│   ├── roles.py          # the agent office's role registry (agent-profiles/hermes/roles.yaml): validation
+│   │                     # (every skill / job in exactly one role), one Hermes profile + SOUL.md per role
 │   └── gateway.py        # cached GET {AGENT_URL}/v1/models probe
 ├── mcp_server/
 │   ├── server.py         # facade: MCPServer instance (MCP SDK 2.x, protocol 2026-07-28 + legacy handshake) + TOOL_NAMES; tools in read_tools.py / research_tools.py / write_tools.py
@@ -190,7 +196,8 @@ alt_agi/
 │   │                         # isolation.py (isolation_clause, strategy_clause, pit_relation), common.py
 │   │                         # (ConflictError, now_utc, insert_once, in_transaction), snapshots / intelligence /
 │   │                         # experiments / purge / quarantine repos, freshness, agent_value,
-│   │                         # agent_records, account_evidence (query objects for agent_tier / analytics / ops)
+│   │                         # agent_records, account_evidence (query objects for agent_tier / analytics / ops),
+│   │                         # signals (capability gaps, signal occurrences, product proposals)
 │   ├── duckdb_repositories.py # re-export facade over repos/ (existing imports keep working)
 │   ├── digests.py            # canonical SHA-256 content digests (idempotency / conflict detection)
 │   ├── ops_store.py          # kill-switch state + append-only risk_halt_events / admin_audit_log
@@ -209,7 +216,8 @@ alt_agi/
     ├── freshness.py      # expected-record freshness + 60 s monitor loop (gauges, stale-alert sweep)
     ├── alerts.py         # ops alerts: Alertmanager webhook v4 + worker alerts → DuckDB + SSE
     ├── agent_bridge.py   # newly firing alerts → signed Hermes webhook (event-triggered agent investigation)
-    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync), export-skills, export-hermes-config
+    ├── hermes_cron.py    # cron-jobs.yaml → Hermes /api/jobs (hermes-cron-sync [--roles]: jobs by role profile,
+    │                     #   one altagi-pot-<strategy_id> job per advisory pot), export-skills, export-hermes-config
     ├── purge.py          # retention purge (manual + daily scheduled)
     ├── issue_filer.py    # HOST-side GitHub issue filer (stdlib + gh; `file-agent-issues`, exported by `export-issue-filer`)
     └── artifacts.py      # image-shipped ops artifacts alt-infra exports: alert rules, issue filer
@@ -219,6 +227,7 @@ contracts/deploy-contract.json  # what the image needs from / offers to a deploy
                            # export commands, health); scripts/gen_deploy_contract.py; alt-infra validates against it
 skills/                    # 10 agent skills (SKILL.md, MCP tools only) + _shared/context.md (see "Agent skills")
 agent-profiles/hermes/altagi/config.yaml  # Hermes profile: MCP connection, disabled toolsets, no skill discovery
+agent-profiles/hermes/roles.yaml  # the agent office: one role per profile (docs/concepts/agent-office.md)
 alt_agi/engineer/          # Pi engineer runner (stdlib only): GitHub allowlist client, git, Pi, tasks, scheduler, token mint
 engineer/                  # Pi pin (package.json + lock), prompts/, schedule.toml, git configs (image ghcr.io/rrbanda/alt-agi-engineer)
 Containerfile.engineer     # the engineer image; contracts/engineer-deploy-contract.json is its deploy contract
@@ -394,7 +403,9 @@ constant time against every configured digest. `required_scope(method, path)`:
 
 - **read** — every GET/HEAD/OPTIONS, `POST /v1/analytics/*` (pure computations) and
   `POST /v1/ops/alerts/worker` (read at the policy layer; the endpoint requires a
-  `WORKER_ALERT_PRINCIPALS` name — 403 `PRINCIPAL_NOT_ALLOWED` otherwise).
+  `WORKER_ALERT_PRINCIPALS` name — 403 `PRINCIPAL_NOT_ALLOWED` otherwise), and
+  `PUT /v1/profiles/{id}/channel` (read at the policy layer; the endpoint requires a
+  `RUN_READER_PRINCIPALS` name — the alt-infra bridge — 403 `PRINCIPAL_NOT_ALLOWED` otherwise, admins included).
 - **admin** — `POST /v1/db/{purge,checkpoint,backup}`, `/v1/pipeline/trigger`, `/v1/risk/{halt,reinstate}`,
   `POST /v1/agent/runs`, `/v1/quarantine/*`, `/v1/import/*`, `POST /v1/agent/findings/{id}/review`,
   `POST /v1/experiments/{id}/promotion`; GET `/v1/audit/*` and `/v1/db/backups`. Every admin request
@@ -473,7 +484,7 @@ constant time against every configured digest. `required_scope(method, path)`:
 | `experiment-promoter` | `ALT_AGI_EXPERIMENT_PROMOTER_PRINCIPALS` | `experiment-promoter` | confined to: GET `/v1/experiments/(promotions\|reversals\|[^/]+)`; GET `/v1/experiments/[^/]+/proof`; GET `/v1/analytics/levers`; POST `/v1/experiments/[^/]+/(promotion-pr\|promotion-status\|reversal-pr\|reversal-status)` |
 | `issue-filer` | `ALT_AGI_ISSUE_FILER_PRINCIPALS` | `issue-filer` | confined to: GET `/v1/agent/findings/escalations`; GET `/v1/agent/findings(/[^/]+)?`; POST `/v1/agent/findings/[^/]+/(issue-filed\|issue-state)` |
 | `monitoring` | `ALT_AGI_MONITORING_PRINCIPALS` | `monitoring` | confined to: POST `/v1/ops/alerts/webhook`; GET `/metrics` |
-| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+` |
+| `run-reader` | `ALT_AGI_RUN_READER_PRINCIPALS` | `altinfra-bridge` | confined to: GET `/v1/agent/runs(/[^/]+)?`; GET `/v1/intelligence/(?!(history\|export\|generating\|skill-coverage)$)[^/]+`; PUT `/v1/profiles/[^/]+/channel` |
 <!-- END GENERATED: roles -->
 
 ### Environment access
@@ -648,7 +659,7 @@ Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-r
 
 <!-- BEGIN GENERATED: mcp-tools -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-`mcp_server/server.py::TOOL_NAMES` (42):
+`mcp_server/server.py::TOOL_NAMES` (45):
 
 | Tool | Kind | Description |
 |---|---|---|
@@ -672,9 +683,12 @@ Default `AGENT_SCHEDULE` = `session-debrief@16:15,regime-review@16:20,catalyst-r
 | `create_experiment` | write | Propose an experiment for a hypothesis. |
 | `publish_experiment_result` | write | Record the result of an experiment evaluation. |
 | `report_no_op` | write | End the run with a legitimate 'nothing to review' outcome instead of publishing. |
+| `report_capability_gap` | write | Say that something was asked for (by the person, the task or the data) and alt-agi cannot do it: `what` (the missing capability, one line), `why` (what you tried and what stopped you) and the evidence_ids (ev_...) of th… |
 | `get_intelligence_gate_value` | read | Read-only, deterministic intelligence-gate value check: does the AI gate (approved / doubtful / unranked tiers) improve realized results versus trading without it? |
 | `get_lever_registry` | read | Read-only, deterministic AI lever registry: every way alt-agi changes an ALT-ORB-01 entry (doubtful sizing, regime sizing, predicted-return scaling, model haircut, eligibility exclusion; plus the strategy's own rule lev… |
 | `get_ops_status` | read | Operational status of alt-agi for a session (read-only): the deterministic pipeline (enabled, last run result / error, recent runs), record freshness against the ET deadlines (OK / LATE / MISSING / DEGRADED per expected… |
+| `get_product_signals` | read | Product discovery signals over the last window_days (read-only): capability gaps, tool failures, refusals, unverified runs, approval health, not_measured, data gaps and findings — each grouped by a stable key with a cou… |
+| `list_product_proposals` | read | Product proposals, newest first (read-only): status OPEN \| DUPLICATE \| UNGROUNDED \| APPROVED \| PARKED \| REJECTED \| RELEASED, the success measure, cited signal records, grounding problems, duplicates and previously_rejec… |
 | `get_profile` | read | One persona profile (who the strategy_id is, its template and its rules) and, for an advisory profile, that session's deterministic ProfileCheck: every rule and open idea evaluated against the book and public facts (sta… |
 | `get_strategy` | read | A strategy's tear sheet (omit strategy_id for the shelf: every strategy with its stage). |
 | `get_my_pots` | read | Who you are talking for and their pots: the person mapped to this connection's principal, the strategies alt-backend runs for them (autonomous) and the profiles they own (advisory), each with its label. |
@@ -983,7 +997,14 @@ halts, macro prints — through the `/v1/market-data` providers; a failed fetch 
 The 16:05 ET job `profile.checks` publishes one deterministic `ProfileCheck` per advisory profile
 (`analytics/profile_check.py`, rules in `profile_rules_trading.py` / `profile_rules_portfolio.py`,
 idea checks in `profile_ideas.py`); a same-day re-run with changed inputs supersedes;
-`POST /v1/profiles/{id}/check` (admin) runs it now. Agents read it with the MCP tool `get_profile`;
+`POST /v1/profiles/{id}/check` (admin) runs it now. **Cadence by template** (`contracts/profile.py::Cadence`,
+required on every template; default = the behaviour before cadences): the 08:45 ET job
+`profile.pre_open_checks` publishes the pre-open check of intraday pots (day_trader, futures_day_trader);
+on trading pots a holdings / idea change re-checks the pot and the change card carries the result
+(`check` diff line, before → now); `get_pot_reviews` lists per pot `cadence`, `due_by_cadence`
+(pre_open / daily / weekly / monthly / quarterly) and `channel_id`, which only the alt-infra bridge
+(`RUN_READER_PRINCIPALS`) records with `PUT /v1/profiles/{id}/channel` (read scope + named check;
+admins 403; stored on the profile document). Agents read the check with the MCP tool `get_profile`;
 `profile-review` explains it (a clean check is a justified `report_no_op`) and `profile-copilot`
 answers a person's question (`POST /v1/copilot/requests` `mode=profile`). An advisory run reads only
 its own strategy (an advisor's household members too). alt-agi holds no broker credentials.
@@ -1006,6 +1027,39 @@ sheet's `readiness` section checks each criterion against the record (met / not 
 value, source; `analytics/readiness.py`) — a fact for the person's decision, never an automatic switch.
 MCP `get_strategy`. Information, never a recommendation.
 
+### Discovery signals and product proposals
+
+Full design: `docs/concepts/discovery-signals.md` (spec 0005). **Capability gaps:** MCP
+`report_capability_gap(what, why, evidence_ids)` — only the agent principal of an active run, citing that
+run's own evidence ids (else refused), ≤ 10 per run, any skill (read-only runs too) — stores a row in
+`agent_capability_gaps` (migration 24), grouped by the normalised `what` hash. It changes nothing else.
+Hermes carries it on `altagi_write` (cron) and the trusted `altagi_chat_journal` (chat; no approval prompt,
+works inside a chat-action run only). Eval replays cannot report gaps (refused, nothing stored); their tool
+failures and runs are never signals.
+**Signals:** `GET /v1/product/signals?window_days` (read; token environments honoured) groups, with counts
+and record ids: `capability_gaps`, `tool_failures` (non-refusal MCP failures), `refusals` (MCP failures
+alt-agi's REST layer refused, HTTP 4xx, by code), `unverified_runs` (not chat, not eval), `approval_health`
+(declined / unwritten chat actions + approve rate), `not_measured` (static), `data_gaps` (INSUFFICIENT_DATA,
+limitations, ProfileCheck data gaps), `findings` (by kind). MCP read tools `get_product_signals(window_days,
+include_full)` (compact: top 10 groups per signal, 5 record ids each) and `list_product_proposals(status, limit)`
+return the same data, recorded in the run's evidence ledger like every read. **Proposals:** a proposal is an AdvisoryAnalysis
+`analysis_kind=PRODUCT_PROPOSAL` carrying `product_proposal {title, problem, proposed_change,
+success_measure {signal, key?, window_days 7–45}, signal_record_ids, grounded_in}` (no skill publishes it
+yet: the product-discovery skill is a later spec). `services/proposals.py` fills `product_proposals` lazily on
+every read, under one lock (runtime slot): `UNGROUNDED` when a cited id names no stored signal record in the
+proposal's environment or public, or the
+measure's signal had no occurrence in the window before the proposal (counted in the proposal's environment);
+deduplicated by sha256 of (signal, key, normalised title) within the same environment only — a repeat is
+`DUPLICATE` (the original's `occurrences` = 1 + its stored duplicates), a repeat of a `REJECTED` idea carries
+`previously_rejected` and reopens (`OPEN`) only when it cites new signal records. The owner decides
+(`POST /v1/product/proposals/{id}/decision` approve | park | reject + reason) and marks an approved one
+released (`…/release` + reference): a `COPILOT_PRINCIPALS` name or an admin, never an agent principal or the
+proposal's publisher (403 `PROPOSAL_DECISION_FORBIDDEN`). The measure's count over the `window_days` before
+the release is frozen at release (`PENDING`); once the window after it closes, its count is taken once and the
+verdict stored: `IMPROVED` when below the frozen count, else `NO_EFFECT`; read later than the signal's purge
+retention after the release → `INCONCLUSIVE` (never a silent undercount; product-discovery's weekly read keeps
+verdicts timely). Verdicts: `contracts/advisory.py::PROPOSAL_VERDICTS`. Proposals never change code or config.
+
 ### Which tier runs when
 
 | Configuration | What runs | When (ET, NYSE trading days) |
@@ -1013,7 +1067,7 @@ MCP `get_strategy`. Information, never a recommendation.
 | `PIPELINE_ENABLED=false` (default) | no deterministic records | consumers fail open |
 | `PIPELINE_ENABLED=true` | deterministic pipeline (decision of record) | 08:00–09:28 premarket jobs, 09:35–10:00 import + chain, 5-min halt re-checks to the close |
 | `AGENT_URL` set (required in production) | + agent tier, off the order path | 16:15–16:40 schedule; on demand via `POST /v1/agent/runs` and `POST /v1/copilot/requests` |
-| always (non-`:memory:` DB) | backup 16:30, purge 16:45, freshness monitor every 60 s, advisory-profile checks 16:05 | |
+| always (non-`:memory:` DB) | backup 16:30, purge 16:45, freshness monitor every 60 s, advisory-profile checks 16:05 (pre-open checks of intraday pots 08:45) | |
 
 ---
 
@@ -1027,7 +1081,9 @@ one uvicorn worker.**
 `quarantine_log` (v1 schema); `extractor_runs` (6, historical: no writer since the LLM extractors were removed); `agent_runs` (7); `agent_evidence` (9);
 `agent_findings` (10, rebuilt in 12); `agent_finding_issues` (13); `experiment_catalogs`,
 `experiment_lifecycle` (14); `ops_alerts`, `ops_alert_events`, `ops_monitoring_heartbeat` (18);
-`agent_tool_failures`, `agent_lessons`, `agent_lesson_deliveries` (19); ops tables created at connect (`storage/ops_store.py`): `risk_halt_state`
+`agent_tool_failures`, `agent_lessons`, `agent_lesson_deliveries` (19); `persona_profiles` (20);
+`strategy_live_criteria` (21); `persons` (22); `person_changes` (23); `agent_capability_gaps`,
+`product_proposals` (24); ops tables created at connect (`storage/ops_store.py`): `risk_halt_state`
 (kill switch, restored at startup — a halted system stays halted), `risk_halt_events` and
 `admin_audit_log` (append-only, never updated/deleted/purged).
 
@@ -1041,7 +1097,7 @@ refuses to start (rollback = restore a pre-upgrade backup with the old image; ne
 
 <!-- BEGIN GENERATED: migrations -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-`LATEST_SCHEMA_VERSION = 23` (`storage/migrations/mNNNN_<name>.py`):
+`LATEST_SCHEMA_VERSION = 24` (`storage/migrations/mNNNN_<name>.py`):
 
 | # | Migration |
 |---|---|
@@ -1067,6 +1123,7 @@ refuses to start (rollback = restore a pre-upgrade backup with the old image; ne
 | 21 | strategy live criteria — the person's own paper-to-live bar per strategy |
 | 22 | persons — who owns which pots and which principals act for them |
 | 23 | person_changes — diff-card ledger of changes persons make to their pots |
+| 24 | product signals — capability-gap ledger + product proposals ledger |
 <!-- END GENERATED: migrations -->
 
 **Invariants** (`duckdb_repositories.py`): same id + same content → idempotent; same id + different
@@ -1085,7 +1142,7 @@ deletes notification events and resolved alerts past `ALERT_*_RETENTION_DAYS` (f
 heartbeat never).
 `agent_learning` (same window as `agent_audit`) deletes old tool failures (and historical lesson-delivery rows).
 Never purged: experiments (+ lifecycle), quarantine_log, QUARANTINED_FIXTURE rows, agent findings/issues,
-the historical agent lessons, ops tables. Never `DELETE` directly.
+the historical agent lessons, capability gaps and product proposals, ops tables. Never `DELETE` directly.
 
 **Backups:** `POST /v1/db/backup` (admin) and the daily 16:30 ET schedule (plus a catch-up ~2 min after start when
 the last slot has no completed backup — a restart across the slot) run CHECKPOINT + `EXPORT
@@ -1203,7 +1260,7 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 
 <!-- BEGIN GENERATED: endpoints -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->
-122 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
+128 operations. Scope = `api.auth.required_scope` (`none` = no auth dependency); Roles = confined role principals allowed there (`api.auth.ROLE_ALLOWLISTS`). Endpoint-level checks (named principals, agent restrictions, environments) are described in the Security model. `/mcp` (MCP streamable HTTP) is mounted outside the OpenAPI routes.
 
 | Method | Path | Scope | Roles | Summary |
 |---|---|---|---|---|
@@ -1302,11 +1359,17 @@ streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production a
 | GET | `/v1/pipeline/status` | read |  | Current pipeline status and recent run history. |
 | POST | `/v1/pipeline/trigger` | admin |  | Manually trigger the pipeline for a session date. |
 | GET | `/v1/premarket-scan` | read |  | Return today's pre-market scan candidates as a flat list. |
+| GET | `/v1/product/proposals` | read |  | Product proposals, newest first, with grounding, duplicates, the owner's decision and the outcome. |
+| GET | `/v1/product/proposals/{proposal_id}` | read |  | One product proposal with its ledger state. |
+| POST | `/v1/product/proposals/{proposal_id}/decision` | write |  | The owner's decision on an OPEN or PARKED proposal: approve, park or reject, with a reason. |
+| POST | `/v1/product/proposals/{proposal_id}/release` | write |  | Mark an APPROVED proposal released; its outcome verdict follows once the measure's window has passed. |
+| GET | `/v1/product/signals` | read |  | Product discovery signals over the window, each grouped by a stable key with counts and record ids. |
 | GET | `/v1/profiles` | read |  | ALT-ORB-01 (builtin gate) and the stored advisory profiles. |
 | GET | `/v1/profiles/reviews` | read |  | Every advisory pot's stored checks over the window and whether its review ran — ``due`` lists the pots whose latest check is not clean and not yet reviewed (th… |
 | GET | `/v1/profiles/templates` | read |  | The persona templates a profile starts from, with example rules. |
 | GET | `/v1/profiles/{strategy_id}` | read |  | The profile and, for an advisory profile, that session's ProfileCheck (when the caller may read it). |
 | PUT | `/v1/profiles/{strategy_id}` | write |  | Create or replace an advisory profile from a template and its rules (201-like ``created``). |
+| PUT | `/v1/profiles/{strategy_id}/channel` | read | run-reader | Record an advisory pot's chat channel (the alt-infra bridge only: RUN_READER_PRINCIPALS; anyone else, admins included, 403). |
 | POST | `/v1/profiles/{strategy_id}/check` | admin |  | Run this advisory profile's check now (admin). |
 | GET | `/v1/quarantine/log` | read |  | List all quarantined records for audit. |
 | POST | `/v1/quarantine/snapshots/{snapshot_id}` | admin |  | Reclassify a snapshot as QUARANTINED_FIXTURE with an auditable reason. |

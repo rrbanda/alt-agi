@@ -18,7 +18,8 @@
         "CHAT_NOTE",
         "PROFILE_REVIEW",
         "PROFILE_ANSWER",
-        "PROFILE_FEEDBACK"
+        "PROFILE_FEEDBACK",
+        "PRODUCT_PROPOSAL"
       ],
       "title": "AdvisoryKind",
       "type": "string"
@@ -420,6 +421,59 @@
       "title": "Observation",
       "type": "object"
     },
+    "ProductProposal": {
+      "additionalProperties": false,
+      "description": "One product proposal (AdvisoryAnalysis ``analysis_kind=PRODUCT_PROPOSAL``). A record and a\ncard, never a change: it cites the signal records it comes from (``signal_record_ids``: gap,\ntool-failure, run, finding or intelligence ids the server resolves) and names its success\nmeasure. Agent writes cite their own run's evidence in ``grounded_in`` like every claim.",
+      "properties": {
+        "grounded_in": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Grounded In",
+          "type": "array"
+        },
+        "problem": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Problem",
+          "type": "string"
+        },
+        "proposed_change": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Proposed Change",
+          "type": "string"
+        },
+        "signal_record_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Signal Record Ids",
+          "type": "array"
+        },
+        "success_measure": {
+          "$ref": "#/$defs/SuccessMeasure"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "problem",
+        "proposed_change",
+        "success_measure",
+        "signal_record_ids"
+      ],
+      "title": "ProductProposal",
+      "type": "object"
+    },
     "ProfileAnswer": {
       "additionalProperties": false,
       "description": "The profile copilot's answer. It carries no experiment proposals.",
@@ -445,6 +499,51 @@
         "grounded_in"
       ],
       "title": "ProfileAnswer",
+      "type": "object"
+    },
+    "SuccessMeasure": {
+      "additionalProperties": false,
+      "description": "What a shipped proposal must move: the count of one signal (optionally one group ``key`` of\nit, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The\ncount of the ``window_days`` before the release is frozen at release (PENDING); once the same\nspan after it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT;\nINCONCLUSIVE when read later than the signal's purge retention after the release (rows of the\nafter window may be gone).",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key"
+        },
+        "signal": {
+          "enum": [
+            "capability_gaps",
+            "tool_failures",
+            "refusals",
+            "unverified_runs",
+            "approval_health",
+            "data_gaps",
+            "findings"
+          ],
+          "title": "Signal",
+          "type": "string"
+        },
+        "window_days": {
+          "default": 14,
+          "maximum": 45,
+          "minimum": 7,
+          "title": "Window Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "signal"
+      ],
+      "title": "SuccessMeasure",
       "type": "object"
     },
     "TradeExplanation": {
@@ -629,6 +728,17 @@
       "maxItems": 20,
       "title": "Open Questions",
       "type": "array"
+    },
+    "product_proposal": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProductProposal"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "profile_answer": {
       "anyOf": [

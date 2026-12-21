@@ -10,7 +10,7 @@ names its alert rules use, the MCP tools Hermes' profiles allow, the export comm
 containers and host jobs run. A rename here then fails alt-infra's deploy preflight, not
 production. Schema v1 mirrors rrbanda/alt-backend's (schema_version, repo, images, path_in_image,
 roles, env, secret_env, setup_secret_files, metrics) plus alt-agi extras: retired_env, mcp_tools,
-export_commands, health.
+export_commands, health, hermes_roles (the agent office's role profiles and the env they need).
 
 Settings come from ``Settings.model_fields`` (static definitions, exactly what scripts/gen_docs.py
 renders into AGENTS.md); metrics, direct env reads, MCP tool names, CLI commands and health
@@ -210,6 +210,47 @@ def health() -> dict[str, Any]:
     return {"port": 8090, "liveness": "/health", "paths": sorted(set(paths)), "metrics": "/metrics"}
 
 
+def hermes_roles() -> dict[str, Any]:
+    """The agent office (spec 0002): one Hermes profile per role, exported by
+    ``export-hermes-config`` to DEST/roles/<role>/, and the env each profile and the role-mode
+    cron sync (``hermes-cron-sync --roles``) need from the deploy."""
+    from alt_agi.agent_tier.roles import load_roles, profile_envs  # noqa: PLC0415
+    from alt_agi.ops.hermes_cron import POTS_TOKEN_ENV  # noqa: PLC0415
+
+    roles = load_roles()
+    return {
+        "export_dir": "roles/<role>",
+        "files": ["config.yaml", "SOUL.md"],
+        "mount": "/opt/data/profiles/<role>/",
+        "roles": {
+            r.name: {
+                "principal": r.principal,
+                "chat_principal": r.chat_servers.principal if r.chat_servers else None,
+                "workspace_env": r.workspace_env,
+                "profile_env": profile_envs(r),
+                "chat": r.chat,
+                "jobs": list(r.jobs),
+                "pot_jobs": r.pot_jobs is not None,
+            }
+            for r in roles.values()
+        },
+        "sync_env": sorted({POTS_TOKEN_ENV, *(r.workspace_env for r in roles.values())}),
+        "notes": {
+            POTS_TOKEN_ENV: "a read-scoped principal with NO environments restriction (a restricted token "
+            "silently sees fewer pots, and --prune would disable the others' jobs)",
+            "chief": "an agent principal with read scope (production /mcp admits agent principals only); "
+            "added by spec 0003 — until then the chief profile cannot connect in production",
+            "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product "
+            "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
+            "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile "
+            "= no write) and creates before it disables; mount the role profiles first. "
+            "altagi-pot-reviews (+ altagi-pot-reviews-retry) is kept, for only the pots without a job of "
+            "their own (no channel_id recorded yet, spec 0004), in the first stagger slot; per-pot jobs "
+            "start one slot later; no fire crosses midnight ET",
+        },
+    }
+
+
 def build() -> dict[str, Any]:
     env = {**direct_env(), **settings_env()}
     return {
@@ -226,6 +267,7 @@ def build() -> dict[str, Any]:
         "mcp_tools": mcp_tools(),
         "export_commands": export_commands(),
         "health": health(),
+        "hermes_roles": hermes_roles(),
     }
 
 

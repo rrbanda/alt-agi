@@ -1,7 +1,8 @@
 """Research read tools — value checks (lever registry, intelligence gate), safe ``calc``,
 experiments and public market data. Registered right after ``read_tools`` (catalogue
 order); every result is recorded in the caller's active run evidence ledger like the
-other read tools."""
+other read tools. Also ``report_capability_gap`` (spec 0005): an agent run's "I cannot do this"
+note into the capability-gap ledger (services/signals.py) — no record, no domain effect."""
 
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ from urllib.parse import quote
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from alt_agi.agent_tier.read_evidence import ReadEvidence, query_ref
+from alt_agi.agent_tier.scope import AgentToolRefused, active_run
 from alt_agi.agent_tier.read_queries import MARKET_SOURCE, SESSION_KINDS, MarketDataRequest, ValueCheckRequest
 from alt_agi.agent_tier.read_views import (
     item_ids,
@@ -26,8 +28,10 @@ from alt_agi.agent_tier.read_views import (
     trim_news,
 )
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
-from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _record, _resolve, mcp
-from alt_agi.mcp_server.models import DATE, REF_HELP, STRATEGY, ExperimentStatusName
+from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _principal_name, _record, _resolve, mcp
+from alt_agi.mcp_server.models import DATE, EVIDENCE_IDS, REF_HELP, STRATEGY, ExperimentStatusName
+from alt_agi.services.signals import GapRefused
+from alt_agi.services.signals import report_capability_gap as record_gap
 
 
 async def _value_check(ctx: Context, tool: str, path: str, params: dict[str, Any], include_trades: bool) -> Any:
@@ -333,6 +337,139 @@ async def get_ops_status(ctx: Context, session_date: DATE | None = None) -> dict
             source_reference=f"ops:{session_date}",
         ),
     )
+
+
+_COMPACT_GROUPS = 10
+_COMPACT_IDS = 5
+_PROPOSAL_FIELDS = (
+    "proposal_id",
+    "title",
+    "status",
+    "success_measure",
+    "signal_record_ids",
+    "baseline",
+    "problems",
+    "duplicate_of",
+    "previously_rejected",
+    "occurrences",
+    "decision",
+    "decision_reason",
+    "released_at",
+    "outcome",
+    "proposed_at",
+)
+
+
+def _compact_signals(data: dict[str, Any]) -> dict[str, Any]:
+    """Top groups per signal with their newest record ids (include_full=true for everything)."""
+    signals = {}
+    for name, block in (data.get("signals") or {}).items():
+        groups = [
+            {**g, "record_ids": list(g.get("record_ids") or [])[:_COMPACT_IDS]}
+            for g in (block.get("groups") or [])[:_COMPACT_GROUPS]
+        ]
+        signals[name] = {**block, "groups": groups, "groups_total": len(block.get("groups") or [])}
+    return {**data, "signals": signals}
+
+
+@mcp.tool(
+    description=(
+        "Product discovery signals over the last window_days (read-only): capability gaps, tool failures, "
+        "refusals, unverified runs, approval health, not_measured, data gaps and findings — each grouped by a "
+        "stable key with a count and record ids (gap_/tf_/agr_/fnd_/intelligence ids). Cite its evidence_id "
+        "and the record ids in a PRODUCT_PROPOSAL; a success measure names one signal and optionally one group "
+        "key. Compact by default (top 10 groups per signal, 5 record ids each); include_full=true for all."
+    )
+)
+@_compact_result
+async def get_product_signals(
+    ctx: Context, window_days: int = Field(default=30, ge=1, le=365), include_full: bool = False
+) -> dict[str, Any]:
+    params = {"window_days": str(window_days)}
+    data = await _call(ctx, "GET", "/v1/product/signals", params=params)
+    if not include_full:
+        data = _compact_signals(data)
+    ids = [i for block in data.get("signals", {}).values() for g in block.get("groups", []) for i in g["record_ids"]]
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_product_signals",
+            {"window_days": window_days, "include_full": include_full},
+            source="alt-agi:product-signals",
+            source_reference=query_ref("product/signals", params),
+            derived_from=ids[:200],
+        ),
+    )
+
+
+@mcp.tool(
+    description=(
+        "Product proposals, newest first (read-only): status OPEN | DUPLICATE | UNGROUNDED | APPROVED | PARKED | "
+        "REJECTED | RELEASED, the success measure, cited signal records, grounding problems, duplicates and "
+        "previously_rejected (the owner's reason), the decision and the outcome verdict "
+        "(PENDING | IMPROVED | NO_EFFECT). Read it before proposing: do not repeat a rejected idea without new "
+        "evidence."
+    )
+)
+@_compact_result
+async def list_product_proposals(
+    ctx: Context,
+    status: Literal["OPEN", "DUPLICATE", "UNGROUNDED", "APPROVED", "PARKED", "REJECTED", "RELEASED"] | None = None,
+    limit: int = Field(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    params = {"status": status, "limit": str(limit)}
+    data = await _call(ctx, "GET", "/v1/product/proposals", params=params)
+    items = [{k: p.get(k) for k in _PROPOSAL_FIELDS} for p in data.get("proposals") or []]
+    out = {"proposals": items, "count": len(items)}
+    return await _record(
+        ctx,
+        out,
+        ReadEvidence(
+            "list_product_proposals",
+            {"status": status, "limit": limit},
+            source="alt-agi:product-proposals",
+            source_reference=query_ref("product/proposals", params),
+            derived_from=[p["proposal_id"] for p in items],
+        ),
+    )
+
+
+class CapabilityGapReported(BaseModel):
+    gap_id: str
+    key: str
+    occurrences: int
+    producer_run_id: str
+
+
+@mcp.tool(
+    description=(
+        "Say that something was asked for (by the person, the task or the data) and alt-agi cannot do it: "
+        "`what` (the missing capability, one line), `why` (what you tried and what stopped you) and the "
+        "evidence_ids (ev_...) of this run's reads that show it. Recorded in the capability-gap ledger, "
+        "grouped with the same gap from other runs, and read by product discovery "
+        "(GET /v1/product/signals). Changes nothing else; only inside an alt-agi run; at most 10 per run."
+    )
+)
+async def report_capability_gap(
+    ctx: Context,
+    what: str = Field(min_length=1, max_length=500, description="The missing capability, one line"),
+    why: str = Field(min_length=1, max_length=2000, description="What was asked, what you tried, what stopped you"),
+    evidence_ids: EVIDENCE_IDS = Field(min_length=1, description="This run's evidence ids (ev_...) that show it"),
+) -> CapabilityGapReported:
+    try:
+        active_run()  # the standard "no active run" refusal
+        run = _ledger_run(ctx)  # agent principals only: the run whose ledger holds this caller's reads
+        if run is None:
+            message = "capability gap refused: only the agent principal of the active run may report one"
+            raise ToolError(message)
+        out = await record_gap(run, _principal_name(ctx), what, why, list(evidence_ids))
+    except AgentToolRefused as exc:
+        raise ToolError(str(exc)) from None
+    except GapRefused as exc:
+        message = f"capability gap refused: {exc.detail}"
+        raise ToolError(message) from None
+    return CapabilityGapReported(**out)
 
 
 def _trim_market_data(ctx: Context, req: MarketDataRequest, data: Any) -> Any:
