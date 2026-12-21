@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from alt_agi.agent_tier.catalog import AGENT_SKILLS, PROFILE_SKILLS
+from alt_agi.agent_tier.catalog import AGENT_SKILLS, PROFILE_SKILLS, office_skills
 from alt_agi.analytics.lever_value import CAVEATS, LEVER_CATALOG
 from alt_agi.contracts.profile import (
     ADVISE_SKILLS,
@@ -32,7 +32,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_orb_profile_matches_the_live_skill_and_lever_catalogs():
-    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - PROFILE_SKILLS
+    # office skills (@chief, spec 0009) are never on the ALT-ORB-01 profile
+    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - PROFILE_SKILLS - office_skills()
     assert PROFILE_SKILLS.isdisjoint(ORB_PROFILE.skill_ids) and set(ADVISE_SKILLS) == PROFILE_SKILLS
     assert list(ORB_PROFILE.lever_ids) == [lever["lever_id"] for lever in LEVER_CATALOG]
     assert set(ORB_PROFILE.evidence_types) <= set(OPERATIONAL_TYPED_OUTPUTS)
