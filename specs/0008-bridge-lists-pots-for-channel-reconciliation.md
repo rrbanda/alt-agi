@@ -29,8 +29,9 @@ non_goals:
 ## Scope
 Add `GET /v1/profiles/reviews` to the run-reader role's confined allow-list in `alt_agi/api/auth.py`.
 That endpoint already lists every advisory pot visible to the caller with its `strategy_id`, `label` and
-`channel_id`, honouring the token's `environments`. Nothing else changes: the bridge still cannot read
-profiles, books, checks or persons, and every other run-reader rule stays as it is.
+`channel_id`, honouring the token's `environments`. The response also names each day's ProfileCheck
+id, so the run-reader's by-id intelligence read refuses `profile-check-…` ids: the bridge still cannot
+read profiles, books, checks or persons, and every other run-reader rule stays as it is.
 
 ## Done when
 `test_the_bridge_can_list_pots_for_channel_reconciliation`: the run-reader principal gets 200 from
@@ -39,6 +40,10 @@ environment-restricted bridge token sees only its environments' pots; the run-re
 `ROLE_PRINCIPAL_FORBIDDEN` on `GET /v1/profiles`, `GET /v1/profiles/{id}` and `GET /v1/persons/me`.
 
 ## Risks and rollback
-- The bridge learns each pot's label and review status (due, heartbeat, reconfirm), which it needs to
-  name channels and which it already posts about. No book, P&L or rule content is exposed.
+- The bridge learns what `GET /v1/profiles/reviews` returns per pot: `strategy_id`, `label`,
+  `channel_id`, `owner` (the owner's person id; on a single-owner install, the founder), `template`,
+  `cadence`, `rules_confirmed_on`, and per day the review status (check id, clean, counts of breaches /
+  attention / unknown, whether the review ran), plus `due`, heartbeat, feedback and re-confirmation.
+  It needs the label and channel to name and record channels, and it posts about the review status
+  already. No book, P&L or rule content is exposed: the check itself stays closed (above).
 - Revert = this spec's commit; the bridge then can't list pots again.
