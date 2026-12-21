@@ -16,7 +16,7 @@ from alt_agi.services import agent_runs as _agent_runs
 # skills (market-regime, catalyst-research, opportunity-ranking) are retired.
 # Advisory-profile skills (contracts.profile.ADVISE_SKILLS). Not on ALT-ORB-01; a run starts only
 # when the stored profile lists the skill.
-PROFILE_SKILLS = frozenset({"profile-review", "profile-copilot", "profile-feedback"})
+PROFILE_SKILLS = frozenset({"profile-review", "profile-copilot", "profile-feedback", "pot-preopen"})
 
 AGENT_SKILLS = frozenset(
     {
@@ -35,6 +35,9 @@ AGENT_SKILLS = frozenset(
         "premarket-check",
         "weekly-review",
         "chat-action",
+        "product-discovery",  # @product (spec 0007): weekly proposals from the discovery signals
+        "chief-brief",  # @chief's office skills (spec 0007), begun only by a chief principal
+        "staff-review",
         *PROFILE_SKILLS,
     }
 )
@@ -82,6 +85,17 @@ def office_subjects(skill: str) -> frozenset[str]:
         for slot in role.schedule
         if slot.subject and (job := jobs.get(slot.job)) is not None and skill in job.skills
     )
+
+
+def office_first_session_only(skill: str) -> bool:
+    """True when every chief schedule entry whose cron job runs ``skill`` carries ``first_session``
+    (staff-review): ``begin_run`` refuses it ``not due`` except on the month's first trading day."""
+    roles, jobs = office_registry()
+    role = roles.get(OFFICE_ROLE)
+    if role is None:
+        return False
+    slots = [s for s in role.schedule if (job := jobs.get(s.job)) is not None and skill in job.skills]
+    return bool(slots) and all(s.first_session for s in slots)
 
 
 def office_environment(principal: str) -> str | None:

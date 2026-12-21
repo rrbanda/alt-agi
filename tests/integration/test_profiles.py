@@ -101,6 +101,7 @@ async def test_templates_and_who_may_write_a_profile(db, client):
         "profile-review",
         "profile-copilot",
         "profile-feedback",
+        "pot-preopen",
     ]
     assert (await client.put("/v1/profiles/X-1", json=body, headers=H(ADMIN_TOK))).json()["created"] is False
     listed = (await client.get("/v1/profiles", headers=H(READ_TOK))).json()["profiles"]

@@ -1,7 +1,7 @@
 ---
 name: profile-feedback
 description: "Monthly targeted feedback on one advisory pot from its own records — rule adherence and what breaking a rule cost, how long winners vs losers were held, turnover — as numbers and questions for the person, never advice"
-version: 1.2.0
+version: 1.3.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -26,7 +26,11 @@ like against the rules they wrote.
 
 ## Procedure
 
-1. `get_profile()` — the person's rules and plan, in their words.
+1. `get_profile()` — the person's rules and plan, in their words, and the `persona`: write the
+   feedback in that persona's language (a trader's trips and stops, an investor's holdings and
+   bands). The pot's `cadence` (in `get_pot_reviews`, the pot's entry) says how often it is looked
+   at: match the feedback's grain to it (a pot with a pre-open check trades often, a long-term pot
+   rarely — few trips are said to be few).
 2. `get_habits(strategy_id=<the run's strategy_id>, window_days=21)` — round trips, holding
    time of winners vs losers, the disposition ratio (`pgr_to_plr` > 1: gains were taken more
    readily than losses), attention buys (bought the day the name was on the premarket gap

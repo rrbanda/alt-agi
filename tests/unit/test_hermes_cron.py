@@ -22,6 +22,9 @@ def test_repo_job_file_is_valid_and_spaced():
         "strategy-optimization",
         "weekly-review",
         "profile-review",
+        "chief-brief",
+        "staff-review",
+        "product-discovery",
     }
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and "paused" not in event.body()
@@ -263,7 +266,7 @@ def test_jobs_deliver_to_their_role_workspace():
     legacy = [
         {**j.body(), "id": f"j{i}", "schedule_display": j.schedule, "enabled": True}
         for i, j in enumerate(hc.load_jobs())
-        if j.profile is None
+        if j.profile is None and j.name not in hc.office_job_names()  # chief's jobs: role mode only
     ]
     public = [
         {**j.body(), "id": f"p{i}", "schedule_display": j.schedule, "enabled": True}
@@ -502,3 +505,109 @@ def test_pot_fires_never_cross_midnight_and_slugs_are_clean():
     # a truncated slug never ends in '-'
     name = hc.Pot("x" * 39 + "-yyyy").job_name
     assert "--" not in name and name.startswith("altagi-pot-" + "x" * 39 + "-")
+
+
+# ── spec 0007: the office skills' jobs ──────────────────────────────────────
+
+
+def _pre_open_pot(sid: str, *, channel: bool = True, pre_open: bool = True) -> dict:
+    """A /v1/profiles/reviews pot on a WEEKEND sync: due_by_cadence is false for every moment."""
+    pot = {
+        "strategy_id": sid,
+        "cadence": {"pre_open": pre_open, "event_recheck": pre_open, "periodic": ["weekly"]},
+        "due_by_cadence": {"pre_open": False, "daily": False, "weekly": False, "monthly": False},
+    }
+    return pot | ({"channel_id": sid[-1] * 26} if channel else {})
+
+
+def test_pot_preopen_jobs_only_for_pre_open_cadence_pots():
+    from alt_agi.agent_tier import roles as office  # noqa: PLC0415
+
+    coach = office.load_roles()["coach"]
+    spec = coach.pot_jobs.pre_open
+    assert spec.time == "09:05" and spec.deadline == "09:28" and spec.retry_after_minutes == (5, 10)
+    assert spec.stagger_minutes == 3 and spec.skills == ("pot-preopen",)
+    body = {
+        "session_date": "2026-12-19",  # a Saturday: nothing is due by cadence, the jobs still follow it
+        "due": [],
+        "pots": [
+            *(_pre_open_pot(f"p{i}") for i in range(9)),
+            _pre_open_pot("q-long", pre_open=False),  # a channel, no pre-open cadence
+            _pre_open_pot("r-nochan", channel=False),  # pre-open cadence, no channel recorded
+        ],
+    }
+    pots = hc.pots_from_reviews(body)
+    jobs, skipped = hc.pre_open_jobs(coach, pots)
+    by_name = {j.name: j for j in jobs}
+    names = {hc.Pot(f"p{i}").preopen_name for i in range(8)}
+    assert names <= set(by_name)
+    assert not any(hc.Pot(s).preopen_name in by_name for s in ("q-long", "r-nochan", "p8"))
+    # named apart from the review jobs, in @coach's profile, delivered to the pot's own channel
+    p0 = by_name[hc.Pot("p0").preopen_name]
+    assert p0.name.startswith("altagi-preopen-") and p0.name != hc.Pot("p0").job_name
+    assert p0.profile == "coach" and p0.deliver == f"mattermost:{'0' * 26}"
+    assert p0.skills == ("pot-preopen", "altagi-context")
+    assert 'begin_run(skill="pot-preopen", subject="p0"' in p0.prompt and "[SILENT]" in p0.prompt
+    assert "end_run" in p0.prompt
+    # staggered 3 minutes; minute-level retries in one `M1,M2 H` expression
+    assert p0.schedule == "5 9 * * 1-5"
+    assert by_name[hc.Pot("p0").preopen_retry_name].schedule == "10,15 9 * * 1-5"
+    assert by_name[hc.Pot("p1").preopen_name].schedule == "8 9 * * 1-5"
+    # no fire at or after 09:28: p5 (09:20) keeps only its 09:25 retry, p6 (09:23) and p7 (09:26) none
+    assert by_name[hc.Pot("p5").preopen_retry_name].schedule == "25 9 * * 1-5"
+    assert hc.Pot("p6").preopen_retry_name not in by_name and hc.Pot("p7").preopen_retry_name not in by_name
+    assert by_name[hc.Pot("p7").preopen_name].schedule == "26 9 * * 1-5"
+    for job in jobs:
+        minutes, hour = job.schedule.split()[:2]
+        assert hour == "9" and all(int(m) < 28 for m in minutes.split(","))
+    # a pot whose first fire would be at or after the deadline is skipped, with a problem
+    assert [p.strategy_id for p in skipped] == ["p8"] and "09:28" in skipped[0].problem
+
+    # role mode: the plan carries them, reports the skipped pot and --prune keeps its pre-open jobs
+    plan_ = hc.role_plan(pots, CHANNELS)
+    assert names <= {j.name for j in plan_.jobs}
+    p8 = hc.Pot("p8")
+    gone = hc.Pot("q-long")  # its cadence lost the pre-open check: its old job is disabled
+    live = [
+        {"id": "k1", "name": p8.preopen_name, "enabled": True, "schedule_display": "29 9 * * 1-5"},
+        {"id": "k2", "name": p8.preopen_retry_name, "enabled": True, "schedule_display": "34 9 * * 1-5"},
+        {"id": "k3", "name": gone.preopen_name, "enabled": True, "schedule_display": "5 9 * * 1-5"},
+    ]
+    actions = hc.sync_roles("http://h", _gateway({"coach": live}, []), plan_, prune=True, apply=False)
+    disabled = {ref for p, a, ref, _ in actions if p == "coach" and a == "disable"}
+    assert "k3" in disabled and not {"k1", "k2"} & disabled
+    assert ("coach", "skip", p8.preopen_name) in {(p, a, ref) for p, a, ref, _ in actions}
+
+
+def test_chief_jobs_only_in_role_mode():
+    chief_jobs = {"altagi-chief-brief", "altagi-chief-wrap", "altagi-staff-review"}
+    assert hc.office_job_names() == chief_jobs
+    by_name = {j.name: j for j in hc.load_jobs()}
+    expected = {
+        "altagi-chief-brief": ("chief-brief", "30 8 * * 1-5", 'subject="brief"'),
+        "altagi-chief-wrap": ("chief-brief", "45 17 * * 1-5", 'subject="wrap"'),
+        "altagi-staff-review": ("staff-review", "0 12 * * 1-5", 'subject="monthly"'),
+    }
+    for name, (skill, schedule, subject) in expected.items():
+        job = by_name[name]
+        assert job.skills[0] == skill and job.schedule == schedule, name
+        # its own prompt: begin_run with the declared subject; a refusal is a [SILENT] reply
+        assert f'begin_run(skill="{skill}"' in job.prompt and subject in job.prompt, name
+        assert "[SILENT]" in job.prompt and "not due" in job.prompt and "busy" in job.prompt, name
+        assert "duplicate" in job.prompt and "end_run" in job.prompt, name
+    # without --roles: never created in the default profile (its hermes token cannot begin them)
+    calls: list = []
+    actions = hc.sync("http://h", _gateway({}, calls), prune=False, apply=True)
+    created = {ref for _p, a, ref, _ in actions if a == "create"}
+    assert created and not created & chief_jobs
+    assert not any(body.get("name") in chief_jobs for _m, _path, body in calls)
+    # with --roles: in @chief's profile, delivered to its workspace
+    plan_ = hc.role_plan([], CHANNELS)
+    roles_jobs = {j.name: j for j in plan_.jobs}
+    for name in chief_jobs:
+        assert roles_jobs[name].profile == "chief"
+        assert roles_jobs[name].deliver == f"mattermost:{CHANNELS['CHANNEL_CHIEF']}"
+    # product discovery runs in both modes (the hermes principal, main slot): Mondays 12, 13 and 14 ET
+    product = by_name["altagi-product-discovery"]
+    assert product.schedule == "0 12,13,14 * * 1" and "[SILENT]" in product.prompt and "busy" in product.prompt
+    assert "altagi-product-discovery" in created and roles_jobs["altagi-product-discovery"].profile == "product"

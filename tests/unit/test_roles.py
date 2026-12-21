@@ -45,7 +45,7 @@ def test_every_skill_and_job_belongs_to_exactly_one_role(tmp_path: Path):
             if job.event_only:
                 assert slot.deadline is None
                 continue
-            minute, hour = (int(x) for x in job.schedule.split()[:2])
+            minute, hour = (int(x.split(",")[0]) for x in job.schedule.split()[:2])  # the first fire
             h, m = (int(x) for x in slot.deadline.split(":"))
             assert h * 60 + m > hour * 60 + minute, slot.job
     # the per-pot jobs run skills @coach owns

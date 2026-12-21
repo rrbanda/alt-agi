@@ -19,6 +19,7 @@ from alt_agi.agent_tier.evidence.entries import (
     own_entries,
 )
 from alt_agi.agent_tier.evidence.grounding import CLAIM_FIELDS, execution_number_errors, number_errors, payload_values
+from alt_agi.agent_tier.evidence.office import office_kind_errors
 from alt_agi.agent_tier.evidence.run_scope import RunScope, load_run_scope, scope_errors
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.agent_records import AgentRecordQueries
@@ -131,6 +132,17 @@ def _profile_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs
     refs.append(("profile_answer.grounded_in", grounded))
 
 
+def _proposal_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs) -> None:
+    if typed.get("analysis_kind") != "PRODUCT_PROPOSAL":
+        return
+    grounded = ids(as_dict(typed.get("product_proposal")).get("grounded_in"))
+    if not grounded:
+        errors.append(
+            "product_proposal.grounded_in is empty — the proposal must cite this run's get_product_signals read"
+        )
+    refs.append(("product_proposal.grounded_in", grounded))
+
+
 def _copilot_grounding(typed: dict[str, Any], errors: list[str], refs: ClaimRefs) -> None:
     if typed.get("analysis_kind") != "COPILOT_ANSWER":
         return
@@ -151,6 +163,7 @@ async def _claim_grounding(tot: Any, typed: dict[str, Any]) -> tuple[list[str], 
         _list_grounding(typed, errors, refs)
         _copilot_grounding(typed, errors, refs)
         _profile_grounding(typed, errors, refs)
+        _proposal_grounding(typed, errors, refs)
         errors += await _reviewed_errors(ids(typed.get("reviewed_record_ids")))
     elif tot == "ExecutionAnalysis":
         refs.append(("typed_output.evidence_ids", ids(typed.get("evidence_ids"))))
@@ -233,6 +246,7 @@ async def _advisory_errors(
     )
     known = " ".join(json.dumps(e.get("payload"), ensure_ascii=False, default=str) for e in own.values())
     errors += advice_errors(typed, body.get("summary"), known)
+    errors += await office_kind_errors(body, own, run_id, _scope_value(scope, "session_date", ctx))
     if typed.get("analysis_kind") == "COPILOT_ANSWER":
         from alt_agi.agent_tier.copilot import copilot_answer_errors  # noqa: PLC0415
 
@@ -364,6 +378,7 @@ async def run_grounding_problems(run_id: str) -> list[str]:
     problems: list[str] = []
     for iid, evidence, typed, tot, skill, summary, session_date, strategy_id, environment in intel:
         body = {
+            "intelligence_id": iid,
             "evidence": _j(evidence) or [],
             "typed_output": _j(typed),
             "typed_output_type": tot,

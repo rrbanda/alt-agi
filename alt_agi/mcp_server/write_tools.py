@@ -35,6 +35,7 @@ from alt_agi.mcp_server.models import (
     AgentSkill,
     CopilotAnswerInput,
     ProfileAnswerInput,
+    ProductProposalInput,
     ExperimentCreated,
     RunBegun,
     RunEnded,
@@ -60,7 +61,10 @@ from alt_agi.mcp_server.models import (
         "their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in "
         "incl. the get_experiment_catalog read; request_id is stamped from the run. "
         "profile_answer is for PROFILE_ANSWER only (skill profile-copilot): answer_text and "
-        "grounded_in, with no experiment proposals."
+        "grounded_in, with no experiment proposals. product_proposal is for PRODUCT_PROPOSAL only (skill "
+        "product-discovery, at most 3 per run): title, problem, proposed_change, success_measure (a signal "
+        "and optional group key of the cited get_product_signals read), signal_record_ids copied from that "
+        "read and grounded_in incl. that read's evidence id."
     )
 )
 @_refusals_as_tool_errors
@@ -85,6 +89,7 @@ async def publish_advisory_analysis(
     trade_explanations: list[TradeExplanation] = Field(default_factory=list, max_length=60),
     copilot_answer: CopilotAnswerInput | None = None,
     profile_answer: ProfileAnswerInput | None = None,
+    product_proposal: ProductProposalInput | None = None,
 ) -> PublishResult:
     req = publishing.AdvisoryRequest(
         summary=summary,
@@ -106,6 +111,7 @@ async def publish_advisory_analysis(
         trade_explanations=trade_explanations,
         copilot_answer=copilot_answer,
         profile_answer=profile_answer,
+        product_proposal=product_proposal,
     )
     return await _publish(ctx, await publishing.advisory_draft(req))
 
@@ -413,7 +419,7 @@ def _agent_caller(ctx: Context, tool: str) -> str:
 
 
 # Skills whose run is about one of a person's pots: begin_run's ``subject`` names it (its strategy_id).
-POT_SKILLS = frozenset({"chat-action", "profile-review", "profile-feedback"})
+POT_SKILLS = frozenset({"chat-action", "profile-review", "profile-feedback", "pot-preopen"})
 
 
 @mcp.tool(
@@ -439,7 +445,7 @@ async def begin_run(
         description=(
             "What this run is about — event skills: the alert fingerprint; chat-action: the person's own "
             "pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); "
-            "profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews); "
+            "profile-review / profile-feedback / pot-preopen: the pot (a strategy_id from get_pot_reviews); "
             "office skills: the job's declared subject, given in its prompt"
         ),
     ),

@@ -24,6 +24,10 @@ EXPECTED_SKILLS = [
     "profile-review",
     "profile-copilot",
     "profile-feedback",
+    "chief-brief",
+    "staff-review",
+    "product-discovery",
+    "pot-preopen",
 ]
 
 
@@ -354,3 +358,57 @@ def test_operator_copilot_skill_is_read_only_and_grounded():
     assert "UNTRUSTED" in content.upper() and "read-only" in content
     assert "proposals`: **empty**" in content and "verbatim" in content
     assert "NO_DATA" in content and "create_experiment" in content
+
+
+# ── spec 0007: the office skills ────────────────────────────────────────────
+
+OFFICE_SKILLS = {
+    "chief-brief": "chief",
+    "staff-review": "chief",
+    "product-discovery": "product",
+    "pot-preopen": "coach",
+}
+
+
+def _tools_named(content: str) -> set[str]:
+    import re
+
+    from alt_agi.mcp_server.server import TOOL_NAMES
+
+    return {t for t in TOOL_NAMES if re.search(rf"(?<![A-Za-z0-9_-]){re.escape(t)}(?![A-Za-z0-9_-])", content)}
+
+
+@pytest.mark.parametrize("skill_name", sorted(OFFICE_SKILLS))
+def test_office_skills_reference_only_their_role_tools(skill_name):
+    """Each office skill names only MCP tools its owning role's profile exposes (roles.yaml): a skill that
+    asked for another tool would fail in the role's Hermes profile."""
+    from alt_agi.agent_tier import roles as office
+    from alt_agi.agent_tier.catalog import AGENT_SKILLS
+
+    roles = office.load_roles(skills=AGENT_SKILLS)
+    role = roles[OFFICE_SKILLS[skill_name]]
+    assert skill_name in role.skills
+    used = _tools_named((SKILLS_DIR / skill_name / "SKILL.md").read_text())
+    assert {"begin_run", "end_run", "publish_advisory_analysis"} <= used
+    assert used <= role.tools, f"{skill_name}: tools outside @{role.name}'s profile {sorted(used - role.tools)}"
+    # the read each one's evidence check needs
+    needs = {"chief-brief": "get_briefing", "staff-review": "get_role_scorecards",
+             "product-discovery": "get_product_signals", "pot-preopen": "get_profile"}  # fmt: skip
+    assert needs[skill_name] in used
+    if skill_name == "staff-review":
+        assert "report_no_op" not in used  # always publishes
+    else:
+        assert "report_no_op" in used  # its justified no-op (a [SILENT] reply)
+
+
+@pytest.mark.parametrize("skill_name", ["profile-review", "profile-feedback"])
+def test_profile_skills_read_the_pots_cadence_and_persona(skill_name):
+    """Cadence and language of the profile skills are skill text only (spec 0007): the procedure reads the
+    pot's ``cadence`` from get_pot_reviews and its ``persona`` from get_profile."""
+    from alt_agi.agent_tier import roles as office
+
+    content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
+    procedure = content[content.index("## Procedure") : content.index("## Rules")]
+    assert "get_profile" in procedure and "`persona`" in procedure
+    assert "get_pot_reviews" in procedure and "`cadence`" in procedure
+    assert {"get_profile", "get_pot_reviews"} <= office.load_roles()["coach"].tools

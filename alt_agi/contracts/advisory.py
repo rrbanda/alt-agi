@@ -50,6 +50,10 @@ class AdvisoryKind(str, Enum):
     # A product proposal from evidence (GET /v1/product/signals): carries ``product_proposal``,
     # a success measure tied to one signal; the owner decides it (services/proposals.py).
     PRODUCT_PROPOSAL = "PRODUCT_PROPOSAL"
+    # @chief's office brief / wrap of one session from the office briefing (skills/chief-brief).
+    OFFICE_BRIEF = "OFFICE_BRIEF"
+    # @chief's monthly review of the office's roles from their scorecards (skills/staff-review).
+    STAFF_REVIEW = "STAFF_REVIEW"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).

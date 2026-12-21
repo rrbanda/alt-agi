@@ -1,7 +1,7 @@
 ---
 id: "0010"
 title: "Scope gate: merges of main into a work branch"
-status: draft
+status: approved
 areas:
   - scripts/scope_gate.py
 contracts:

@@ -293,6 +293,7 @@ _ORB_SKILL_IDS = (
     "pipeline-audit",
     "portfolio-analysis",
     "premarket-check",
+    "product-discovery",
     "quantitative-research",
     "regime-review",
     "session-debrief",
@@ -338,8 +339,9 @@ ORB_PROFILE = PersonaProfile(
 
 BUILTIN_PROFILES: tuple[PersonaProfile, ...] = (ORB_PROFILE,)
 
-# Skills every advisory profile has: the scheduled review and copilot answers.
-ADVISE_SKILLS: tuple[str, ...] = ("profile-review", "profile-copilot", "profile-feedback")
+# Skills every advisory profile has: the scheduled review, copilot answers, the monthly feedback and the
+# pre-open voice of a pot whose cadence has a pre-open check (spec 0007).
+ADVISE_SKILLS: tuple[str, ...] = ("profile-review", "profile-copilot", "profile-feedback", "pot-preopen")
 
 
 # ── Templates: the common personas, as starting points ─────────────────────────

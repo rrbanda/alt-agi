@@ -31,7 +31,7 @@ from alt_agi.market_calendar import ET
 from alt_agi.ops import hermes_cron
 from alt_agi.services import briefing as briefing_svc
 from alt_agi.services import scorecards
-from alt_agi.services.deliverables import OfficeSchedule, PotSlot, ScheduledJob, cron_weekdays
+from alt_agi.services.deliverables import OfficeSchedule, PotSlot, PreOpenSlot, ScheduledJob, cron_weekdays
 from alt_agi.services.principals import Principal
 
 router = APIRouter(tags=["office"])
@@ -71,8 +71,11 @@ def _scheduled_jobs(
             visible_in = "public" if scope == "public" else env
             # an office job (chief) matches only its own subject's attempts: one skill, two jobs a session
             out.append(
-                ScheduledJob(role.name, slot.job, skill, _clock(slot.deadline), weekdays, visible_in, slot.subject)
-            )
+                ScheduledJob(
+                    role.name, slot.job, skill, _clock(slot.deadline), weekdays, visible_in, slot.subject,
+                    slot.first_session,
+                )
+            )  # fmt: skip
     return tuple(out)
 
 
@@ -86,6 +89,16 @@ def _pot_slot(coach: office.OfficeRole) -> PotSlot | None:
     )  # fmt: skip
 
 
+def _pre_open_slot(coach: office.OfficeRole) -> PreOpenSlot | None:
+    spec = coach.pot_jobs.pre_open if coach.pot_jobs else None
+    if spec is None:
+        return None
+    return PreOpenSlot(
+        coach.name, spec.skills[0], _clock(spec.time), spec.stagger_minutes, _clock(spec.deadline),
+        cron_weekdays(f"0 0 * * {spec.days}"), lambda sid: hermes_cron.Pot(sid).preopen_name,
+    )  # fmt: skip
+
+
 def office_schedule() -> OfficeSchedule:
     """The office's deliverable schedule from roles.yaml and cron-jobs.yaml (per-pot jobs replace the
     single-profile pot review they name)."""
@@ -96,7 +109,9 @@ def office_schedule() -> OfficeSchedule:
     strategy_chat = next((r.name for r in roles.values() if CHAT_SKILL in r.also_uses), None)
     chat_roles = (strategy_chat or "pm", skill_roles.get(CHAT_SKILL, "coach"))
     pot_slot = _pot_slot(coach) if coach is not None else None
-    return OfficeSchedule(tuple(roles), _scheduled_jobs(roles, jobs, replaced), pot_slot, skill_roles, chat_roles)
+    pre_open = _pre_open_slot(coach) if coach is not None else None
+    scheduled = _scheduled_jobs(roles, jobs, replaced)
+    return OfficeSchedule(tuple(roles), scheduled, pot_slot, skill_roles, chat_roles, pre_open)
 
 
 def _sre_only(principal: Principal, role: str | None) -> str | None:

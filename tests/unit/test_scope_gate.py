@@ -116,9 +116,9 @@ def _git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
 
 
-def _repo(tmp_path):
+def _repo(tmp_path, name="repo"):
     """A throwaway checkout of 'this repo': the real gate.json, an approved but unsigned spec 0042, one commit on main."""
-    repo = tmp_path / "repo"
+    repo = tmp_path / name
     (repo / "specs").mkdir(parents=True)
     (repo / "specs" / "gate.json").write_text(json.dumps(CONFIG))
     (repo / "specs" / "0042-x.md").write_text(
@@ -166,3 +166,261 @@ def test_an_approval_only_branch_can_be_pushed():
     assert gate.push_problems("spec/0042-x", with_code, needs, None, CONFIG) == [
         "done_when tests missing: tests/unit/test_nowhere.py::test_missing"
     ]
+
+
+# ── spec 0010: a merge of main into a work branch is judged like the push ─────
+
+_ID = ("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false")
+BASE = {
+    "CHANGELOG.md": "one\ntwo\nthree\n",
+    "alt_agi/main.py": "app = 1\n",
+    "alt_agi/other.py": "other = 1\n",
+    "alt_agi/config/x.py": "x = 1\n",
+    "alt_agi/services/thing.py": "thing = 1\n",
+}
+THING = "alt_agi/services/thing.py"
+
+
+def _g(repo, *args, check=True) -> str:
+    out = subprocess.run(["git", "-C", str(repo), *_ID, *args], check=check, capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+def _commit(repo, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    _g(repo, "add", "-A")
+    _g(repo, "commit", "-qm", "c")
+
+
+def _origin(repo, ref="main") -> None:
+    """What a fetch does to this clone's view of main."""
+    _g(repo, "update-ref", "refs/remotes/origin/main", _g(repo, "rev-parse", ref))
+
+
+def _point(monkeypatch, repo) -> None:
+    monkeypatch.setattr(gate, "ROOT", repo)
+    monkeypatch.setattr(gate, "CONFIG", repo / "specs" / "gate.json")
+    monkeypatch.setattr(gate, "SIGNERS", repo / "specs" / "allowed_signers")  # none: unsigned test repo
+
+
+def _against_head() -> gate.Change:
+    return gate._numstat(["diff", "--cached", "--numstat"])
+
+
+def _diverged(tmp_path, branch="spec/0042-x", name="repo", own=None):
+    """BASE on main; `branch` edits THING (+ `own`); main then edits alt_agi/main.py. origin/main = main."""
+    repo = _repo(tmp_path, name)
+    _commit(repo, BASE)
+    _g(repo, "checkout", "-qb", branch)
+    _commit(repo, {THING: "thing = 2\n", **(own or {})})
+    _g(repo, "checkout", "-q", "main")
+    _commit(repo, {"alt_agi/main.py": "app = 2\n"})
+    _origin(repo)
+    _g(repo, "checkout", "-q", branch)
+    return repo
+
+
+def _conflict(tmp_path, monkeypatch, branch="spec/0042-x", name="repo", own=None):
+    """main and `branch` both edit CHANGELOG.md's first line; main also edits two out-of-area files. Returns
+    the repo mid-merge of origin/main with the conflict resolved and staged."""
+    repo = _repo(tmp_path, name)
+    _commit(repo, BASE)
+    _g(repo, "checkout", "-qb", branch)
+    _commit(repo, {"CHANGELOG.md": "branch\ntwo\nthree\n", THING: "thing = 2\n", **(own or {})})
+    _g(repo, "checkout", "-q", "main")
+    _commit(repo, {"CHANGELOG.md": "main\ntwo\nthree\n", "alt_agi/main.py": "app = 2\n", "alt_agi/other.py": "o = 2\n"})
+    _origin(repo)
+    _g(repo, "checkout", "-q", branch)
+    _g(repo, "merge", "origin/main", check=False)
+    assert "CHANGELOG.md" in _g(repo, "diff", "--name-only", "--diff-filter=U")  # a real conflict
+    (repo / "CHANGELOG.md").write_text("branch\nmain\ntwo\nthree\n")
+    _g(repo, "add", "CHANGELOG.md")
+    _point(monkeypatch, repo)
+    return repo
+
+
+def test_a_merge_of_main_is_judged_like_the_push(tmp_path, monkeypatch):
+    repo = _conflict(tmp_path, monkeypatch)
+    assert "alt_agi/main.py" in _against_head().files  # what --staged judged before spec 0010
+    change = gate.staged_change()
+    assert change.files == ["CHANGELOG.md", THING]
+    assert gate.evaluate("spec/0042-x", change, gate.find_spec("0042"), None, CONFIG) == []
+    _g(repo, "commit", "-q", "--no-edit")
+    pushed = gate.range_change("origin/main")
+    assert (pushed.files, pushed.lines) == (change.files, change.lines)
+
+    # Octopus: main holds a merge of two commits, neither an ancestor of the other; the branch merges both.
+    octo = _repo(tmp_path, "octopus")
+    _commit(octo, BASE)
+    _g(octo, "checkout", "-qb", "spec/0042-x")
+    _commit(octo, {THING: "thing = 2\n"})
+    for side, path in (("m1", "alt_agi/main.py"), ("m2", "alt_agi/other.py")):
+        _g(octo, "checkout", "-qb", side, "main")
+        _commit(octo, {path: "changed = 1\n"})
+    _g(octo, "checkout", "-q", "main")
+    _g(octo, "merge", "-q", "--no-ff", "--no-edit", "m1", "m2")
+    _origin(octo)
+    _g(octo, "checkout", "-q", "spec/0042-x")
+    _g(octo, "merge", "--no-commit", "m1", "m2")
+    _point(monkeypatch, octo)
+    merge_head = Path(_g(octo, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    assert len(merge_head.read_text().split()) == 2
+    staged = gate.staged_change()
+    assert THING in staged.files and staged != _against_head()
+    # m1 and m2 are both best common ancestors of main and the merge (criss-cross): git picks one base, so
+    # the other parent's file stays in the set, exactly as `--range origin/main` judges it after the commit.
+    assert len(set(staged.files) - {THING}) <= 1
+    _g(octo, "commit", "-q", "--no-edit")
+    pushed = gate.range_change("origin/main")
+    assert (pushed.files, pushed.lines) == (staged.files, staged.lines)
+
+    # The same conflict merge on a fix branch counts only the fix's own lines.
+    _conflict(tmp_path, monkeypatch, "fix/7-x", "fix", own={"tests/unit/test_x.py": "def test_x():\n    pass\n"})
+    fix = gate.staged_change()
+    assert fix.files == ["CHANGELOG.md", THING, "tests/unit/test_x.py"]
+    assert gate._code_lines(fix, CONFIG) == 2
+    assert gate.evaluate("fix/7-x", fix, None, None, CONFIG) == []
+
+
+def test_a_merge_still_refuses_the_branchs_own_out_of_area_edits(tmp_path, monkeypatch):
+    repo = _conflict(tmp_path, monkeypatch)
+    (repo / "alt_agi/main.py").write_text("app = 3\n")  # differs from main's version
+    (repo / "alt_agi/other.py").write_text(BASE["alt_agi/other.py"])  # main's change reverted
+    (repo / "alt_agi/config/x.py").write_text("x = 2\n")  # an undeclared contract (settings)
+    _g(repo, "add", "-A")
+    change = gate.staged_change()
+    assert {"alt_agi/main.py", "alt_agi/other.py", "alt_agi/config/x.py"} <= set(change.files)
+    problems = gate.evaluate("spec/0042-x", change, gate.find_spec("0042"), None, CONFIG)
+    outside = next(p for p in problems if "outside spec 0042's areas" in p)
+    assert all(f in outside for f in ("alt_agi/main.py", "alt_agi/other.py", "alt_agi/config/x.py"))
+    assert any("contract change not declared in spec 0042: settings" in p for p in problems)
+
+
+def test_a_merge_of_another_branch_is_judged_against_head(tmp_path, monkeypatch):
+    repo = _diverged(tmp_path)
+    _g(repo, "checkout", "-qb", "other", "main~1")
+    _commit(repo, {"alt_agi/other.py": "other = 2\n"})  # not in origin/main
+    _g(repo, "checkout", "-q", "spec/0042-x")
+    _point(monkeypatch, repo)
+    for heads in (["other"], ["origin/main", "other"]):  # the branch alone, and an octopus with main
+        _g(repo, "merge", "--no-commit", "--no-ff", *heads)
+        change = gate.staged_change()
+        assert change == _against_head() and "alt_agi/other.py" in change.files
+        problems = gate.evaluate("spec/0042-x", change, gate.find_spec("0042"), None, CONFIG)
+        assert any("outside spec 0042's areas" in p and "alt_agi/other.py" in p for p in problems)
+        _g(repo, "merge", "--abort")
+
+
+def test_a_merge_past_a_stale_origin_main_refuses_and_says_fetch(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    _commit(repo, BASE)
+    _origin(repo)
+    _g(repo, "checkout", "-qb", "fix/7-x")
+    _commit(repo, {THING: "thing = 2\n", "tests/unit/test_x.py": "def test_x():\n    pass\n"})
+    _g(repo, "checkout", "-q", "main")
+    _commit(repo, {"alt_agi/config/x.py": "x = 2\n"})  # newer than this clone's origin/main
+    newer = _g(repo, "rev-parse", "main")
+    _g(repo, "checkout", "-q", "fix/7-x")
+    _g(repo, "merge", "--no-commit", newer)
+    _point(monkeypatch, repo)
+    assert gate.staged_change() == _against_head()
+    assert gate.main(["--staged"]) == 1
+    err = capsys.readouterr().err
+    assert "may not change contracts (settings)" in err
+    assert f"`{newer[:9]}` is not in origin/main as this clone last fetched it" in err
+    assert "git fetch origin main" in err
+    _origin(repo)  # the fetch: the same staged merge now passes, without redoing it
+    assert gate.staged_change().files == [THING, "tests/unit/test_x.py"]
+    assert gate.main(["--staged"]) == 0
+
+
+def test_without_origin_main_a_merge_is_judged_against_head(tmp_path, monkeypatch, capsys):
+    repo = _diverged(tmp_path)
+    _g(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    _g(repo, "merge", "--no-commit", "main")
+    _point(monkeypatch, repo)
+    for local in (None, "tag", "branch"):  # a local tag / branch named origin/main is not origin/main
+        if local:
+            _g(repo, local, "origin/main", "main")
+        change = gate.staged_change()
+        assert change == _against_head() and "alt_agi/main.py" in change.files
+        assert gate.main(["--staged"]) == 1
+        err = capsys.readouterr().err
+        assert "alt_agi/main.py" in err and "origin/main is missing" in err and "git fetch origin main" in err
+    _g(repo, "merge", "--abort")
+    _g(repo, "tag", "-d", "origin/main")
+    _g(repo, "branch", "-D", "origin/main")
+
+    # Unrelated histories: an orphan branch merging main has no merge base with it.
+    _origin(repo)
+    _g(repo, "checkout", "-q", "--orphan", "lonely")
+    _g(repo, "rm", "-r", "-f", "-q", ".")
+    _commit(repo, {"README.md": "alone\n"})
+    _g(repo, "merge", "--no-commit", "--allow-unrelated-histories", "main")
+    assert _g(repo, "merge-base", "refs/remotes/origin/main", "HEAD", check=False) == ""
+    change = gate.staged_change()
+    assert change == _against_head() and "alt_agi/main.py" in change.files
+
+
+def test_a_forged_or_unusable_merge_head_hides_nothing(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    _commit(repo, BASE)
+    _origin(repo)
+    _g(repo, "checkout", "-qb", "spec/0042-x")
+    (repo / "alt_agi/main.py").write_text("app = 2\n")
+    _g(repo, "add", "-A")
+    _point(monkeypatch, repo)
+    merge_head = Path(_g(repo, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    merge_head.write_text(_g(repo, "rev-parse", "refs/remotes/origin/main") + "\n")  # by hand, no merge
+    change = gate.staged_change()
+    assert "alt_agi/main.py" in change.files
+    problems = gate.evaluate("spec/0042-x", change, gate.find_spec("0042"), None, CONFIG)
+    assert any("outside spec 0042's areas: alt_agi/main.py" in p for p in problems)
+    for forged in ("0" * 40, _g(repo, "rev-parse", "HEAD^{tree}"), ""):  # unknown id, not a commit, empty
+        merge_head.write_text(f"{forged}\n" if forged else "")
+        assert gate.staged_change() == _against_head()
+        assert gate.main(["--staged"]) == 1
+        err = capsys.readouterr().err
+        assert "outside spec 0042's areas: alt_agi/main.py" in err
+        assert "git fetch origin main" not in err
+
+
+def test_a_merge_keeps_the_branchs_approved_spec_valid(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    spec = "specs/0042-x.md"
+    head = (repo / spec).read_text()
+    body = "".join(f"\nsection {i}\n" for i in range(8))
+    _commit(repo, {**BASE, spec: head + body})
+    _g(repo, "checkout", "-qb", "spec/0042-x")
+    _commit(repo, {spec: head + body.replace("section 7", "section 7 approved")})  # as the approval commit does
+    _g(repo, "checkout", "-q", "main")
+    _commit(repo, {"alt_agi/main.py": "app = 2\n"})
+    _origin(repo)
+    _g(repo, "checkout", "-q", "spec/0042-x")
+    _g(repo, "merge", "--no-commit", "origin/main")
+    _point(monkeypatch, repo)
+    assert spec in gate.staged_change().files
+    assert gate.main(["--staged"]) == 1
+    problems = [line for line in capsys.readouterr().err.splitlines() if line.startswith("  - ")]
+    assert len(problems) == 1 and "approval does not hold: no allowed signers" in problems[0]
+    _g(repo, "merge", "--abort")
+
+    # A merge that brings in main's change to this spec is still refused as an edited spec.
+    _g(repo, "checkout", "-q", "main")
+    _commit(repo, {spec: head + body.replace("section 0", "section 0 widened")})
+    _origin(repo)
+    _g(repo, "checkout", "-q", "spec/0042-x")
+    _g(repo, "merge", "--no-commit", "origin/main")
+    assert gate.main(["--staged"]) == 1
+    assert "the spec has uncommitted edits" in capsys.readouterr().err
+
+
+def test_an_ordinary_commit_is_judged_against_head(tmp_path, monkeypatch):
+    repo = _diverged(tmp_path)  # the branch is behind main
+    (repo / "alt_agi/other.py").write_text("other = 2\n")
+    _g(repo, "add", "-A")
+    _point(monkeypatch, repo)
+    change = gate.staged_change()
+    assert change == _against_head() and change.files == ["alt_agi/other.py"]

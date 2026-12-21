@@ -62,6 +62,55 @@ jobs:
       then for each pot you reviewed or gave monthly feedback on: `<label>`: a one-sentence verdict, at most 2 lines of key
       numbers copied from the record you published, and `run <run_id>`. If you published nothing and
       `heartbeat_due` is false, reply exactly [SILENT].
+  # @chief's office jobs (spec 0007): run in alt-agi's OFFICE slot, so they never collide with the main
+  # slot's jobs. Role mode only — `hermes-cron-sync` without `--roles` omits them (the default profile's
+  # hermes token cannot begin an office skill). Each begin_run passes the job's declared subject
+  # (roles.yaml chief schedule); a refusal or a quiet office is a [SILENT] reply.
+  - name: altagi-chief-brief
+    skill: chief-brief
+    schedule: "30 8 * * 1-5"
+    prompt: >-
+      Morning office brief for today's US/Eastern session. First call begin_run(skill="chief-brief",
+      subject="brief", label="altagi-chief-brief"); if begin_run refuses (not a trading day, not due,
+      duplicate, busy), reply exactly [SILENT] and stop. Follow the `chief-brief` procedure and the
+      `altagi-context` rules, then call end_run. Your final reply is posted to the owner's channel; write
+      only: line 1 — `brief`: a one-sentence verdict; then one line per decision waiting (its decision_id,
+      what, deadline) and per deliverable missed or late, copied from the record you published; last line
+      — `run <run_id>`. If you published nothing (report_no_op: nothing to report), reply exactly [SILENT].
+  - name: altagi-staff-review
+    skill: staff-review
+    schedule: "0 12 * * 1-5"
+    prompt: >-
+      Monthly staff review for today's US/Eastern session. First call begin_run(skill="staff-review",
+      subject="monthly", label="altagi-staff-review"); if begin_run refuses (not due = not the month's
+      first trading day, not a trading day, duplicate, busy), reply exactly [SILENT] and stop. Follow the
+      `staff-review` procedure and the `altagi-context` rules, then call end_run. Your final reply is
+      posted to the owner's channel; write only: line 1 — `staff review`: a one-sentence verdict; then at
+      most 5 lines, one per role, copied from the record you published; last line — `run <run_id>`.
+  - name: altagi-chief-wrap
+    skill: chief-brief
+    schedule: "45 17 * * 1-5"
+    prompt: >-
+      Evening office wrap for today's US/Eastern session. First call begin_run(skill="chief-brief",
+      subject="wrap", label="altagi-chief-wrap"); if begin_run refuses (not a trading day, not due,
+      duplicate, busy), reply exactly [SILENT] and stop. Follow the `chief-brief` procedure and the
+      `altagi-context` rules, then call end_run. Your final reply is posted to the owner's channel; write
+      only: line 1 — `wrap`: a one-sentence verdict; then one line per decision waiting (its decision_id,
+      what, deadline) and per deliverable missed or late, copied from the record you published; last line
+      — `run <run_id>`. If you published nothing (report_no_op: nothing to report), reply exactly [SILENT].
+  # @product (spec 0007): weekly product discovery in the main slot, Mondays at 12:00 ET with retries at
+  # 13:00 and 14:00 for a busy main slot (busy / duplicate → [SILENT]); a holiday Monday skips the week.
+  - name: altagi-product-discovery
+    skill: product-discovery
+    schedule: "0 12,13,14 * * 1"
+    prompt: >-
+      Weekly product discovery for today's US/Eastern session. First call
+      begin_run(skill="product-discovery", label="altagi-product-discovery"); if begin_run refuses (busy,
+      duplicate = already done this session, not a trading day), reply exactly [SILENT] and stop. Follow
+      the `product-discovery` procedure and the `altagi-context` rules, then call end_run. Your final reply
+      is posted to the product channel; write only: line 1 — `product discovery`: a one-sentence verdict;
+      then one line per proposal you published (its title and the signal it measures); last line —
+      `run <run_id>`. If you published nothing (report_no_op: no new signals), reply exactly [SILENT].
   # Event-only: fired per forwarded ops alert by the Hermes webhook route altagi-alert (alert =
   # trigger context). It must be ENABLED (Hermes refuses to fire a paused job), so its schedule
   # is a ~10-year interval (hermes_cron.EVENT_ONLY_SCHEDULE) and webhook runs are "extra fires"

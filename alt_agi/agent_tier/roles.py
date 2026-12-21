@@ -10,6 +10,11 @@ Pure: no alt-agi imports beyond the standard library and YAML, so ops tooling, t
 services (deliverable deadlines, spec 0003) can read the same registry. Tool names are checked
 against the MCP server's ``TOOL_NAMES`` by the caller (``tool_names=``), which keeps this module
 below the MCP layer.
+
+Spec 0007 adds two schedule shapes: a schedule entry with ``first_session: true`` is a deliverable owed
+only on the month's first trading day (@chief's staff review), and @coach's ``pot_jobs.pre_open`` block
+describes the pre-open per-pot jobs — their skill, slot, stagger, minute-level retries and an absolute
+deadline in the same hour (the whole-hours retry rule stays for the review ``pot_jobs`` only).
 """
 
 from __future__ import annotations
@@ -77,11 +82,14 @@ def _fail(problem: str) -> NoReturn:
 class Slot:
     """A cron job a role owns and its deliverable deadline (HH:MM US/Eastern; None = event-only).
     ``subject`` (chief entries only, required there): what the job's office run is about — the
-    subject its ``begin_run`` passes, so one office skill can run twice a session (spec 0009)."""
+    subject its ``begin_run`` passes, so one office skill can run twice a session (spec 0009).
+    ``first_session``: the deliverable is owed only on the month's first trading day (staff-review,
+    spec 0007), never daily."""
 
     job: str
     deadline: str | None = None
     subject: str | None = None
+    first_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,9 +104,24 @@ class ChatServers:
 
 
 @dataclass(frozen=True)
+class PreOpenJobs:
+    """@coach's pre-open per-pot jobs (spec 0007): one job (+ retry) per pot with a recorded channel
+    whose cadence has a pre-open check. ``deadline`` is an absolute HH:MM US/Eastern clock time; fires at
+    or after it are dropped. Retries are minutes after the pot's slot (``M1,M2 H``: every fire of one
+    pot falls in the hour of ``time``, validated)."""
+
+    skills: tuple[str, ...]
+    time: str
+    deadline: str
+    days: str = "1-5"
+    stagger_minutes: int = 3
+    retry_after_minutes: tuple[int, ...] = (5, 10)
+
+
+@dataclass(frozen=True)
 class PotJobs:
     """@coach's per-pot jobs: one ``altagi-pot-<strategy_id>`` job per advisory pot, generated from
-    alt-agi's pots at sync time (alt_agi/ops/hermes_cron.py)."""
+    alt-agi's pots at sync time (alt_agi/ops/hermes_cron.py); ``pre_open`` adds the pre-open jobs."""
 
     skills: tuple[str, ...]
     time: str
@@ -109,6 +132,12 @@ class PotJobs:
     # each pot's retry job fires again this many minutes after its slot (whole hours, so one cron
     # expression): a pot refused `busy` by alt-agi's single active run is redone that evening
     retry_after_minutes: tuple[int, ...] = (60, 120)
+    pre_open: PreOpenJobs | None = None
+
+    @property
+    def all_skills(self) -> tuple[str, ...]:
+        """Every skill the per-pot jobs run (the review jobs' and the pre-open jobs')."""
+        return (*self.skills, *(self.pre_open.skills if self.pre_open else ()))
 
 
 @dataclass(frozen=True)
@@ -173,7 +202,8 @@ def _slot(raw: Any, role: str) -> Slot:
     subject = raw.get("subject")
     if subject is not None and (not isinstance(subject, str) or not subject.strip()):
         _fail(f"{role}.schedule {raw['job']}: subject must be a non-empty string")
-    return Slot(str(raw["job"]), None if deadline is None else str(deadline), subject)
+    first_session = raw.get("first_session") is True  # owed on the month's first trading day only
+    return Slot(str(raw["job"]), None if deadline is None else str(deadline), subject, first_session)
 
 
 def _chat_servers(raw: Any, role: str) -> ChatServers | None:
@@ -208,7 +238,28 @@ def _pot_jobs(raw: Any, role: str) -> PotJobs | None:
         stagger_minutes=int(raw.get("stagger_minutes", 8)),
         deadline_minutes=int(raw.get("deadline_minutes", 30)),
         replaces=raw.get("replaces"),
+        pre_open=_pre_open_jobs(raw.get("pre_open"), role),
     )
+
+
+def _pre_open_jobs(raw: Any, role: str) -> PreOpenJobs | None:
+    """``pot_jobs.pre_open`` (spec 0007): minute-level retries before an absolute deadline. The deadline is
+    after ``time`` in the same hour, so every fire of a pot is one ``M1,M2 H`` cron expression."""
+    if raw is None:
+        return None
+    where = f"{role}.pot_jobs.pre_open"
+    clock = isinstance(raw, dict) and all(DEADLINE.match(str(raw.get(k, ""))) for k in ("time", "deadline"))
+    if not clock:
+        _fail(f"{where} needs time and deadline: HH:MM (US/Eastern)")
+    time, deadline = str(raw["time"]), str(raw["deadline"])
+    if not time < deadline or deadline[:2] != time[:2]:  # zero-padded HH:MM compare as text
+        _fail(f"{where}: deadline must be after time, in the same hour")
+    retries = tuple(int(x) for x in raw.get("retry_after_minutes", (5, 10)))
+    skills = _strs(raw.get("skills"), f"{where}.skills")
+    if not skills or any(r <= 0 for r in retries):
+        _fail(f"{where} needs skills and positive retry_after_minutes")
+    days, stagger = str(raw.get("days") or "1-5"), int(raw.get("stagger_minutes", 3))
+    return PreOpenJobs(skills, time, deadline, days, stagger, retries)
 
 
 _REQUIRED = ("title", "channel", "persona", "principal", "token_env", "workspace")
@@ -368,7 +419,7 @@ def check_ownership(
         for role in roles.values():
             for skill in role.skills:
                 owners.setdefault(skill, []).append(role.name)
-            if role.pot_jobs and (extra := set(role.pot_jobs.skills) - set(role.skills)):
+            if role.pot_jobs and (extra := set(role.pot_jobs.all_skills) - set(role.skills)):
                 _fail(f"{role.name}.pot_jobs runs skills it does not own {sorted(extra)}")
         _exactly_once("skill", owners, set(skills))
         if unknown := {s for r in roles.values() for s in r.also_uses} - set(skills):
@@ -446,6 +497,12 @@ def render_profile(role: OfficeRole, base: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+_PRE_OPEN_SOUL = (
+    "- One pre-open job per pot with a pre-open cadence (`altagi-preopen-<strategy_id>`), due by "
+    "{p.deadline} ET, posted to that pot's own channel."
+)
+
+
 def render_soul(role: OfficeRole, roles: dict[str, OfficeRole]) -> str:
     """The role's persona file (Hermes SOUL.md): who it is, where it works, what it owns, its
     limits and hand-offs, and who else is in the office."""
@@ -456,9 +513,11 @@ def render_soul(role: OfficeRole, roles: dict[str, OfficeRole]) -> str:
     lines.append(f"- Skills: {owned}.")
     for slot in role.schedule:
         due = f" — due by {slot.deadline} ET" if slot.deadline else " — event-triggered"
-        lines.append(f"- Job `{slot.job}`{due}.")
+        monthly = " on the month's first trading day only" if slot.first_session else ""
+        lines.append(f"- Job `{slot.job}`{due}{monthly}.")
     if role.pot_jobs:
         lines.append("- One job per advisory pot (`altagi-pot-<strategy_id>`), posted to that pot's own channel.")
+        lines += [_PRE_OPEN_SOUL.format(p=role.pot_jobs.pre_open)] if role.pot_jobs.pre_open else []
     lines += ["", "## Your limits", "", *(f"- {x}" for x in role.limits)]
     lines += ["", "## Hand-offs", "", *(f"- {x}" for x in role.handoffs)]
     lines += [
