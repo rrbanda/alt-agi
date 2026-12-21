@@ -14,8 +14,13 @@ Claude Code before an edit.
    - **chore:** no behaviour or contract change, ≤ 300 lines.
    - **trivial:** docs, specs or tests only.
 2. **Feature: `/spec`.** The agent interviews you and writes `specs/NNNN-slug.md` (`status: draft`).
-3. **The owner approves:** `scripts/spec approve NNNN`, a **signed** commit checked against
-   `specs/allowed_signers`. Agents run as your git user but can't pass the signing key's Touch ID.
+3. **The owner approves in Mattermost.**
+   - `@chief` posts an approval card in `#decisions`, and the owner reacts ✅ from their own account.
+   - alt-infra's gated actuator verifies the reaction by account id, then makes the **signed**
+     approval commit (`scripts/spec approve NNNN`) with its own key, which is listed in
+     `specs/allowed_signers`.
+   - This is portable: any Podman host, nothing tied to one machine. Coding agents never hold the
+     owner's Mattermost login or the actuator's key.
 4. **Build** in a fresh session on `spec/NNNN-slug` (or `fix/<issue>-slug`, `chore/slug`). The gate
    blocks:
    - files outside `areas` (tests, docs, specs, CHANGELOG and AGENTS.md are always allowed);
@@ -34,10 +39,6 @@ scripts/install-hooks                    # git hooks: the gate on commit and pus
 scripts/install-agent-commands --codex   # /triage /spec /review-vs-spec for Codex too
 ```
 
-Owner only: an SSH signing key behind Touch ID, for example in 1Password.
-
-```sh
-git config gpg.format ssh
-git config user.signingkey "<your public key>"
-echo "<your git email> <your public key>" >> specs/allowed_signers   # then commit
-```
+The approver key belongs to alt-infra's actuator, not to a person's machine. Its public key is the
+first line of `specs/allowed_signers`, added once through the first-key rule. Every later change to
+the signers file is a `process` contract and needs a signed, approved spec.
