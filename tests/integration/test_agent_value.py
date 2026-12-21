@@ -450,3 +450,18 @@ async def test_hermes_cron_runs_raise_missing_and_failed(db, monkeypatch):
     assert "alert-investigation" not in {e["skill"] for e in entries}
     # weekend: nothing expected
     assert await service.harness_schedule_state(datetime(2026, 12, 19, 18, 0, tzinfo=ET)) == []
+
+
+async def test_staff_review_is_expected_only_on_the_months_first_session(db):
+    """#134: altagi-staff-review fires every weekday but begin_run refuses it except on the month's
+    first trading day, so the scheduled-run gauges expect it only then."""
+    def jobs(now):
+        return {e.get("job") for e in entries[now]}
+
+    entries = {}
+    for now in (datetime(2026, 12, 15, 13, 30, tzinfo=ET), datetime(2026, 12, 1, 13, 30, tzinfo=ET)):
+        entries[now] = await service.harness_schedule_state(now)
+    mid, first = entries
+    assert "altagi-staff-review" not in jobs(mid)  # a mid-month session: not expected, no false alert
+    assert "altagi-staff-review" in jobs(first)  # the month's first trading day: expected
+    assert "altagi-chief-brief" in jobs(mid) and "altagi-chief-brief" in jobs(first)  # daily jobs unaffected

@@ -90,7 +90,7 @@ from alt_agi.services import agent_runs as _agent_runs
 from alt_agi.services import post_close_import
 from alt_agi.services.agent_runs import COPILOT_SKILLS, COPILOT_TRIGGER, agent_tier_state
 from alt_agi.config import settings
-from alt_agi.market_calendar import is_trading_day
+from alt_agi.market_calendar import is_trading_day, previous_trading_day
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 import contextlib
@@ -389,12 +389,21 @@ async def harness_schedule_state(now_et: datetime | None = None) -> list[dict[st
     if not is_trading_day(now_et):
         return []
     subjects = catalog.office_job_subjects()
+    first_session = previous_trading_day(now_et.date()).month != now_et.month
     items = []
     for job in _hermes_jobs(subjects):
+        if not first_session and _first_session_only(job.name):
+            continue  # staff-review: begin_run refuses it "not due" on every other session (#134)
         at_et = None if job.event_only else _cron_time_today(job.schedule, now_et)
         if at_et is not None:
             items.append(await _harness_entry(job, at_et, subjects.get(job.name), now_et.date().isoformat()))
     return items
+
+
+def _first_session_only(job_name: str) -> bool:
+    """A chief schedule entry with ``first_session`` (spec 0007): expected on the month's first session only."""
+    role = catalog.office_registry()[0].get(catalog.OFFICE_ROLE)
+    return role is not None and any(s.job == job_name and s.first_session for s in role.schedule)
 
 
 def _hermes_jobs(subjects: dict[str, str]) -> list[Any]:
