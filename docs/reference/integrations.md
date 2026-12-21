@@ -103,4 +103,8 @@ alt-ui reads most of its data from alt-backend's reader (`/api/v1/intelligence-e
 | GET | `/v1/agent/findings/escalations` | issue filer (host job) |
 | POST | `/v1/agent/findings/{finding_id}/issue-filed` | issue filer |
 | POST | `/v1/agent/findings/{finding_id}/issue-state` | issue filer |
+| GET | `/v1/product/signals` | product discovery (owner UI; the later product-discovery skill) |
+| GET | `/v1/product/proposals` | the owner's proposal cards |
+| POST | `/v1/product/proposals/{proposal_id}/decision` | the owner (UI principal or admin): approve / park / reject |
+| POST | `/v1/product/proposals/{proposal_id}/release` | the owner: the approved proposal shipped |
 | GET | `/health` | liveness probes (unauthenticated) |

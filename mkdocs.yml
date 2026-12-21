@@ -67,6 +67,7 @@ nav:
     - Typed Outputs: concepts/typed-outputs.md
     - Agent Value Measurement: concepts/agent-value.md
     - Agent Learning: concepts/agent-learning.md
+    - Discovery Signals: concepts/discovery-signals.md
     - Engineer Agent: concepts/agent-engineer.md
     - Proposed Skills: proposed-skills/index.md
     - Experiment Loop: concepts/experiment-loop.md
