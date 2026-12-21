@@ -214,15 +214,46 @@ async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
     assert public[f"altagi-session-debrief:{DAY}"]["run_id"] is None and not any(r["subject"] for r in public.values())
 
 
-async def test_feedback_is_owed_only_from_the_pot_s_first_check(client, db):  # noqa: F811
+async def _created_on(day) -> None:
+    """Backdate the pot's creation (persona_profiles.recorded_at is set once, on create)."""
+    born = datetime(day.year, day.month, day.day, 8, 0, tzinfo=ET)
+    db = get_duck()
+    await db.run_async(lambda: db._db.execute(
+        "UPDATE persona_profiles SET recorded_at=? WHERE strategy_id=?", [born, SID]))  # fmt: skip
+
+
+def _month_firsts(days) -> list:
+    return [d for d in days if previous_trading_day(d).month != d.month]
+
+
+async def test_feedback_is_owed_only_from_the_pot_s_creation(client, db):  # noqa: F811
     from alt_agi.api.briefing import office_schedule
     from alt_agi.services.deliverables import deliverables, trading_days
 
-    await _pot(client)  # its only stored check is on SESSION
+    await _pot(client)
+    days = trading_days(SESSION, 70)
+    firsts = _month_firsts(days)
+    assert len(firsts) >= 2
+    await _created_on(firsts[1])  # the pot exists from the second month in the window on
     admin = Principal("operator", frozenset({"admin"}))
-    rows = await deliverables(office_schedule(), admin, trading_days(SESSION, 45))
+    rows = await deliverables(office_schedule(), admin, days)
+    feedback = sorted(r["session_date"] for r in rows if r["skill"] == "profile-feedback")
+    assert feedback == [d.isoformat() for d in firsts[1:]]  # every month since it exists, none before
+
+
+async def test_an_old_pot_owes_feedback_before_that_day_s_check_is_stored(client, db):  # noqa: F811
+    from alt_agi.api.briefing import office_schedule
+    from alt_agi.services.deliverables import deliverables, trading_days
+
+    body = {"template": "swing_trader", "rules": [{"kind": "max_weight", "max_pct": "30"}]}
+    assert (await client.put(f"/v1/profiles/{SID}", json=body, headers=H(UI_TOK))).status_code == 200
+    first = _month_firsts(trading_days(SESSION, 30))[-1]
+    await _created_on(first - timedelta(days=200))  # an old pot with no check stored at all
+    noon = datetime(first.year, first.month, first.day, 12, 0, tzinfo=ET)  # before the 16:05 checks
+    admin = Principal("operator", frozenset({"admin"}))
+    rows = await deliverables(office_schedule(), admin, [first], now=noon)
     feedback = [r for r in rows if r["skill"] == "profile-feedback"]
-    assert all(r["session_date"] >= DAY for r in feedback)  # no month before the pot's first check
+    assert len(feedback) == 1 and feedback[0]["subject"] == SID and feedback[0]["status"] == "pending"
 
 
 async def test_role_scorecards_cover_timeliness_quality_and_spend(client, db):  # noqa: F811

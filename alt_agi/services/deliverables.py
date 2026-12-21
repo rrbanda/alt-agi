@@ -15,7 +15,7 @@ Rules:
   judged by its finish time; otherwise missed once the deadline passed (``late_in_progress`` while an
   attempt is still running past it), pending before it.
 - Per-pot jobs (@coach): a pot whose session check was not clean owes a ``profile-review``; on the
-  month's first session every pot with a stored check by then owes a ``profile-feedback``. Their
+  month's first session every pot created by then owes a ``profile-feedback``. Their
   deadline is the upper bound of the pot's staggered slot (start + stagger * (position + 1) +
   deadline minutes).
 - Visibility: a public-scope job (``environment="public"``, @analyst's reviews) is visible to every
@@ -217,21 +217,23 @@ def _first_of_month(day: date) -> bool:
 
 
 async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs, now: datetime) -> list[dict]:
-    order = sorted(p.strategy_id for p in await advisory_profiles())
+    profiles = await advisory_profiles()
+    order = sorted(p.strategy_id for p in profiles)
+    # when each pot came into existence (persona_profiles.recorded_at, set once on create): never judged
+    # from the query window, so a session read before its check is stored still owes the feedback
+    created = {p.strategy_id: p.recorded_at.astimezone(ET).date() for p in profiles if p.recorded_at}
     report = await pot_reviews(principal, days[-1], len(days))
     out = []
     for pot in report["pots"]:
         sid = pot["strategy_id"]
         extra = slot.stagger_minutes * (order.index(sid) + 1 if sid in order else len(order)) + slot.deadline_minutes
         clean = {row["session_date"]: row.get("clean") for row in pot["days"]}
-        # the pot's first stored check in the window: before it the pot did not exist (or was not checked)
-        # and owes no feedback for that month
-        first = min((row["session_date"] for row in pot["days"] if row.get("check_id")), default=None)
+        born = created.get(sid)  # unknown creation date: owed (reported, never silently absent)
         for day in days:
             if day.weekday() not in slot.weekdays:
                 continue
             owed = [REVIEW_SKILL] if clean.get(day.isoformat()) is False else []
-            owed += [FEEDBACK_SKILL] if _first_of_month(day) and first and day.isoformat() >= first else []
+            owed += [FEEDBACK_SKILL] if _first_of_month(day) and (born is None or day >= born) else []
             for skill in owed:
                 deadline = _at(day, slot.start, extra)
                 row = _row((slot.job_name(sid), skill, slot.role), day, deadline, subject=sid)

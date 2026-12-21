@@ -66,8 +66,9 @@ cron fires on.
   `late_in_progress` while an attempt is still running, else `missed`; with `attempts`,
   `last_status` and `in_progress`.
 - Per-pot jobs (@coach): a pot whose session check is not clean owes a `profile-review`; on the
-  month's first session every pot with a stored check by then owes a `profile-feedback` (a pot
-  owes nothing for months before its first check). Their deadline is the upper bound of
+  month's first session every pot created by then owes a `profile-feedback` (the pot's creation
+  date, never the query window: a session read before its check is stored still owes it, as
+  `pending`; a pot owes nothing for months before it existed). Their deadline is the upper bound of
   the pot's staggered slot: `pot_jobs.time + stagger_minutes × (position + 1) + deadline_minutes`.
   The single-profile `altagi-pot-reviews` job they replace is not counted separately.
 - Event-only jobs (alert investigation) have no deadline and are not deliverables.
