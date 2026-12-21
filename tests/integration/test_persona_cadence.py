@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import pytest
@@ -252,8 +252,74 @@ async def test_the_change_is_recorded_when_the_re_check_times_out_or_fails(clien
     r = await client.post("/v1/persons/me/changes/idea", json={"strategy_id": "RAGHU-DAY", "symbol": "SLOW",
                           "new": idea}, headers=H(UI_TOK))  # fmt: skip
     assert r.status_code == 200, r.text
-    assert next(d for d in r.json()["diff"] if d["field"] == "check")["new"]["status"] == "failed"
+    line = next(d for d in r.json()["diff"] if d["field"] == "check")
+    assert line["new"]["status"] == "failed" and line["old"]["status"] == "unknown"  # not "no earlier check"
     assert len(await _changes(client, UI_TOK)) == 2
+
+
+async def test_an_overtaken_re_check_never_becomes_the_current_check(client, db, monkeypatch):  # noqa: F811
+    entered, release, calls = asyncio.Event(), asyncio.Event(), []
+
+    async def slow_first() -> None:  # the first re-check's fact fetch hangs; later ones do not
+        calls.append(1)
+        if len(calls) == 1:
+            entered.set()
+            await release.wait()
+
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(TODAY, slow=slow_first))
+    await _two_people(client)
+    day = TODAY.isoformat()
+    buy = {"strategy_id": "RAGHU-DAY", "positions": [{"symbol": "SLOW", "new": {"quantity": "10", "side": "long"}}],
+           "fills_added": [{"fill_id": "b1", "symbol": "AAPL", "side": "buy", "quantity": "100", "price": "200",
+                            "filled_at": f"{day}T15:00:00Z"}]}  # fmt: skip
+    sell = {"strategy_id": "RAGHU-DAY",
+            "fills_added": [{"fill_id": "s1", "symbol": "AAPL", "side": "sell", "quantity": "100", "price": "194",
+                             "filled_at": f"{day}T15:30:00Z"}]}  # fmt: skip
+    older = asyncio.create_task(client.post("/v1/persons/me/changes/holdings", json=buy, headers=H(UI_TOK)))
+    await asyncio.wait_for(entered.wait(), 5)  # the older change's re-check read fill 1 only and is slow
+    newer = asyncio.create_task(client.post("/v1/persons/me/changes/holdings", json=sell, headers=H(UI_TOK)))
+    for _ in range(200):  # the newer change is recorded (its re-check waits for the pot's re-check lock)
+        if len(await _changes(client, UI_TOK)) == 2:
+            break
+        await asyncio.sleep(0.01)
+    assert len(await _changes(client, UI_TOK)) == 2
+    release.set()
+    old_card, new_card = (await asyncio.wait_for(older, 5)).json(), (await asyncio.wait_for(newer, 5)).json()
+    old_check = next(d for d in old_card["diff"] if d["field"] == "check")["new"]
+    new_check = next(d for d in new_card["diff"] if d["field"] == "check")["new"]
+    assert old_check["status"] == "superseded" and "newer change" in old_check["error"]
+    assert new_check["status"] == "done" and new_check["clean"] is False
+    current = await latest_check("RAGHU-DAY", "paper", TODAY)
+    assert current["intelligence_id"] == new_check["check_id"]
+    loss = next(r for r in current["typed_output"]["results"] if r["rule"] == "loss_limit")
+    assert loss["status"] == "breach"  # the current check reflects the newer change
+
+
+async def test_a_morning_re_check_keeps_todays_macro_warning(client, db, monkeypatch):  # noqa: F811
+    cpi = {"date": ON_S, "time_et": "08:30", "title": "CPI"}
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(ON, macro=(cpi,)))
+    monkeypatch.setattr(profile_checks, "session_date_et", lambda *a: ON_S)
+    me = {"person_id": "raghu", "display_name": "Raghu", "principals": ["alt-ui"], "strategies": []}
+    assert (await client.put("/v1/persons/raghu", json=me, headers=H(ADMIN_TOK))).status_code == 200
+    await _pot(client, "RAGHU-DAY", "day_trader", [{"kind": "macro_blackout", "minutes": 5}], owner="raghu")
+    await publish_pre_open_checks(ON)
+    fill = {"fill_id": "b1", "symbol": "AAPL", "side": "buy", "quantity": "1", "price": "10",
+            "filled_at": f"{ON_S}T14:10:00Z"}  # fmt: skip
+
+    async def fill_at(utc: str, fill_id: str) -> dict[str, Any]:
+        monkeypatch.setattr(profile_checks, "_now", lambda: datetime.fromisoformat(utc))
+        body = {"strategy_id": "RAGHU-DAY", "fills_added": [{**fill, "fill_id": fill_id}]}
+        r = await client.post("/v1/persons/me/changes/holdings", json=body, headers=H(UI_TOK))
+        assert r.status_code == 200, r.text
+        return next(d for d in r.json()["diff"] if d["field"] == "check")["new"]
+
+    morning = await fill_at(f"{ON_S}T14:10:00+00:00", "b1")  # 09:10 ET, before the close
+    blackout = next(f for f in morning["flags"] if f["rule"] == "macro_blackout")
+    assert f"Stand aside on {ON_S}" in blackout["summary"]
+    current = await latest_check("RAGHU-DAY", "paper", ON)
+    assert current["intelligence_id"] == morning["check_id"]  # the pre-open warning was not lost
+    evening = await fill_at(f"{ON_S}T21:30:00+00:00", "b2")  # 16:30 ET, after the close: tomorrow's prints
+    assert evening["clean"] is True and evening["flags"] == []
 
 
 async def test_pot_reviews_list_what_is_due_by_cadence(client, db):  # noqa: F811

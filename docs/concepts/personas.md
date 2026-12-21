@@ -151,7 +151,9 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
   supersedes it the same day. Removing the job returns those pots to the 16:05 check only. The macro
   blackout rule warns about the *next* session's prints (right for the evening check); in the
   pre-open check that one rule is evaluated for *today's* prints instead (same facts, every other
-  rule unchanged), so a print at 08:30 shows up before the open.
+  rule unchanged), so a print at 08:30 shows up before the open. An event re-check of such a pot made
+  before that session's close (early-close aware) does the same, so a 09:10 fill does not replace the
+  morning warning with tomorrow's prints.
 - **Re-check on a change.** On a pot whose cadence re-checks on events, a holdings or idea change runs
   the pot's check again right away (`producer_run_id profile-check-event-<date>`, superseding the
   day's earlier check). The change itself (snapshot, `person_changes` row, card) is recorded first,
@@ -162,7 +164,11 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
   every rule that is not ok), e.g. "Realized P&L -600.00 is past the 500.00 daily loss limit." The
   stored card keeps `pending` (the change ledger has no card update); the result is the pot's
   ProfileCheck for the session. A failed or timed-out re-check (`status: failed | timeout`) never
-  fails the change.
+  fails the change; a timed-out one may still have stored its result, so the session's ProfileCheck
+  is the truth, and an earlier check that could not be read shows as `unknown`. Re-checks of one pot
+  run one at a time (a per-pot lock, never inside the change lock) with the pot's current profile;
+  one whose inputs were overtaken by a newer change is not published (`status: superseded`, "superseded
+  by a newer change") — the newer change's re-check becomes the current check.
 - **What is due.** `get_pot_reviews` lists per pot its `template`, `cadence`, `channel_id` and
   `due_by_cadence` (`pre_open`: the date is a trading day; `daily`: the post-close review is due;
   `weekly`: the week's last trading day; `monthly`: the month's first trading day; `quarterly`: the
