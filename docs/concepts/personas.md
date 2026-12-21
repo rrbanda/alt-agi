@@ -166,6 +166,14 @@ everything — a name under each pot's limit can be large in total), and per pot
 person stated next to what their current holdings did over the window (`revealed`: deepest fall, distance
 from the high).
 
+## Approval health
+
+`GET /v1/persons/me/approvals?window_days=30` (owner): chat actions, explicit cards approved (a verified run
+with its change) vs declined or not written (a run that ended without one), implicit entries, undos, the
+approve rate and `rubber_stamp_risk` (every explicit card approved over 20 or more). alt-agi does not see the
+approve / decline click — that is Hermes' gate — only its outcome. A rising approve-everything rate means
+fewer, better prompts (`services/approval_health.py`).
+
 ## Guardrails
 
 - **No personal advice in agent text.** Every PROFILE_REVIEW, PROFILE_ANSWER and CHAT_NOTE an agent

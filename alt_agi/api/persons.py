@@ -23,6 +23,7 @@ from alt_agi.contracts.pot_change import (
     UndoChange,
 )
 from alt_agi.services import pot_changes
+from alt_agi.services.approval_health import approval_health
 from alt_agi.services.decision_check import check_decision
 from alt_agi.services.habits import habits_report
 from alt_agi.services.person_overview import person_overview
@@ -73,6 +74,15 @@ async def get_my_overview(_principal: Principal = Depends(require_token)) -> dic
     """All your advisory pots together: combined holdings (a name in several pots), each pot's value, and
     the drawdown trigger you stated next to what your holdings did. Read-only; not a recommendation."""
     return await person_overview(_principal)
+
+
+@router.get("/me/approvals")
+async def get_my_approvals(
+    window_days: int = Query(30, ge=1, le=365), _principal: Principal = Depends(require_token)
+) -> dict:
+    """Approval health: chat actions, explicit cards approved vs declined (or not written), implicit
+    entries and undos, and whether every card is being approved (rubber-stamp risk)."""
+    return await approval_health(_principal, window_days)
 
 
 @router.get("/me/changes")

@@ -312,3 +312,23 @@ async def test_rules_are_reconfirmed_on_the_weekly_heartbeat_after_a_quarter(cli
     assert (await client.post("/v1/persons/me/changes/profile", json=change, headers=H(UI_TOK))).status_code == 200
     profile = (await client.get(f"/v1/profiles/{POT}", headers=H(READ_TOK))).json()["profile"]
     assert profile["rules_confirmed_on"] is not None  # a rule change is a confirmation too
+
+
+async def test_approval_health_counts_approved_and_declined_cards(client, db):  # noqa: F811
+    await _setup(client)
+    async with mcp_session(CHAT_TOK) as chat:
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "a"})
+        change = {"strategy_id": POT, "source_message": "20% max",
+                  "rules": [{"kind": "max_weight", "old": MAX_WEIGHT, "new": {"max_pct": "20"}}]}  # fmt: skip
+        assert not (await chat.call_tool("change_profile", {"change": change})).is_error
+        assert (await chat.call_tool("end_run", {"note": "approved"})).structured_content["verified"] is True
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "b"})
+        await chat.call_tool("end_run", {"note": "declined"})  # the person said no in the thread
+        await chat.call_tool("begin_run", {"skill": "chat-action", "session_date": DAY, "subject": POT, "label": "c"})
+        assert not (await chat.call_tool("record_note", {"note": {"strategy_id": POT, "text": "calm day"}})).is_error
+        await chat.call_tool("end_run", {})
+    health = (await client.get("/v1/persons/me/approvals", headers=H(UI_TOK))).json()
+    assert (health["chat_actions"], health["explicit_approved"], health["declined_or_not_written"]) == (3, 1, 1)
+    assert health["approve_rate"] == "0.50" and health["explicit_cards"] == 1 and health["implicit_entries"] == 1
+    assert health["rubber_stamp_risk"] is False
+    assert (await client.get("/v1/persons/me/approvals", headers=H(ADMIN_TOK))).status_code == 404
