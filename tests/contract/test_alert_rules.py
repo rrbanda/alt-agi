@@ -54,3 +54,22 @@ def test_agent_alert_metrics_are_registered():
     assert used
     for name in used:
         assert f"# TYPE {name} " in text, name
+
+
+def test_scheduled_run_alerts_say_how_to_find_an_office_jobs_runs():
+    """Spec 0012 (#129): an office job's gauge label is its job name, so both scheduled-run alerts say
+    how to find its runs; the alerts themselves are unchanged."""
+    doc = yaml.safe_load(RULES.read_text())
+    rules = {r["alert"]: r for g in doc["groups"] for r in g["rules"]}
+    expected = {
+        "AltAgiAgentScheduledRunMissing": ("altagi_agent_scheduled_run_missing == 1", "5m"),
+        "AltAgiAgentScheduledRunFailed": ("altagi_agent_scheduled_run_failed == 1", "1m"),
+    }
+    for name, (expr, for_) in expected.items():
+        rule = rules[name]
+        assert (rule["expr"], rule["for"]) == (expr, for_), name
+        assert rule["labels"] == {"severity": "warning", "team": "domain"}, name
+        text = rule["annotations"]["description"]
+        for needle in ("job name", "args.subject", "GET /v1/agent/runs?skill=", "session_date=", "roles.yaml"):
+            assert needle in text, (name, needle)
+    assert "GET /v1/agent/status" in rules["AltAgiAgentScheduledRunMissing"]["annotations"]["description"]

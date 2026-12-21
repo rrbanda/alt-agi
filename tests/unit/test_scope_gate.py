@@ -424,3 +424,44 @@ def test_an_ordinary_commit_is_judged_against_head(tmp_path, monkeypatch):
     _point(monkeypatch, repo)
     change = gate.staged_change()
     assert change == _against_head() and change.files == ["alt_agi/other.py"]
+
+
+# ── spec 0012: the pre-push hook and CI judge against the full remote-tracking ref ──
+
+
+def test_pre_push_judges_against_the_full_origin_main_ref(tmp_path):
+    """#132: a local branch (or tag) named origin/main must never stand in for refs/remotes/origin/main.
+    Runs this repo's real .githooks/pre-push in a throwaway repo (no remote: its fetch fails quietly)."""
+    repo = _repo(tmp_path)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "scope_gate.py").write_text((ROOT / "scripts" / "scope_gate.py").read_text())
+    before_code = _g(repo, "rev-parse", "HEAD")
+    _commit(repo, {"alt_agi/x.py": "x = 1\n"})  # code on main
+    _origin(repo)  # refs/remotes/origin/main = main's tip
+    _g(repo, "branch", "origin/main", before_code)  # a local branch shadowing the bare name
+    _g(repo, "checkout", "-q", "-b", "docs/x", "main")
+    _commit(repo, {"docs/a.md": "notes\n"})
+
+    def push(*cmd: str) -> subprocess.CompletedProcess:
+        return subprocess.run(list(cmd), cwd=repo, input="", capture_output=True, text=True, check=False)
+
+    hook = push("sh", str(ROOT / ".githooks" / "pre-push"))
+    assert hook.returncode == 0 and "scope gate: ok" in hook.stdout, hook.stderr
+    old = push(sys.executable, "scripts/scope_gate.py", "--range", "origin/main")  # the hook before 0012
+    assert old.returncode == 1 and "alt_agi/x.py" in old.stderr
+    _g(repo, "tag", "origin/main", before_code)  # a tag shadows it too (tags win over branches)
+    hook = push("sh", str(ROOT / ".githooks" / "pre-push"))
+    assert hook.returncode == 0 and "scope gate: ok" in hook.stdout, hook.stderr
+
+
+def test_ci_judges_against_the_full_remote_ref():
+    """Spec 0012: the CI scope-gate job picks the gate and the range from refs/remotes/origin/<base>, so a
+    repository tag named origin/main never stands in for it."""
+    text = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+    job = text.split("Scope gate (the base branch's gate", 1)[1].split("\n      - name:", 1)[0]
+    assert "BASE: refs/remotes/origin/${{ github.base_ref }}" in job
+    assert "BASE: origin/" not in job
+    shows = [line for line in job.splitlines() if "git show" in line]
+    ranges = [line for line in job.splitlines() if "--range" in line]
+    assert shows and all('"$BASE:' in line for line in shows)
+    assert ranges and all('--range "$BASE"' in line for line in ranges)

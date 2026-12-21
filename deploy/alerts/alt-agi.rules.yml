@@ -245,7 +245,7 @@ groups:
           team: domain
         annotations:
           summary: "Scheduled agent run {{ $labels.skill }} has not started today"
-          description: "Check GET /v1/agent/status (gateway, schedule, usage) and the alt-agi logs. The tier is mandated ON."
+          description: "Check GET /v1/agent/status (gateway, schedule, usage) and the alt-agi logs. The tier is mandated ON. A Hermes-cron job's runs: GET /v1/agent/runs?skill=<its skill>&session_date=<today>. An office job's label is its Hermes job name (e.g. altagi-chief-wrap): its runs are found with GET /v1/agent/runs?skill=<the job's skill>&session_date=<today>, the run whose args.subject is the job's subject in the chief schedule of agent-profiles/hermes/roles.yaml (e.g. altagi-chief-wrap → skill chief-brief, subject wrap)."
 
       - alert: AltAgiAgentScheduledRunFailed
         expr: altagi_agent_scheduled_run_failed == 1
@@ -255,7 +255,7 @@ groups:
           team: domain
         annotations:
           summary: "Today's scheduled agent run {{ $labels.skill }} did not finish verified"
-          description: "Inspect GET /v1/agent/runs?skill={{ $labels.skill }} — status, error and grounding_problems."
+          description: "Inspect GET /v1/agent/runs?skill={{ $labels.skill }} — status, error and grounding_problems. An office job's label is its Hermes job name (e.g. altagi-chief-wrap): its runs are found with GET /v1/agent/runs?skill=<the job's skill>&session_date=<today>, the run whose args.subject is the job's subject in the chief schedule of agent-profiles/hermes/roles.yaml (e.g. altagi-chief-wrap → skill chief-brief, subject wrap)."
 
       - alert: AltAgiAgentGatewayDown
         expr: altagi_agent_gateway_up == 0

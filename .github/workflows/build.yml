@@ -29,7 +29,8 @@ jobs:
           fetch-depth: 0
       - name: Scope gate (the base branch's gate, config and signers — a PR cannot weaken its own check)
         env:
-          BASE: origin/${{ github.base_ref }}
+          # the full remote-tracking ref: a repository tag named origin/<base> never stands in for it (spec 0012)
+          BASE: refs/remotes/origin/${{ github.base_ref }}
         run: |
           mkdir -p "$RUNNER_TEMP/gate"
           git show "$BASE:scripts/scope_gate.py" > "$RUNNER_TEMP/gate/scope_gate.py"
