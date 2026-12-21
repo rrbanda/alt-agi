@@ -96,7 +96,7 @@
               }
             ],
             "default": null,
-            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews); office skills: the job's declared subject, given in its prompt"
+            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review / profile-feedback / pot-preopen: the pot (a strategy_id from get_pot_reviews); office skills: the job's declared subject, given in its prompt"
           }
         },
         "required": [
@@ -3324,7 +3324,7 @@
     },
     {
       "annotations": null,
-      "description": "Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). Never supersedes or replaces deterministic records; reviewed records are referenced by id only. skill_name, session_date, strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each statement must appear in the evidence it cites (use calc for derived values). checks / defects are for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skills strategy-copilot / operator-copilot; operator-copilot answers list no proposals): the answer to the user's request, listing exactly the experiments this run created (parameters = their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in incl. the get_experiment_catalog read; request_id is stamped from the run. profile_answer is for PROFILE_ANSWER only (skill profile-copilot): answer_text and grounded_in, with no experiment proposals.",
+      "description": "Publish an ADVISORY analysis (typed_output_type=AdvisoryAnalysis). Never supersedes or replaces deterministic records; reviewed records are referenced by id only. skill_name, session_date, strategy_id and the data scope are set by alt-agi from the run (omit them; a different value is refused). analysis_kind defaults to this skill's kind. Every number in the summary and in each statement must appear in the evidence it cites (use calc for derived values). checks / defects are for PIPELINE_AUDIT only: each defect names severity (blocker|high|medium|low), the affected record_ids, the check, expected vs observed (grounded numbers) and a fix_area; their record ids are added to reviewed_record_ids. copilot_answer is for COPILOT_ANSWER only (skills strategy-copilot / operator-copilot; operator-copilot answers list no proposals): the answer to the user's request, listing exactly the experiments this run created (parameters = their overrides), what was not possible (verbatim request_fragment + reason_code) and grounded_in incl. the get_experiment_catalog read; request_id is stamped from the run. profile_answer is for PROFILE_ANSWER only (skill profile-copilot): answer_text and grounded_in, with no experiment proposals. product_proposal is for PRODUCT_PROPOSAL only (skill product-discovery, at most 3 per run): title, problem, proposed_change, success_measure (a signal and optional group key of the cited get_product_signals read), signal_record_ids copied from that read and grounded_in incl. that read's evidence id.",
       "input_schema": {
         "$defs": {
           "AdvisoryKind": {
@@ -3346,7 +3346,9 @@
               "PROFILE_REVIEW",
               "PROFILE_ANSWER",
               "PROFILE_FEEDBACK",
-              "PRODUCT_PROPOSAL"
+              "PRODUCT_PROPOSAL",
+              "OFFICE_BRIEF",
+              "STAFF_REVIEW"
             ],
             "title": "AdvisoryKind",
             "type": "string"
@@ -3666,6 +3668,63 @@
             "title": "Observation",
             "type": "object"
           },
+          "ProductProposalInput": {
+            "additionalProperties": false,
+            "description": "PRODUCT_PROPOSAL payload (skill product-discovery). Its signal_record_ids and success measure come\nfrom a get_product_signals read of this run cited in grounded_in; at most 3 proposals per run.",
+            "properties": {
+              "grounded_in": {
+                "description": "Evidence ids of this run, incl. the get_product_signals read",
+                "items": {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              "problem": {
+                "description": "What the office could not do, per the evidence",
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proposed_change": {
+                "description": "The capability proposed (no code)",
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signal_record_ids": {
+                "description": "Record ids copied from the cited get_product_signals read",
+                "items": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              "success_measure": {
+                "$ref": "#/$defs/SuccessMeasure",
+                "description": "One signal of the cited get_product_signals read and optionally one of its group keys"
+              },
+              "title": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "problem",
+              "proposed_change",
+              "success_measure",
+              "signal_record_ids",
+              "grounded_in"
+            ],
+            "title": "ProductProposalInput",
+            "type": "object"
+          },
           "ProfileAnswerInput": {
             "additionalProperties": false,
             "description": "PROFILE_ANSWER payload (skill profile-copilot). No experiment proposals.",
@@ -3692,6 +3751,48 @@
               "grounded_in"
             ],
             "title": "ProfileAnswerInput",
+            "type": "object"
+          },
+          "SuccessMeasure": {
+            "additionalProperties": false,
+            "description": "What a shipped proposal must move: the count of one signal (optionally one group ``key`` of\nit, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The\ncount of the ``window_days`` before the release is frozen at release (PENDING); once the same\nspan after it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT;\nINCONCLUSIVE when read later than the signal's purge retention after the release (rows of the\nafter window may be gone).",
+            "properties": {
+              "key": {
+                "anyOf": [
+                  {
+                    "maxLength": 300,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "signal": {
+                "enum": [
+                  "capability_gaps",
+                  "tool_failures",
+                  "refusals",
+                  "unverified_runs",
+                  "approval_health",
+                  "data_gaps",
+                  "findings"
+                ],
+                "type": "string"
+              },
+              "window_days": {
+                "default": 14,
+                "maximum": 45,
+                "minimum": 7,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "signal"
+            ],
+            "title": "SuccessMeasure",
             "type": "object"
           },
           "TradeExplanation": {
@@ -3873,6 +3974,17 @@
             },
             "maxItems": 20,
             "type": "array"
+          },
+          "product_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProductProposalInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "profile_answer": {
             "anyOf": [

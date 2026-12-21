@@ -2,7 +2,7 @@
 
 alt-agi describes a person's own rules and fetched facts. It never tells them what to buy, sell or
 hold, never sizes a trade and never says an approach suits them (docs/product/ux-research.md). This
-check refuses those phrasings in the text of PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE records. Text
+check refuses those phrasings in the text of PROFILE_REVIEW / PROFILE_ANSWER / CHAT_NOTE / OFFICE_BRIEF records. Text
 inside quotation marks is exempt only when it appears in the run's own evidence (the person's rule,
 thesis or reason as stored) — quoting is for their words, not a way around the check.
 """
@@ -12,7 +12,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-PERSON_KINDS = frozenset({"PROFILE_REVIEW", "PROFILE_ANSWER", "CHAT_NOTE"})
+# OFFICE_BRIEF narrates the owner's pot decisions and positions (spec 0007): the same check applies.
+PERSON_KINDS = frozenset({"PROFILE_REVIEW", "PROFILE_ANSWER", "CHAT_NOTE", "OFFICE_BRIEF"})
 # double quotes, curly quotes, or single quotes that open after whitespace (not an apostrophe)
 _QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|(?:(?<=\s)|^)'[^']{3,}'(?=[\s.,;:!?]|$)")
 _TRADE_VERB = r"(?i:buy|sell|short|trim|add\s+to|exit|cover|take\s+profits?\s+on|get\s+out\s+of)"

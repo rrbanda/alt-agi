@@ -19,7 +19,9 @@
         "PROFILE_REVIEW",
         "PROFILE_ANSWER",
         "PROFILE_FEEDBACK",
-        "PRODUCT_PROPOSAL"
+        "PRODUCT_PROPOSAL",
+        "OFFICE_BRIEF",
+        "STAFF_REVIEW"
       ],
       "title": "AdvisoryKind",
       "type": "string"

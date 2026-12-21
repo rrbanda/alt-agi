@@ -363,6 +363,10 @@ def _advisory_number_errors(typed: dict[str, Any], entries: Entries, args_values
             entries,
             args_values,
         )
+    proposal = typed.get("product_proposal")
+    if isinstance(proposal, dict):  # PRODUCT_PROPOSAL (spec 0007): numbers from its own citations
+        for key in ("title", "problem", "proposed_change"):
+            errors += _item_errors(f"product_proposal.{key}", key, proposal, entries, args_values)
     return errors
 
 

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from alt_agi.contracts.advisory import CopilotNotPossible, CopilotProposal
+from alt_agi.contracts.advisory import CopilotNotPossible, CopilotProposal, SuccessMeasure
 from alt_agi.contracts.core import SnapshotType
 
 DATE = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD (US/Eastern)")]
@@ -95,6 +95,26 @@ class ProfileAnswerInput(BaseModel):
 
     answer_text: str = Field(min_length=1, max_length=4000, description="Plain-English answer for this profile")
     grounded_in: EVIDENCE_IDS = Field(min_length=1, description="Evidence ids of this run's reads of this profile")
+
+
+class ProductProposalInput(BaseModel):
+    """PRODUCT_PROPOSAL payload (skill product-discovery). Its signal_record_ids and success measure come
+    from a get_product_signals read of this run cited in grounded_in; at most 3 proposals per run."""
+
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=200)
+    problem: str = Field(min_length=1, max_length=2000, description="What the office could not do, per the evidence")
+    proposed_change: str = Field(min_length=1, max_length=2000, description="The capability proposed (no code)")
+    success_measure: SuccessMeasure = Field(
+        description="One signal of the cited get_product_signals read and optionally one of its group keys"
+    )
+    signal_record_ids: list[Annotated[str, Field(max_length=200)]] = Field(
+        min_length=1, max_length=50, description="Record ids copied from the cited get_product_signals read"
+    )
+    grounded_in: EVIDENCE_IDS = Field(
+        min_length=1, description="Evidence ids of this run, incl. the get_product_signals read"
+    )
 
 
 class CopilotAnswerInput(BaseModel):
