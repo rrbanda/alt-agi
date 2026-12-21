@@ -1,7 +1,7 @@
 ---
 id: "0012"
 title: "Small process and alert fixes: pre-push full ref, office-job alert link"
-status: draft
+status: approved
 areas:
   - .githooks/pre-push
   - .github/workflows/build.yml

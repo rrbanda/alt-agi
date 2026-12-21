@@ -2,4 +2,5 @@
 # Scope gate over everything this branch adds to main (the CI scope-gate check runs the same).
 root="$(git rev-parse --show-toplevel)"
 git -C "$root" fetch -q origin main 2>/dev/null
-exec python3 "$root/scripts/scope_gate.py" --range origin/main
+# The full remote-tracking ref: a local branch or tag named origin/main never stands in for it (spec 0012).
+exec python3 "$root/scripts/scope_gate.py" --range refs/remotes/origin/main

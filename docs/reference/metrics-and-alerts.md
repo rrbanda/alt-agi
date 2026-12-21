@@ -119,5 +119,8 @@ scheduled time, and *failed* when its latest harness run finished unverified. Ev
 (`alert-investigation`) are never expected. Office jobs (@chief's, spec 0009) match only the harness
 runs of their own `subject`, and their gauges carry the **job name** as the `skill` label value
 (e.g. `skill="altagi-chief-brief"`), so two jobs of one office skill never mask each other; every
-other job keeps its skill as the label.
+other job keeps its skill as the label. To find an office job's runs, take its skill from
+`cron-jobs.yaml` and its subject from the chief schedule in `roles.yaml`, then read
+`GET /v1/agent/runs?skill=<skill>&session_date=<today>` for the run whose `args.subject` matches (e.g.
+`altagi-chief-wrap` → skill `chief-brief`, subject `wrap`); both alerts' descriptions say so (spec 0012).
 
