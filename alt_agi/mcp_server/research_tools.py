@@ -339,6 +339,102 @@ async def get_ops_status(ctx: Context, session_date: DATE | None = None) -> dict
     )
 
 
+_COMPACT_GROUPS = 10
+_COMPACT_IDS = 5
+_PROPOSAL_FIELDS = (
+    "proposal_id",
+    "title",
+    "status",
+    "success_measure",
+    "signal_record_ids",
+    "baseline",
+    "problems",
+    "duplicate_of",
+    "previously_rejected",
+    "occurrences",
+    "decision",
+    "decision_reason",
+    "released_at",
+    "outcome",
+    "proposed_at",
+)
+
+
+def _compact_signals(data: dict[str, Any]) -> dict[str, Any]:
+    """Top groups per signal with their newest record ids (include_full=true for everything)."""
+    signals = {}
+    for name, block in (data.get("signals") or {}).items():
+        groups = [
+            {**g, "record_ids": list(g.get("record_ids") or [])[:_COMPACT_IDS]}
+            for g in (block.get("groups") or [])[:_COMPACT_GROUPS]
+        ]
+        signals[name] = {**block, "groups": groups, "groups_total": len(block.get("groups") or [])}
+    return {**data, "signals": signals}
+
+
+@mcp.tool(
+    description=(
+        "Product discovery signals over the last window_days (read-only): capability gaps, tool failures, "
+        "refusals, unverified runs, approval health, not_measured, data gaps and findings — each grouped by a "
+        "stable key with a count and record ids (gap_/tf_/agr_/fnd_/intelligence ids). Cite its evidence_id "
+        "and the record ids in a PRODUCT_PROPOSAL; a success measure names one signal and optionally one group "
+        "key. Compact by default (top 10 groups per signal, 5 record ids each); include_full=true for all."
+    )
+)
+@_compact_result
+async def get_product_signals(
+    ctx: Context, window_days: int = Field(default=30, ge=1, le=365), include_full: bool = False
+) -> dict[str, Any]:
+    params = {"window_days": str(window_days)}
+    data = await _call(ctx, "GET", "/v1/product/signals", params=params)
+    if not include_full:
+        data = _compact_signals(data)
+    ids = [i for block in data.get("signals", {}).values() for g in block.get("groups", []) for i in g["record_ids"]]
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_product_signals",
+            {"window_days": window_days, "include_full": include_full},
+            source="alt-agi:product-signals",
+            source_reference=query_ref("product/signals", params),
+            derived_from=ids[:200],
+        ),
+    )
+
+
+@mcp.tool(
+    description=(
+        "Product proposals, newest first (read-only): status OPEN | DUPLICATE | UNGROUNDED | APPROVED | PARKED | "
+        "REJECTED | RELEASED, the success measure, cited signal records, grounding problems, duplicates and "
+        "previously_rejected (the owner's reason), the decision and the outcome verdict "
+        "(PENDING | IMPROVED | NO_EFFECT). Read it before proposing: do not repeat a rejected idea without new "
+        "evidence."
+    )
+)
+@_compact_result
+async def list_product_proposals(
+    ctx: Context,
+    status: Literal["OPEN", "DUPLICATE", "UNGROUNDED", "APPROVED", "PARKED", "REJECTED", "RELEASED"] | None = None,
+    limit: int = Field(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    params = {"status": status, "limit": str(limit)}
+    data = await _call(ctx, "GET", "/v1/product/proposals", params=params)
+    items = [{k: p.get(k) for k in _PROPOSAL_FIELDS} for p in data.get("proposals") or []]
+    out = {"proposals": items, "count": len(items)}
+    return await _record(
+        ctx,
+        out,
+        ReadEvidence(
+            "list_product_proposals",
+            {"status": status, "limit": limit},
+            source="alt-agi:product-proposals",
+            source_reference=query_ref("product/proposals", params),
+            derived_from=[p["proposal_id"] for p in items],
+        ),
+    )
+
+
 class CapabilityGapReported(BaseModel):
     gap_id: str
     key: str

@@ -70,6 +70,8 @@ TOOL_NAMES = (
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
+    "get_product_signals",
+    "list_product_proposals",
     "get_profile",
     "get_strategy",
     "get_my_pots",

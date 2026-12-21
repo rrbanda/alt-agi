@@ -122,6 +122,8 @@ mcp_servers:
         - get_habits
         - list_my_changes
         - get_person_overview
+        - get_product_signals
+        - list_product_proposals
       resources: false
       prompts: false
   altagi_write:
@@ -182,6 +184,8 @@ mcp_servers:
         - get_habits
         - list_my_changes
         - get_person_overview
+        - get_product_signals
+        - list_product_proposals
         - begin_run
         - end_run
       resources: false

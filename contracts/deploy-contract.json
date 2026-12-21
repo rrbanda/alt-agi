@@ -901,6 +901,7 @@
     "get_person_overview",
     "get_portfolio_analytics",
     "get_pot_reviews",
+    "get_product_signals",
     "get_profile",
     "get_session_summary",
     "get_snapshot",
@@ -908,6 +909,7 @@
     "list_experiments",
     "list_intelligence",
     "list_my_changes",
+    "list_product_proposals",
     "list_snapshots",
     "publish_advisory_analysis",
     "publish_execution_analysis",
@@ -915,6 +917,7 @@
     "publish_session_debrief",
     "record_decision",
     "record_note",
+    "report_capability_gap",
     "report_no_op",
     "undo_change"
   ],
