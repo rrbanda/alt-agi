@@ -1,7 +1,7 @@
 ---
 id: "0001"
 title: "The agent office — Altoguarda run from Mattermost by AI staff"
-status: draft
+status: approved
 owner: founder
 repos: [alt-agi, alt-infra, alt-backend]
 ---
