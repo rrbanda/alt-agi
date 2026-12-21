@@ -165,10 +165,14 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
   stored card keeps `pending` (the change ledger has no card update); the result is the pot's
   ProfileCheck for the session. A failed or timed-out re-check (`status: failed | timeout`) never
   fails the change; a timed-out one may still have stored its result, so the session's ProfileCheck
-  is the truth, and an earlier check that could not be read shows as `unknown`. Re-checks of one pot
-  run one at a time (a per-pot lock, never inside the change lock) with the pot's current profile;
-  one whose inputs were overtaken by a newer change is not published (`status: superseded`, "superseded
-  by a newer change") — the newer change's re-check becomes the current check.
+  is the truth, and an earlier check that could not be read shows as `unknown`. The 20 s bounds the
+  evaluation only, not the wait for the pot's lock.
+- **One check of a pot at a time.** Every path that publishes a pot's check — the 08:45 pre-open job,
+  the 16:05 job, the admin `POST /v1/profiles/{id}/check` and the event re-check — takes the pot's
+  check lock (never inside the change lock), uses the pot as stored now and, just before publishing,
+  re-reads the pot's latest book and ideas: a result whose inputs a newer change overtook is not
+  published (`reason: superseded`; on a card `status: superseded`, "superseded by a newer change").
+  The scheduled jobs log the skip and go on; the newer change's re-check becomes the current check.
 - **What is due.** `get_pot_reviews` lists per pot its `template`, `cadence`, `channel_id` and
   `due_by_cadence` (`pre_open`: the date is a trading day; `daily`: the post-close review is due;
   `weekly`: the week's last trading day; `monthly`: the month's first trading day; `quarterly`: the

@@ -188,7 +188,12 @@ def _blackout_for_today(typed: dict[str, Any], prior: CheckInputs) -> dict[str, 
 
 
 def _now() -> datetime:
+    """The one clock of the profile checks (session date and the before-the-close test)."""
     return datetime.now(UTC)
+
+
+def _today() -> date:
+    return date.fromisoformat(session_date_et(_now()))
 
 
 def _blackout_is_today(profile: PersonaProfile, on: date, phase: CheckPhase) -> bool:
@@ -252,20 +257,21 @@ async def check_profile(
     publish: bool = True,
     phase: CheckPhase = "post_close",
 ) -> dict[str, Any]:
-    """Evaluate (and publish) one advisory profile's check for session ``on``."""
+    """Evaluate (and publish) one advisory profile's check for session ``on``. Publishing goes through
+    the pot's check lock and the overtaken-inputs guard (``_guarded_check``); a dry run does not."""
     if profile.decision_right != "advise":
         return {"strategy_id": profile.strategy_id, "published": False, "reason": "gate_profile"}
+    if publish:
+        return await _guarded_check(profile.strategy_id, on, _Guard(phase, providers))
     done = await _evaluate(profile, on, providers, phase)
-    if not publish:
-        return {"strategy_id": profile.strategy_id, "published": False, "reason": "dry_run", "check": done.typed}
-    return await _publish_check(profile, on, done, phase)
+    return {"strategy_id": profile.strategy_id, "published": False, "reason": "dry_run", "check": done.typed}
 
 
 async def check_strategy(strategy_id: str, on: date | None = None, **kw: Any) -> dict[str, Any]:
     profile = await get_profile(strategy_id)
     if profile is None:
         return {"strategy_id": strategy_id, "published": False, "reason": "no_profile"}
-    return await check_profile(profile, on or date.fromisoformat(session_date_et()), **kw)
+    return await check_profile(profile, on or _today(), **kw)
 
 
 async def _run_checks(profiles: list[PersonaProfile], day: date, phase: CheckPhase) -> list[dict[str, Any]]:
@@ -281,15 +287,16 @@ async def _run_checks(profiles: list[PersonaProfile], day: date, phase: CheckPha
 
 
 async def publish_due_checks(on: date | None = None) -> list[dict[str, Any]]:
-    """The 16:05 ET job: every advisory profile."""
-    day = on or date.fromisoformat(session_date_et())
+    """The 16:05 ET job: every advisory profile (a pot whose inputs a change overtook while its check
+    ran is skipped — ``reason: superseded`` — the change's own re-check is current)."""
+    day = on or _today()
     return await _run_checks(await advisory_profiles(), day, "post_close")
 
 
 async def publish_pre_open_checks(on: date | None = None) -> list[dict[str, Any]]:
     """The 08:45 ET job: the pre-open check of every advisory profile whose cadence has one (the
     intraday templates). The 16:05 ET check supersedes it later the same day."""
-    day = on or date.fromisoformat(session_date_et())
+    day = on or _today()
     profiles = [p for p in await advisory_profiles() if cadence_for(p).pre_open]
     return await _run_checks(profiles, day, "pre_open")
 
@@ -334,19 +341,46 @@ class _Attempt:
     before_read: bool = False
 
 
-async def _recheck(strategy_id: str, day: date, attempt: _Attempt) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Guard:
+    phase: CheckPhase
+    providers: FactProviders | None = None
+    eval_timeout: float | None = None  # event re-checks: bounds the evaluation, never the lock wait
+    attempt: _Attempt | None = None  # event re-checks: the check before, for the card
+
+
+async def _guarded_check(strategy_id: str, on: date, guard: _Guard) -> dict[str, Any]:
+    """Every publishing path (08:45 pre-open, 16:05, the admin check, event re-checks): one check of a
+    pot at a time under its lock (never nested in the pot-change lock), with the pot as stored now;
+    just before publishing, a result whose book / idea inputs a newer change overtook is dropped
+    (``reason: superseded``) instead of becoming the current check — the change's own re-check
+    follows under this lock."""
     async with _pot_lock(strategy_id):
-        profile = await get_profile(strategy_id)  # the pot as it is now, not as the change saw it
-        if profile is None or not has_event_recheck(profile):
-            return {"status": "not_run", "check_id": None, "clean": None, "error": "no event re-check for this pot"}
-        attempt.before = _card_view(await latest_check(strategy_id, profile.environment, day))
-        attempt.before_read = True
-        done = await _evaluate(profile, day, None, "event")
-        # just before publishing: a newer change recorded meanwhile makes this result stale (its own
-        # re-check follows under this lock) — drop it rather than make it the current check
+        profile = await get_profile(strategy_id)
+        if profile is None:
+            return {"strategy_id": strategy_id, "published": False, "reason": "no_profile"}
+        if profile.decision_right != "advise":
+            return {"strategy_id": strategy_id, "published": False, "reason": "gate_profile"}
+        if guard.attempt is not None:
+            guard.attempt.before = _card_view(await latest_check(strategy_id, profile.environment, on))
+            guard.attempt.before_read = True
+        evaluation = _evaluate(profile, on, guard.providers, guard.phase)
+        if guard.eval_timeout is None:
+            done = await evaluation
+        else:
+            done = await asyncio.wait_for(evaluation, guard.eval_timeout)
         if await _inputs_now(profile) != set(done.inputs):
-            return {"status": "superseded", "check_id": None, "clean": None, "error": "superseded by a newer change"}
-        out = await _publish_check(profile, day, done, "event")
+            logger.info("profile check %s (%s) skipped: a newer change overtook its inputs", strategy_id, guard.phase)
+            return {"strategy_id": strategy_id, "published": False, "reason": "superseded"}
+        return await _publish_check(profile, on, done, guard.phase)
+
+
+async def _recheck(profile: PersonaProfile, day: date, guard: _Guard) -> dict[str, Any]:
+    if not has_event_recheck(profile):
+        return {"status": "not_run", "check_id": None, "clean": None, "error": "no event re-check for this pot"}
+    out = await _guarded_check(profile.strategy_id, day, guard)
+    if out.get("reason") == "superseded":
+        return {"status": "superseded", "check_id": None, "clean": None, "error": "superseded by a newer change"}
     if not out.get("published"):
         return {"status": "not_run", "check_id": None, "clean": None, "error": str(out.get("reason"))}
     now = {k: out[k] for k in ("clean", "counts", "flags")}
@@ -360,18 +394,18 @@ async def recheck_after_change(
     profile: PersonaProfile, timeout_seconds: float | None = None
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """After a holdings or idea change on a pot whose cadence re-checks on events: run its check again
-    for today's session — one re-check per pot at a time, with the pot's current profile — bounded by
-    ``timeout_seconds`` overall (the fact fetches are network calls), and return (the check before, the
-    check now) as the change card shows them. A re-check whose inputs were overtaken by a newer change
-    is not published (``superseded``; the newer change's re-check follows). Never raises an error: a
-    failed or timed-out re-check is a status on the card (``failed`` / ``timeout``; a timed-out one may
-    still have stored its result); the change itself was recorded before this runs. A cancellation
+    for today's session through ``_guarded_check`` (one check of a pot at a time, the pot's current
+    profile, overtaken results dropped as ``superseded``), its evaluation bounded by ``timeout_seconds``
+    (the fact fetches are network calls; waiting for the pot's lock is not bounded), and return (the
+    check before, the check now) as the change card shows them. Never raises an error: a failed or
+    timed-out re-check is a status on the card (``failed`` / ``timeout``; a timed-out one may still
+    have stored its result); the change itself was recorded before this runs. A cancellation
     propagates."""
-    day = date.fromisoformat(session_date_et())
+    day = _today()
     limit = RECHECK_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     attempt = _Attempt()
     try:
-        now = await asyncio.wait_for(_recheck(profile.strategy_id, day, attempt), limit)
+        now = await _recheck(profile, day, _Guard("event", eval_timeout=limit, attempt=attempt))
     except TimeoutError:
         logger.warning("event re-check %s timed out after %.0f s", profile.strategy_id, limit)
         now = {"status": "timeout", "check_id": None, "clean": None, "error": f"re-check took over {limit:g} s"}

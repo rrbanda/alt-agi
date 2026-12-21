@@ -295,10 +295,47 @@ async def test_an_overtaken_re_check_never_becomes_the_current_check(client, db,
     assert loss["status"] == "breach"  # the current check reflects the newer change
 
 
+async def test_a_scheduled_check_overtaken_by_a_change_does_not_become_current(client, db, monkeypatch):  # noqa: F811
+    gate: dict[str, asyncio.Event] = {}
+
+    async def maybe_slow() -> None:  # once armed, the next closes fetch hangs until released
+        if "entered" in gate and not gate["entered"].is_set():
+            gate["entered"].set()
+            await gate["release"].wait()
+
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(TODAY, slow=maybe_slow))
+    await _two_people(client)
+    day = TODAY.isoformat()
+    buy = {"strategy_id": "RAGHU-DAY", "positions": [{"symbol": "SLOW", "new": {"quantity": "10", "side": "long"}}],
+           "fills_added": [{"fill_id": "b1", "symbol": "AAPL", "side": "buy", "quantity": "100", "price": "200",
+                            "filled_at": f"{day}T15:00:00Z"}]}  # fmt: skip
+    assert (await client.post("/v1/persons/me/changes/holdings", json=buy, headers=H(UI_TOK))).status_code == 200
+    gate.update(entered=asyncio.Event(), release=asyncio.Event())
+    scheduled = asyncio.create_task(publish_due_checks(TODAY))  # the 16:05 job reads the book (fill 1 only)
+    await asyncio.wait_for(gate["entered"].wait(), 5)
+    sell = {"strategy_id": "RAGHU-DAY",
+            "fills_added": [{"fill_id": "s1", "symbol": "AAPL", "side": "sell", "quantity": "100", "price": "194",
+                             "filled_at": f"{day}T15:30:00Z"}]}  # fmt: skip
+    newer = asyncio.create_task(client.post("/v1/persons/me/changes/holdings", json=sell, headers=H(UI_TOK)))
+    for _ in range(200):  # the fill is recorded while the scheduled check is still running
+        if len(await _changes(client, UI_TOK)) == 2:
+            break
+        await asyncio.sleep(0.01)
+    gate["release"].set()
+    results = {r["strategy_id"]: r for r in await asyncio.wait_for(scheduled, 5)}
+    assert results["RAGHU-DAY"] == {"strategy_id": "RAGHU-DAY", "published": False, "reason": "superseded"}
+    assert results["SAM-DAY"]["published"] is True  # the job goes on with the other pots
+    card = (await asyncio.wait_for(newer, 5)).json()
+    check = next(d for d in card["diff"] if d["field"] == "check")["new"]
+    assert check["status"] == "done" and check["clean"] is False
+    current = await latest_check("RAGHU-DAY", "paper", TODAY)
+    assert current["intelligence_id"] == check["check_id"]
+    assert next(r for r in current["typed_output"]["results"] if r["rule"] == "loss_limit")["status"] == "breach"
+
+
 async def test_a_morning_re_check_keeps_todays_macro_warning(client, db, monkeypatch):  # noqa: F811
     cpi = {"date": ON_S, "time_et": "08:30", "title": "CPI"}
     monkeypatch.setattr(profile_facts, "FactProviders", _offline(ON, macro=(cpi,)))
-    monkeypatch.setattr(profile_checks, "session_date_et", lambda *a: ON_S)
     me = {"person_id": "raghu", "display_name": "Raghu", "principals": ["alt-ui"], "strategies": []}
     assert (await client.put("/v1/persons/raghu", json=me, headers=H(ADMIN_TOK))).status_code == 200
     await _pot(client, "RAGHU-DAY", "day_trader", [{"kind": "macro_blackout", "minutes": 5}], owner="raghu")
