@@ -9,11 +9,19 @@ areas:
   - alt_agi/agent_tier/catalog.py
   - alt_agi/contracts/advisory.py
   - contracts/v1/**
+  - contracts/deploy-contract.json
+  - alt_agi/mcp_server/write_tools.py
+  - alt_agi/mcp_server/models.py
+  - alt_agi/agent_tier/publishing.py
+  - alt_agi/agent_tier/evidence/**
+  - alt_agi/services/proposals.py
 contracts:
   - skills
   - hermes
   - contracts
+  - mcp
 done_when:
+  - tests/integration/test_office_skills.py::test_an_agent_product_proposal_must_cite_signals_it_read_in_its_run
   - tests/contract/test_skills.py::test_office_skills_reference_only_their_role_tools
   - tests/integration/test_office_skills.py::test_chief_brief_is_grounded_in_the_briefing_and_silent_when_empty
   - tests/integration/test_office_skills.py::test_product_discovery_cites_signals_and_skips_rejected_ideas
@@ -44,6 +52,11 @@ Depends on specs 0002 (roles and profiles), 0003 (briefing, scorecards), 0004 (c
 - **`pot-preopen`** (`@coach`): speaks only when the pre-open check isn't clean.
 - `profile-review` and `profile-feedback` follow the persona's cadence and language.
 - Skill specs and expected outputs in `skill_outputs.py`, and new advisory kinds where needed.
+- **Publishing a proposal:** `publish_advisory_analysis` takes the `product_proposal` (spec 0005's
+  `PRODUCT_PROPOSAL`), and the evidence checks tie it to the run: its `signal_record_ids` and
+  success measure must come from a `get_product_signals` read in the same run (cited through
+  `grounded_in`), with numbers checked like every other agent write. The proposals ledger records
+  that grounding.
 
 ## Risks and rollback
 - Skills are advisory and grounded like every run.

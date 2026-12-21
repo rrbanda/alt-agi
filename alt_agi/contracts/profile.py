@@ -212,6 +212,27 @@ class ProfilePlan(BaseModel):
     drawdown_window_sessions: int = Field(default=63, ge=5, le=252)
 
 
+Periodic = Literal["weekly", "monthly", "quarterly"]
+CHANNEL_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+class Cadence(BaseModel):
+    """When a pot is looked at. The defaults are what every pot got before cadences existed: the
+    16:05 ET check, a review only when it is not clean, the weekly heartbeat, the monthly feedback
+    and the quarterly re-confirmation — no pre-open check and no re-check on a change."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # 08:45 ET: the pre-open ProfileCheck (stand-down names, macro blackout, loss limit) before the open.
+    pre_open: bool = False
+    # A holdings or idea change runs the pot's check again; the change card carries the result.
+    event_recheck: bool = False
+    # After the 16:05 ET check: a review only when the check is not clean.
+    post_close: Literal["review_if_not_clean"] = "review_if_not_clean"
+    periodic: tuple[Periodic, ...] = ("weekly", "monthly", "quarterly")
+    description: str = Field(default="", max_length=300)
+
+
 class PersonaProfile(BaseModel):
     """One persona, keyed by ``strategy_id``."""
 
@@ -233,6 +254,8 @@ class PersonaProfile(BaseModel):
     # When the person last confirmed (or wrote) these rules; commitments decay, so a quarter on the
     # weekly heartbeat asks them to re-confirm (services/pot_reviews.py).
     rules_confirmed_on: date | None = None
+    # The pot's own chat channel, recorded by the alt-infra bridge (PUT /v1/profiles/{id}/channel).
+    channel_id: str | None = Field(default=None, pattern=CHANNEL_PATTERN)
     rules: tuple[Rule, ...] = Field(default=(), max_length=20)
     skill_ids: tuple[str, ...] = ()
     lever_ids: tuple[str, ...] = ()
@@ -334,9 +357,40 @@ class ProfileTemplate(BaseModel):
     universe: ProfileUniverse = ProfileUniverse()
     example_rules: tuple[Rule, ...]
     description: str
+    cadence: Cadence  # required: every template declares when its pots are looked at
 
 
 _FUTURES = ProfileUniverse(asset_class="index_future", calendar="CME", venue="CME index futures")
+
+# Cadence by template (spec 0001, persona layer).
+_INTRADAY = Cadence(
+    pre_open=True,
+    event_recheck=True,
+    periodic=("monthly",),
+    description="Pre-open brief (stand-down, blackout, earnings, loss limit); a reported fill re-checks the "
+    "loss limit and stand-down names; review if not clean; monthly habits.",
+)
+_SWING = Cadence(
+    event_recheck=True,
+    periodic=("weekly", "monthly"),
+    description="A change re-checks invalidation levels and events inside the hold; review if not clean; "
+    "weekly heartbeat and monthly feedback.",
+)
+_OPTIONS = Cadence(
+    event_recheck=True,
+    periodic=("monthly",),
+    description="A change re-checks coverage and earnings before expiry; review if not clean; monthly feedback.",
+)
+_HOLDER = Cadence(
+    periodic=("monthly",),
+    description="Review only when a filing or dividend change makes the check not clean; monthly feedback.",
+)
+_ALLOCATOR = Cadence(
+    periodic=("monthly", "quarterly"),
+    description="Review only on a band or trend breach; monthly contribution check; quarterly rebalance and "
+    "re-confirmation.",
+)
+DEFAULT_CADENCE = Cadence()
 
 TEMPLATES: dict[str, ProfileTemplate] = {
     t.template: t
@@ -352,6 +406,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
                 MacroBlackoutRule(minutes=5),
             ),
             description="Intraday momentum / gap-and-go; a daily loss limit and stand-down names.",
+            cadence=_INTRADAY,
         ),
         ProfileTemplate(
             template="swing_trader",
@@ -360,6 +415,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="swing",
             example_rules=(FlatIntoEventsRule(events=("earnings",), within_days=1), MaxWeightRule(max_pct=Decimal(20))),
             description="Multi-day holds from written ideas (thesis, planned hold, invalidation level).",
+            cadence=_SWING,
         ),
         ProfileTemplate(
             template="event_trader",
@@ -368,6 +424,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="swing",
             example_rules=(FlatIntoEventsRule(events=("earnings", "macro"), within_days=0),),
             description="Trades around earnings and macro prints; flat into the event when the rule says so.",
+            cadence=_SWING,
         ),
         ProfileTemplate(
             template="short_seller",
@@ -376,6 +433,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="swing",
             example_rules=(MaxWeightRule(max_pct=Decimal(10)), FlatIntoEventsRule(events=("earnings",))),
             description="Catalyst shorts from written theses with a cover level (no locate, no borrow data).",
+            cadence=_SWING,
         ),
         ProfileTemplate(
             template="futures_day_trader",
@@ -385,6 +443,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             universe=_FUTURES,
             example_rules=(LossLimitRule(amount=Decimal(1000)), MacroBlackoutRule(minutes=10)),
             description="Intraday index futures; stands aside around scheduled macro prints.",
+            cadence=_INTRADAY,
         ),
         ProfileTemplate(
             template="options_trader",
@@ -393,6 +452,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="swing",
             example_rules=(PremiumBudgetRule(amount=Decimal(2000)), FlatIntoEventsRule(events=("earnings",))),
             description="Long options and debit spreads; a premium budget, earnings before expiry flagged.",
+            cadence=_OPTIONS,
         ),
         ProfileTemplate(
             template="premium_seller",
@@ -401,6 +461,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="position",
             example_rules=(CoveredCallsOnlyRule(), FlatIntoEventsRule(events=("earnings",), within_days=0)),
             description="Covered calls / cash-secured puts; calls must be covered, earnings inside a cycle flagged.",
+            cadence=_OPTIONS,
         ),
         ProfileTemplate(
             template="fundamental_investor",
@@ -409,6 +470,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="long_term",
             example_rules=(MaxWeightRule(max_pct=Decimal(15)),),
             description="Quality holdings from written theses; new filings and weight drift flagged.",
+            cadence=_HOLDER,
         ),
         ProfileTemplate(
             template="income_investor",
@@ -417,6 +479,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="long_term",
             example_rules=(MinIncomeRule(annual_amount=Decimal(5000)), MaxWeightRule(max_pct=Decimal(10))),
             description="Dividend income; trailing-year dividends on holdings against a minimum.",
+            cadence=_HOLDER,
         ),
         ProfileTemplate(
             template="asset_allocator",
@@ -427,6 +490,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
                 TargetAllocationRule(targets={"VTI": Decimal(60), "BND": Decimal(40)}, band_pct=Decimal(5)),
             ),
             description="Target weights per sleeve; a weight outside its band needs a rebalance.",
+            cadence=_ALLOCATOR,
         ),
         ProfileTemplate(
             template="tactical_allocator",
@@ -435,6 +499,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="position",
             example_rules=(TrendFilterRule(symbol="SPY", lookback_sessions=200, min_return_pct=Decimal(0)),),
             description="Stays in risk while a trend filter holds, rotates to defense when it does not.",
+            cadence=_ALLOCATOR,
         ),
         ProfileTemplate(
             template="retirement_investor",
@@ -446,6 +511,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
                 TargetAllocationRule(targets={"VTI": Decimal(70), "BND": Decimal(30)}, band_pct=Decimal(5)),
             ),
             description="A fixed plan: monthly contributions and target weights.",
+            cadence=_ALLOCATOR,
         ),
         ProfileTemplate(
             template="advisor",
@@ -454,6 +520,7 @@ TEMPLATES: dict[str, ProfileTemplate] = {
             horizon="long_term",
             example_rules=(HouseholdRule(members=("CLIENT-A-IRA", "CLIENT-A-TAXABLE")),),
             description="A household of client profiles; clean only when every member's check is clean.",
+            cadence=DEFAULT_CADENCE,
         ),
     )
 }
@@ -475,3 +542,9 @@ def profile_from_template(
         rules=rules,
         skill_ids=ADVISE_SKILLS,
     )
+
+
+def cadence_for(profile: PersonaProfile) -> Cadence:
+    """The pot's cadence: its template's (an unknown template keeps the default cadence)."""
+    template = TEMPLATES.get(profile.template)
+    return template.cadence if template is not None else DEFAULT_CADENCE

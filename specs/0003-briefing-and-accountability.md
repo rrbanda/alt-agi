@@ -11,17 +11,24 @@ areas:
   - alt_agi/config/roles.py
   - alt_agi/config/auth.py
   - alt_agi/main.py
+  - alt_agi/mcp_server/research_tools.py
+  - alt_agi/mcp_server/server.py
+  - alt_agi/mcp_server/models.py
+  - contracts/deploy-contract.json
 contracts:
   - api
   - settings
+  - mcp
+  - contracts
 done_when:
+  - tests/integration/test_briefing.py::test_the_briefing_and_scorecards_are_mcp_read_tools
   - tests/integration/test_briefing.py::test_a_day_s_briefing_lists_decisions_with_deadline_and_safe_default
   - tests/integration/test_briefing.py::test_a_missed_deliverable_is_reported
   - tests/integration/test_briefing.py::test_role_scorecards_cover_timeliness_quality_and_spend
   - tests/integration/test_briefing.py::test_chief_reads_everything_and_holmesgpt_only_ops_facts
 non_goals:
   - posting to Mattermost (alt-infra I2 renders it)
-  - the chief-brief narrative (spec 0006)
+  - the chief-brief narrative (spec 0007)
 ---
 
 # 0003 — Briefing and accountability (spec 0001 tasks B1–B4)
@@ -51,6 +58,10 @@ Nothing reports a missed agent deliverable as missed, and nothing measures agent
   - `chief`: read-only across alt-agi;
   - `holmesgpt`: a confined role for ops facts (session today, freshness, pipeline, agent status,
     positions at risk), wired by alt-infra I6.
+- **MCP read tools** `get_briefing(session_date, role)` and `get_role_scorecards(window_days)`: the
+  same data as the two endpoints, recorded in the run's evidence ledger like every read, so
+  `chief-brief` and `staff-review` (spec 0007) can cite their numbers. `contracts/deploy-contract.json`
+  is regenerated for the new tools and settings.
 
 ## Risks and rollback
 Read-only additions. Removing a principal from the settings turns it off.

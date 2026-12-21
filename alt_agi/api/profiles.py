@@ -17,9 +17,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from alt_agi.api.auth import require_token
 from alt_agi.config import settings
 from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
-from alt_agi.contracts.profile import STRATEGY_PATTERN, TEMPLATES, ProfileUniverse, Rule, profile_from_template
+from alt_agi.contracts.profile import (
+    CHANNEL_PATTERN,
+    STRATEGY_PATTERN,
+    TEMPLATES,
+    ProfileUniverse,
+    Rule,
+    profile_from_template,
+)
 from alt_agi.market_calendar import session_date_et
-from alt_agi.services.pot_reviews import pot_reviews
+from alt_agi.services.pot_reviews import pot_reviews, record_channel
 from alt_agi.services.principals import Principal
 from alt_agi.services.profile_checks import check_profile, latest_check
 from alt_agi.services.profiles import get_profile, list_profiles, save_profile
@@ -123,12 +130,32 @@ async def put_persona_profile(
         if await get_person(body.owner) is None:
             raise ValidationFailed(detail=f"owner {body.owner!r} is not a known person")
     profile = profile_from_template(strategy_id, body.template, tuple(body.rules), body.environment)
-    fields = (("persona", body.persona), ("universe", body.universe), ("owner", body.owner), ("label", body.label))
+    stored = await get_profile(strategy_id)
+    channel = stored.channel_id if stored is not None else None  # the bridge's, not the UI's, to change
+    fields = (("persona", body.persona), ("universe", body.universe), ("owner", body.owner), ("label", body.label),
+              ("channel_id", channel))  # fmt: skip
     updates = {k: v for k, v in fields if v is not None}
     if updates:
         profile = profile.model_validate({**profile.model_dump(), **updates})
     created = await save_profile(profile)
     return {"created": created, "profile": profile.model_dump(mode="json")}
+
+
+class ChannelInput(BaseModel):
+    """The chat channel the alt-infra bridge created for this pot (``null`` clears it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_id: str | None = Field(pattern=CHANNEL_PATTERN, description="e.g. a Mattermost channel id")
+
+
+@router.put("/{strategy_id}/channel")
+async def put_pot_channel(
+    strategy_id: StrategyPath, body: ChannelInput, _principal: Principal = Depends(require_token)
+) -> dict:
+    """Record an advisory pot's chat channel (the alt-infra bridge only: RUN_READER_PRINCIPALS; anyone
+    else, admins included, 403). ``GET /v1/profiles/reviews`` returns it per pot."""
+    return await record_channel(_principal, strategy_id, body.channel_id)
 
 
 @router.post("/{strategy_id}/check")
