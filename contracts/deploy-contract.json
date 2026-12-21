@@ -192,6 +192,10 @@
       "source": "settings",
       "default": 300
     },
+    "ALT_AGI_CHIEF_PRINCIPALS": {
+      "source": "settings",
+      "default": "chief"
+    },
     "ALT_AGI_COPILOT_BLACKOUT_ET": {
       "source": "settings",
       "default": "16:00-17:30"
@@ -356,6 +360,10 @@
     "ALT_AGI_GITHUB_ISSUES_REPO": {
       "source": "direct",
       "read_in": "alt_agi/ops/issue_filer.py"
+    },
+    "ALT_AGI_HOLMESGPT_PRINCIPALS": {
+      "source": "settings",
+      "default": "holmesgpt"
     },
     "ALT_AGI_HOST": {
       "source": "settings",
@@ -891,6 +899,7 @@
     "create_pot",
     "end_run",
     "get_approach_menu",
+    "get_briefing",
     "get_execution_analytics",
     "get_experiment",
     "get_experiment_catalog",
@@ -908,6 +917,7 @@
     "get_pot_reviews",
     "get_product_signals",
     "get_profile",
+    "get_role_scorecards",
     "get_session_summary",
     "get_snapshot",
     "get_strategy",
