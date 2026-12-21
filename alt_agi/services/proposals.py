@@ -6,17 +6,22 @@ are records and cards: nothing here changes code or config.
   failure, run, finding or intelligence id), and the success measure's signal must have
   occurred in the ``window_days`` before the proposal (its baseline > 0). Otherwise the
   proposal is ``UNGROUNDED`` and cannot be decided.
-* **Deduplication** by a normalised hash of (signal, key, title). A repeat of a live idea is a
-  ``DUPLICATE`` (the original's ``occurrences`` goes up). A repeat of a **rejected** idea is a
+* **Deduplication** by a normalised hash of (signal, key, title), within the proposal's
+  environment only (nothing links across environments, so no id or reason leaks to a restricted
+  reader). A repeat of a live idea is a ``DUPLICATE`` (the original's ``occurrences`` = 1 + its
+  stored duplicates, idempotent). The sync runs under one lock. A repeat of a **rejected** idea is a
   ``DUPLICATE`` carrying ``previously_rejected`` (reason, who, when) — unless it cites signal
   records the rejected one did not, then it is ``OPEN`` again with the earlier rejection attached.
 * **Decision.** The owner approves, parks or rejects with a reason
   (``POST /v1/product/proposals/{id}/decision``): a UI principal (``COPILOT_PRINCIPALS``) or an
   admin — never an agent principal, never the principal that published the proposal.
 * **Outcome.** An approved proposal is marked released (``…/release`` with the PR / version
-  reference). Once ``window_days`` have passed since the release, the server compares the
-  measure's count in the window after the release with the same span before it: ``IMPROVED``
-  when it fell, else ``NO_EFFECT`` (stored once, never recomputed). Until then ``PENDING``.
+  reference); the measure's count over the ``window_days`` before the release is frozen then
+  (``PENDING``). Once the same span after the release has closed, its count is taken once:
+  ``IMPROVED`` when it is below the frozen count, else ``NO_EFFECT``. All counts are in the
+  proposal's environment. Read later than the signal's retention after the release (rows of the
+  after window may be purged) it is ``INCONCLUSIVE`` instead of a silent undercount; the
+  product-discovery skill's weekly read keeps verdicts timely (windows are ≤ 45 days).
 
 The ledger is filled lazily: every read or decision first records PRODUCT_PROPOSAL records not
 yet in it, oldest first (so "first" and "duplicate" are decided in recorded order).
@@ -24,12 +29,15 @@ yet in it, oldest first (so "first" and "duplicate" are decided in recorded orde
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from alt_agi.config import settings
+from alt_agi.runtime import get_runtime
 from alt_agi.contracts.errors import Conflict, Forbidden, NotFound
 from alt_agi.services import signals
 from alt_agi.services.principals import Principal, environment_forbidden
@@ -59,8 +67,8 @@ def _dt(value: Any) -> datetime:
 # ── sync (records → ledger) ──────────────────────────────────────────────────
 
 
-async def _grounding(proposal: dict[str, Any], proposed_at: datetime) -> tuple[list[str], int]:
-    """(problems, baseline count) of one proposal's citations and success measure."""
+async def _grounding(proposal: dict[str, Any], proposed_at: datetime, environment: str) -> tuple[list[str], int]:
+    """(problems, baseline count in the proposal's environment) of its citations and success measure."""
     measure = proposal["success_measure"]
     ids = list(proposal.get("signal_record_ids") or [])
     problems: list[str] = []
@@ -68,7 +76,9 @@ async def _grounding(proposal: dict[str, Any], proposed_at: datetime) -> tuple[l
     if missing:
         problems.append(f"signal_record_ids {missing} name no stored signal record")
     window = timedelta(days=int(measure.get("window_days") or 14))
-    baseline = await signals.count(measure["signal"], measure.get("key"), proposed_at - window, proposed_at)
+    baseline = await signals.count(
+        measure["signal"], measure.get("key"), proposed_at - window, proposed_at, environment
+    )
     if baseline == 0:
         problems.append(
             f"the success measure ({measure['signal']} {measure.get('key') or '(all)'}) has no occurrences in "
@@ -80,7 +90,7 @@ async def _grounding(proposal: dict[str, Any], proposed_at: datetime) -> tuple[l
 async def _dedupe(row: dict[str, Any]) -> None:
     """Set status / duplicate_of / previously_rejected for a grounded proposal (mutates ``row``)."""
     repo = _repo()
-    current = await repo.latest_with_hash(row["proposal_hash"])
+    current = await repo.latest_with_hash(row["proposal_hash"], row["environment"])
     if current is None:
         row["status"] = "OPEN"
         return
@@ -96,7 +106,12 @@ async def _dedupe(row: dict[str, Any]) -> None:
             return
     row["status"] = "DUPLICATE"
     row["duplicate_of"] = current["proposal_id"]
-    await repo.update_proposal(current["proposal_id"], occurrences=int(current["occurrences"]) + 1)
+
+
+async def _recount(proposal_id: str) -> None:
+    """occurrences = 1 + the stored duplicates of it — idempotent, so a replayed sync cannot double-count."""
+    repo = _repo()
+    await repo.update_proposal(proposal_id, occurrences=1 + await repo.duplicate_count(proposal_id))
 
 
 async def _ledger_row(record: tuple) -> dict[str, Any]:
@@ -105,7 +120,7 @@ async def _ledger_row(record: tuple) -> dict[str, Any]:
     proposal = output["product_proposal"]
     measure = proposal["success_measure"]
     proposed_at = _dt(recorded_at)
-    problems, baseline = await _grounding(proposal, proposed_at)
+    problems, baseline = await _grounding(proposal, proposed_at, environment)
     row: dict[str, Any] = {
         "proposal_id": intelligence_id,
         "title": proposal["title"],
@@ -130,40 +145,89 @@ async def _ledger_row(record: tuple) -> dict[str, Any]:
     return row
 
 
+@dataclass
+class ProposalSyncState:
+    """Serialises the lazy ledger sync: concurrent reads must not record (or count) a proposal twice."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def _sync_state() -> ProposalSyncState:
+    return get_runtime().slot(ProposalSyncState)
+
+
 async def sync() -> int:
     """Record PRODUCT_PROPOSAL records not yet in the ledger; returns how many were added."""
     repo = _repo()
     added = 0
-    for record in await repo.unsynced_proposals():
-        await repo.insert_proposal(await _ledger_row(record))
-        added += 1
+    async with _sync_state().lock:
+        for record in await repo.unsynced_proposals():
+            row = await _ledger_row(record)
+            await repo.insert_proposal(row)
+            if row.get("duplicate_of"):
+                await _recount(row["duplicate_of"])
+            added += 1
     return added
 
 
 # ── outcome verdicts ─────────────────────────────────────────────────────────
 
 
-async def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
-    """The stored verdict, or a fresh one once the window after the release has closed."""
-    if row["status"] != "RELEASED" or row.get("released_at") is None:
-        return row.get("outcome")
-    if (row.get("outcome") or {}).get("verdict") in ("IMPROVED", "NO_EFFECT"):
-        return row["outcome"]
-    released = _dt(row["released_at"])
+def retention_days(signal: str) -> int | None:
+    """How long the signal's source rows survive the scheduled purge (None = never purged)."""
+    if signal in ("capability_gaps", "findings"):
+        return None
+    days = settings.INTEL_RETENTION_DAYS if signal == "data_gaps" else settings.AGENT_AUDIT_RETENTION_DAYS
+    return int(days) or None
+
+
+async def _frozen_before(row: dict[str, Any], released: datetime) -> dict[str, Any]:
+    """The PENDING outcome stored at release: the count of the window before it, frozen."""
     window = timedelta(days=int(row["window_days"]))
-    if signals.now() < released + window:
-        return {"verdict": "PENDING", "evaluable_at": (released + window).isoformat()}
-    before = await signals.count(row["signal"], row["signal_key"], released - window, released)
-    after = await signals.count(row["signal"], row["signal_key"], released, released + window)
-    outcome = {
-        "verdict": "IMPROVED" if after < before else "NO_EFFECT",
+    before = await signals.count(row["signal"], row["signal_key"], released - window, released, row["environment"])
+    return {
+        "verdict": "PENDING",
         "before": before,
-        "after": after,
         "before_window": [(released - window).isoformat(), released.isoformat()],
         "after_window": [released.isoformat(), (released + window).isoformat()],
-        "evaluated_at": signals.now().isoformat(),
-        "rule": "IMPROVED when the count in the window after the release is below the window before it",
+        "evaluable_at": (released + window).isoformat(),
     }
+
+
+async def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The stored verdict, or the final one once the window after the release has closed. The
+    before count was frozen at release; the after count is taken once. Read later than the signal's
+    retention after the release, rows of the after window may be purged: INCONCLUSIVE, never a
+    silent undercount."""
+    stored = row.get("outcome")
+    if row["status"] != "RELEASED" or row.get("released_at") is None or not stored:
+        return stored
+    if stored.get("verdict") != "PENDING":
+        return stored
+    released = _dt(row["released_at"])
+    window = timedelta(days=int(row["window_days"]))
+    now = signals.now()
+    if now < released + window:
+        return stored
+    retention = retention_days(row["signal"])
+    outcome: dict[str, Any] = {**stored, "evaluated_at": now.isoformat()}
+    outcome.pop("evaluable_at", None)
+    if retention is not None and now - released > timedelta(days=retention):
+        outcome.update(
+            verdict="INCONCLUSIVE",
+            after=None,
+            reason=(
+                f"read {(now - released).days} days after the release: rows older than the {retention}-day "
+                "retention may already be purged from the after window"
+            ),
+        )
+    else:
+        after = await signals.count(row["signal"], row["signal_key"], released, released + window, row["environment"])
+        outcome.update(
+            verdict="IMPROVED" if after < stored["before"] else "NO_EFFECT",
+            after=after,
+            rule="IMPROVED when the count in the window after the release is below the window before it",
+        )
     await _repo().update_proposal(row["proposal_id"], outcome=outcome)
     return outcome
 
@@ -245,7 +309,13 @@ async def release(proposal_id: str, reference: str, principal: Any) -> dict[str,
     name = require_owner(principal, row)
     if row["status"] != "APPROVED":
         raise Conflict(detail=f"proposal {proposal_id} is {row['status']}: only an APPROVED proposal is released")
+    released = signals.now()
     await _repo().update_proposal(
-        proposal_id, status="RELEASED", release_ref=reference.strip(), released_by=name, released_at=signals.now()
+        proposal_id,
+        status="RELEASED",
+        release_ref=reference.strip(),
+        released_by=name,
+        released_at=released,
+        outcome=await _frozen_before(row, released),
     )
     return await get_proposal(proposal_id, principal)

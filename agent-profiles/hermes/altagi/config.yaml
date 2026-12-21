@@ -226,6 +226,8 @@ mcp_servers:
         - record_note
         - confirm_rules
         - undo_change
+        # a capability-gap note changes nothing: no approval prompt (needs the chat-action run)
+        - report_capability_gap
       resources: false
       prompts: false
 

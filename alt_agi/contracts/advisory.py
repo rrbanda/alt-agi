@@ -313,17 +313,27 @@ PRODUCT_SIGNALS: tuple[str, ...] = (
 )
 
 
+# A released proposal's outcome: PENDING until the window after the release closes; then IMPROVED
+# (the measure's count fell) or NO_EFFECT; INCONCLUSIVE when the after-window was read so late that
+# retention may already have purged some of its rows (never a silent undercount).
+ProposalVerdict = Literal["PENDING", "IMPROVED", "NO_EFFECT", "INCONCLUSIVE"]
+PROPOSAL_VERDICTS: tuple[str, ...] = ("PENDING", "IMPROVED", "NO_EFFECT", "INCONCLUSIVE")
+# Longest measure window: before + after must stay well inside the ~90-day retention of the purged
+# signal sources (tool failures, finished runs, non-actual intelligence).
+MAX_MEASURE_WINDOW_DAYS = 45
+
+
 class SuccessMeasure(BaseModel):
     """What a shipped proposal must move: the count of one signal (optionally one group ``key`` of
-    it, as listed by GET /v1/product/signals), lower is better. After release the server compares
-    the ``window_days`` after the release with the same span before it: IMPROVED when the count
-    fell, else NO_EFFECT."""
+    it, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The
+    count of the ``window_days`` before the release is frozen at release; once the same span after
+    it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     signal: ProductSignal
     key: str | None = Field(default=None, min_length=1, max_length=300)
-    window_days: int = Field(default=14, ge=7, le=90)
+    window_days: int = Field(default=14, ge=7, le=MAX_MEASURE_WINDOW_DAYS)
 
 
 class ProductProposal(BaseModel):

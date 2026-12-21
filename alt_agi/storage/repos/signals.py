@@ -20,6 +20,8 @@ from alt_agi.storage.duckdb_database import DuckDatabase
 
 # Sources that are not product evidence: fixtures and hypothetical / evaluation records.
 _NOT_EVIDENCE_SOURCES = ("SYNTHETIC_FIXTURE", "QUARANTINED_FIXTURE", "SHADOW_SIMULATION")
+# Rows written by an evaluation replay (trigger 'eval') are not product evidence.
+_NOT_EVAL = "run_id NOT IN (SELECT run_id FROM agent_runs WHERE trigger = 'eval')"
 _TERMINAL = ("completed", "failed", "cancelled", "interrupted", "timeout", "approval_denied", "error", "skipped")
 
 _PROPOSAL_COLS = [
@@ -148,20 +150,20 @@ class SignalsRepo:
     # ── occurrences (GET /v1/product/signals and outcome verdicts) ───────────
 
     async def gap_rows(self, start: datetime, end: datetime, environments: frozenset[str] | None) -> list[tuple]:
-        """(gap_id, what_hash, what, skill, recorded_at)."""
+        """(gap_id, what_hash, what, skill, recorded_at) — eval replays excluded."""
         env, params = env_clause("environment", environments)
         return await self._rows(
             "SELECT gap_id, what_hash, what, skill, recorded_at FROM agent_capability_gaps "  # noqa: S608
-            f"WHERE recorded_at >= ? AND recorded_at < ?{env} ORDER BY recorded_at",
+            f"WHERE recorded_at >= ? AND recorded_at < ? AND {_NOT_EVAL}{env} ORDER BY recorded_at",
             [start, end, *params],
         )
 
     async def failure_rows(self, start: datetime, end: datetime, environments: frozenset[str] | None) -> list[tuple]:
-        """(failure_id, tool, error_class, recorded_at)."""
+        """(failure_id, tool, error_class, recorded_at) — eval replays excluded."""
         env, params = env_clause("environment", environments)
         return await self._rows(
             "SELECT failure_id, tool, error_class, recorded_at FROM agent_tool_failures "  # noqa: S608
-            f"WHERE recorded_at >= ? AND recorded_at < ?{env} ORDER BY recorded_at",
+            f"WHERE recorded_at >= ? AND recorded_at < ? AND {_NOT_EVAL}{env} ORDER BY recorded_at",
             [start, end, *params],
         )
 
@@ -254,14 +256,19 @@ class SignalsRepo:
         rows = await self._rows(f"{_SELECT_PROPOSAL} WHERE proposal_id = ?", [proposal_id])
         return _proposal(rows[0]) if rows else None
 
-    async def latest_with_hash(self, proposal_hash: str) -> dict[str, Any] | None:
-        """The newest grounded, non-duplicate proposal with this hash (the idea's current card)."""
+    async def latest_with_hash(self, proposal_hash: str, environment: str) -> dict[str, Any] | None:
+        """The newest grounded, non-duplicate proposal with this hash in ``environment`` (the idea's
+        current card there; other environments' cards are never linked, so nothing crosses them)."""
         rows = await self._rows(
-            f"{_SELECT_PROPOSAL} WHERE proposal_hash = ? AND status NOT IN ('DUPLICATE', 'UNGROUNDED') "
-            "ORDER BY proposed_at DESC, proposal_id DESC LIMIT 1",
-            [proposal_hash],
+            f"{_SELECT_PROPOSAL} WHERE proposal_hash = ? AND environment = ? "
+            "AND status NOT IN ('DUPLICATE', 'UNGROUNDED') ORDER BY proposed_at DESC, proposal_id DESC LIMIT 1",
+            [proposal_hash, environment],
         )
         return _proposal(rows[0]) if rows else None
+
+    async def duplicate_count(self, proposal_id: str) -> int:
+        rows = await self._rows("SELECT COUNT(*) FROM product_proposals WHERE duplicate_of = ?", [proposal_id])
+        return int(rows[0][0])
 
     async def list_proposals(
         self, *, status: str | None, environments: frozenset[str] | None, limit: int

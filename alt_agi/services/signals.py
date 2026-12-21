@@ -190,9 +190,11 @@ async def _collect(start: datetime, end: datetime, environments: frozenset[str] 
     return out
 
 
-async def count(signal: str, key: str | None, start: datetime, end: datetime) -> int:
-    """Occurrences of ``signal`` (only ``key`` when given) in ``[start, end)`` — all environments."""
-    return sum(1 for o in await _collect(start, end, None) if o.signal == signal and (key is None or o.key == key))
+async def count(signal: str, key: str | None, start: datetime, end: datetime, environment: str) -> int:
+    """Occurrences of ``signal`` (only ``key`` when given) in ``[start, end)`` in ``environment``
+    (plus public rows, as a reader restricted to it would see them)."""
+    rows = await _collect(start, end, frozenset({environment}))
+    return sum(1 for o in rows if o.signal == signal and (key is None or o.key == key))
 
 
 async def existing_record_ids(ids: list[str]) -> set[str]:
