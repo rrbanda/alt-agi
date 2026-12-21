@@ -196,8 +196,8 @@ worktrees), **I** = alt-infra session, **B** = alt-backend session, **O** = the 
 | I4 | I | control executor: on the owner's ✅, `podman exec … python -m app.orb_control …`; render its JSON on the card (go-live is a readiness card only) | K1 |
 | I5 | I | `#engineering` PR mirror; `#product`, `#research`, `#desk` | — |
 | I6 | I | HolmesGPT MCP → alt-agi with the `holmesgpt` principal | B4 |
-| K1 | B | ✅ built (alt-backend PR #93; ships after Monday's session): `python -m app.orb_control <pause|resume|kill|go-live|status>` run by the executor via `podman exec`; `orb_control_events` (migration 0082); go-live → `GO_LIVE_DISABLED` | — |
-| K2 | B | facts-only desk event stream (`session.go_nogo`, `session.start`, `entry.filled`, `exit.filled`, `halt` (also paged), `session.eod`) with a published schema; never blocks trading | — |
+| K1 | B | ✅ merged (alt-backend PR #93; ships after Monday's session): `python -m app.orb_control <pause|resume|kill|go-live|status>` run by the executor via `podman exec`; `orb_control_events` (migration 0082); go-live → `GO_LIVE_DISABLED` | — |
+| K2 | B | ✅ merged (alt-backend PR #94; ships after Monday's session): desk events `altoguarda.desk-event.v1` (`contracts/desk-events.schema.json` in the image): `session.start`, `session.go_nogo`, `entry.filled` (dedupe by `position_id`), `exit.filled`, `session.halt`, `session.eod`; decimals as strings; halts page through the alert path | — |
 
 ### Phase L — live acceptance (each proven before the next; the owner watches)
 | ID | Journey |
