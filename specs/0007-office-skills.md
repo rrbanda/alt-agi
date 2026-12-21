@@ -44,6 +44,7 @@ done_when:
   - tests/integration/test_office_skills.py::test_a_pot_preopen_run_times_out_after_its_own_limit
   - tests/unit/test_hermes_cron.py::test_pot_preopen_jobs_only_for_pre_open_cadence_pots
   - tests/unit/test_hermes_cron.py::test_chief_jobs_only_in_role_mode
+  - tests/contract/test_skills.py::test_profile_skills_read_the_pots_cadence_and_persona
 non_goals:
   - Mattermost posting (alt-infra)
   - new data endpoints (specs 0003–0005 provide them)
@@ -73,7 +74,7 @@ Depends on specs 0002 (roles), 0003 (briefing, scorecards), 0004 (cadence, pre-o
   `[SILENT]`. Evidence check: an `OFFICE_BRIEF` cites ≥ 1 `get_briefing` read of this run for the run's
   session and no other reads, else 422.
 - **`staff-review`** (`@chief`, office slot): job `altagi-staff-review` at 12:00 ET weekdays, subject
-  `monthly`; `begin_run` refuses it `not due` unless the session is the month's first trading day
+  `monthly`, deadline 12:30 ET; `begin_run` refuses it `not due` unless the session is the month's first trading day
   (`harness_runs.py`). Always publishes `STAFF_REVIEW`, no no-op; evidence check: it cites a
   `get_role_scorecards` read of this run, else 422. Its roles.yaml schedule entry carries
   `first_session: true` (`roles.py`): the deliverable (`api/briefing.py`, `services/deliverables.py`)
@@ -101,7 +102,7 @@ Depends on specs 0002 (roles), 0003 (briefing, scorecards), 0004 (cadence, pre-o
   pre-open jobs of skipped pots. A second `PotSlot` in `OfficeSchedule` (`api/briefing.py`,
   `services/deliverables.py`) owes one deliverable per such pot (channel recorded, existing on that
   session) per trading day (a no-op counts). `begin_run(subject=<pot>)` (`pot-preopen` joins
-  `POT_SKILLS` in `write_tools.py`) refuses until the pot's session check from before the close is
+  `POT_SKILLS` in `write_tools.py`) refuses until the pot's pre-open (or event) check for the session is
   stored (`harness_runs.py`); a pot-preopen harness run without `end_run` times out after 240 s
   (`expire_abandoned`, a per-skill limit in `harness_runs.py`), so one hung pot cannot hold the main
   slot past the others. `pot-preopen` joins `contracts/profile.py::ADVISE_SKILLS` and
@@ -110,7 +111,8 @@ Depends on specs 0002 (roles), 0003 (briefing, scorecards), 0004 (cadence, pre-o
   `producer_run_id` `profile-check-pre-open-<date>` or `profile-check-event-<date>` (never post-close),
   `clean` true. Speaks (`PROFILE_REVIEW`) only when it isn't clean.
 - **Cadence and language** of `profile-review` / `profile-feedback`: skill text only (SKILL.md reads
-  the pot's `cadence` and persona from `get_pot_reviews` / `get_profile`); no code change.
+  the pot's `cadence` and persona from `get_pot_reviews` / `get_profile`); no code change. Checked by
+  `test_profile_skills_read_the_pots_cadence_and_persona`.
 - `AGENT_SKILLS` (`catalog.py`), `SKILL_SPECS` (`skill_outputs.py`) and `describe_no_op` branches for
   the new rules; roles.yaml `skills` / `schedule` / `pot_jobs` and `cron-jobs.yaml` entries.
 - **Publishing a proposal:** `publish_advisory_analysis` takes `product_proposal` (models.py input;
@@ -126,10 +128,12 @@ Depends on specs 0002 (roles), 0003 (briefing, scorecards), 0004 (cadence, pre-o
   by a proposal; refused with an uncited signal, a missing read, or a compact / short-window read.
 - `test_office_skills_reference_only_their_role_tools`.
 - `test_chief_brief_is_grounded_in_the_briefing_and_silent_when_empty`: refused without a `get_briefing`
-  read or citing another read; quiet briefing → justified no-op;
+  read or citing another read; an OFFICE_BRIEF that reads as advice → 422; quiet briefing → justified
+  no-op;
   `test_chief_brief_and_wrap_are_two_deliverables` (separate deadlines, subjects from roles.yaml).
 - `test_staff_review_runs_only_on_the_months_first_session`: `begin_run` refused on other sessions;
-  deliverable owed only on the first session; publishes STAFF_REVIEW citing `get_role_scorecards`.
+  deliverable owed only on the first session (deadline 12:30); publishes STAFF_REVIEW citing
+  `get_role_scorecards`; `report_no_op` refused.
 - `test_pot_preopen_speaks_only_when_the_pre_open_check_is_not_clean`: a clean pre-open or event check
   is a justified no-op; a post-close check or another session's is not; a not-clean one publishes
   PROFILE_REVIEW.

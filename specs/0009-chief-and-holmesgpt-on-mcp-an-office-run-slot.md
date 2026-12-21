@@ -154,7 +154,7 @@ Depends on spec 0003 (merged, origin/main 6d5a423): `Role.CHIEF`, `Role.HOLMESGP
 - `test_chief_runs_in_its_own_slot_and_never_touches_the_main_run`: with a pm run active, chief begins
   a fixture office skill (registered in roles, `AGENT_SKILLS`, `SKILL_SPECS`); its reads land only in
   its ledger, pm's `begin_run` still succeeds, both verify; citing the other slot's run → 422 both ways;
-  `/v1/agent/status` shows `office_run`.
+  `/v1/agent/status` shows `office_run`; in production mode chief connects to `/mcp`.
 - `test_office_run_is_bound_to_the_chief_that_began_it`: a second `CHIEF_PRINCIPALS` name's reads are
   not recorded and its writes and `end_run` are refused.
 - `test_chief_writes_only_its_own_skills_advisory_output`: the expected kind is accepted; another kind,
