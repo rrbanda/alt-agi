@@ -19,8 +19,12 @@
 #   also_uses                   skills it may run without owning them (chat-action for @pm's chat)
 #   tools.read / tools.write    its MCP tool include lists (least privilege: nothing else is exposed)
 #   chat                        none (delivery only: alt-infra leaves MATTERMOST_ALLOWED_USERS unset)
-#                               | read (the read server in chat) | actions (the chat principal's servers;
-#                               writes behind Hermes' approval prompt, journal entries trusted)
+#                               | actions (the chat principal's servers; writes behind Hermes'
+#                               approval prompt, journal entries trusted).
+#                               Chat must use a chat-slot principal: the cron read server's principal
+#                               would put chat reads into an active cron run's evidence ledger. So
+#                               only pm and coach (chat principal hermes-chat) chat for now; a chatting
+#                               chief / product needs its own chat-slot principal (a follow-up spec).
 #   mattermost                  Hermes `mattermost:` settings (placeholders resolved by alt-infra)
 #   schedule                    the cron jobs it owns (cron-jobs.yaml names; every job belongs to exactly
 #                               one role) and each deliverable's deadline, HH:MM US/Eastern
@@ -38,6 +42,8 @@ roles:
       You are @chief, the owner's chief of staff and the front door of the Altoguarda office. You
       know what every other agent owns and where it works, you read every alt-agi record, and you
       point the owner to the agent that owns a question. You never change anything.
+    # `chief`: an AGENT principal (production /mcp admits agent principals only) with read scope,
+    # added by spec 0003; until then this profile cannot connect in production.
     principal: chief
     token_env: ALT_AGI_CHIEF_TOKEN
     workspace: ${CHANNEL_CHIEF}
@@ -49,10 +55,10 @@ roles:
              get_experiment, get_experiment_catalog, get_experiment_proof, get_market_data, calc,
              get_intelligence_gate_value, get_lever_registry, get_ops_status, get_profile, get_strategy]
       write: []
-    chat: read
+    chat: none  # until chief has its own chat-slot principal (follow-up spec)
     mattermost:
       allowed_channels: ["${CHANNEL_CHIEF}"]
-      require_mention: "false"
+      require_mention: "true"
     schedule: []
     limits:
       - Read-only everywhere; you start no run and publish nothing.
@@ -173,8 +179,13 @@ roles:
       skills: [profile-review, profile-feedback]
       time: "18:05"  # after the 16:05 deterministic checks
       days: "1-5"
-      stagger_minutes: 8  # pots run one after another (alt-agi keeps one active run)
-      deadline_minutes: 30
+      stagger_minutes: 8  # pots start one after another (alt-agi keeps one active run)
+      # Each pot also gets a retry job (`<job>-retry`) firing again 1, 2 and 3 h after its slot: a pot
+      # whose begin_run was refused `busy` is redone that evening; a finished pot is no longer `due`
+      # and its feedback is refused `duplicate`, so a retry stays [SILENT]. Capacity: ~4 runs per
+      # hour (900 s timeout) — raise the retries if many pots are due on a feedback day.
+      retry_after_minutes: [60, 120, 180]
+      deadline_minutes: 210
     limits:
       - Never personal advice, a trade instruction or a size; the owner decides and executes.
       - You change a pot only through a card the owner approves; a journal entry can be undone within a day.
@@ -197,7 +208,7 @@ roles:
       read: [get_session_summary, list_intelligence, get_intelligence, list_experiments, get_experiment,
              get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc]
       write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
-    chat: read
+    chat: none  # until product has its own chat-slot principal (follow-up spec)
     mattermost:
       allowed_channels: ["${CHANNEL_PRODUCT}"]
       require_mention: "true"

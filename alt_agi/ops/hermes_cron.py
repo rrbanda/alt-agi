@@ -22,13 +22,15 @@ stay in the default profile, which alone holds the webhook) and delivers to
 ``mattermost:${CHANNEL_<ROLE>}``, resolved from this process's environment — an unset placeholder
 fails the sync before any write. @coach's single pot-review job is replaced by one
 ``altagi-pot-<strategy_id>`` job per advisory pot, generated from alt-agi's pots
-(``GET /v1/profiles/reviews``) and delivered to the pot's own channel; ``--prune`` deletes the jobs
-of deleted pots and disables the single-profile jobs the role profiles took over. Without
+(``GET /v1/profiles/reviews``) and delivered to the pot's own channel, each with a retry job later
+that evening (alt-agi keeps one active run); ``--prune`` disables the jobs of deleted pots and the
+single-profile jobs the role profiles took over (never deletes: a bad sync is undone by the next). Without
 ``--roles`` the single-profile behaviour is unchanged until the deploy switches.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -229,6 +231,22 @@ POT_PROMPT = (
     "the record you published, and `run <run_id>`. If you published nothing and `heartbeat_due` is "
     "false, reply exactly [SILENT]."
 )
+# The retry fires of a pot (``<job>-retry``, later the same evening): alt-agi keeps one active run, so
+# a pot's begin_run may have been refused `busy`; a retry redoes only what is still due (a finished
+# review leaves `due`, a finished feedback is refused `duplicate`) and stays silent otherwise.
+POT_RETRY_PROMPT = (
+    "Retry for advisory pot `{strategy_id}`, today's US/Eastern session (an earlier attempt may have "
+    "found alt-agi busy). Call get_pot_reviews() and use only the pot whose strategy_id is "
+    '`{strategy_id}`. If `{strategy_id}` is in `due`: begin_run(skill="profile-review", '
+    'subject="{strategy_id}", label="{name}"), follow the `profile-review` procedure and the '
+    "`altagi-context` rules, then end_run. If `feedback_due` is true: "
+    'begin_run(skill="profile-feedback", subject="{strategy_id}", label="{name}"), follow the '
+    "`profile-feedback` procedure, then end_run. If begin_run refuses (duplicate = already done, busy, "
+    "no stored check), skip that step. Your final reply is posted to this pot's own channel; never "
+    "repeat the weekly or re-confirmation lines. For each run you finished: a one-sentence verdict, at "
+    "most 2 lines of key numbers copied from the record you published, and `run <run_id>`. If you "
+    "finished no run, reply exactly [SILENT]."
+)
 
 
 class UnresolvedPlaceholder(JobFileError):
@@ -241,44 +259,79 @@ class BadChannelId(JobFileError):
         super().__init__(f"{what}: {value!r} is not a Mattermost channel id")
 
 
-class BadPot(JobFileError):
-    def __init__(self, strategy_id: str) -> None:
-        super().__init__(f"pots: invalid strategy_id {strategy_id!r}")
+class MalformedPots(JobFileError):
+    def __init__(self, problem: str) -> None:
+        super().__init__(f"GET /v1/profiles/reviews: {problem} — refusing to plan pot jobs from it")
 
 
 class NoPotsToken(JobFileError):
     def __init__(self) -> None:
-        super().__init__(f"role mode needs {POTS_TOKEN_ENV} (a read token for GET /v1/profiles/reviews)")
+        super().__init__(
+            f"role mode needs {POTS_TOKEN_ENV} (a read token with no environments restriction, "
+            "for GET /v1/profiles/reviews)"
+        )
 
 
 @dataclass(frozen=True)
 class Pot:
     """An advisory pot as the per-pot jobs need it: the narrow interface to alt-agi's pots.
-    ``channel_id`` is the pot's own Mattermost channel (recorded by the deploy, spec 0004)."""
+    ``channel_id`` is the pot's own Mattermost channel (recorded by the deploy, spec 0004);
+    ``problem`` says why the pot gets no job this sync (skipped and reported, never fatal)."""
 
     strategy_id: str
     channel_id: str | None = None
+    problem: str | None = None
 
     @property
     def job_name(self) -> str:
-        return POT_JOB_PREFIX + re.sub(r"[^a-z0-9-]+", "-", self.strategy_id.lower()).strip("-")
+        """``altagi-pot-<slug>-<hash>``: the hash of the exact strategy_id keeps names collision-proof
+        (ids differing only in case or ``._:``, or a slug equal to a file job's)."""
+        slug = re.sub(r"[^a-z0-9-]+", "-", self.strategy_id.lower()).strip("-")[:40] or "pot"
+        digest = hashlib.sha256(self.strategy_id.encode()).hexdigest()[:8]
+        return f"{POT_JOB_PREFIX}{slug}-{digest}"
+
+    @property
+    def retry_name(self) -> str:
+        return self.job_name + "-retry"
 
 
-def pots_from_reviews(doc: Mapping[str, Any]) -> list[Pot]:
-    """The pots of a ``GET /v1/profiles/reviews`` body (``pots[].strategy_id`` / ``channel_id``)."""
-    out = []
-    for raw in doc.get("pots") or []:
-        sid = str(raw.get("strategy_id") or "")
-        if not _STRATEGY_ID.match(sid):
-            raise BadPot(sid)
-        channel = raw.get("channel_id")
-        out.append(Pot(sid, str(channel) if channel else None))
-    return out
+_POTS_KEYS = ("pots", "due", "session_date")
+_NOT_AN_OBJECT = f"expected an object with {list(_POTS_KEYS)}"
+_NOT_A_LIST = "`pots` is not a list"
+_NO_STRATEGY_ID = "a pot entry without strategy_id"
+
+
+def _pot(raw: Any) -> Pot:
+    if not isinstance(raw, dict) or "strategy_id" not in raw:
+        raise MalformedPots(_NO_STRATEGY_ID)
+    sid = str(raw.get("strategy_id") or "")
+    channel = raw.get("channel_id")
+    channel = str(channel) if channel else None
+    if not _STRATEGY_ID.match(sid):
+        return Pot(sid, channel, "invalid strategy_id")
+    if channel is not None and not _CHANNEL_ID.match(channel):
+        return Pot(sid, channel, "invalid channel id")
+    if channel is None:
+        return Pot(sid, None, "no channel recorded for this pot yet")
+    return Pot(sid, channel)
+
+
+def pots_from_reviews(doc: Any) -> list[Pot]:
+    """The pots of a ``GET /v1/profiles/reviews`` body (``pots[].strategy_id`` / ``channel_id``).
+    The body must be well-formed — a missing key is never read as "no pots" — and a bad pot is
+    returned with its ``problem`` (skipped and reported), so it cannot fail every role's sync."""
+    if not isinstance(doc, dict) or any(k not in doc for k in _POTS_KEYS):
+        raise MalformedPots(_NOT_AN_OBJECT)
+    if not isinstance(doc["pots"], list):
+        raise MalformedPots(_NOT_A_LIST)
+    return [_pot(raw) for raw in doc["pots"]]
 
 
 def fetch_pots(api_url: str, client: httpx.Client, token: str | None = None) -> list[Pot]:
-    """alt-agi's advisory pots. Fails loudly: a sync must never mistake "unreachable" for "no pots"
-    (``--prune`` would delete every pot's job)."""
+    """alt-agi's advisory pots. Fails loudly: a sync must never mistake "unreachable" or "malformed"
+    for "no pots". The token must have no environments restriction: alt-agi silently leaves out the
+    pots of environments a restricted token cannot read (their jobs would then be disabled by
+    ``--prune`` until a sync with the right token resumes them)."""
     token = token if token is not None else os.environ.get(POTS_TOKEN_ENV, "")
     if not token:
         raise NoPotsToken
@@ -322,36 +375,41 @@ def role_jobs(
     ]
 
 
-def _at(time: str, offset_minutes: int, days: str) -> str:
+def _at(time: str, offsets: list[int], days: str) -> str:
+    """One cron expression firing at ``time`` + each offset (minutes); the offsets share the minute
+    (retries are whole hours apart, validated in roles.yaml)."""
     hour, minute = (int(x) for x in time.split(":"))
-    total = hour * 60 + minute + offset_minutes
-    return f"{total % 60} {total // 60 % 24} * * {days}"
+    totals = [hour * 60 + minute + o for o in offsets]
+    hours = ",".join(str(t // 60 % 24) for t in totals)
+    return f"{totals[0] % 60} {hours} * * {days}"
 
 
 def pot_jobs(
     coach: office.OfficeRole, pots: list[Pot], *, tz: str = "America/New_York", instance: Instance = TRADING
 ) -> tuple[list[DesiredJob], list[Pot]]:
-    """One job per pot with a channel, staggered (alt-agi keeps one active run); returns (jobs,
-    pots skipped because the deploy has not recorded their channel yet)."""
+    """Per pot with a channel: its job (staggered from @coach's slot) and its retry job, firing again
+    ``retry_after_minutes`` later — alt-agi keeps one active run, so a pot refused `busy` is redone
+    that evening, and a finished one is refused `duplicate` / no longer `due`. Returns (jobs, pots
+    skipped with their ``problem``)."""
     spec = coach.pot_jobs
     if spec is None:
         return [], []
-    skills = (*spec.skills, instance.shared_skill) if instance.shared_skill else spec.skills
+    skills = tuple((*spec.skills, instance.shared_skill) if instance.shared_skill else spec.skills)
     jobs: list[DesiredJob] = []
-    skipped: list[Pot] = []
-    ordered = sorted(pots, key=lambda p: p.strategy_id)
-    for pot in ordered:
-        if not pot.channel_id:
-            skipped.append(pot)
-            continue
-        name = pot.job_name
-        prompt = POT_PROMPT.format(strategy_id=pot.strategy_id, name=name)
-        schedule = _at(spec.time, len(jobs) * spec.stagger_minutes, spec.days)
-        deliver = _channel(pot.channel_id, f"pot {pot.strategy_id}")
-        jobs.append(DesiredJob(name, schedule, tuple(skills), prompt, tz, False, coach.name, deliver))
-    file_jobs = {j.name for j in load_jobs(instance=instance)}
-    if len({j.name for j in jobs}) != len(jobs) or file_jobs & {j.name for j in jobs}:
-        raise DuplicateJobNames
+    checked = [p if p.problem else _pot({"strategy_id": p.strategy_id, "channel_id": p.channel_id}) for p in pots]
+    skipped = [p for p in checked if p.problem]
+    for index, pot in enumerate(sorted((p for p in checked if not p.problem), key=lambda p: p.strategy_id)):
+        offset = index * spec.stagger_minutes
+        deliver = f"mattermost:{pot.channel_id}"
+        for name, template, offsets in (
+            (pot.job_name, POT_PROMPT, [offset]),
+            (pot.retry_name, POT_RETRY_PROMPT, [offset + r for r in spec.retry_after_minutes]),
+        ):
+            if not offsets:
+                continue
+            prompt = template.format(strategy_id=pot.strategy_id, name=name)
+            schedule = _at(spec.time, offsets, spec.days)
+            jobs.append(DesiredJob(name, schedule, skills, prompt, tz, False, coach.name, deliver))
     return jobs, skipped
 
 
@@ -412,9 +470,10 @@ def plan(
     instance: Instance = TRADING,
     keep: frozenset[str] = frozenset(),
 ) -> list[tuple[str, str, Any]]:
-    """[(action, job name or id, body)]: create / update / disable / delete. Prune only touches jobs
-    this instance owns (its prefix, minus prefixes another instance owns), never one in ``keep``
-    (a pot that still exists but has no channel yet); a pot job is deleted, any other disabled."""
+    """[(action, job name or id, body)]: create / update / disable. Prune only touches jobs this
+    instance owns (its prefix, minus prefixes another instance owns), never one in ``keep`` (a pot
+    that still exists but was skipped this sync). Pruning only disables — a deleted pot's job too —
+    so a sync that saw too few pots is undone by the next good one (which resumes the job)."""
     by_name = {str(j.get("name")): j for j in live}
     actions: list[tuple[str, str, Any]] = []
     for job in desired:
@@ -424,21 +483,11 @@ def plan(
         elif changes := _differs(job, current):
             actions.append(("update", str(current["id"]), changes))
     if prune:
-        actions += _prune(by_name, {j.name for j in desired} | set(keep), instance)
-    return actions
-
-
-def _prune(by_name: dict[str, dict[str, Any]], wanted: set[str], instance: Instance) -> list[tuple[str, str, Any]]:
-    file_jobs = {j.name for j in load_jobs(instance=instance)} if instance.jobs_file.is_file() else set()
-    actions: list[tuple[str, str, Any]] = []
-    for name, current in by_name.items():
-        owned = name.startswith(instance.job_prefix) and not name.startswith(instance.foreign_prefixes)
-        if not owned or name in wanted:
-            continue
-        if name.startswith(POT_JOB_PREFIX) and name not in file_jobs:  # a deleted pot's job: removed
-            actions.append(("delete", str(current["id"]), {}))
-        elif current.get("enabled") is not False:
-            actions.append(("disable", str(current["id"]), {"enabled": False}))
+        wanted = {j.name for j in desired} | set(keep)
+        for name, current in by_name.items():
+            owned = name.startswith(instance.job_prefix) and not name.startswith(instance.foreign_prefixes)
+            if owned and name not in wanted and current.get("enabled") is not False:
+                actions.append(("disable", str(current["id"]), {"enabled": False}))
     return actions
 
 
@@ -462,16 +511,17 @@ def sync(base_url: str, client: httpx.Client, *, prune: bool, apply: bool, insta
 
 def sync_roles(base_url: str, client: httpx.Client, roles: RolePlan, *, prune: bool, apply: bool) -> list:
     """Role mode: the plan per role profile from :func:`role_plan`; returns [(profile, action, ref,
-    body)] plus ("coach", "skip", pot job, reason) for pots whose channel is not recorded yet."""
+    body)] plus ("coach", "skip", pot job, {"reason": ...}) for each pot skipped this sync."""
     out = _sync(base_url, client, roles, prune=prune, apply=apply)
     for pot in roles.skipped:
-        out.append(("coach", "skip", pot.job_name, {"reason": "no channel recorded for this pot yet"}))
+        reason = pot.problem or "no channel recorded for this pot yet"
+        out.append(("coach", "skip", pot.job_name, {"reason": reason, "strategy_id": pot.strategy_id}))
     return out
 
 
 def _sync(base_url: str, client: httpx.Client, state: RolePlan, *, prune: bool, apply: bool) -> list:
     base = base_url.rstrip("/")
-    keep = frozenset(p.job_name for p in state.skipped)
+    keep = frozenset(n for p in state.skipped for n in (p.job_name, p.retry_name))
     out: list[tuple[str | None, str, str, Any]] = []
     for profile in state.profiles:
         url = _jobs_url(base, profile)
@@ -489,9 +539,6 @@ def _sync(base_url: str, client: httpx.Client, state: RolePlan, *, prune: bool, 
 def _apply(client: httpx.Client, url: str, action: str, ref: str, body: dict[str, Any]) -> None:
     if action == "create":
         client.post(url, json=body).raise_for_status()
-        return
-    if action == "delete":
-        client.delete(f"{url}/{ref}").raise_for_status()
         return
     patch = {k: v for k, v in body.items() if k != RESUME}
     if patch:

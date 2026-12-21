@@ -27,7 +27,11 @@ import yaml
 _HERMES_DIR = Path(__file__).resolve().parent.parent.parent / "agent-profiles" / "hermes"
 ROLES_FILE = _HERMES_DIR / "roles.yaml"
 ROLE_NAMES = ("chief", "pm", "analyst", "coach", "product")
-CHAT_MODES = ("none", "read", "actions")
+# Chat always goes through a chat-slot principal's servers (`actions`): putting the cron read server
+# (the role's cron principal) on Mattermost would record chat reads in an active cron run's evidence
+# ledger (one main slot) and break its grounding. A read-only chatting role needs its own chat-slot
+# principal first (follow-up spec).
+CHAT_MODES = ("none", "actions")
 WORKSPACE = re.compile(r"^\$\{(CHANNEL_[A-Z0-9_]+)\}$")
 DEADLINE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_TOOLS = ("begin_run", "end_run")
@@ -91,6 +95,9 @@ class PotJobs:
     stagger_minutes: int = 8
     deadline_minutes: int = 30
     replaces: str | None = None  # the single-profile job the per-pot jobs replace in role mode
+    # each pot's retry job fires again this many minutes after its slot (whole hours, so one cron
+    # expression): a pot refused `busy` by alt-agi's single active run is redone that evening
+    retry_after_minutes: tuple[int, ...] = (60, 120)
 
 
 @dataclass(frozen=True)
@@ -176,7 +183,11 @@ def _pot_jobs(raw: Any, role: str) -> PotJobs | None:
     skills = _strs(raw.get("skills"), f"{role}.pot_jobs.skills")
     if not skills:
         _fail(f"{role}.pot_jobs needs skills")
+    retries = tuple(int(x) for x in raw.get("retry_after_minutes", (60, 120)))
+    if any(r <= 0 or r % 60 for r in retries):
+        _fail(f"{role}.pot_jobs.retry_after_minutes must be whole hours (60, 120, ...)")
     return PotJobs(
+        retry_after_minutes=retries,
         skills=skills,
         time=str(raw["time"]),
         days=str(raw.get("days") or "1-5"),
@@ -255,6 +266,8 @@ def _check_shape(role: OfficeRole) -> None:
         _fail(f"{where}: chat must be one of {CHAT_MODES}")
     if (role.chat == "actions") != (role.chat_servers is not None):
         _fail(f"{where}: chat_servers is required exactly when chat is `actions`")
+    if role.chat_servers is not None and role.chat_servers.principal == role.principal:
+        _fail(f"{where}: chat needs its own chat-slot principal, not the cron principal")
     if role.read_only and (role.write_tools or role.chat_servers is not None or role.schedule):
         _fail(f"{where}: a read-only role has no write tools, chat writes or jobs")
 
@@ -362,9 +375,7 @@ def platform_toolsets(role: OfficeRole) -> dict[str, list[str]]:
     if role.delegation:
         cron.append("delegation")
     chat: list[str] = []
-    if role.chat == "read":
-        chat = [READ_SERVER, *HERMES_TOOLSETS]
-    elif role.chat == "actions" and role.chat_servers is not None:
+    if role.chat == "actions" and role.chat_servers is not None:
         journal = [CHAT_JOURNAL] if role.chat_servers.journal else []
         chat = [CHAT_READ, CHAT_WRITE, *journal, *HERMES_TOOLSETS]
     return {"api_server": [], "cron": cron, "mattermost": chat}

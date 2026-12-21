@@ -139,6 +139,28 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
     with pytest.raises(office.RoleFileError, match="unknown MCP tools"):
         office.load_roles(_variant(tmp_path, unknown), tool_names=TOOL_NAMES)
 
+    # chat only through a chat-slot principal: never the cron read server on Mattermost (its reads
+    # would land in an active cron run's ledger); chief / product do not chat until they have one
+    for role in roles.values():
+        chat = office.platform_toolsets(role)["mattermost"]
+        assert office.READ_SERVER not in chat and office.WRITE_SERVER not in chat, role.name
+        if role.chat_servers:
+            assert role.chat_servers.principal != role.principal
+    assert roles["chief"].chat == roles["product"].chat == "none"
+    assert {r.name for r in roles.values() if r.chat != "none"} == {"pm", "coach"}
+
+    def chat_read(r):
+        r["chief"]["chat"] = "read"
+
+    with pytest.raises(office.RoleFileError, match="chat must be one of"):
+        office.load_roles(_variant(tmp_path, chat_read))
+
+    def cron_principal_chats(r):
+        r["pm"]["chat_servers"]["principal"] = "hermes"
+
+    with pytest.raises(office.RoleFileError, match="chat-slot principal"):
+        office.load_roles(_variant(tmp_path, cron_principal_chats))
+
     def chief_writes(r):
         r["chief"]["tools"]["write"] = ["publish_advisory_analysis"]
 
@@ -176,6 +198,12 @@ def test_workspaces_are_channel_placeholders_and_bad_files_are_refused(tmp_path:
 
     with pytest.raises(office.RoleFileError, match="HH:MM"):
         office.load_roles(_variant(tmp_path, bad_deadline))
+
+    def odd_retry(r):
+        r["coach"]["pot_jobs"]["retry_after_minutes"] = [45]
+
+    with pytest.raises(office.RoleFileError, match="whole hours"):
+        office.load_roles(_variant(tmp_path, odd_retry))
 
 
 def test_shared_context_and_personas_name_every_role():

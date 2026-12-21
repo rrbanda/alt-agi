@@ -279,7 +279,7 @@ Your profile's persona (SOUL) says which role you are; the registry is
 
 | Role | Works in | Owns |
 |---|---|---|
-| @chief | #decisions, DMs | the front door: points the owner to the owning agent; read-only |
+| @chief | #decisions | the front door: points the owner to the owning agent; read-only |
 | @pm | #trading | the strategy business: debrief, pipeline audit, the experiment lab, weekly review, alerts |
 | @analyst | #research | markets and data quality on public data only: premarket check, regime and catalyst reviews |
 | @coach | one channel per pot, DMs | the owner's personal pots: reviews, monthly feedback, the changes the owner approves |

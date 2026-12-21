@@ -9,7 +9,7 @@ is one Hermes profile and one Mattermost bot, with its own persona, tools, princ
 
 | Role | Channel | Principal | Owns |
 |---|---|---|---|
-| `chief` | #decisions, DMs | `chief` (read-only) | the front door; no skills yet (spec 0007) |
+| `chief` | #decisions | `chief`: an agent principal with read scope, added by spec 0003 (production `/mcp` admits agent principals only) | the front door; no skills yet (spec 0007) |
 | `pm` | #trading | `hermes` (chat: `hermes-chat`) | session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation, the on-demand strategy skills and the strategy / operator copilots |
 | `analyst` | #research | `hermes-public` | premarket-check, regime-review, catalyst-review |
 | `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action; one job per pot |
@@ -22,6 +22,11 @@ The loader enforces these rules:
 - Every tool is a real MCP tool.
 - Pot changes and journal entries (`CHAT_ONLY_TOOLS`) exist only on a role's chat servers.
 - A read-only role has no write tool, no chat write and no job.
+- Chat goes only through a role's own chat-slot principal (`chat: actions`, never the cron
+  principal). The cron read server on Mattermost would record chat reads in an active cron run's
+  evidence ledger (alt-agi has one main slot) and break that run's grounding. Only `pm` and
+  `coach` (chat principal `hermes-chat`) chat for now. A chatting `chief` or `product` needs its own
+  chat-slot principal first (a follow-up spec), so both are `chat: none`.
 - A role's workspace is a `${CHANNEL_<ROLE>}` placeholder, and no two roles share one.
 - Each scheduled job has a deadline (HH:MM ET). Spec 0003 measures deliverables against it.
 
@@ -37,9 +42,8 @@ analyst token cannot see.
   terminal backend, tool search off) with the role's own parts:
   - `mcp_servers` exposing only the role's tools, under the role's token;
   - explicit `platform_toolsets`. `api_server: []`, because only the default profile runs the API
-    server and the webhook. `mattermost` follows the role's `chat` mode: `none` = `[]`, `read` =
-    the read server, `actions` = the chat principal's servers, with writes behind Hermes' approval
-    prompt;
+    server and the webhook. `mattermost` follows the role's `chat` mode: `none` = `[]`, `actions` =
+    the chat principal's servers, with writes behind Hermes' approval prompt;
   - the role's `mattermost:` settings, with placeholders.
 - `DEST/roles/<role>/SOUL.md`: the persona. It covers who the agent is, where it posts, what it
   owns (skills, jobs, deadlines), its limits and hand-offs, and the rest of the office.
@@ -58,19 +62,30 @@ Without `--roles`, the sync behaves exactly as before (single profile). With `--
   which alone holds the webhook route, and still deliver to their role's channel.
 - The sync resolves placeholders from its own environment. An unset or malformed one fails the sync
   before any write.
-- @coach's single `altagi-pot-reviews` job is replaced by one `altagi-pot-<strategy_id>` job per
-  advisory pot. The sync reads the pots from `GET /v1/profiles/reviews` with
-  `ALT_AGI_CRON_SYNC_TOKEN`, and fails if it cannot read them: pots are never assumed empty. Each
-  pot job:
+- @coach's single `altagi-pot-reviews` job is replaced, per advisory pot, by a job
+  `altagi-pot-<slug>-<hash>` and its retry job `…-retry`. The hash of the exact strategy_id keeps
+  names collision-proof: ids differing only in case or `._:`, or a slug like `reviews`, never clash.
+- The sync reads the pots from `GET /v1/profiles/reviews` with `ALT_AGI_CRON_SYNC_TOKEN`. That
+  token **must be a read-scoped principal with no `environments` restriction**: alt-agi silently
+  leaves out the pots a restricted token cannot read. The sync fails if alt-agi cannot be read or
+  the body is malformed (no `pots` list, or missing `due` / `session_date`): pots are never
+  assumed empty.
+- Each pot job:
   - delivers to the pot's own channel (`channel_id`, recorded by the deploy, spec 0004);
   - asks `get_pot_reviews` what is due for that pot (review, monthly feedback, heartbeat,
     re-confirmation) and replies `[SILENT]` when nothing is;
   - is staggered from 18:05 ET by `stagger_minutes`, because alt-agi keeps one active run.
-
-  A pot without a recorded channel is reported as `skip` and keeps any job it already has. The pot's
-  free-text label never enters a job prompt.
-- `--prune` deletes the job of a deleted pot. It disables the single-profile copies the role
-  profiles took over (in the default and `altagi-public` profiles).
+- The retry job fires again `retry_after_minutes` later (1, 2 and 3 h). alt-agi refuses a second
+  run `busy` while one is active (900 s timeout; a feedback day runs a review and a feedback), so a
+  pot that was refused is redone that evening. A finished review leaves `due`, a finished feedback
+  is refused `duplicate`, and the retry stays `[SILENT]`. Capacity is about four runs an hour: raise
+  the retries if many pots are due on a feedback day.
+- A pot with no recorded channel, an invalid strategy_id or an invalid channel id is reported as
+  `skip` (with the reason) and keeps any job it already has. One bad pot never fails the sync. The
+  pot's free-text label never enters a job prompt.
+- `--prune` only **disables**: the jobs of a deleted pot, and the single-profile copies the role
+  profiles took over (in the default and `altagi-public` profiles). A sync that saw too few pots is
+  undone by the next good one, which resumes the jobs.
 
 To switch, the deploy runs `hermes-cron-sync --roles --apply --prune`, once the role profiles are
 mounted and the channels exist. To roll back, it runs the plain sync again, which resumes the

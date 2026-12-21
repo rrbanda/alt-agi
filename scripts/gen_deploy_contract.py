@@ -235,6 +235,14 @@ def hermes_roles() -> dict[str, Any]:
             for r in roles.values()
         },
         "sync_env": sorted({POTS_TOKEN_ENV, *(r.workspace_env for r in roles.values())}),
+        "notes": {
+            POTS_TOKEN_ENV: "a read-scoped principal with NO environments restriction (a restricted token "
+            "silently sees fewer pots, and --prune would disable the others' jobs)",
+            "chief": "an agent principal with read scope (production /mcp admits agent principals only); "
+            "added by spec 0003 — until then the chief profile cannot connect in production",
+            "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product "
+            "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
+        },
     }
 
 
