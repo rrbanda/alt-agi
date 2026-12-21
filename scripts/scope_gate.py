@@ -15,6 +15,9 @@ The tier comes from the branch name, never from the author:
     scope_gate.py --staged                      # pre-commit
     scope_gate.py --range origin/main           # pre-push / CI (add --branch in CI)
     scope_gate.py --tool-check < hook.json      # Claude Code PreToolUse (exit 2 = blocked)
+
+The PreToolUse check judges each file by its own checkout (a worktree on spec/NNNN is spec NNNN) and
+refuses feature code until the spec's approval holds. `done_when` tests are required once code changed.
 """
 
 from __future__ import annotations
@@ -178,8 +181,20 @@ def evaluate(branch: str, change: Change, spec: Spec | None, approved: str | Non
     return small_tier_problems(tier, change, config)
 
 
-def tool_check(branch: str, path: str, spec: Spec | None, config: dict) -> str | None:
-    """Why an edit to `path` is refused on this branch (None = allowed). Early, per file."""
+def push_problems(branch: str, change: Change, spec: Spec | None, approved: str | None, config: dict,
+                  root: Path | None = None) -> list[str]:  # fmt: skip
+    """Pre-push / CI: `evaluate`, plus the `done_when` tests once code paths changed (an approval-only
+    branch, the signed spec commit and nothing else, can be pushed before any test exists)."""
+    problems = evaluate(branch, change, spec, approved, config)
+    tier, _ = tier_for(branch)
+    if tier == "feature" and spec is not None and any(matches(f, config["code_paths"]) for f in change.files):
+        problems += done_when_problems(spec, root or ROOT)
+    return problems
+
+
+def tool_check(branch: str, path: str, spec: Spec | None, config: dict, approved: str | None = None) -> str | None:
+    """Why an edit to `path` is refused on this branch (None = allowed). Early, per file. `approved` is
+    None when the spec's approval holds, else why it does not (feature code waits for the approval)."""
     rel = str(Path(path).resolve().relative_to(ROOT)) if Path(path).is_absolute() else path
     tier, _ = tier_for(branch)
     if not matches(rel, config["code_paths"]):
@@ -193,6 +208,10 @@ def tool_check(branch: str, path: str, spec: Spec | None, config: dict) -> str |
         return f"a {tier} may not change contracts ({', '.join(sorted(touched))}): {rel}" if touched else None
     if spec is None:
         return f"no spec for branch {branch!r}"
+    if spec.meta.get("status") not in ("approved", "shipped"):
+        return f"spec {spec.id} is {spec.meta.get('status') or 'draft'}, not approved: {rel} waits for the approval"
+    if approved is not None:
+        return f"spec {spec.id} approval does not hold ({approved}): {rel} waits for the approval"
     if not matches(rel, spec.items("areas") + config["always_allowed"]):
         return f"{rel} is outside spec {spec.id}'s areas"
     undeclared = contracts_touched([rel], config) - set(spec.items("contracts"))
@@ -202,43 +221,76 @@ def tool_check(branch: str, path: str, spec: Spec | None, config: dict) -> str |
 # ── git ───────────────────────────────────────────────────────────────────────
 
 
-def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout
+def git(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True, check=False).stdout
 
 
-def current_branch() -> str:
-    return git("rev-parse", "--abbrev-ref", "HEAD").strip()
+def current_branch(root: Path | None = None) -> str:
+    return git("rev-parse", "--abbrev-ref", "HEAD", cwd=root).strip()
 
 
-def find_spec(spec_id: str | None) -> Spec | None:
+def find_spec(spec_id: str | None, root: Path | None = None) -> Spec | None:
+    root = root or ROOT
     if not spec_id:
         return None
-    found = sorted((ROOT / "specs").glob(f"{spec_id}-*.md"))
+    found = sorted((root / "specs").glob(f"{spec_id}-*.md"))
     if not found:
         return None
-    return Spec(str(found[0].relative_to(ROOT)), parse_front_matter(found[0].read_text()))
+    return Spec(str(found[0].relative_to(root)), parse_front_matter(found[0].read_text()))
 
 
-def approval_problem(spec: Spec, staged: frozenset[str] | set[str] = frozenset()) -> str | None:
+def approval_problem(
+    spec: Spec, staged: frozenset[str] | set[str] = frozenset(), root: Path | None = None
+) -> str | None:
     """None when the latest commit touching the spec is signed by an allowed signer (or the 0000 bootstrap)
-    and the spec is unchanged since (also not staged or modified in the working tree)."""
+    and the spec is unchanged since (also not staged or modified in the working tree). `root` = another
+    checkout (a worktree): its spec and its signers file."""
+    signers = SIGNERS if root is None else root / "specs" / "allowed_signers"
+    root = root or ROOT
     if spec.meta.get("approval") == "bootstrap":
         if spec.id != "0000":
             return "only spec 0000 may use the bootstrap approval"
-        digest = hashlib.sha256((ROOT / spec.path).read_bytes()).hexdigest()
+        digest = hashlib.sha256((root / spec.path).read_bytes()).hexdigest()
         return None if digest == BOOTSTRAP_SHA256 else "spec 0000 changed after its bootstrap approval"
-    if spec.path in staged or git("status", "--porcelain", "--", spec.path).strip():
+    if spec.path in staged or git("status", "--porcelain", "--", spec.path, cwd=root).strip():
         return "the spec has uncommitted edits (amend it, then re-approve)"
-    sha = git("log", "-n1", "--format=%H", "--", spec.path).strip()
+    sha = git("log", "-n1", "--format=%H", "--", spec.path, cwd=root).strip()
     if not sha:
         return "the spec is not committed"
-    if not SIGNERS.is_file() or not SIGNERS.read_text().strip():
+    if not signers.is_file() or not signers.read_text().strip():
         return "no allowed signers (specs/allowed_signers) — the owner adds their signing key"
     ok = subprocess.run(
-        ["git", "-c", f"gpg.ssh.allowedSignersFile={SIGNERS}", "verify-commit", sha],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        ["git", "-c", f"gpg.ssh.allowedSignersFile={signers}", "verify-commit", sha],
+        cwd=root, capture_output=True, text=True, check=False,
     )  # fmt: skip
     return None if ok.returncode == 0 else f"the last commit to {spec.path} ({sha[:9]}) is not signed by the owner"
+
+
+def checkout_of(path: Path) -> Path | None:
+    """The git checkout (main checkout or worktree) holding `path`, if it is a checkout of this repo
+    (has specs/gate.json). The file may not exist yet: its nearest existing directory decides."""
+    d = path.parent
+    while not d.is_dir() and d != d.parent:
+        d = d.parent
+    top = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                         check=False).stdout.strip()  # fmt: skip
+    return Path(top).resolve() if top and (Path(top) / "specs" / "gate.json").is_file() else None
+
+
+def tool_check_file(target: str) -> str | None:
+    """The PreToolUse check of one file, judged by its OWN checkout: that checkout's branch, spec, gate
+    config and approval (a worktree on spec/NNNN is judged as spec NNNN, whatever the main checkout is on)."""
+    path = Path(target) if Path(target).is_absolute() else Path.cwd() / target
+    path = path.resolve()
+    root = checkout_of(path)
+    if root is None:
+        return None  # not this repo (memory, another project): not the gate's business
+    branch = current_branch(root)
+    config = json.loads((root / "specs" / "gate.json").read_text())
+    tier, ref = tier_for(branch)
+    spec = find_spec(ref, root) if tier == "feature" else None
+    approved = approval_problem(spec, root=root) if spec is not None else None
+    return tool_check(branch, str(path.relative_to(root)), spec, config, approved)
 
 
 def staged_change() -> Change:
@@ -276,20 +328,20 @@ def main(argv: list[str] | None = None) -> int:
     global SIGNERS
     if args.signers:
         SIGNERS = Path(args.signers)
-    config = json.loads(Path(args.config).read_text() if args.config else CONFIG.read_text())
-    branch = args.branch or current_branch()
-    tier, ref = tier_for(branch)
-    spec = find_spec(ref) if tier == "feature" else None
     if args.tool_check:
         payload = json.loads(sys.stdin.read() or "{}")
         target = (payload.get("tool_input") or {}).get("file_path") or (payload.get("tool_input") or {}).get(
             "notebook_path"
         )
-        reason = tool_check(branch, target, spec, config) if target else None
+        reason = tool_check_file(target) if target else None
         if reason:
             print(f"scope gate: {reason}. {NEXT_STEP}", file=sys.stderr)
             return 2
         return 0
+    config = json.loads(Path(args.config).read_text() if args.config else CONFIG.read_text())
+    branch = args.branch or current_branch()
+    tier, ref = tier_for(branch)
+    spec = find_spec(ref) if tier == "feature" else None
     change = staged_change() if args.staged else range_change(args.range)
     staged = set(change.files) if args.staged else set()
     approved = approval_problem(spec, staged) if spec is not None else None
@@ -297,9 +349,10 @@ def main(argv: list[str] | None = None) -> int:
     if first_key_only(change, signers_text):
         print("scope gate: ok (the owner's first signing key)")
         return 0
-    problems = evaluate(branch, change, spec, approved, config)
-    if tier == "feature" and spec is not None and not args.staged:
-        problems += done_when_problems(spec)
+    if args.staged:
+        problems = evaluate(branch, change, spec, approved, config)
+    else:
+        problems = push_problems(branch, change, spec, approved, config)
     if problems:
         print("scope gate: blocked\n  - " + "\n  - ".join(problems) + f"\n{NEXT_STEP}", file=sys.stderr)
         return 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -109,3 +110,59 @@ def test_the_root_of_trust_cannot_be_edited_around(tmp_path, monkeypatch):
     assert gate.first_key_only(signers, "") is True
     assert gate.first_key_only(signers, "owner@x ssh-ed25519 AAAA") is False  # later keys: a signed spec
     assert gate.first_key_only(_c("specs/allowed_signers", "alt_agi/x.py"), "") is False
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+
+def _repo(tmp_path):
+    """A throwaway checkout of 'this repo': the real gate.json, a draft spec 0042, one commit on main."""
+    repo = tmp_path / "repo"
+    (repo / "specs").mkdir(parents=True)
+    (repo / "specs" / "gate.json").write_text(json.dumps(CONFIG))
+    (repo / "specs" / "0042-x.md").write_text(
+        '---\nid: "0042"\nstatus: approved\nareas:\n  - alt_agi/services/thing.py\ncontracts:\n  - api\n---\n'
+    )
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    return repo
+
+
+def test_tool_check_judges_a_worktree_file_by_its_own_branch(tmp_path):
+    repo = _repo(tmp_path)
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "fix/7-null-close", str(wt))
+    # Same path, two checkouts: main refuses code; the worktree's fix branch allows it (new dir included).
+    assert "editing code on main" in gate.tool_check_file(str(repo / "alt_agi" / "services" / "x.py"))
+    assert gate.tool_check_file(str(wt / "alt_agi" / "services" / "new" / "x.py")) is None
+    assert "may not change contracts" in gate.tool_check_file(str(wt / "skills" / "a" / "SKILL.md"))
+    # A worktree on a spec branch is judged by that spec (here unsigned, so its approval does not hold).
+    spec_wt = tmp_path / "spec-wt"
+    _git(repo, "worktree", "add", "-q", "-b", "spec/0042-x", str(spec_wt))
+    assert "spec 0042 approval does not hold" in gate.tool_check_file(str(spec_wt / "alt_agi/services/thing.py"))
+    assert gate.tool_check_file(str(spec_wt / "tests" / "unit" / "test_thing.py")) is None
+    # Outside any checkout of this repo (memory files, other projects): not the gate's business.
+    assert gate.tool_check_file(str(tmp_path / "elsewhere" / "notes.md")) is None
+
+
+def test_tool_check_refuses_feature_code_before_approval():
+    draft = gate.Spec(SPEC.path, {**SPEC.meta, "status": "draft"})
+    assert "not approved" in gate.tool_check("spec/0042-x", "alt_agi/services/thing.py", draft, CONFIG)
+    unsigned = gate.tool_check("spec/0042-x", "alt_agi/services/thing.py", SPEC, CONFIG, "not signed by the owner")
+    assert "approval does not hold (not signed by the owner)" in unsigned
+    assert gate.tool_check("spec/0042-x", "alt_agi/services/thing.py", SPEC, CONFIG, None) is None
+    # Tests, docs and specs never wait for the approval.
+    assert gate.tool_check("spec/0042-x", "tests/unit/test_thing.py", draft, CONFIG) is None
+    assert gate.tool_check("spec/0042-x", "docs/a.md", draft, CONFIG, "not signed") is None
+
+
+def test_an_approval_only_branch_can_be_pushed():
+    needs = gate.Spec(SPEC.path, {**SPEC.meta, "done_when": ["tests/unit/test_nowhere.py::test_missing"]})
+    approval_only = _c("specs/0042-x.md", lines=2)
+    assert gate.push_problems("spec/0042-x", approval_only, needs, None, CONFIG) == []
+    with_code = _c("specs/0042-x.md", "alt_agi/services/thing.py")
+    assert gate.push_problems("spec/0042-x", with_code, needs, None, CONFIG) == [
+        "done_when tests missing: tests/unit/test_nowhere.py::test_missing"
+    ]
