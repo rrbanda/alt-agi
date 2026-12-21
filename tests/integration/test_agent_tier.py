@@ -1286,8 +1286,10 @@ def test_agent_profile_exposes_exactly_the_mcp_tools():
     altagi = cfg["mcp_servers"]["altagi"]
     reads, writes = altagi["tools"]["include"], cfg["mcp_servers"]["altagi_write"]["tools"]["include"]
     include = reads + writes
-    # drift is caught; a person's pot changes are chat-only
-    assert set(include) == set(TOOL_NAMES) - set(CHAT_ONLY_TOOLS) and len(include) == len(set(include))
+    # drift is caught; a person's pot changes are chat-only. Spec 0003's office reads (get_briefing,
+    # get_role_scorecards) reach the profiles with the skills that use them (spec 0007: agent-profiles/).
+    office_reads = {"get_briefing", "get_role_scorecards"}
+    assert set(include) == set(TOOL_NAMES) - set(CHAT_ONLY_TOOLS) - office_reads and len(include) == len(set(include))
     assert "report_no_op" in writes and not any(t.startswith(("publish_", "create_", "begin_", "end_")) for t in reads)
     # a delegated reviewer gets the read server only, no inherited MCP toolsets
     assert cfg["delegation"]["inherit_mcp_toolsets"] is False
