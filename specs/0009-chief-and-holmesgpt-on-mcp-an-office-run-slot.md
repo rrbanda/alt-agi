@@ -6,10 +6,12 @@ areas:
   - alt_agi/services/agent_runs.py
   - alt_agi/agent_tier/service.py
   - alt_agi/agent_tier/harness_runs.py
+  - alt_agi/agent_tier/schedule.py
   - alt_agi/agent_tier/scope.py
   - alt_agi/agent_tier/read_evidence.py
   - alt_agi/agent_tier/verification.py
   - alt_agi/agent_tier/clean_no_op.py
+  - alt_agi/agent_tier/skill_outputs.py
   - alt_agi/agent_tier/catalog.py
   - alt_agi/agent_tier/roles.py
   - alt_agi/agent_tier/tool_failures.py
@@ -21,8 +23,10 @@ areas:
   - alt_agi/mcp_server/asgi.py
   - alt_agi/mcp_server/core.py
   - alt_agi/mcp_server/write_tools.py
+  - alt_agi/mcp_server/research_tools.py
   - alt_agi/api/auth.py
   - alt_agi/api/agent_runs.py
+  - alt_agi/api/briefing.py
   - alt_agi/config/roles.py
   - alt_agi/config/auth.py
   - agent-profiles/hermes/roles.yaml
@@ -37,101 +41,131 @@ contracts:
 done_when:
   - tests/integration/test_office_slot.py::test_chief_runs_in_its_own_slot_and_never_touches_the_main_run
   - tests/integration/test_office_slot.py::test_chief_writes_only_its_own_skills_advisory_output
+  - tests/integration/test_office_slot.py::test_chief_is_refused_a_capability_gap_in_its_own_run
   - tests/integration/test_office_slot.py::test_non_run_principals_resolve_to_no_run
   - tests/integration/test_office_slot.py::test_holmesgpt_reaches_only_its_ops_read_tools_over_mcp
+  - tests/integration/test_office_slot.py::test_office_skills_are_begun_only_by_chief
   - tests/integration/test_office_slot.py::test_a_chief_job_runs_twice_a_day_by_subject
+  - tests/integration/test_office_slot.py::test_a_chief_job_needs_a_declared_subject
+  - tests/integration/test_office_slot.py::test_nothing_to_report_is_refused_unless_the_whole_briefing_is_quiet
   - tests/unit/test_role_registry.py::test_chief_is_its_own_class
-  - tests/unit/test_roles.py::test_chief_role_has_run_tools_and_its_advisory_output_only
+  - tests/unit/test_roles.py::test_chief_role_has_run_tools_its_advisory_output_and_jobs_only
   - tests/unit/test_tool_failures.py::test_every_mcp_tool_has_a_metric_label
 non_goals:
   - chat for @chief or @product (their own chat-slot principals: a later spec)
-  - the chief skills' text (spec 0007)
+  - the chief skills, their kinds, SkillSpec entries and cron jobs (spec 0007)
   - any change to the main or chat slots' behaviour for agent principals
   - a migration (the slot is derived from the run's requested_by principal and skill; no agent_runs column)
+  - an OpenAPI change (route docstrings unchanged; `/v1/agent/status` is an untyped object)
 ---
 
 # 0009 — Chief and HolmesGPT on MCP: an office run slot
 
-Depends on spec 0003 (merged): `Role.CHIEF`, `Role.HOLMESGPT`, `enforce_read_only`, `get_briefing`,
-`get_role_scorecards`, `services/deliverables.py`.
+Depends on spec 0003 (merged, origin/main 6d5a423): `Role.CHIEF`, `Role.HOLMESGPT`,
+`api/auth.py::enforce_read_only`, `get_briefing`, `get_role_scorecards`, `services/deliverables.py`.
 
 ## Problem and evidence
-- Spec 0003 made `chief` a read-only REST principal and deliberately not an agent principal. As an
-  agent principal, chief's reads during a running pm or coach job would land in that job's evidence
-  ledger (one main slot), and chief could reach the main slot's run.
-- But spec 0007's `chief-brief` (08:30 brief, 17:45 wrap) and `staff-review` are `@chief` jobs. A grounded
-  job needs its own run. Production `/mcp` admits agent principals only, so neither `@chief`
-  (roles.yaml, `ALT_AGI_CHIEF_TOKEN`) nor HolmesGPT (alt-infra I6) can connect.
-- A security hole appears once they connect: `services/agent_runs.current_run` returns the main run for
-  any non-chat principal, and `report_no_op` (in-process) checks no principal, so a non-agent caller
-  could record a no-op on the pm's run.
-- `get_briefing` / `get_role_scorecards` have no tool-failure label; two tests carry documented
-  exceptions.
+- Spec 0003 made `chief` a read-only REST principal, deliberately not an agent principal: as one, its
+  reads during a pm / coach job would land in that job's ledger (one main slot).
+- Spec 0007's `chief-brief` and `staff-review` are `@chief` jobs and need their own grounded run.
+  Production `/mcp` (`mcp_server/asgi.py::_authorize`) admits agent principals only, so neither
+  `@chief` (`ALT_AGI_CHIEF_TOKEN`) nor HolmesGPT (alt-infra I6) can connect.
+- Holes once they connect: `services/agent_runs.current_run` returns the main run for any non-chat
+  principal, and the in-process `report_no_op` checks no principal (a non-agent could no-op the pm's
+  run). `begin_harness_run` would refuse a chief skill anyway: `_profile_allows` checks it against the
+  ALT-ORB-01 profile.
+- `get_briefing` / `get_role_scorecards` have no tool-failure label; `tests/unit/test_tool_failures.py`
+  (`_PENDING_LABELS`) and `tests/integration/test_agent_tier.py` (`office_reads`) carry exceptions.
 
 ## Scope
-- **Office run slot** for the `CHIEF_PRINCIPALS` (beside the main and chat slots). An office run is bound
-  to the chief principal that began it (`requested_by`). That principal's reads and writes resolve
-  only to that run; another chief principal's reads aren't recorded and its writes are refused. Office
-  runs never block, and are never blocked by, main or chat runs. A citation of another slot's run →
-  422 both ways (`_cites_other_slot`).
-- **Fail closed for everyone else:** holmesgpt, run-reader, every role principal and every non-run
-  principal resolve to **no run**: write tools, `report_no_op`, `calc` refs and evidence recording are
-  refused or skipped. Anonymous test callers keep the main slot.
-- **What chief may do in its run:** begin and end only its own role's skills (from `roles.yaml`;
-  trigger `harness`, like every Hermes-started job). Publish only those skills' expected advisory output
-  (`SKILL_SPECS`) through `POST /v1/intelligence` with `producer_run_id` = its active office run, or a
-  justified `report_no_op`. chief's token keeps exactly `["read"]`: `api/auth.py` admits exactly that
-  one write while the office run is active, and every other write stays 403 `READ_ONLY_PRINCIPAL`.
-  Provenance rules 1–7, grounding, run-scope and number checks apply to chief's office writes as they
-  do to agent writes. They create no `agent_findings` and no escalation.
-- **Two runs a day, one skill:** a chief job names its `subject` (e.g. `brief` / `wrap`), so the morning
-  run doesn't satisfy the evening one. Duplicate refusal and the deliverables (spec 0003) match per job
-  by (skill, subject, session).
-- **Justified no-op:** a chief job whose briefing has nothing to say ends `report_no_op` with the reason
-  `nothing_to_report` (re-checked against its `get_briefing` read: no decisions, no missed deliverables).
-  That's what a `[SILENT]` reply records.
-- **Environments:** an office run's environment must be in the chief token's `environments`. Production
-  refuses a chief token without an `environments` list. Records stay in the run's environment, so no
-  live-derived number reaches a paper record.
-- **/mcp in production** admits the `CHIEF_PRINCIPALS` and `HOLMESGPT_PRINCIPALS`. HolmesGPT's calls
-  still go through its confined allow-list, so only `get_ops_status` and `get_briefing(role=sre)`
-  succeed. It never begins a run.
-- **Startup rules:** chief is its own class: never an agent, role, copilot or worker principal or a
-  producer; never admin; token exactly `["read"]` plus `environments`.
-- **Liveness and value:** `/v1/agent/status` shows `office_run`. Office runs count in `/v1/agent/value`
-  like harness runs, and in the role scorecards under `chief`.
-- **roles.yaml / profile:** `chief`'s principal comment, its `limits` text, and the validator's meaning
-  of `read_only`. A read-only role may carry `begin_run`, `end_run`, `report_no_op` and
-  `publish_advisory_analysis` (for its own skills' kinds only), never any other write tool. `chief`'s
-  tools gain `get_briefing`, `get_role_scorecards` and those four. The account profile
-  (`altagi/config.yaml`) lists `get_briefing` and `get_role_scorecards` on its read servers. Both
-  documented test exceptions go, and `_KNOWN_TOOL_LABELS` covers every MCP tool. The settings
-  description (`config/auth.py`) and the deploy-contract note (`gen_deploy_contract.py`) describe chief's
-  new class.
+- **Office run slot** for `CHIEF_PRINCIPALS` (beside main and chat; `AgentTierState.office`). An office
+  run is bound to the chief principal that began it (`requested_by`): only that principal's reads,
+  `calc` refs and writes resolve to it; another chief principal's reads aren't recorded and its writes
+  are refused. Office runs never block, and are never blocked by, main or chat runs;
+  `expire_abandoned` and the startup orphan sweep cover them. Citing another slot's run → 422 both
+  ways (`_cites_other_slot`).
+- **Fail closed for everyone else:** holmesgpt, run-reader, every role principal and every other
+  non-agent principal resolve to **no run** (`current_run`, `ledger_run_for`): write tools,
+  `report_no_op`, `end_run`, `report_capability_gap`, `calc` refs and evidence recording are refused or
+  skipped. Anonymous test callers (auth off) keep the main slot.
+- **Office skills = the chief role's `skills` in roles.yaml.** Begun only by a `CHIEF_PRINCIPALS`
+  principal through `begin_run` (trigger `harness`); `begin_run` by any other principal,
+  `service.start_run`, `POST /v1/agent/runs` and `AGENT_SCHEDULE` (`schedule.py` parse) refuse them. A
+  chief principal begins only office skills. They are exempt from the profile check in
+  `harness_runs.py` (never added to the ALT-ORB-01 profile); the run keeps the default
+  `strategy_id` and takes the chief token's account environment.
+- **What chief may write, inside its own office run only:** its skill's expected AdvisoryAnalysis kind
+  (`SKILL_SPECS`) through `POST /v1/intelligence` with `producer_run_id` = that run, or a justified
+  `report_no_op`. Its token keeps exactly `["read"]`: `api/auth.py` admits exactly `POST
+  /v1/intelligence` for a chief principal while it has an active office run (the scope and
+  `enforce_read_only` checks both); every other write stays 403 `READ_ONLY_PRINCIPAL`.
+  `report_capability_gap` (in-process, `research_tools.py`) is refused for chief. Provenance rules
+  1–7 (`services/provenance.py`: rule 6 admits a chief citing its own office run), grounding,
+  run-scope and number checks apply as to agent writes; no `agent_findings`, no escalation
+  (`advisory_findings` stays agent-only).
+- **Subjects:** a chief job's `subject` is required and must be one its role's schedule entries
+  declare (roles.yaml `schedule: - {job, deadline, subject}`, validated in `agent_tier/roles.py`: a
+  subject only on chief entries, unique per skill). Duplicate refusal matches (skill, subject,
+  session). Deliverables match per job by (skill, subject, session): `ScheduledJob.subject` set in
+  `api/briefing.py::_scheduled_jobs`, attempts filtered on `args.subject` in
+  `services/deliverables.py` (per-pot jobs keep matching `strategy_id`). The `begin_run` `subject`
+  description names the chief subjects (MCP golden).
+- **Justified no-op `nothing_to_report`** (rule name and `describe_no_op` branch in
+  `skill_outputs.py`, handler in `clean_no_op.py`, dispatched by `verification.py`): the cited evidence
+  must include this run's own `get_briefing` read with `role` omitted or `chief`, for the run's
+  `session_date`, with its payload kept, showing no decisions, no missed / late_in_progress
+  deliverables, no firing critical ops alert and the kill switch not HALTED. Anything else → no-op
+  refused. That is what a `[SILENT]` reply records.
+- **Environments:** production refuses a chief token whose `environments` is missing or does not hold
+  exactly one account environment (`paper` or `live`) plus optionally `public`; the office run takes
+  that environment, so no live-derived number reaches a paper record (the evidence checks only tell
+  public from non-public). **Rollout:** alt-infra sets `environments` on the chief token before this
+  deploys, else production refuses to start.
+- **/mcp in production** admits `CHIEF_PRINCIPALS` and `HOLMESGPT_PRINCIPALS`. A server-side
+  per-principal tool allow-list in `AltAgiMCP.call_tool` (`core.py`) lets holmesgpt call only
+  `get_ops_status` and `get_briefing` (as role `sre`); every other tool, `calc` included, is refused
+  before it runs. It never begins a run.
+- **Startup rules (`config/roles.py`):** chief is its own class — never an agent, role, copilot or
+  worker principal or a producer; never admin; token exactly `["read"]` plus the environments rule.
+- **Liveness and value:** `/v1/agent/status` gains `office_run` (`run_id`, `skill`; `run_id` omitted
+  for holmesgpt). Office runs (trigger `harness`) count in `/v1/agent/value` and in the role
+  scorecards under `chief` (skill → role from roles.yaml).
+- **roles.yaml / profiles:** chief's principal comment and `limits`; a read-only role may carry
+  `begin_run`, `end_run`, `report_no_op`, `publish_advisory_analysis` and scheduled jobs, never any
+  other write tool, chat writes or `report_capability_gap` (`agent_tier/roles.py`). chief's tools gain
+  `get_briefing`, `get_role_scorecards` and those four. `altagi/config.yaml` lists `get_briefing` and
+  `get_role_scorecards` on its read servers. Both test exceptions go; `_KNOWN_TOOL_LABELS` covers every
+  MCP tool. `config/auth.py` (setting description) and `gen_deploy_contract.py` describe chief's class.
 
 ## Done when
-- `test_chief_runs_in_its_own_slot_and_never_touches_the_main_run`: with a pm run active, chief begins a
-  chief role skill (a test fixture registered in roles, `AGENT_SKILLS` and `SKILL_SPECS`). Its reads land
-  only in its own ledger, pm's `begin_run` still succeeds, both verify, and citing the other slot's run
-  → 422 both ways.
+- `test_chief_runs_in_its_own_slot_and_never_touches_the_main_run`: with a pm run active, chief begins
+  a fixture office skill (registered in roles, `AGENT_SKILLS`, `SKILL_SPECS`); its reads land only in
+  its ledger, pm's `begin_run` still succeeds, both verify; citing the other slot's run → 422 both ways.
 - `test_chief_writes_only_its_own_skills_advisory_output`: the expected kind is accepted; another kind,
-  an experiment, a snapshot, a pot change, a non-chief skill's `begin_run`, and any `POST
-  /v1/intelligence` outside its run are refused. A justified `report_no_op` inside its run verifies.
-- `test_non_run_principals_resolve_to_no_run`: holmesgpt, the run-reader and chief without a run of its
-  own: `report_no_op`, `end_run` and `report_capability_gap` are refused, and the pm run's ledger and
-  outcome are untouched.
-- `test_holmesgpt_reaches_only_its_ops_read_tools_over_mcp`: in production mode HolmesGPT connects to
-  `/mcp`; `get_ops_status` and `get_briefing(role=sre)` work, and every other tool is refused.
-- `test_a_chief_job_runs_twice_a_day_by_subject`: `brief` then `wrap` on one session are two runs and two
-  deliverables; a second `brief` is a duplicate.
-- `test_chief_is_its_own_class`: the production startup refusals above.
-- `test_chief_role_has_run_tools_and_its_advisory_output_only`: the roles.yaml validator rules above.
-- `test_every_mcp_tool_has_a_metric_label` (existing test): passes with no exception.
+  an experiment, a snapshot, a pot change and any `POST /v1/intelligence` outside its run are refused;
+  a justified `report_no_op` inside its run verifies.
+- `test_chief_is_refused_a_capability_gap_in_its_own_run`.
+- `test_non_run_principals_resolve_to_no_run`: holmesgpt, the run-reader and chief without a run:
+  `report_no_op`, `end_run`, `report_capability_gap` refused; the pm run's ledger and outcome untouched.
+- `test_holmesgpt_reaches_only_its_ops_read_tools_over_mcp`: production mode; `get_ops_status` and
+  `get_briefing(role=sre)` work; every other tool, `calc` included, is refused; `/v1/agent/status`
+  shows it no office `run_id`.
+- `test_office_skills_are_begun_only_by_chief`: `begin_run` by `hermes`, `start_run`, `POST
+  /v1/agent/runs` and an `AGENT_SCHEDULE` entry are refused for an office skill; chief is refused a
+  non-office skill; chief's begin passes without the ALT-ORB-01 profile listing the skill.
+- `test_a_chief_job_runs_twice_a_day_by_subject`: `brief` then `wrap` on one session are two runs and
+  two deliverables; a second `brief` is a duplicate.
+- `test_a_chief_job_needs_a_declared_subject`: no subject, or an undeclared one, is refused.
+- `test_nothing_to_report_is_refused_unless_the_whole_briefing_is_quiet`: refused with a decision, a
+  missed deliverable, a firing critical alert, a HALTED kill switch, a `role=sre` read, another
+  session's read or a digest-only read; accepted on a quiet whole-office read.
+- `test_chief_is_its_own_class`: the startup refusals above, incl. no / two account environments.
+- `test_chief_role_has_run_tools_its_advisory_output_and_jobs_only`: the roles.yaml validator rules.
+- `test_every_mcp_tool_has_a_metric_label` (existing): passes with no exception.
 
 ## Risks and rollback
-- Two runs can be active at once (main and office). The run ledger, verification and evidence key on
-  the run id; deliverables key on (trigger, skill, subject, session).
-- chief gains one narrow write (its own skills' advisory output, inside its own run), grounded and
+- Up to three runs active at once (main, chat, office); ledger, verification and evidence key on the run
+  id; deliverables on (trigger, skill, subject, session).
+- chief gains one narrow write (its own skill's advisory output, inside its own run), grounded and
   verified like any agent write.
-- Removing the chief / holmesgpt names from `/mcp` admission turns this off. Revert = this spec's
-  commits.
+- Removing the chief / holmesgpt names from `/mcp` admission turns this off. Revert = this spec's commits.
