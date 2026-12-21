@@ -18,12 +18,14 @@ splits), so runtime overrides take effect immediately and nothing caches a stale
     run-reader                  RUN_READER_PRINCIPALS             confined role (read scope)
     holmesgpt                   HOLMESGPT_PRINCIPALS              confined role (read scope, ops facts)
     chief                       CHIEF_PRINCIPALS                  its own class: read-only, own office run
+    chat-reader                 CHAT_READER_PRINCIPALS            its own class: read-only chat, never a run
 
 Confined roles are dedicated identities limited to their own endpoints
 (``api.auth.ROLE_ALLOWLISTS``). ``chief`` is not confined to a list — it reads everything — but
 it never writes (``api.auth.enforce_read_only``) except its own office skill's advisory output
-inside the office run it began (spec 0009). :meth:`RoleRegistry.problems` holds every startup
-role-conflict rule.
+inside the office run it began (spec 0009). A ``chat-reader`` (spec 0011: @chief's and @product's
+chat identities) is read-only the same way, with no office write and no run at all.
+:meth:`RoleRegistry.problems` holds every startup role-conflict rule.
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ class Role(StrEnum):
     RUN_READER = "run-reader"
     HOLMESGPT = "holmesgpt"
     CHIEF = "chief"
+    CHAT_READER = "chat-reader"
 
 
 ROLE_SETTINGS: Mapping[Role, str] = {
@@ -70,6 +73,7 @@ ROLE_SETTINGS: Mapping[Role, str] = {
     Role.RUN_READER: "RUN_READER_PRINCIPALS",
     Role.HOLMESGPT: "HOLMESGPT_PRINCIPALS",
     Role.CHIEF: "CHIEF_PRINCIPALS",
+    Role.CHAT_READER: "CHAT_READER_PRINCIPALS",
 }
 
 # Dedicated identities confined to their role's endpoints (api.auth.ROLE_ALLOWLISTS keys).
@@ -233,6 +237,33 @@ class RoleRegistry:
                 f"ALT_AGI_CHIEF_PRINCIPALS {no_env} need an environments list in ALT_AGI_API_TOKENS holding exactly "
                 'one account environment (paper or live), optionally plus public (e.g. ["paper", "public"]): '
                 "the office run takes that environment"
+            )
+        return problems + self._chat_reader_problems(tokens, writers)
+
+    def _chat_reader_problems(self, tokens: list[TokenLike], writers: frozenset[str]) -> list[str]:
+        """Chat readers (spec 0011): @chief's / @product's read-only chat identities never hold a run
+        and never write, so they are none of the classes that do (agent, chief, role, copilot, worker
+        principals, producers); a token with exactly ``read`` and exactly one account environment
+        (plus optionally ``public``), chief's rule. An OWNER_PRINCIPALS login is fine."""
+        readers = self.members[Role.CHAT_READER]
+        problems = _overlap(
+            Role.CHAT_READER, readers, writers | self.members[Role.CHIEF],
+            "agent / chief / role / copilot / worker principals or producers",
+        )  # fmt: skip
+        bad = sorted(t.name for t in tokens if t.name in readers and set(t.scopes) != {"read"})
+        if bad:
+            problems.append(
+                f"ALT_AGI_CHAT_READER_PRINCIPALS {bad} must hold exactly the read scope in ALT_AGI_API_TOKENS"
+            )
+        no_env = sorted(
+            t.name
+            for t in tokens
+            if t.name in readers and chief_account_environment(getattr(t, "environments", None)) is None
+        )
+        if no_env:
+            problems.append(
+                f"ALT_AGI_CHAT_READER_PRINCIPALS {no_env} need an environments list in ALT_AGI_API_TOKENS holding "
+                'exactly one account environment (paper or live), optionally plus public (e.g. ["paper", "public"])'
             )
         return problems
 

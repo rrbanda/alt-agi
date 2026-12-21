@@ -57,6 +57,15 @@ class AuthSettings(BaseModel):
     # that its office runs take; never an agent, role, copilot or worker principal or a producer
     # (startup refuses in production). Its reads enter only its own office run's evidence ledger.
     CHIEF_PRINCIPALS: CsvNames = "chief"
+    # CHAT_READER_PRINCIPALS: the read-only chat identities of office roles that chat but never write
+    # from chat (spec 0011: @chief's and @product's Mattermost chat) — their own class, READ-ONLY across
+    # alt-agi like chief (every GET and the pure analytics POSTs; anything else → 403 READ_ONLY_PRINCIPAL),
+    # but never an office write and never a run: their MCP reads are recorded in no evidence ledger and
+    # they cannot begin, end or write in any run. Exactly the read scope and an `environments` list with
+    # exactly one account environment (paper or live, optionally plus public); never an agent, chief,
+    # role, copilot or worker principal or a producer (startup refuses in production). One may be an
+    # OWNER_PRINCIPALS login (chief-chat then reads the owner's pots). Production /mcp admits them.
+    CHAT_READER_PRINCIPALS: CsvNames = "chief-chat,product-chat"
     # HOLMESGPT_PRINCIPALS: alt-infra's HolmesGPT (@sre) — a role principal (read scope) confined to
     # ops facts: GET /v1/session/today, /v1/ops/freshness, /v1/ops/alerts, /v1/pipeline/status,
     # /v1/agent/status and GET /v1/briefing?role=sre (kill switch, positions at risk). Over /mcp (admitted

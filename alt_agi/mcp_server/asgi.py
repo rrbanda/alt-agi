@@ -5,7 +5,8 @@
   same token is forwarded by each tool to the REST API, so write tools additionally need
   the write scope and agent principals are subject to api/provenance.py.
 - In production only agent principals (ALT_AGI_AGENT_PRINCIPALS), the office's @chief
-  (ALT_AGI_CHIEF_PRINCIPALS: its own office runs, spec 0009) and HolmesGPT
+  (ALT_AGI_CHIEF_PRINCIPALS: its own office runs, spec 0009), the chat readers
+  (ALT_AGI_CHAT_READER_PRINCIPALS: @chief's / @product's read-only chat, no run, spec 0011) and HolmesGPT
   (ALT_AGI_HOLMESGPT_PRINCIPALS: two ops read tools, ``core._ROLE_TOOLS``) may connect: /mcp is the
   agent tier's interface, every other consumer uses the REST API (403 otherwise).
 - Per-principal rate limit ``ALT_AGI_RATE_LIMIT_MCP`` (429 + Retry-After).
@@ -61,14 +62,20 @@ def _authorize(scope) -> tuple[str | None, tuple[int, str]]:
     if not principal.has("read"):
         return None, (403, "INSUFFICIENT_SCOPE")
     if settings.ENVIRONMENT == "production" and not _mcp_principal(principal.name):
-        return None, (403, "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent, chief and HolmesGPT principals")
+        return None, (
+            403,
+            "AGENT_PRINCIPAL_REQUIRED: /mcp is reserved for agent, chief, chat reader and HolmesGPT principals",
+        )
     return principal.name, _OK
 
 
+_MCP_ROLES = (Role.CHIEF, Role.CHAT_READER, Role.HOLMESGPT)
+
+
 def _mcp_principal(name: str) -> bool:
-    """May connect to /mcp in production: agent, chief and HolmesGPT principals."""
+    """May connect to /mcp in production: agent, chief, chat reader and HolmesGPT principals."""
     registry = role_registry()
-    return is_agent_principal(name) or registry.has(name, Role.CHIEF) or registry.has(name, Role.HOLMESGPT)
+    return is_agent_principal(name) or any(registry.has(name, role) for role in _MCP_ROLES)
 
 
 class McpEndpoint:

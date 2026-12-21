@@ -12,7 +12,8 @@ up without importing ``alt_agi.agent_tier``. The agent tier re-exports these nam
 
 Who resolves to which run (``current_run``) — fail closed: a chat principal → the chat slot;
 a chief principal → the office run it began itself (``requested_by``), else none; any other
-agent principal → the main slot; every other principal (holmesgpt, the run reader, role
+agent principal → the main slot; every other principal (holmesgpt, the run reader, the chat
+readers of spec 0011 — ``CHAT_READER_PRINCIPALS``, @chief's / @product's read-only chat —, role
 principals, dashboards) → NO run. Calls without a principal (no HTTP request, e.g.
 ``/v1/agent/status``) and the anonymous test principal (auth off) keep the main slot.
 """

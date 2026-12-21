@@ -62,6 +62,7 @@ ADDED_FIELDS = {
     "AGENT_CHAT_PRINCIPALS": "hermes-chat",
     "RUN_READER_PRINCIPALS": "altinfra-bridge",
     "CHIEF_PRINCIPALS": "chief",
+    "CHAT_READER_PRINCIPALS": "chief-chat,product-chat",
     "HOLMESGPT_PRINCIPALS": "holmesgpt",
     "EXPERIMENT_TRIAL_CORRECTION": "bonferroni",
     "OWNER_PERSON_ID": "",
