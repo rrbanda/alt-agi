@@ -2964,6 +2964,50 @@
         "title": "ProfileUniverse",
         "type": "object"
       },
+      "ProposalDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "park",
+              "reject"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why — kept with the proposal",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "ProposalDecision",
+        "type": "object"
+      },
+      "ProposalRelease": {
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "description": "What shipped it: PR URL, commit or version",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "title": "ProposalRelease",
+        "type": "object"
+      },
       "RuleChange": {
         "additionalProperties": false,
         "description": "One rule kind: ``old`` = the stored rule (null when the profile has none), ``new`` = the rule\nto store (null removes it).",
@@ -9143,6 +9187,278 @@
         "summary": "Get Premarket Scan",
         "tags": [
           "premarket-scan"
+        ]
+      }
+    },
+    "/v1/product/proposals": {
+      "get": {
+        "description": "Product proposals, newest first, with grounding, duplicates, the owner's decision and the outcome.",
+        "operationId": "list_product_proposals_v1_product_proposals_get",
+        "parameters": [
+          {
+            "description": "One of OPEN, DUPLICATE, UNGROUNDED, APPROVED, PARKED, REJECTED, RELEASED",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One of OPEN, DUPLICATE, UNGROUNDED, APPROVED, PARKED, REJECTED, RELEASED",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Product Proposals V1 Product Proposals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Product Proposals",
+        "tags": [
+          "product"
+        ]
+      }
+    },
+    "/v1/product/proposals/{proposal_id}": {
+      "get": {
+        "description": "One product proposal with its ledger state.",
+        "operationId": "get_product_proposal_v1_product_proposals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,200}$",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Product Proposal V1 Product Proposals  Proposal Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Product Proposal",
+        "tags": [
+          "product"
+        ]
+      }
+    },
+    "/v1/product/proposals/{proposal_id}/decision": {
+      "post": {
+        "description": "The owner's decision on an OPEN or PARKED proposal: approve, park or reject, with a reason.",
+        "operationId": "decide_product_proposal_v1_product_proposals__proposal_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,200}$",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Decide Product Proposal V1 Product Proposals  Proposal Id  Decision Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Product Proposal",
+        "tags": [
+          "product"
+        ]
+      }
+    },
+    "/v1/product/proposals/{proposal_id}/release": {
+      "post": {
+        "description": "Mark an APPROVED proposal released; its outcome verdict follows once the measure's window has passed.",
+        "operationId": "release_product_proposal_v1_product_proposals__proposal_id__release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,200}$",
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Release Product Proposal V1 Product Proposals  Proposal Id  Release Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Product Proposal",
+        "tags": [
+          "product"
+        ]
+      }
+    },
+    "/v1/product/signals": {
+      "get": {
+        "description": "Product discovery signals over the window, each grouped by a stable key with counts and record ids.\nEvidence for proposals, not a verdict.",
+        "operationId": "get_product_signals_v1_product_signals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Product Signals V1 Product Signals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Product Signals",
+        "tags": [
+          "product"
         ]
       }
     },

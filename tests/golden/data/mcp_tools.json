@@ -20,6 +20,7 @@
     "create_experiment",
     "publish_experiment_result",
     "report_no_op",
+    "report_capability_gap",
     "get_intelligence_gate_value",
     "get_lever_registry",
     "get_ops_status",
@@ -3202,7 +3203,8 @@
               "CHAT_NOTE",
               "PROFILE_REVIEW",
               "PROFILE_ANSWER",
-              "PROFILE_FEEDBACK"
+              "PROFILE_FEEDBACK",
+              "PRODUCT_PROPOSAL"
             ],
             "title": "AdvisoryKind",
             "type": "string"
@@ -5048,6 +5050,67 @@
           "recorded_at"
         ],
         "title": "ChangeCard",
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Say that something was asked for (by the person, the task or the data) and alt-agi cannot do it: `what` (the missing capability, one line), `why` (what you tried and what stopped you) and the evidence_ids (ev_...) of this run's reads that show it. Recorded in the capability-gap ledger, grouped with the same gap from other runs, and read by product discovery (GET /v1/product/signals). Changes nothing else; only inside an alt-agi run; at most 10 per run.",
+      "input_schema": {
+        "properties": {
+          "evidence_ids": {
+            "description": "This run's evidence ids (ev_...) that show it",
+            "items": {
+              "maxLength": 80,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "what": {
+            "description": "The missing capability, one line",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "why": {
+            "description": "What was asked, what you tried, what stopped you",
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "why",
+          "evidence_ids"
+        ],
+        "type": "object"
+      },
+      "name": "report_capability_gap",
+      "output_schema": {
+        "properties": {
+          "gap_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer"
+          },
+          "producer_run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "key",
+          "occurrences",
+          "producer_run_id"
+        ],
+        "title": "CapabilityGapReported",
         "type": "object"
       }
     },
