@@ -224,9 +224,16 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
     # produced — job summaries for #trading, chat-action approval outcomes for #decisions.
     "run-reader": (
         (frozenset({"GET"}), re.compile(rf"/v1/agent/runs(/{_SEG})?")),
-        # one record by id — never the collection routes under the same prefix (bulk export etc.)
-        (frozenset({"GET"}), re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)[^/]+")),
-        # pots -> channels reconciliation: record the channel the bridge created for an advisory pot
+        # one record by id — never the collection routes under the same prefix (bulk export etc.), and
+        # never a pot's ProfileCheck (`profile-check-…`: book weights and rule content; spec 0008 lists
+        # the check ids, the bridge must not read the checks)
+        (
+            frozenset({"GET"}),
+            re.compile(r"/v1/intelligence/(?!(history|export|generating|skill-coverage)$)(?!profile-check-)[^/]+"),
+        ),
+        # pots -> channels reconciliation: list the pots (strategy_id, label, channel_id; spec 0008) and
+        # record the channel the bridge created for an advisory pot (spec 0004)
+        (frozenset({"GET"}), re.compile(r"/v1/profiles/reviews")),
         (frozenset({"PUT"}), re.compile(rf"/v1/profiles/{_SEG}/channel")),
     ),
 }

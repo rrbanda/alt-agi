@@ -501,8 +501,37 @@ def test_run_reader_allowlist_is_exactly_the_run_ledger_and_single_records():
         ("GET", "/v1/agent/runs"),
         ("GET", "/v1/agent/runs/{run_id}"),
         ("GET", "/v1/intelligence/{intelligence_id}"),
+        ("GET", "/v1/profiles/reviews"),  # list pots for channel reconciliation (spec 0008)
         ("PUT", "/v1/profiles/{strategy_id}/channel"),  # pots -> channels (spec 0004)
     }
+
+
+async def test_the_bridge_can_list_pots_for_channel_reconciliation(client):
+    """Spec 0008: the bridge lists the pots it may see (strategy_id, label, channel_id) and nothing
+    more — no profile, book, check or person read."""
+    for sid, env in (("ANN-SWING", "paper"), ("BOB-LIVE", "live")):
+        body = {"template": "swing_trader", "rules": [], "label": sid.title(), "environment": env}
+        r = await client.put(f"/v1/profiles/{sid}", json=body, headers=H(ADMIN_TOK))
+        assert r.status_code == 200, r.text
+    r = await client.put("/v1/profiles/ANN-SWING/channel", json={"channel_id": "abcdefghijklmnopqrstuvwxyz"},
+                         headers=H(BRIDGE_TOK))  # fmt: skip
+    assert r.status_code == 200, r.text
+    r = await client.get("/v1/profiles/reviews", headers=H(BRIDGE_TOK))
+    assert r.status_code == 200, r.text
+    pots = {p["strategy_id"]: p for p in r.json()["pots"]}
+    assert set(pots) == {"ANN-SWING"}  # the paper-only bridge token never sees the live pot
+    assert pots["ANN-SWING"]["label"] == "Ann-Swing"
+    assert pots["ANN-SWING"]["channel_id"] == "abcdefghijklmnopqrstuvwxyz"
+    for path in ("/v1/profiles", "/v1/profiles/ANN-SWING", "/v1/persons/me", "/v1/profiles/templates"):
+        assert _forbidden_role(await client.get(path, headers=H(BRIDGE_TOK))), path
+    # the list names each day's check id, but the checks themselves (book weights, rule content) stay
+    # closed to the bridge, while other single records remain readable as before
+    from alt_agi.api.auth import role_allows
+    reader = frozenset({"run-reader"})
+    for check_id in ("profile-check-ANN-SWING-2026-12-18", "profile-check-ANN-SWING-2026-12-18-r1766070000"):
+        assert not role_allows(reader, "GET", f"/v1/intelligence/{check_id}")
+        assert _forbidden_role(await client.get(f"/v1/intelligence/{check_id}", headers=H(BRIDGE_TOK)))
+    assert role_allows(reader, "GET", "/v1/intelligence/cop-answer-1")
 
 
 async def test_run_reader_reads_runs_and_nothing_else(client):
