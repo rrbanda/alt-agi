@@ -398,8 +398,9 @@ async def recheck_after_change(
     profile, overtaken results dropped as ``superseded``), its evaluation bounded by ``timeout_seconds``
     (the fact fetches are network calls; waiting for the pot's lock is not bounded), and return (the
     check before, the check now) as the change card shows them. Never raises an error: a failed or
-    timed-out re-check is a status on the card (``failed`` / ``timeout``; a timed-out one may still
-    have stored its result); the change itself was recorded before this runs. A cancellation
+    timed-out re-check is a status on the card (``failed`` / ``timeout``; a timed-out one stored
+    nothing, since publishing comes after the bounded evaluation); the change itself was recorded
+    before this runs. A cancellation
     propagates."""
     day = _today()
     limit = RECHECK_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds

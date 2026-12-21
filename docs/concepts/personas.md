@@ -164,8 +164,8 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
   every rule that is not ok), e.g. "Realized P&L -600.00 is past the 500.00 daily loss limit." The
   stored card keeps `pending` (the change ledger has no card update); the result is the pot's
   ProfileCheck for the session. A failed or timed-out re-check (`status: failed | timeout`) never
-  fails the change; a timed-out one may still have stored its result, so the session's ProfileCheck
-  is the truth, and an earlier check that could not be read shows as `unknown`. The 20 s bounds the
+  fails the change and stores nothing (publishing comes after the bounded evaluation); the session's
+  ProfileCheck is the truth, and an earlier check that could not be read shows as `unknown`. The 20 s bounds the
   evaluation only, not the wait for the pot's lock.
 - **One check of a pot at a time.** Every path that publishes a pot's check — the 08:45 pre-open job,
   the 16:05 job, the admin `POST /v1/profiles/{id}/check` and the event re-check — takes the pot's
