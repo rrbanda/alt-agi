@@ -62,6 +62,10 @@ class DecisionCheck(BaseModel):
     data_gaps: list[str]
     reason_missing: bool
     needs_quantity: bool = Field(description="True when concentration could not be checked without a quantity")
+    on_attention_list: bool | None = Field(
+        default=None,
+        description="On today's premarket gap scan (unusual-volume movers); None when no scan was stored",
+    )
     your_plan: ProfilePlan | None = Field(
         default=None, description="Shown when the trade reduces risk: the person's plan in their own words"
     )

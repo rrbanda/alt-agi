@@ -215,3 +215,31 @@ def _disposition_numbers(counts: dict[str, int]) -> dict[str, Any]:
         # > 1: gains were realized more readily than losses (the disposition effect); a number, not a verdict
         "pgr_to_plr": format((pgr / plr).quantize(q), "f") if pgr is not None and plr else None,
     }
+
+
+def _on_list(fill: BookFill, lists: dict[date, set[str] | None]) -> bool:
+    return fill.symbol in (lists.get(fill.filled_at.date()) or set())
+
+
+def _trip_split(trips: list[Trip], flagged: set[tuple[str, date]]) -> tuple[list[Trip], list[Trip]]:
+    longs = [t for t in trips if t.side == "long"]
+    return [t for t in longs if (t.symbol, t.opened) in flagged], [
+        t for t in longs if (t.symbol, t.opened) not in flagged
+    ]
+
+
+def attention_buys(trips: list[Trip], fills: list[BookFill], lists: dict[date, set[str] | None]) -> dict[str, Any]:
+    """Buys made on a day the symbol was on that session's attention list, and how their closed trips did
+    versus the other buys' (days with no stored list are counted, not guessed)."""
+    buys = [f for f in fills if f.contract is None and f.side == "buy"]
+    flagged = {(f.symbol, f.filled_at.date()) for f in buys if _on_list(f, lists)}
+    hot, rest = _trip_split(trips, flagged)
+    return {
+        "buys": len(buys),
+        "attention_buys": len(flagged),
+        "buys_without_a_stored_list": sum(1 for f in buys if lists.get(f.filled_at.date()) is None),
+        "attention_trips": len(hot),
+        "attention_trips_pnl": _money(sum((t.pnl for t in hot), Decimal(0))),
+        "other_trips": len(rest),
+        "other_trips_pnl": _money(sum((t.pnl for t in rest), Decimal(0))),
+    }
