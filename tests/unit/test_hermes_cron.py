@@ -333,8 +333,9 @@ def test_per_pot_jobs_follow_the_pots():
     assert {ann.name, bob.name} <= {j.name for j in plan_.jobs}
     # --prune DISABLES (never deletes) a deleted pot's jobs; skipped pots keep theirs
     cy = hc.Pot("cy-new")
+    planned_ann = next(j for j in plan_.jobs if j.name == ann.name)  # one slot later: a review is kept
     coach_live = [
-        {**ann.body(), "id": "k1", "schedule_display": ann.schedule, "enabled": True},
+        {**planned_ann.body(), "id": "k1", "schedule_display": planned_ann.schedule, "enabled": True},
         {"id": "k2", "name": "altagi-pot-deleted-0a1b2c3d", "enabled": True},
         {"id": "k3", "name": cy.job_name, "enabled": True},
         {"id": "k4", "name": cy.retry_name, "enabled": True},
@@ -438,19 +439,52 @@ def test_a_role_sync_that_cannot_read_every_profile_writes_nothing():
 
 def test_the_single_profile_pot_review_stays_until_every_pot_has_a_job():
     """Switching to role mode before pot channels exist (spec 0004) must not stop pot reviews."""
-    waiting = hc.role_plan([hc.Pot("ann-swing", "a" * 26), hc.Pot("cy-new")], CHANNELS)
-    kept = next(j for j in waiting.jobs if j.name == "altagi-pot-reviews")
+    pots = [
+        hc.Pot("ann-swing", "a" * 26),
+        hc.Pot("cy-new"),  # no channel yet
+        hc.Pot("dee.new", None, "no channel recorded for this pot yet"),
+        hc.Pot("bad id; drop", None, "invalid strategy_id"),  # never put in a prompt
+    ]
+    waiting = hc.role_plan(pots, CHANNELS)
+    by_name = {j.name: j for j in waiting.jobs}
+    kept, kept_retry = by_name["altagi-pot-reviews"], by_name["altagi-pot-reviews-retry"]
     original = next(j for j in hc.load_jobs() if j.name == "altagi-pot-reviews")
-    assert kept == original and waiting.kept == ["altagi-pot-reviews"]  # exactly as in single-profile mode
+    assert waiting.kept == ["altagi-pot-reviews", "altagi-pot-reviews-retry"]
+    # (a) same place as before, but only for the pots without a job of their own (ids, never labels)
+    assert kept.profile is None and kept.deliver == original.deliver and kept.schedule == original.schedule
+    for job in (kept, kept_retry):
+        assert "ONLY these pots" in job.prompt and "`cy-new`, `dee.new`" in job.prompt
+        assert "ann-swing" not in job.prompt and "bad id" not in job.prompt
+    assert "[SILENT]" in kept.prompt and "heartbeat_due` is true" in kept.prompt
+    assert "never repeat the weekly" in kept_retry.prompt and "report_no_op" in kept_retry.prompt
+    # (b) the same +1/+2/+3 h retries
+    assert kept_retry.schedule == "5 19,20,21 * * 1-5"
+    # (c) the per-pot slots start one stagger later and never share the kept job's minute
+    ann = by_name[hc.Pot("ann-swing").job_name]
+    assert ann.schedule == "13 18 * * 1-5" and by_name[hc.Pot("ann-swing").retry_name].schedule == "13 19,20,21 * * 1-5"
+    kept_minutes = {kept.schedule.split()[0]}
+    assert all(j.schedule.split()[0] not in kept_minutes for j in waiting.jobs if j.profile == "coach")
+
     live = {None: [{**original.body(), "id": "r1", "schedule_display": original.schedule, "enabled": True}]}
     actions = hc.sync_roles("http://h", _gateway(live, []), waiting, prune=True, apply=False)
     assert not any(ref == "r1" for _, a, ref, _ in actions if a == "disable")
     assert (None, "keep", "altagi-pot-reviews") in {(p, a, r) for p, a, r, _ in actions}
-    # every pot has its job: the single-profile pot review goes (disabled by --prune)
+    # every pot has its job: the kept review and its retry go (disabled by --prune), pots start at 18:05
     ready = hc.role_plan([hc.Pot("ann-swing", "a" * 26)], CHANNELS)
-    assert "altagi-pot-reviews" not in {j.name for j in ready.jobs} and ready.kept == []
+    names = {j.name for j in ready.jobs}
+    assert "altagi-pot-reviews" not in names and "altagi-pot-reviews-retry" not in names and ready.kept == []
+    assert next(j for j in ready.jobs if j.name == hc.Pot("ann-swing").job_name).schedule == "5 18 * * 1-5"
+    live[None].append({"id": "r2", "name": "altagi-pot-reviews-retry", "enabled": True})
     actions = hc.sync_roles("http://h", _gateway(live, []), ready, prune=True, apply=False)
-    assert (None, "disable", "r1") in {(p, a, r) for p, a, r, _ in actions}
+    assert {(None, "disable", "r1"), (None, "disable", "r2")} <= {(p, a, r) for p, a, r, _ in actions}
+
+
+def test_pots_unreadable_says_what_failed_and_that_nothing_changed():
+    err = hc.PotsUnreadable("http://alt-agi/v1/profiles/reviews", ConnectionError("refused"))
+    text = str(err)
+    assert isinstance(err, hc.JobFileError)
+    assert "http://alt-agi/v1/profiles/reviews" in text and "ConnectionError: refused" in text
+    assert "nothing was changed" in text and hc.POTS_TOKEN_ENV in text
 
 
 def test_pot_fires_never_cross_midnight_and_slugs_are_clean():

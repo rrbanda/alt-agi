@@ -248,6 +248,38 @@ POT_RETRY_PROMPT = (
     "If you published nothing (a run that ended with report_no_op published nothing), reply exactly "
     "[SILENT]."
 )
+# The single-profile pot review, kept in role mode for exactly the pots without a job of their own
+# (no channel recorded yet): their strategy_ids are listed, never a label.
+_KEPT_STEPS = (
+    "Call get_pot_reviews() and consider ONLY these pots (they have no job of their own yet): {ids}; "
+    "ignore every other pot. One at a time, for each listed strategy_id in `due`: "
+    'begin_run(skill="profile-review", subject=<that strategy_id>, label="{name}"), follow the '
+    "`profile-review` procedure and the `altagi-context` rules, then end_run. If `feedback_due` is "
+    'true, for each listed pot: begin_run(skill="profile-feedback", subject=<its strategy_id>, '
+    'label="{name}"), follow the `profile-feedback` procedure, then end_run. If begin_run refuses '
+    "(duplicate = already done, busy, no stored check), go to the next. "
+)
+KEPT_PROMPT = (
+    "Quiet daily review of advisory pots for today's US/Eastern session. "
+    + _KEPT_STEPS
+    + "Your final reply is posted to the team channel; write only: if `heartbeat_due` is true, first "
+    "one line from the listed pots' days in get_pot_reviews(window_days=5) — `week: <pots> pots, "
+    "<checks> checks, <clean> clean, <breach> breaches, <reviews> reviews` — and for each listed pot in "
+    "`reconfirm` one line — `<strategy_id>: rules last confirmed <rules_confirmed_on or never> — still "
+    'as written? Reply "still good" or tell me what changed`; then for each run that published a '
+    "record: `<strategy_id>`: a one-sentence verdict, at most 2 lines of key numbers copied from the "
+    "record you published, and `run <run_id>`. If you published nothing and `heartbeat_due` is false, "
+    "reply exactly [SILENT]."
+)
+KEPT_RETRY_PROMPT = (
+    "Retry of the quiet daily pot review for today's US/Eastern session (an earlier attempt may have "
+    "found alt-agi busy). "
+    + _KEPT_STEPS
+    + "Your final reply is posted to the team channel; never repeat the weekly or re-confirmation "
+    "lines. For each run that published a record: `<strategy_id>`: a one-sentence verdict, at most 2 "
+    "lines of key numbers copied from the record you published, and `run <run_id>`. If you published "
+    "nothing (a run that ended with report_no_op published nothing), reply exactly [SILENT]."
+)
 
 
 class UnresolvedPlaceholder(JobFileError):
@@ -370,22 +402,17 @@ def workspace_deliver(role: office.OfficeRole, env: Mapping[str, str]) -> str:
 
 
 def role_jobs(
-    roles: dict[str, office.OfficeRole],
-    desired: list[DesiredJob],
-    env: Mapping[str, str],
-    *,
-    keep_replaced: bool = False,
+    roles: dict[str, office.OfficeRole], desired: list[DesiredJob], env: Mapping[str, str]
 ) -> list[DesiredJob]:
     """The job file in role mode: each job in its role's profile (event-only ones in the default
-    profile), delivered to the role's workspace. Jobs a role's pot_jobs replace are dropped — or,
-    with ``keep_replaced`` (some pot has no job yet), kept exactly as in single-profile mode."""
+    profile), delivered to the role's workspace. Jobs a role's pot_jobs replace are dropped (see
+    :func:`kept_pot_review` for the pots that have no job of their own yet)."""
     replaced = {r.pot_jobs.replaces for r in roles.values() if r.pot_jobs and r.pot_jobs.replaces}
-    kept = [job for job in desired if job.name in replaced] if keep_replaced else []
     owned = [(job, office.role_of_job(roles, job.name)) for job in desired if job.name not in replaced]
     missing = sorted({role.workspace for _, role in owned if not env.get(role.workspace_env)})
     if missing:
         raise UnresolvedPlaceholder(WORKSPACES, missing)
-    return kept + [
+    return [
         replace(job, profile=None if job.event_only else role.name, deliver=workspace_deliver(role, env))
         for job, role in owned
     ]
@@ -407,12 +434,17 @@ def _at(time: str, offsets: list[int], days: str) -> str | None:
 
 
 def pot_jobs(
-    coach: office.OfficeRole, pots: list[Pot], *, tz: str = "America/New_York", instance: Instance = TRADING
+    coach: office.OfficeRole,
+    pots: list[Pot],
+    *,
+    tz: str = "America/New_York",
+    instance: Instance = TRADING,
+    first_slot: int = 0,
 ) -> tuple[list[DesiredJob], list[Pot]]:
-    """Per pot with a channel: its job (staggered from @coach's slot) and its retry job, firing again
-    ``retry_after_minutes`` later — alt-agi keeps one active run, so a pot refused `busy` is redone
-    that evening, and a finished one is refused `duplicate` / no longer `due`. Returns (jobs, pots
-    skipped with their ``problem``)."""
+    """Per pot with a channel: its job (staggered from @coach's slot, starting at stagger slot
+    ``first_slot``) and its retry job, firing again ``retry_after_minutes`` later — alt-agi keeps one
+    active run, so a pot refused `busy` is redone that evening, and a finished one is refused
+    `duplicate` / no longer `due`. Returns (jobs, pots skipped with their ``problem``)."""
     spec = coach.pot_jobs
     if spec is None:
         return [], []
@@ -421,7 +453,7 @@ def pot_jobs(
     checked = [p if p.problem else _pot({"strategy_id": p.strategy_id, "channel_id": p.channel_id}) for p in pots]
     skipped = [p for p in checked if p.problem]
     for index, pot in enumerate(sorted((p for p in checked if not p.problem), key=lambda p: p.strategy_id)):
-        offset = index * spec.stagger_minutes
+        offset = (first_slot + index) * spec.stagger_minutes
         if _at(spec.time, [offset], spec.days) is None:
             skipped.append(replace(pot, problem="no slot before midnight ET (too many pots for the stagger)"))
             continue
@@ -457,14 +489,52 @@ def role_plan(pots: list[Pot], env: Mapping[str, str] | None = None, *, instance
     roles = office.load_roles(jobs=[j.name for j in desired])
     coach = next((r for r in roles.values() if r.pot_jobs), None)
     tz = desired[0].timezone if desired else "America/New_York"
-    extra, skipped = pot_jobs(coach, pots, tz=tz, instance=instance) if coach else ([], [])
-    # Until every pot has its own job (a channel recorded, spec 0004), the single-profile pot review
-    # stays as it is: it covers every due pot, so switching early never stops reviews / feedback.
-    legacy = coach.pot_jobs.replaces if coach and coach.pot_jobs and skipped else None
-    jobs = role_jobs(roles, desired, env, keep_replaced=legacy is not None)
+    jobs = role_jobs(roles, desired, env)
+    extra, skipped, kept = _pot_side(coach, pots, tz, instance) if coach else ([], [], [])
     # the single-profile named profiles are visited too, so --prune disables what moved out of them
     profiles: list[str | None] = [None, *roles, *instance.named_profiles]
-    return RolePlan(jobs + extra, skipped, profiles, instance, [legacy] if legacy else [])
+    return RolePlan(jobs + extra + kept, skipped, profiles, instance, [j.name for j in kept])
+
+
+def _pot_side(
+    coach: office.OfficeRole, pots: list[Pot], tz: str, instance: Instance
+) -> tuple[list[DesiredJob], list[Pot], list[DesiredJob]]:
+    """(per-pot jobs, skipped pots, kept jobs). Until every pot has its own job (a channel recorded,
+    spec 0004), the single-profile pot review is kept — for exactly the pots without one, at @coach's
+    slot with the same retries — and the per-pot jobs start one stagger slot later, never with it."""
+    jobs, skipped = pot_jobs(coach, pots, tz=tz, instance=instance)
+    if not _waiting(skipped):
+        return jobs, skipped, []
+    jobs, skipped = pot_jobs(coach, pots, tz=tz, instance=instance, first_slot=1)
+    return jobs, skipped, kept_pot_review(coach, _waiting(skipped), tz=tz, instance=instance)
+
+
+def _waiting(skipped: list[Pot]) -> list[str]:
+    """strategy_ids of skipped pots the kept review can still serve (a valid id: never a label)."""
+    return sorted({p.strategy_id for p in skipped if _STRATEGY_ID.match(p.strategy_id)})
+
+
+def kept_pot_review(
+    coach: office.OfficeRole, strategy_ids: list[str], *, tz: str = "America/New_York", instance: Instance = TRADING
+) -> list[DesiredJob]:
+    """The single-profile pot review kept while some pots have no job of its own: same name and
+    place (default profile, the account home channel), restricted to those ``strategy_ids``, at
+    @coach's slot, plus its retry job (+``retry_after_minutes``, never past midnight)."""
+    spec = coach.pot_jobs
+    if spec is None or not spec.replaces or not strategy_ids:
+        return []
+    skills = tuple((*spec.skills, instance.shared_skill) if instance.shared_skill else spec.skills)
+    ids = ", ".join(f"`{s}`" for s in strategy_ids)
+    out = []
+    for name, template, offsets in (
+        (spec.replaces, KEPT_PROMPT, [0]),
+        (spec.replaces + "-retry", KEPT_RETRY_PROMPT, list(spec.retry_after_minutes)),
+    ):
+        schedule = _at(spec.time, offsets, spec.days)
+        if schedule is not None:
+            prompt = template.format(ids=ids, name=name)
+            out.append(DesiredJob(name, schedule, skills, prompt, tz, False, None, ACCOUNT_DELIVER))
+    return out
 
 
 def _differs(job: DesiredJob, live: dict[str, Any]) -> dict[str, Any]:

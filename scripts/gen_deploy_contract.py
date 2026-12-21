@@ -244,8 +244,9 @@ def hermes_roles() -> dict[str, Any]:
             "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
             "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile "
             "= no write) and creates before it disables; mount the role profiles first. "
-            "altagi-pot-reviews is kept as is while any pot has no job of its own (no channel_id "
-            "recorded yet, spec 0004); per-pot fires never cross midnight ET",
+            "altagi-pot-reviews (+ altagi-pot-reviews-retry) is kept, for only the pots without a job of "
+            "their own (no channel_id recorded yet, spec 0004), in the first stagger slot; per-pot jobs "
+            "start one slot later; no fire crosses midnight ET",
         },
     }
 

@@ -83,11 +83,19 @@ Without `--roles`, the sync behaves exactly as before (single profile). With `--
 - A pot with no recorded channel, an invalid strategy_id or an invalid channel id is reported as
   `skip` (with the reason) and keeps any job it already has. One bad pot never fails the sync. The
   pot's free-text label never enters a job prompt.
-- While any pot has no job of its own, the single-profile `altagi-pot-reviews` job is **kept exactly
-  as it is** and reported as `keep`. That happens when no `channel_id` is recorded yet (spec 0004
-  adds it to `GET /v1/profiles/reviews`) or the pot was skipped. That job covers every due pot, so
-  switching to role mode early never stops reviews or monthly feedback. Pots that already have a
-  job may then also be reached by it; `begin_run` refuses the second run as `duplicate`.
+- While any pot has no job of its own, the single-profile `altagi-pot-reviews` job is **kept**
+  (reported as `keep`). That happens when no `channel_id` is recorded yet (spec 0004 adds it to
+  `GET /v1/profiles/reviews`) or the pot was skipped. The kept job:
+  - stays in the default profile and posts to the account home channel, as before;
+  - covers **only** the pots without a job, named by strategy_id in its prompt, never by label;
+  - fires at @coach's slot, with the same retry job (`altagi-pot-reviews-retry`, +1/+2/+3 h,
+    midnight-capped);
+  - takes the first stagger slot. The per-pot jobs then start one slot later and never fire in the
+    same minute. Switching to role mode early therefore never stops a pot's review or monthly
+    feedback.
+
+  Once every pot has its job, `--prune` disables both kept jobs, and the per-pot jobs start at
+  @coach's slot.
 - Fires never cross midnight ET: they would land on the next weekday's session, and Friday's would
   never run. Retries that would are dropped, and a pot whose own slot would is skipped (`no slot
   before midnight ET`).
