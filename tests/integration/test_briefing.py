@@ -241,6 +241,25 @@ async def test_feedback_is_owed_only_from_the_pot_s_creation(client, db):  # noq
     assert feedback == [d.isoformat() for d in firsts[1:]]  # every month since it exists, none before
 
 
+async def test_a_pot_created_after_its_job_fired_owes_no_feedback_that_day(client, db):  # noqa: F811
+    """#125: created on the month's first session after its slot fired (19:00 ET) — no run can serve that
+    day, so nothing is owed (it was reported missed); created that morning, it is owed."""
+    from alt_agi.api.briefing import office_schedule
+    from alt_agi.services.deliverables import deliverables, trading_days
+
+    await _pot(client)
+    first = _month_firsts(trading_days(SESSION, 30))[-1]
+    admin = Principal("operator", frozenset({"admin"}))
+    late = datetime(first.year, first.month, first.day, 23, 0, tzinfo=ET)
+    for hour, owed in ((19, 0), (8, 1)):
+        born = datetime(first.year, first.month, first.day, hour, 0, tzinfo=ET)
+        db = get_duck()
+        await db.run_async(lambda b=born: db._db.execute(
+            "UPDATE persona_profiles SET recorded_at=? WHERE strategy_id=?", [b, SID]))  # fmt: skip
+        rows = await deliverables(office_schedule(), admin, [first], now=late)
+        assert len([r for r in rows if r["skill"] == "profile-feedback"]) == owed, hour
+
+
 async def test_an_old_pot_owes_feedback_before_that_day_s_check_is_stored(client, db):  # noqa: F811
     from alt_agi.api.briefing import office_schedule
     from alt_agi.services.deliverables import deliverables, trading_days
