@@ -5,6 +5,10 @@ environment), fetch the public facts its rules need (``services.profile_facts``)
 (``analytics.profile_check``) and publish one ``ProfileCheck`` intelligence record as the
 deterministic producer. A re-run on the same day with changed inputs supersedes the earlier
 record. ALT-ORB-01 (the gate) is never checked here. Nothing here submits an order.
+
+When (the template's cadence, ``contracts.profile.Cadence``): 16:05 ET for every pot; 08:45 ET the
+pre-open check for pots whose cadence has one (intraday templates); and right after a holdings or idea
+change for pots whose cadence re-checks on events (``recheck_after_change``, shown on the change card).
 """
 
 from __future__ import annotations
@@ -12,14 +16,14 @@ from __future__ import annotations
 import logging
 import time
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
 from alt_agi.analytics.profile_check import CheckInputs, evaluate
 from alt_agi.contracts.book import EquityBook
 from alt_agi.contracts.journal import ProfileIdea
-from alt_agi.contracts.profile import PersonaProfile
+from alt_agi.contracts.profile import PersonaProfile, cadence_for
 from alt_agi.market_calendar import session_date_et
 from alt_agi.services.intelligence.publish import PublishIntelligence, publish_intelligence
 from alt_agi.services.principals import Principal
@@ -36,6 +40,9 @@ logger = logging.getLogger(__name__)
 CHECK_SKILL = "profile-check"
 CHECK_TYPE = "ProfileCheck"
 _SOURCE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
+# When a check runs: the 08:45 ET pre-open check, a re-check after a pot change, the 16:05 ET check.
+CheckPhase = Literal["pre_open", "event", "post_close"]
+_PHASE_LABEL = {"pre_open": "pre-open", "event": "re-check after a change", "post_close": "post-close"}
 
 
 def _principal() -> Principal | None:
@@ -99,15 +106,19 @@ async def latest_check(strategy_id: str, environment: str, on: date) -> dict[str
     return rows[0] if rows else None
 
 
-def _body(profile: PersonaProfile, on: date, typed: dict[str, Any], inputs: list[str]) -> dict[str, Any]:
+def _body(
+    profile: PersonaProfile, on: date, typed: dict[str, Any], inputs: list[str], phase: CheckPhase = "post_close"
+) -> dict[str, Any]:
     now = datetime.now(UTC)
     c = typed["counts"]
-    summary = f"{profile.persona} ({profile.strategy_id}) {on.isoformat()}: " + (
+    when = "" if phase == "post_close" else f" {_PHASE_LABEL[phase]}"
+    summary = f"{profile.persona} ({profile.strategy_id}) {on.isoformat()}{when}: " + (
         "clean." if typed["clean"] else f"{c['breach']} breach, {c['attention']} attention, {c['unknown']} unknown."
     )
+    run = "profile-check" if phase == "post_close" else f"profile-check-{phase.replace('_', '-')}"
     return {
         "intelligence_id": f"profile-check-{profile.strategy_id}-{on.isoformat()}",
-        "producer_run_id": f"profile-check-{on.isoformat()}",
+        "producer_run_id": f"{run}-{on.isoformat()}",
         "skill_name": CHECK_SKILL,
         "skill_version": "2.0.0",
         "model_id": "deterministic",
@@ -147,12 +158,18 @@ async def _publish(body: dict[str, Any], principal: Principal) -> str:
             date.fromisoformat(body["context"]["session_date"]),
         )
         prior = current["intelligence_id"] if current else first
-        body = {**body, "intelligence_id": f"{first}-r{int(time.time())}", "supersedes_id": prior}
+        # nanoseconds: a re-check after a pot change can follow another check within the same second
+        body = {**body, "intelligence_id": f"{first}-r{time.time_ns()}", "supersedes_id": prior}
         return (await publish_intelligence(PublishIntelligence(body=body, principal=principal))).intelligence_id
 
 
 async def check_profile(
-    profile: PersonaProfile, on: date, *, providers: FactProviders | None = None, publish: bool = True
+    profile: PersonaProfile,
+    on: date,
+    *,
+    providers: FactProviders | None = None,
+    publish: bool = True,
+    phase: CheckPhase = "post_close",
 ) -> dict[str, Any]:
     """Evaluate (and publish) one advisory profile's check for session ``on``."""
     if profile.decision_right != "advise":
@@ -172,13 +189,15 @@ async def check_profile(
     principal = _principal()
     if principal is None:
         return {"strategy_id": profile.strategy_id, "published": False, "reason": "no_deterministic_producer"}
-    record_id = await _publish(_body(profile, on, typed, book_ids + idea_ids), principal)
+    record_id = await _publish(_body(profile, on, typed, book_ids + idea_ids, phase), principal)
     return {
         "strategy_id": profile.strategy_id,
         "published": True,
         "intelligence_id": record_id,
+        "phase": phase,
         "clean": typed["clean"],
         "counts": typed["counts"],
+        "flags": [r for r in typed["results"] if r["status"] != "ok"],
     }
 
 
@@ -189,15 +208,56 @@ async def check_strategy(strategy_id: str, on: date | None = None, **kw: Any) ->
     return await check_profile(profile, on or date.fromisoformat(session_date_et()), **kw)
 
 
-async def publish_due_checks(on: date | None = None) -> list[dict[str, Any]]:
-    """The 16:05 ET job: every advisory profile; household profiles last (they read members)."""
-    day = on or date.fromisoformat(session_date_et())
-    profiles = sorted(await advisory_profiles(), key=lambda p: p.rule("household") is not None)
+async def _run_checks(profiles: list[PersonaProfile], day: date, phase: CheckPhase) -> list[dict[str, Any]]:
+    """Household profiles last (they read members)."""
     results = []
-    for profile in profiles:
+    for profile in sorted(profiles, key=lambda p: p.rule("household") is not None):
         try:
-            results.append(await check_profile(profile, day))
+            results.append(await check_profile(profile, day, phase=phase))
         except Exception:  # one profile's failure must not stop the others (logged with the traceback)
             logger.exception("profile check %s failed", profile.strategy_id)
             results.append({"strategy_id": profile.strategy_id, "published": False, "reason": "error"})
     return results
+
+
+async def publish_due_checks(on: date | None = None) -> list[dict[str, Any]]:
+    """The 16:05 ET job: every advisory profile."""
+    day = on or date.fromisoformat(session_date_et())
+    return await _run_checks(await advisory_profiles(), day, "post_close")
+
+
+async def publish_pre_open_checks(on: date | None = None) -> list[dict[str, Any]]:
+    """The 08:45 ET job: the pre-open check of every advisory profile whose cadence has one (the
+    intraday templates). The 16:05 ET check supersedes it later the same day."""
+    day = on or date.fromisoformat(session_date_et())
+    profiles = [p for p in await advisory_profiles() if cadence_for(p).pre_open]
+    return await _run_checks(profiles, day, "pre_open")
+
+
+def _card_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A stored check as a change card shows it."""
+    if row is None:
+        return None
+    typed = row.get("typed_output") or {}
+    flags = [r for r in typed.get("results") or [] if r.get("status") != "ok"]
+    return {"check_id": row.get("intelligence_id"), "clean": typed.get("clean"), "counts": typed.get("counts"),
+            "flags": flags}  # fmt: skip
+
+
+async def recheck_after_change(profile: PersonaProfile) -> tuple[dict[str, Any] | None, dict[str, Any]] | None:
+    """After a holdings or idea change on a pot whose cadence re-checks on events: run its check again
+    for today's session and return (the check before, the check now) as the change card shows them.
+    ``None`` when the cadence has no event re-check. A failed re-check never fails the change."""
+    if not cadence_for(profile).event_recheck or profile.decision_right != "advise":
+        return None
+    day = date.fromisoformat(session_date_et())
+    before = _card_view(await latest_check(profile.strategy_id, profile.environment, day))
+    try:
+        out = await check_profile(profile, day, phase="event")
+    except Exception:  # the change is already stored; the card says the re-check did not run
+        logger.exception("event re-check %s failed", profile.strategy_id)
+        return before, {"check_id": None, "clean": None, "error": "re-check failed"}
+    if not out.get("published"):
+        return before, {"check_id": None, "clean": None, "error": str(out.get("reason"))}
+    now = {k: out[k] for k in ("clean", "counts", "flags")}
+    return before, {"check_id": out["intelligence_id"], **now}

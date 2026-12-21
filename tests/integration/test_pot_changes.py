@@ -6,11 +6,13 @@ nobody writes a pot they do not own (or ALT-ORB-01)."""
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
 from alt_agi.agent_tier import service
 from alt_agi.config import settings
+from alt_agi.services import profile_facts
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
@@ -32,6 +34,24 @@ POT = "RAGHU-SWING"
 DAY = "2026-12-15"
 ME = {"person_id": "raghu", "display_name": "Raghu", "principals": ["hermes-chat", "alt-ui"], "strategies": []}
 MAX_WEIGHT = {"kind": "max_weight", "max_pct": "30"}
+_REAL_PROVIDERS = profile_facts.FactProviders
+
+
+def _offline_providers() -> profile_facts.FactProviders:
+    async def closes(symbols: list[str], days: int, on: Any) -> dict[str, Any]:
+        return {"symbols": {s: {"available": False} for s in symbols}}
+
+    async def filings(symbol: str) -> dict[str, Any]:
+        return {"available": True, "filings": []}
+
+    return _REAL_PROVIDERS(
+        closes=closes,
+        filings=filings,
+        earnings=lambda s: {"available": True, "dates": []},
+        dividends=lambda s: {"available": True, "dividends": []},
+        halts=lambda: {"available": True, "halts": []},
+        macro=lambda: [{"available": True, "events": []}],
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +66,8 @@ def chat_on(monkeypatch, auth_on):  # noqa: F811
     monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes,hermes-chat")
     monkeypatch.setattr(settings, "AGENT_CHAT_PRINCIPALS", "hermes-chat")
     monkeypatch.setattr(settings, "COPILOT_PRINCIPALS", "alt-ui,other-ui")
+    # a trading pot's change re-checks it (spec 0004): recorded provider answers, no network
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline_providers)
     service.state().chat = None
     yield
     service.state().chat = None

@@ -150,6 +150,7 @@ def test_build_scheduler_registers_the_enabled_jobs(monkeypatch):
     monkeypatch.setattr(settings, "PIPELINE_ENABLED", False)
     assert build_scheduler(lambda: None, file_db=False).job_names == [
         "ops.freshness_monitor",
+        "profile.pre_open_checks",
         "profile.checks",
         *agent,
     ]
@@ -160,6 +161,7 @@ def test_build_scheduler_registers_the_enabled_jobs(monkeypatch):
         "backup",
         "purge",
         "ops.freshness_monitor",
+        "profile.pre_open_checks",
         "profile.checks",
         "pipeline.poll",
         *agent,
