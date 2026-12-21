@@ -977,7 +977,11 @@
           "CHANNEL_CHIEF"
         ],
         "chat": "none",
-        "jobs": [],
+        "jobs": [
+          "altagi-chief-brief",
+          "altagi-chief-wrap",
+          "altagi-staff-review"
+        ],
         "pot_jobs": false
       },
       "pm": {
@@ -1045,7 +1049,9 @@
           "CHANNEL_PRODUCT"
         ],
         "chat": "none",
-        "jobs": [],
+        "jobs": [
+          "altagi-product-discovery"
+        ],
         "pot_jobs": false
       }
     },

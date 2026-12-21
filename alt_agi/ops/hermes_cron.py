@@ -26,6 +26,19 @@ fails the sync before any write. @coach's single pot-review job is replaced by o
 that evening (alt-agi keeps one active run); ``--prune`` disables the jobs of deleted pots and the
 single-profile jobs the role profiles took over (never deletes: a bad sync is undone by the next). Without
 ``--roles`` the single-profile behaviour is unchanged until the deploy switches.
+
+**Office jobs** (spec 0007):
+
+* @chief's jobs (``altagi-chief-brief``, ``altagi-chief-wrap``, ``altagi-staff-review``) carry their own
+  prompt with ``begin_run(skill=..., subject=...)``. They run in role mode only: a sync without
+  ``--roles`` leaves them out, because the default profile's ``hermes`` token cannot begin an office
+  skill (alt-agi refuses it to anyone but a chief principal).
+* @coach's pre-open jobs: one ``altagi-preopen-<slug>-<hash>`` job (+ ``-retry``) per pot with a
+  recorded channel whose template cadence has a pre-open check (``pots[].cadence.pre_open`` — never the
+  calendar-dependent ``due_by_cadence``, so a weekend sync plans the same jobs). The retries are minutes
+  after the pot's slot (one ``M1,M2 H`` expression); fires at or after the absolute deadline are dropped,
+  and a pot whose first fire would already be there is skipped and reported. ``--prune`` keeps the
+  pre-open jobs of a skipped pot.
 """
 
 from __future__ import annotations
@@ -34,7 +47,7 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -210,6 +223,7 @@ def load_jobs(path: Path | None = None, *, instance: Instance = TRADING) -> list
 # ── role mode: jobs by role, per-pot jobs ────────────────────────────────────
 
 POT_JOB_PREFIX = "altagi-pot-"
+PRE_OPEN_JOB_PREFIX = "altagi-preopen-"
 WORKSPACES = "roles.yaml workspaces"
 # A read token for GET /v1/profiles/reviews (the pots and their channel ids) in role mode.
 POTS_TOKEN_ENV = "ALT_AGI_CRON_SYNC_TOKEN"
@@ -247,6 +261,23 @@ POT_RETRY_PROMPT = (
     "verdict, at most 2 lines of key numbers copied from the record you published, and `run <run_id>`. "
     "If you published nothing (a run that ended with report_no_op published nothing), reply exactly "
     "[SILENT]."
+)
+# The pre-open voice of a pot whose cadence has a pre-open check (spec 0007): a run only when the
+# session's pre-open check is not clean; a clean check is a justified no-op and the reply stays silent.
+_PRE_OPEN_STEPS = (
+    'begin_run(skill="pot-preopen", subject="{strategy_id}", label="{name}"); if begin_run refuses (no '
+    "stored pre-open check yet, duplicate = already done, busy, not a trading day), reply exactly [SILENT] "
+    "and stop. Follow the `pot-preopen` procedure and the `altagi-context` rules, then end_run. Your final "
+    "reply is posted to this pot's own channel; write only: a one-sentence verdict, at most 2 lines of key "
+    "numbers copied from the record you published, and `run <run_id>`. If you published nothing (a run "
+    "that ended with report_no_op published nothing), reply exactly [SILENT]."
+)
+PRE_OPEN_PROMPT = "Pre-open check of advisory pot `{strategy_id}`, today's US/Eastern session. First call " + (
+    _PRE_OPEN_STEPS
+)
+PRE_OPEN_RETRY_PROMPT = (
+    "Retry of the pre-open check of advisory pot `{strategy_id}`, today's US/Eastern session (an earlier "
+    "attempt may have found alt-agi busy or the check not yet stored). First call " + _PRE_OPEN_STEPS
 )
 # The single-profile pot review, kept in role mode for exactly the pots without a job of their own
 # (no channel recorded yet): their strategy_ids are listed, never a label.
@@ -322,18 +353,35 @@ class Pot:
     strategy_id: str
     channel_id: str | None = None
     problem: str | None = None
+    # the pot's template cadence has a pre-open check (``pots[].cadence.pre_open``; never the
+    # calendar-dependent ``due_by_cadence``, false on a weekend sync)
+    pre_open: bool = False
+
+    def _suffix(self) -> str:
+        slug = re.sub(r"[^a-z0-9-]+", "-", self.strategy_id.lower()).strip("-")[:40].rstrip("-") or "pot"
+        digest = hashlib.sha256(self.strategy_id.encode()).hexdigest()[:8]
+        return f"{slug}-{digest}"
 
     @property
     def job_name(self) -> str:
         """``altagi-pot-<slug>-<hash>``: the hash of the exact strategy_id keeps names collision-proof
         (ids differing only in case or ``._:``, or a slug equal to a file job's)."""
-        slug = re.sub(r"[^a-z0-9-]+", "-", self.strategy_id.lower()).strip("-")[:40].rstrip("-") or "pot"
-        digest = hashlib.sha256(self.strategy_id.encode()).hexdigest()[:8]
-        return f"{POT_JOB_PREFIX}{slug}-{digest}"
+        return f"{POT_JOB_PREFIX}{self._suffix()}"
 
     @property
     def retry_name(self) -> str:
+        """The review job's retry job (later the same evening)."""
         return self.job_name + "-retry"
+
+    @property
+    def preopen_name(self) -> str:
+        """``altagi-preopen-<slug>-<hash>``: the pot's pre-open job, named apart from its review jobs."""
+        return f"{PRE_OPEN_JOB_PREFIX}{self._suffix()}"
+
+    @property
+    def preopen_retry_name(self) -> str:
+        """The pre-open job's retry job (minutes later, before the deadline)."""
+        return self.preopen_name + "-retry"
 
 
 _POTS_KEYS = ("pots", "due", "session_date")
@@ -343,18 +391,23 @@ _NO_STRATEGY_ID = "a pot entry without strategy_id"
 
 
 def _pot(raw: Any) -> Pot:
+    """One ``pots[]`` entry of GET /v1/profiles/reviews: a pot without a valid id or channel comes back with
+    its ``problem`` (skipped this sync); ``cadence.pre_open`` says whether it gets pre-open jobs."""
     if not isinstance(raw, dict) or "strategy_id" not in raw:
         raise MalformedPots(_NO_STRATEGY_ID)
     sid = str(raw.get("strategy_id") or "")
     channel = raw.get("channel_id")
     channel = str(channel) if channel else None
+    # the template's cadence (always an object in alt-agi's body): pre-open jobs only when it says so
+    pre_open = (raw.get("cadence") or {}).get("pre_open") is True
+    problem = None
     if not _STRATEGY_ID.match(sid):
-        return Pot(sid, channel, "invalid strategy_id")
-    if channel is not None and not _CHANNEL_ID.match(channel):
-        return Pot(sid, channel, "invalid channel id")
-    if channel is None:
-        return Pot(sid, None, "no channel recorded for this pot yet")
-    return Pot(sid, channel)
+        problem = "invalid strategy_id"
+    elif channel is not None and not _CHANNEL_ID.match(channel):
+        problem = "invalid channel id"
+    elif channel is None:
+        problem = "no channel recorded for this pot yet"
+    return Pot(sid, channel, problem, pre_open)
 
 
 def pots_from_reviews(doc: Any) -> list[Pot]:
@@ -387,6 +440,7 @@ def fetch_pots(api_url: str, client: httpx.Client, token: str | None = None) -> 
 
 
 def _channel(channel_id: str, what: str) -> str:
+    """``mattermost:<id>`` — Hermes' cron delivery target — of a validated channel id."""
     if not _CHANNEL_ID.match(channel_id):
         raise BadChannelId(what, channel_id)
     return f"mattermost:{channel_id}"
@@ -421,16 +475,100 @@ def role_jobs(
 _DAY_MINUTES = 24 * 60
 
 
-def _at(time: str, offsets: list[int], days: str) -> str | None:
-    """One cron expression firing at ``time`` + each offset (minutes; the offsets share the minute —
-    retries are whole hours apart, validated in roles.yaml). Fires that would cross midnight ET are
-    dropped: they would land on the next weekday's session (and Friday's would never run). None when
-    nothing is left."""
+def _at(time: str, offsets: list[int], days: str, end: str | None = None) -> str | None:
+    """One cron expression firing at ``time`` + each offset (minutes). The fires share the minute (review
+    retries are whole hours apart) or the hour (pre-open retries stay in the hour of ``time``) — both
+    validated in roles.yaml — so ``M H1,H2`` / ``M1,M2 H`` is exactly them. Fires at or after ``end``
+    (HH:MM; default midnight ET) are dropped: past midnight they would land on the next weekday's session
+    (and Friday's would never run), past a pre-open deadline they are too late. None when nothing is left."""
     hour, minute = (int(x) for x in time.split(":"))
-    totals = [t for t in (hour * 60 + minute + o for o in offsets) if t < _DAY_MINUTES]
+    limit = _DAY_MINUTES if end is None else int(end[:2]) * 60 + int(end[3:])
+    totals = [t for t in (hour * 60 + minute + o for o in offsets) if t < limit]
     if not totals:
         return None
-    return f"{totals[0] % 60} {','.join(str(t // 60) for t in totals)} * * {days}"
+    # one of the two sets is a single value (see above), so the cross product is exactly the fires
+    minutes = dict.fromkeys(str(t % 60) for t in totals)
+    hours = dict.fromkeys(str(t // 60) for t in totals)
+    return f"{','.join(minutes)} {','.join(hours)} * * {days}"
+
+
+def _checked(pot: Pot) -> Pot:
+    """A pot built by hand (tests, callers) validated like one read from alt-agi: a pot that already
+    carries a problem keeps it; otherwise its id and channel are checked again."""
+    if pot.problem:
+        return pot
+    return _pot({"strategy_id": pot.strategy_id, "channel_id": pot.channel_id, "cadence": {"pre_open": pot.pre_open}})
+
+
+@dataclass(frozen=True)
+class _Series:
+    """One family of per-pot jobs — the review jobs or the pre-open jobs (spec 0007) — as the shared
+    stagger loop (:func:`_staggered`) needs it.
+
+    ``names`` gives a pot's (job, retry job) names and ``prompts`` their prompt templates; ``fires`` turns
+    minute offsets from the family's slot into one cron expression (None when every fire falls outside
+    the family's window: past midnight, or at / after the pre-open deadline). ``stagger`` spaces the pots,
+    ``retries`` are the retry job's offsets after a pot's own slot, and ``no_slot`` is the ``problem`` of
+    a pot whose first fire is already outside the window (skipped and reported, never silent)."""
+
+    names: Callable[[Pot], tuple[str, str]]
+    prompts: tuple[str, str]
+    fires: Callable[[list[int]], str | None]
+    stagger: int
+    retries: tuple[int, ...]
+    skills: tuple[str, ...]
+    no_slot: str
+
+
+def _with_shared(skills: tuple[str, ...], instance: Instance) -> tuple[str, ...]:
+    """A job's skills plus the instance's shared skill (altagi-context), loaded with every job."""
+    return (*skills, instance.shared_skill) if instance.shared_skill else skills
+
+
+def _staggered(
+    coach: office.OfficeRole, pots: list[Pot], series: _Series, tz: str, first_slot: int = 0
+) -> tuple[list[DesiredJob], list[Pot]]:
+    """Each pot (by strategy_id) its job and retry job, staggered from ``first_slot``; returns (jobs, pots
+    without a slot). Delivered to the pot's own channel, in @coach's profile."""
+    jobs: list[DesiredJob] = []
+    late: list[Pot] = []
+    for index, pot in enumerate(sorted(pots, key=lambda p: p.strategy_id)):
+        offset = (first_slot + index) * series.stagger
+        if series.fires([offset]) is None:
+            late.append(replace(pot, problem=series.no_slot))
+            continue
+        retry = [offset + r for r in series.retries]
+        for name, template, offsets in zip(series.names(pot), series.prompts, ([offset], retry), strict=True):
+            # a retry job whose every fire is outside the window is simply not created
+            if (schedule := series.fires(offsets)) is not None:
+                prompt = template.format(strategy_id=pot.strategy_id, name=name)
+                deliver = f"mattermost:{pot.channel_id}"
+                jobs.append(DesiredJob(name, schedule, series.skills, prompt, tz, False, coach.name, deliver))
+    return jobs, late
+
+
+def pre_open_jobs(
+    coach: office.OfficeRole, pots: list[Pot], *, tz: str = "America/New_York", instance: Instance = TRADING
+) -> tuple[list[DesiredJob], list[Pot]]:
+    """Per pot with a recorded channel whose cadence has a pre-open check (spec 0007): its pre-open job,
+    staggered from the slot, and its retry job (minute-level retries); fires at or after the deadline are
+    dropped. A pot whose first fire would be at or after the deadline is skipped with a ``problem``.
+    Returns (jobs, skipped pots)."""
+    spec = coach.pot_jobs.pre_open if coach.pot_jobs else None
+    if spec is None:
+        return [], []
+    series = _Series(
+        names=lambda p: (p.preopen_name, p.preopen_retry_name),
+        prompts=(PRE_OPEN_PROMPT, PRE_OPEN_RETRY_PROMPT),
+        fires=lambda offsets: _at(spec.time, offsets, spec.days, spec.deadline),
+        stagger=spec.stagger_minutes,
+        retries=spec.retry_after_minutes,
+        skills=_with_shared(spec.skills, instance),
+        no_slot=f"no pre-open slot before the {spec.deadline} ET deadline (too many pre-open pots for the stagger)",
+    )
+    # the template's cadence decides, never the calendar: a weekend sync plans the same jobs
+    eligible = [p for p in map(_checked, pots) if not p.problem and p.pre_open]
+    return _staggered(coach, eligible, series, tz)
 
 
 def pot_jobs(
@@ -448,38 +586,32 @@ def pot_jobs(
     spec = coach.pot_jobs
     if spec is None:
         return [], []
-    skills = tuple((*spec.skills, instance.shared_skill) if instance.shared_skill else spec.skills)
-    jobs: list[DesiredJob] = []
-    checked = [p if p.problem else _pot({"strategy_id": p.strategy_id, "channel_id": p.channel_id}) for p in pots]
-    skipped = [p for p in checked if p.problem]
-    for index, pot in enumerate(sorted((p for p in checked if not p.problem), key=lambda p: p.strategy_id)):
-        offset = (first_slot + index) * spec.stagger_minutes
-        if _at(spec.time, [offset], spec.days) is None:
-            skipped.append(replace(pot, problem="no slot before midnight ET (too many pots for the stagger)"))
-            continue
-        deliver = f"mattermost:{pot.channel_id}"
-        for name, template, offsets in (
-            (pot.job_name, POT_PROMPT, [offset]),
-            (pot.retry_name, POT_RETRY_PROMPT, [offset + r for r in spec.retry_after_minutes]),
-        ):
-            schedule = _at(spec.time, offsets, spec.days)
-            if schedule is None:  # every retry would cross midnight: no retry job
-                continue
-            prompt = template.format(strategy_id=pot.strategy_id, name=name)
-            jobs.append(DesiredJob(name, schedule, skills, prompt, tz, False, coach.name, deliver))
-    return jobs, skipped
+    series = _Series(
+        names=lambda p: (p.job_name, p.retry_name),
+        prompts=(POT_PROMPT, POT_RETRY_PROMPT),
+        fires=lambda offsets: _at(spec.time, offsets, spec.days),
+        stagger=spec.stagger_minutes,
+        retries=spec.retry_after_minutes,
+        skills=_with_shared(spec.skills, instance),
+        no_slot="no slot before midnight ET (too many pots for the stagger)",
+    )
+    checked = [_checked(p) for p in pots]
+    jobs, late = _staggered(coach, [p for p in checked if not p.problem], series, tz, first_slot)
+    return jobs, [p for p in checked if p.problem] + late
 
 
 @dataclass(frozen=True)
 class RolePlan:
     """Desired state for one sync: jobs by Hermes profile, the profiles to visit, and (role mode)
-    pots without a channel yet."""
+    pots without a channel yet, and pre-open pots without a slot before the pre-open deadline (both
+    reported by the sync; ``--prune`` keeps their existing jobs)."""
 
     jobs: list[DesiredJob]
     skipped: list[Pot]
     profiles: list[str | None]
     instance: Instance = TRADING
     kept: list[str] = field(default_factory=list)  # single-profile jobs kept while some pot has no job
+    pre_open_skipped: list[Pot] = field(default_factory=list)  # pre-open pots past the deadline (spec 0007)
 
 
 def role_plan(pots: list[Pot], env: Mapping[str, str] | None = None, *, instance: Instance = TRADING) -> RolePlan:
@@ -491,9 +623,17 @@ def role_plan(pots: list[Pot], env: Mapping[str, str] | None = None, *, instance
     tz = desired[0].timezone if desired else "America/New_York"
     jobs = role_jobs(roles, desired, env)
     extra, skipped, kept = _pot_side(coach, pots, tz, instance) if coach else ([], [], [])
+    pre_open, pre_skipped = pre_open_jobs(coach, pots, tz=tz, instance=instance) if coach else ([], [])
     # the single-profile named profiles are visited too, so --prune disables what moved out of them
     profiles: list[str | None] = [None, *roles, *instance.named_profiles]
-    return RolePlan(jobs + extra + kept, skipped, profiles, instance, [j.name for j in kept])
+    return RolePlan(jobs + extra + pre_open + kept, skipped, profiles, instance, [j.name for j in kept], pre_skipped)
+
+
+def office_job_names(instance: Instance = TRADING) -> frozenset[str]:
+    """The chief role's jobs (spec 0007): they run office skills, which alt-agi lets only a chief principal
+    begin — so they exist in role mode only, in @chief's own profile."""
+    roles = office.load_roles(jobs=[j.name for j in load_jobs(instance=instance)])
+    return frozenset(roles[office.SUBJECT_ROLE].jobs)  # validate() guarantees every role exists
 
 
 def _pot_side(
@@ -523,7 +663,7 @@ def kept_pot_review(
     spec = coach.pot_jobs
     if spec is None or not spec.replaces or not strategy_ids:
         return []
-    skills = tuple((*spec.skills, instance.shared_skill) if instance.shared_skill else spec.skills)
+    skills = _with_shared(spec.skills, instance)
     ids = ", ".join(f"`{s}`" for s in strategy_ids)
     out = []
     for name, template, offsets in (
@@ -538,6 +678,7 @@ def kept_pot_review(
 
 
 def _differs(job: DesiredJob, live: dict[str, Any]) -> dict[str, Any]:
+    """The fields of the live job that differ from the desired one (a paused job is also resumed)."""
     want = job.body()
     live_skills = live.get("skills") or ([live["skill"]] if live.get("skill") else [])
     have = {
@@ -603,8 +744,11 @@ def gateway_client(api_key: str, transport: httpx.BaseTransport | None = None) -
 
 def sync(base_url: str, client: httpx.Client, *, prune: bool, apply: bool, instance: Instance = TRADING) -> list:
     """Compute (and with ``apply`` execute) the plan per Hermes profile of ``instance``; returns
-    [(profile, action, ref, body)]."""
-    state = RolePlan(load_jobs(instance=instance), [], [None, *instance.named_profiles], instance)
+    [(profile, action, ref, body)]. The chief's office jobs are left out: they run only in role mode (the
+    default profile's hermes token cannot begin an office skill)."""
+    office_jobs = office_job_names(instance)
+    jobs = [j for j in load_jobs(instance=instance) if j.name not in office_jobs]
+    state = RolePlan(jobs, [], [None, *instance.named_profiles], instance)
     return _sync(base_url, client, state, prune=prune, apply=apply)
 
 
@@ -618,6 +762,9 @@ def sync_roles(base_url: str, client: httpx.Client, roles: RolePlan, *, prune: b
     for pot in roles.skipped:
         reason = pot.problem or "no channel recorded for this pot yet"
         out.append(("coach", "skip", pot.job_name, {"reason": reason, "strategy_id": pot.strategy_id}))
+    # pre-open pots without a slot before the deadline (each carries its problem): reported, never silent
+    for pot in roles.pre_open_skipped:
+        out.append(("coach", "skip", pot.preopen_name, {"reason": pot.problem, "strategy_id": pot.strategy_id}))
     return out
 
 
@@ -627,6 +774,8 @@ def _sync(base_url: str, client: httpx.Client, state: RolePlan, *, prune: bool, 
     creates / updates before disables, so the new jobs exist before the old ones stop."""
     base = base_url.rstrip("/")
     keep = frozenset(n for p in state.skipped for n in (p.job_name, p.retry_name))
+    # --prune keeps the pre-open jobs of a pot skipped this sync (spec 0007)
+    keep |= {n for p in [*state.skipped, *state.pre_open_skipped] for n in (p.preopen_name, p.preopen_retry_name)}
     live: dict[str | None, list[dict[str, Any]]] = {}
     for profile in state.profiles:
         resp = client.get(_jobs_url(base, profile), params={"include_disabled": "true"})
@@ -645,6 +794,7 @@ def _sync(base_url: str, client: httpx.Client, state: RolePlan, *, prune: bool, 
 
 
 def _apply(client: httpx.Client, url: str, action: str, ref: str, body: dict[str, Any]) -> None:
+    """Execute one planned action on the gateway's /api/jobs (create, patch, resume)."""
     if action == "create":
         client.post(url, json=body).raise_for_status()
         return

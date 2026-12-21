@@ -253,6 +253,7 @@ class AdvisoryRequest:
     trade_explanations: list[Any] = field(default_factory=list)
     copilot_answer: Any = None  # mcp_server.server.CopilotAnswerInput
     profile_answer: Any = None
+    product_proposal: Any = None  # mcp_server.models.ProductProposalInput
 
 
 def _resolve_kind(run: ActiveRun, requested: AdvisoryKind | None) -> str | None:
@@ -293,6 +294,19 @@ def _profile_payload(kind: str | None, answer: Any) -> dict[str, Any] | None:
     return answer.model_dump()
 
 
+def _proposal_payload(kind: str | None, proposal: Any) -> dict[str, Any] | None:
+    """PRODUCT_PROPOSAL carries the proposal; its citations are checked on write (agent_tier/evidence)."""
+    if kind != AdvisoryKind.PRODUCT_PROPOSAL.value:
+        if proposal is not None:
+            msg = "product_proposal is only accepted for analysis_kind PRODUCT_PROPOSAL (skill product-discovery)"
+            raise AgentToolRefused(msg)
+        return None
+    if proposal is None:
+        msg = "analysis_kind PRODUCT_PROPOSAL needs product_proposal"
+        raise AgentToolRefused(msg)
+    return proposal.model_dump(exclude_none=True)
+
+
 async def _copilot_payload(run: ActiveRun, kind: str | None, answer: Any) -> dict[str, Any] | None:
     """The COPILOT_ANSWER payload with request_id stamped from the run."""
     if kind != AdvisoryKind.COPILOT_ANSWER.value:
@@ -317,8 +331,9 @@ def _reviewed_ids(req: AdvisoryRequest) -> list[str]:
 
 
 def _advisory_typed(
-    kind: str | None, req: AdvisoryRequest, copilot: dict[str, Any] | None, profile: dict[str, Any] | None
+    kind: str | None, req: AdvisoryRequest, payloads: dict[str, dict[str, Any] | None]
 ) -> dict[str, Any]:
+    """``payloads``: the kind-specific blocks (copilot_answer, profile_answer, product_proposal) or None."""
     typed: dict[str, Any] = {
         "advisory_only": True,
         "analysis_kind": kind,
@@ -333,10 +348,7 @@ def _advisory_typed(
         typed["defects"] = [d.model_dump() for d in req.defects]
     if req.trade_explanations:
         typed["trade_explanations"] = [t.model_dump() for t in req.trade_explanations]
-    if copilot is not None:
-        typed["copilot_answer"] = copilot
-    if profile is not None:
-        typed["profile_answer"] = profile
+    typed |= {key: block for key, block in payloads.items() if block is not None}
     return typed
 
 
@@ -345,17 +357,20 @@ async def advisory_draft(req: AdvisoryRequest) -> RecordDraft:
     run = active_run()
     kind = _resolve_kind(run, req.analysis_kind)
     _check_kind_fields(kind, req)
-    copilot = await _copilot_payload(run, kind, req.copilot_answer)
-    profile = _profile_payload(kind, req.profile_answer)
-    cited = (
-        claim_ids(req.observations, req.hypotheses, req.disagreements, req.checks, req.defects, req.trade_explanations)
-        + list((copilot or {}).get("grounded_in") or [])
-        + list((profile or {}).get("grounded_in") or [])
-        + list(req.evidence_ids)
+    payloads = {
+        "copilot_answer": await _copilot_payload(run, kind, req.copilot_answer),
+        "profile_answer": _profile_payload(kind, req.profile_answer),
+        "product_proposal": _proposal_payload(kind, req.product_proposal),
+    }
+    cited = claim_ids(
+        req.observations, req.hypotheses, req.disagreements, req.checks, req.defects, req.trade_explanations
     )
+    for block in payloads.values():
+        cited += list((block or {}).get("grounded_in") or [])
+    cited += list(req.evidence_ids)
     return RecordDraft(
         typed_output_type="AdvisoryAnalysis",
-        typed_output=_advisory_typed(kind, req, copilot, profile),
+        typed_output=_advisory_typed(kind, req, payloads),
         summary=req.summary,
         cited_evidence=cited,
         limitations=req.limitations,

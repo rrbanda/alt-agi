@@ -29,8 +29,10 @@
 #   schedule                    the cron jobs it owns (cron-jobs.yaml names; every job belongs to exactly
 #                               one role) and each deliverable's deadline, HH:MM US/Eastern; chief
 #                               entries also name the `subject` their office run's begin_run passes
-#                               (required there, unique; spec 0009)
-#   pot_jobs                    (@coach) one job per advisory pot, generated from alt-agi's pots
+#                               (required there, unique; spec 0009); `first_session: true` = owed only on
+#                               the month's first trading day (spec 0007)
+#   pot_jobs                    (@coach) one job per advisory pot, generated from alt-agi's pots, and
+#                               (`pre_open`) one pre-open job per pot with a pre-open cadence
 #   limits / handoffs           what it never does and whom it hands work to (SOUL.md)
 office:
   timezone: America/New_York
@@ -56,7 +58,7 @@ roles:
     token_env: ALT_AGI_CHIEF_TOKEN
     workspace: ${CHANNEL_CHIEF}
     read_only: true
-    skills: []
+    skills: [chief-brief, staff-review]
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
              get_performance, get_execution_analytics, get_portfolio_analytics, list_experiments,
@@ -69,7 +71,13 @@ roles:
     mattermost:
       allowed_channels: ["${CHANNEL_CHIEF}"]
       require_mention: "true"
-    schedule: []  # each entry: {job, deadline, subject} — the subject its office run's begin_run passes
+    # each entry: {job, deadline, subject} — the subject its office run's begin_run passes. These jobs run
+    # in role mode only (`hermes-cron-sync --roles`): the default profile's hermes token cannot begin them.
+    schedule:
+      - {job: altagi-chief-brief, deadline: "08:50", subject: brief}
+      - {job: altagi-chief-wrap, deadline: "18:05", subject: wrap}
+      # owed only on the month's first trading day (begin_run refuses it `not due` on any other)
+      - {job: altagi-staff-review, deadline: "12:30", subject: monthly, first_session: true}
     limits:
       - Read-only everywhere; inside your own office run you publish only your skill's advisory output or a justified no-op.
       - You change nothing, start no other run and report no capability gap.
@@ -170,7 +178,7 @@ roles:
     principal: hermes
     token_env: ALT_AGI_HERMES_TOKEN
     workspace: ${CHANNEL_COACH}
-    skills: [profile-review, profile-feedback, profile-copilot, chat-action]
+    skills: [profile-review, profile-feedback, profile-copilot, chat-action, pot-preopen]
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
              get_market_data, calc, get_profile, get_my_pots, get_approach_menu, check_decision,
@@ -198,6 +206,17 @@ roles:
       # hour (900 s timeout) — raise the retries if many pots are due on a feedback day.
       retry_after_minutes: [60, 120, 180]
       deadline_minutes: 210
+      # The pre-open voice (spec 0007): one `altagi-preopen-<strategy_id>` job (+ retry) per pot with a
+      # recorded channel whose cadence has a pre-open check, after premarket-check's 08:50 run and the
+      # 08:45 deterministic pre-open check. Retries are minutes later (one `M1,M2 H` expression); fires at
+      # or after the absolute deadline are dropped, and a pot whose first fire would be at or after it is
+      # skipped (reported). About 7 pots fit the window.
+      pre_open:
+        skills: [pot-preopen]
+        time: "09:05"
+        stagger_minutes: 3
+        retry_after_minutes: [5, 10]
+        deadline: "09:28"
     limits:
       - Never personal advice, a trade instruction or a size; the owner decides and executes.
       - You change a pot only through a card the owner approves; a journal entry can be undone within a day.
@@ -215,7 +234,7 @@ roles:
     principal: hermes
     token_env: ALT_AGI_HERMES_TOKEN
     workspace: ${CHANNEL_PRODUCT}
-    skills: []
+    skills: [product-discovery]
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_experiments, get_experiment,
              get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc,
@@ -225,7 +244,9 @@ roles:
     mattermost:
       allowed_channels: ["${CHANNEL_PRODUCT}"]
       require_mention: "true"
-    schedule: []
+    schedule:
+      # Mondays 12:00 ET (retries 13:00 and 14:00 for a busy main slot); a holiday Monday owes nothing
+      - {job: altagi-product-discovery, deadline: "15:00"}
     limits:
       - Proposals only; you never write code, open a pull request or change configuration.
     handoffs:

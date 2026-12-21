@@ -21,6 +21,11 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
   ``nothing_to_report`` (agent_tier/clean_no_op.py, office skills, spec 0009) — the run's own
   whole-office get_briefing read for its session is quiet: no decision, every deliverable on time /
   late / pending (never not_visible), no firing alert, the kill switch allowing trading (a ``[SILENT]`` reply).
+  ``no_new_signals`` (agent_tier/clean_no_op.py, product-discovery, spec 0007) — the run's full
+  get_product_signals read (window ≥ 30 days) holds no signal record id absent from every proposal of
+  its list_product_proposals read.
+  ``clean_pre_open`` (agent_tier/clean_no_op.py, pot-preopen, spec 0007) — the run's get_profile read
+  shows the session's deterministic pre-open (or event) ProfileCheck clean (never the post-close one).
 * ``no_op_reads`` — the zero-row reads that justify a legitimate "nothing to review"
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
@@ -33,6 +38,31 @@ from typing import Any
 
 
 NOTHING_TO_REPORT = "nothing_to_report"
+NO_NEW_SIGNALS = "no_new_signals"
+CLEAN_PRE_OPEN = "clean_pre_open"
+# What each named no-op rule requires (``SkillSpec.describe_no_op``, shown to the agent on a refusal).
+NO_OP_RULE_DESCRIPTIONS: dict[str, str] = {
+    "clean_record": "cite this run's get_profile read showing the day's ProfileCheck clean",
+    NOTHING_TO_REPORT: (
+        "cite this run's get_briefing read (role omitted or chief, the run's session) "
+        "showing no decision, every deliverable on time, late or pending, info.sre.alerts_firing 0 "
+        "and the kill switch allowing trading"
+    ),
+    NO_NEW_SIGNALS: (
+        "cite this run's get_product_signals read (include_full=true, window_days >= 30) and its "
+        "list_product_proposals read showing every signal record id already cited by a proposal"
+    ),
+    CLEAN_PRE_OPEN: (
+        "cite this run's get_profile read for the run's session whose check is the deterministic "
+        "pre-open (or event re-check) ProfileCheck of that session, clean"
+    ),
+    "no_activity": "cite this run's get_habits read for the run's pot showing no fills and no closed trips",
+    "experiment_queue": (
+        "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
+        "or of a get_experiment_catalog / list_experiments read showing queue.full=true or "
+        "catalog=null"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -49,22 +79,8 @@ class SkillSpec:
         return self.kinds[0]
 
     def describe_no_op(self) -> str:
-        if self.no_op_rule == "clean_record":
-            return "cite this run's get_profile read showing the day's ProfileCheck clean"
-        if self.no_op_rule == NOTHING_TO_REPORT:
-            return (
-                "cite this run's get_briefing read (role omitted or chief, the run's session) "
-                "showing no decision, every deliverable on time, late or pending, info.sre.alerts_firing 0 "
-                "and the kill switch allowing trading"
-            )
-        if self.no_op_rule == "no_activity":
-            return "cite this run's get_habits read for the run's pot showing no fills and no closed trips"
-        if self.no_op_rule == "experiment_queue":
-            return (
-                "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
-                "or of a get_experiment_catalog / list_experiments read showing queue.full=true or "
-                "catalog=null"
-            )
+        if self.no_op_rule in NO_OP_RULE_DESCRIPTIONS:
+            return NO_OP_RULE_DESCRIPTIONS[self.no_op_rule]
         if not self.no_op_reads:
             return "this skill has no no-op outcome — publish its analysis"
         parts = []
@@ -147,6 +163,15 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     "profile-feedback": SkillSpec(kinds=("PROFILE_FEEDBACK",), no_op_rule="no_activity"),
     # Profile copilot. PROFILE_ANSWER, never COPILOT_ANSWER, and no experiment proposals.
     "profile-copilot": SkillSpec(kinds=("PROFILE_ANSWER",)),
+    # Spec 0007 — @chief's office brief / wrap (office slot): an OFFICE_BRIEF citing only this run's
+    # get_briefing read, or a quiet whole office (``[SILENT]``).
+    "chief-brief": SkillSpec(kinds=("OFFICE_BRIEF",), no_op_rule=NOTHING_TO_REPORT),
+    # @chief's monthly staff review (office slot, the month's first session only): always publishes.
+    "staff-review": SkillSpec(kinds=("STAFF_REVIEW",)),
+    # @product's weekly discovery (main slot): at most 3 proposals, or no signal record left uncited.
+    "product-discovery": SkillSpec(kinds=("PRODUCT_PROPOSAL",), no_op_rule=NO_NEW_SIGNALS),
+    # @coach's pre-open voice of one pot: speaks only when the session's pre-open check is not clean.
+    "pot-preopen": SkillSpec(kinds=("PROFILE_REVIEW",), no_op_rule=CLEAN_PRE_OPEN),
 }
 
 

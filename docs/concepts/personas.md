@@ -154,6 +154,13 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
   rule unchanged), so a print at 08:30 shows up before the open. An event re-check of such a pot made
   before that session's close (early-close aware) does the same, so a 09:10 fill does not replace the
   morning warning with tomorrow's prints.
+- **The pre-open voice** (spec 0007). @coach's `pot-preopen` skill speaks in the pot's own channel
+  before the open — only when that check is not clean (a PROFILE_REVIEW under the no-personal-advice
+  check); a clean pre-open or event check of the session is a justified no-op (`clean_pre_open`), the
+  post-close check never is. Its job (`altagi-preopen-<slug>-<hash>`, 09:05 ET staggered, retries +5 /
+  +10 min, deadline 09:28) exists for each pot with a recorded channel and a pre-open cadence; `begin_run`
+  waits for the stored pre-open check, and the run times out after 240 s. The profile skills read the
+  pot's `cadence` (from `get_pot_reviews`) and `persona` (from `get_profile`) to set their language.
 - **Re-check on a change.** On a pot whose cadence re-checks on events, a holdings or idea change runs
   the pot's check again right away (`producer_run_id profile-check-event-<date>`, superseding the
   day's earlier check). The change itself (snapshot, `person_changes` row, card) is recorded first,

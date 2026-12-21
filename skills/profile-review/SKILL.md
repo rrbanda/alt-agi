@@ -1,7 +1,7 @@
 ---
 name: profile-review
 description: "After the daily profile check: explain an advisory profile's day — which of the person's rules broke or need a look, which ideas changed, and what to look at next — grounded in the deterministic ProfileCheck and its facts (advisory; never an order)"
-version: 2.2.0
+version: 2.3.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -31,7 +31,11 @@ It is not a skill of ALT-ORB-01.
 
 1. `get_profile()` — the profile (persona, template, rules) and today's check: every rule and
    open idea with a status (`ok`, `attention`, `breach`, `unknown`), the values and sources the
-   check used, and `data_gaps`.
+   check used, and `data_gaps`. The `persona` sets your language: write for that person (a day
+   trader, a swing trader, an income investor, an allocator, an advisor), in their terms.
+   The pot's `cadence` (in `get_pot_reviews`, the pot's entry) says when it is looked at — a pot
+   with a pre-open check already heard about the morning's flags from `pot-preopen`, so lead with
+   what changed since.
 2. If the check is `clean`, call `report_no_op` citing that read. Nothing else.
 3. Otherwise read what explains the results you will write about — `get_snapshot` for the
    book or an idea the check cites, `get_market_data` for the price / filing / calendar behind a

@@ -61,11 +61,11 @@ Rules every channel follows (spec 0001, the workspace contract):
 
 | Role | Channel | Principal | Owns |
 |---|---|---|---|
-| `chief` | #decisions | `chief`: its own class — a read-only principal (spec 0003) whose office skills run in alt-agi's office run slot, bound to it (spec 0009; production `/mcp` admits it) | the front door; no skills yet (spec 0007) |
+| `chief` | #decisions | `chief`: its own class — a read-only principal (spec 0003) whose office skills run in alt-agi's office run slot, bound to it (spec 0009; production `/mcp` admits it) | the front door; chief-brief (brief + wrap), staff-review (spec 0007) |
 | `pm` | #trading | `hermes` (chat: `hermes-chat`) | session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation, the on-demand strategy skills and the strategy / operator copilots |
 | `analyst` | #research | `hermes-public` | premarket-check, regime-review, catalyst-review |
-| `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action; one job per pot |
-| `product` | #product | `hermes` | proposals; no skills yet (spec 0007) |
+| `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action, pot-preopen; one job per pot (+ a pre-open job per pre-open pot) |
+| `product` | #product | `hermes` | product-discovery (spec 0007) |
 
 The loader enforces these rules:
 
@@ -167,3 +167,45 @@ Without `--roles`, the sync behaves exactly as before (single profile). With `--
 To switch, the deploy runs `hermes-cron-sync --roles --apply --prune`, once the role profiles are
 mounted and the channels exist. To roll back, it runs the plain sync again, which resumes the
 disabled single-profile jobs, and unmounts the role profiles, which takes their jobs with them.
+
+## The office skills and their jobs (spec 0007)
+
+| Job | Role, slot | Fires (ET) | Deadline | Skill → output | Silent when |
+|---|---|---|---|---|---|
+| `altagi-chief-brief` | @chief, office slot | 08:30 weekdays, `subject="brief"` | 08:50 | chief-brief → `OFFICE_BRIEF` | the whole-office briefing is quiet (`nothing_to_report`) |
+| `altagi-staff-review` | @chief, office slot | 12:00 weekdays, `subject="monthly"` | 12:30, month's first session only | staff-review → `STAFF_REVIEW` | never: `begin_run` refuses it `not due` on other sessions |
+| `altagi-chief-wrap` | @chief, office slot | 17:45 weekdays, `subject="wrap"` | 18:05 | chief-brief → `OFFICE_BRIEF` | the whole-office briefing is quiet |
+| `altagi-product-discovery` | @product, main slot | Mondays 12:00, retries 13:00 and 14:00 | 15:00 | product-discovery → ≤ 3 `PRODUCT_PROPOSAL` | no signal record is uncited (`no_new_signals`) |
+| `altagi-preopen-<slug>-<hash>` (+ `-retry`) | @coach, main slot | 09:05 weekdays, 3 min apart per pot, retries +5 / +10 min | 09:28 | pot-preopen → `PROFILE_REVIEW` | the session's pre-open (or event) check is clean (`clean_pre_open`) |
+
+- **Chief jobs run in role mode only.** Their prompts in `cron-jobs.yaml` call
+  `begin_run(skill=..., subject=...)` with the subject roles.yaml declares; any refusal (`not due`,
+  `duplicate`, `busy`) is a `[SILENT]` reply. `hermes-cron-sync` without `--roles` leaves them out: the
+  default profile's `hermes` token cannot begin an office skill.
+- **Evidence checks** (422 on write, re-checked at verification): an `OFFICE_BRIEF` cites at least one
+  `get_briefing` read of its run for the run's session and no other read, and is held to the
+  no-personal-advice check; a `STAFF_REVIEW` cites a `get_role_scorecards` read of its run; a
+  `PRODUCT_PROPOSAL` (`publish_advisory_analysis(product_proposal=...)`) cites in `grounded_in` a
+  `get_product_signals` read of its run, its `signal_record_ids` and success measure (signal, group key)
+  come from that read, its numbers are checked like every agent write, and a fourth proposal citing the
+  same run is refused. The proposals ledger keeps its own sync-time grounding.
+- **product-discovery's no-op** needs this run's `get_product_signals(include_full=true, window_days ≥
+  30)` read and its `list_product_proposals` read (both payloads kept) with no signal record id that no
+  proposal cites; a compact or shorter-window read does not count. A holiday Monday skips the week and
+  owes nothing.
+- **pot-preopen** begins with `begin_run(skill="pot-preopen", subject=<pot>)` and is refused until the
+  pot's pre-open (or event re-check) check for the session is stored. A harness run without `end_run`
+  times out after 240 s (every other skill keeps `AGENT_RUN_TIMEOUT_SECONDS`), so one hung pot cannot
+  hold the main slot past the others. Its no-op reads the stored record the `get_profile` read showed:
+  deterministic, `producer_run_id` `profile-check-pre-open-<date>` or `profile-check-event-<date>`
+  (never the post-close check, never another session's), clean.
+- **Pre-open jobs** (`roles.yaml` `pot_jobs.pre_open`): `hermes-cron-sync --roles` generates one job and
+  one retry per pot with a recorded `channel_id` whose template `cadence.pre_open` is true — never
+  `due_by_cadence`, which is false on a weekend sync. Retry fires share the hour (`M1,M2 H`); fires at or
+  after 09:28 are dropped; a pot whose first fire would be at or after 09:28 is skipped and reported, and
+  `--prune` keeps its existing pre-open jobs. About seven pots fit the window.
+- **Deliverables** (`GET /v1/briefing`, scorecards): chief-brief is two deliverables (brief, wrap) by
+  subject; staff-review is owed only on the month's first session (roles.yaml `first_session: true`);
+  each pre-open pot with a channel, existing when its slot fires, owes one `pot-preopen` per trading day
+  by 09:28 (a justified no-op counts). Many pre-open pots plus a slow premarket-check can miss 09:28:
+  reported missed, never silent.

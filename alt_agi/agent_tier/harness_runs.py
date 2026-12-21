@@ -15,7 +15,10 @@ stamped ``trigger=harness`` with the reviewed skill text's sha256 (the same file
 loads, mounted read-only from this repository's release).
 
 A run that never calls ``end_run`` is timed out after AGENT_RUN_TIMEOUT_SECONDS
-(``expire_abandoned``, a scheduler job).
+(``expire_abandoned``, a scheduler job); a pot-preopen run after its own 240 s (spec 0007), and it
+starts only once the pot's pre-open (or event) check of the session is stored. An office skill whose
+chief schedule entries are all ``first_session`` (staff-review) is refused ``not due`` except on the
+month's first trading day.
 
 Chat (Hermes' Mattermost platform): a chat principal (AGENT_CHAT_PRINCIPALS) may begin only
 ``chat-action`` and no other principal may; the run takes the CHAT slot (never ``busy``
@@ -48,7 +51,7 @@ from alt_agi.agent_tier.schedule import scheduled_args
 from alt_agi.agent_tier.scope import AgentToolRefused
 from alt_agi.agent_tier.verification import verify_outcome
 from alt_agi.config import settings
-from alt_agi.market_calendar import is_trading_day
+from alt_agi.market_calendar import is_trading_day, previous_trading_day
 from alt_agi.services.agent_runs import (
     CHAT_SKILL,
     CHAT_TRIGGER,
@@ -69,6 +72,15 @@ HARNESS_TRIGGER = "harness"
 # subject (the alert fingerprint), not per session.
 EVENT_SKILLS = frozenset({"alert-investigation"})
 _ET = ZoneInfo("America/New_York")
+# A pot's pre-open voice (spec 0007): it waits for the stored pre-open check, and its harness run times
+# out after its own limit (one hung pot must not hold the main slot past the other pots' 09:28 deadline).
+PRE_OPEN_SKILL = "pot-preopen"
+SKILL_RUN_TIMEOUT_SECONDS: dict[str, float] = {PRE_OPEN_SKILL: 240.0}
+
+
+def run_timeout_seconds(skill: str) -> float:
+    """A harness run's limit without end_run: the skill's own, else AGENT_RUN_TIMEOUT_SECONDS."""
+    return SKILL_RUN_TIMEOUT_SECONDS.get(skill, settings.AGENT_RUN_TIMEOUT_SECONDS)
 
 
 class NotSchedulable(AgentToolRefused):
@@ -133,6 +145,19 @@ class DuplicateRun(AgentToolRefused):
 class NoStoredCheck(AgentToolRefused):
     def __init__(self, strategy_id: str, day: str) -> None:
         super().__init__(f"no stored check: {strategy_id} has no profile check for {day} — nothing to review, end here")
+
+
+class NoPreOpenCheck(AgentToolRefused):
+    def __init__(self, strategy_id: str, day: str) -> None:
+        super().__init__(
+            f"no stored pre-open check: {strategy_id} has no pre-open (or event) profile check for {day} yet — "
+            "end here (a retry may find it)"
+        )
+
+
+class NotDue(AgentToolRefused):
+    def __init__(self, skill: str, day: str) -> None:
+        super().__init__(f"not due: {skill} runs only on the month's first trading day ({day} is not) — end here")
 
 
 class NoSkillText(AgentToolRefused):
@@ -202,13 +227,23 @@ async def _run_args(skill: str, day: str, strategy_id: str | None) -> dict[str, 
 
 
 async def _require_stored_check(skill: str, strategy_id: str, day: str, environment: str) -> None:
-    """A profile review starts only once that day's deterministic ProfileCheck is stored."""
-    if skill != "profile-review":
+    """A profile review starts only once that day's deterministic ProfileCheck is stored; a pot's
+    pre-open voice only once that day's pre-open (or event re-check) check is (spec 0007)."""
+    if skill not in ("profile-review", PRE_OPEN_SKILL):
         return
+    from alt_agi.agent_tier.clean_no_op import pre_open_check_of  # noqa: PLC0415
     from alt_agi.services.profile_checks import latest_check  # noqa: PLC0415
 
-    if await latest_check(strategy_id, environment, date.fromisoformat(day)) is None:
+    check = await latest_check(strategy_id, environment, date.fromisoformat(day))
+    if skill == PRE_OPEN_SKILL and not pre_open_check_of(check, day):
+        raise NoPreOpenCheck(strategy_id, day)
+    if check is None:
         raise NoStoredCheck(strategy_id, day)
+
+
+def _first_session_of_month(day: str) -> bool:
+    session = date.fromisoformat(day)
+    return previous_trading_day(session).month != session.month
 
 
 async def _profile_allows(strategy_id: str, skill: str) -> None:
@@ -343,6 +378,8 @@ async def _begin_office_run(principal: str, req: BeginRequest) -> dict[str, Any]
     day = req.session_date or datetime.now(_ET).date().isoformat()
     if not is_trading_day(datetime.fromisoformat(day)):
         raise NotATradingDay(day)
+    if catalog.office_first_session_only(skill) and not _first_session_of_month(day):
+        raise NotDue(skill, day)
     allowed = catalog.office_subjects(skill)
     subject = req.subject
     if not subject or subject not in allowed:
@@ -414,8 +451,8 @@ async def end_harness_run(principal: str, note: str | None) -> dict[str, Any]:
 
 
 async def expire_abandoned(now: datetime | None = None) -> str | None:
-    """Time out an active harness / chat / office run that outlived AGENT_RUN_TIMEOUT_SECONDS
-    (returns the first run id timed out)."""
+    """Time out an active harness / chat / office run that outlived its limit — AGENT_RUN_TIMEOUT_SECONDS,
+    or the skill's own (pot-preopen: 240 s) — (returns the first run id timed out)."""
     st = agent_tier_state()
     runs = (st.active, st.chat, st.office)
     expired = [rid for run in runs if run is not None and (rid := await _expire(run, now))]
@@ -430,13 +467,14 @@ async def _expire(run: ActiveRun, now: datetime | None) -> str | None:
     if row.get("trigger") not in (HARNESS_TRIGGER, CHAT_TRIGGER) or not isinstance(started, datetime):
         return None
     age = ((now or datetime.now(UTC)) - started).total_seconds()
-    if age < settings.AGENT_RUN_TIMEOUT_SECONDS:
+    limit = run_timeout_seconds(run.skill)
+    if age < limit:
         return None
     _clear_slot(run)
     fields = {
         "status": "timeout",
         "verified": False,
-        "error": f"harness run never called end_run within {settings.AGENT_RUN_TIMEOUT_SECONDS:.0f}s",
+        "error": f"harness run never called end_run within {limit:.0f}s",
         "runtime": row.get("runtime") or {},
     }
     await _record_finished(_repo(), run.run_id, run.skill, row.get("args") or {}, fields)

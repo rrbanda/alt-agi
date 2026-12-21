@@ -9,7 +9,7 @@ from typing import Any
 from alt_agi.adapters import agent_harness
 from alt_agi.agent_tier.catalog import NoOpRefused
 from alt_agi.config import settings
-from alt_agi.agent_tier.skill_outputs import NOTHING_TO_REPORT
+from alt_agi.agent_tier.skill_outputs import CLEAN_PRE_OPEN, NO_NEW_SIGNALS, NOTHING_TO_REPORT
 from alt_agi.services.agent_runs import active_run_by_id, agent_tier_state
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
@@ -88,6 +88,8 @@ def _no_op_rule_check(rule: str | None):
         "no_activity": clean_no_op.no_activity_no_op_problems,
         "clean_record": clean_no_op.clean_record_no_op_problems,
         NOTHING_TO_REPORT: clean_no_op.nothing_to_report_no_op_problems,
+        NO_NEW_SIGNALS: clean_no_op.no_new_signals_no_op_problems,
+        CLEAN_PRE_OPEN: clean_no_op.clean_pre_open_no_op_problems,
     }.get(rule or "")
 
 

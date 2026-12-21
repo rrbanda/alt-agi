@@ -303,7 +303,8 @@ async def test_role_scorecards_cover_timeliness_quality_and_spend(client, db):  
     assert pm["approval_health"]["declined_or_not_written"] == 1
     assert pm["tokens"]["total"] == 3000 and pm["tokens"]["per_verified_run"] == 1500  # + its chat action
     assert analyst["tokens"]["total"] == 2000  # the eval replay is excluded, like from its runs
-    assert cards["product"]["deliverables"]["judged"] == 0
+    # the window's Monday owed a product-discovery run (spec 0007): none ran, so it is missed
+    assert cards["product"]["deliverables"]["missed"] >= 1 and cards["product"]["runs"]["attempted"] == 0
     # a public-only token counts no account run
     public = (await client.get("/v1/agent/roles/scorecard", headers=H(PUBLIC_TOK))).json()["roles"]
     assert public["pm"]["runs"]["runs"] == 0 and public["pm"]["tokens"]["total"] == 0
