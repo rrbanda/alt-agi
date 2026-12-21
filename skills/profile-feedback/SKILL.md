@@ -1,7 +1,7 @@
 ---
 name: profile-feedback
 description: "Monthly targeted feedback on one advisory pot from its own records — rule adherence and what breaking a rule cost, how long winners vs losers were held, turnover — as numbers and questions for the person, never advice"
-version: 1.1.0
+version: 1.2.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -29,7 +29,8 @@ like against the rules they wrote.
 1. `get_profile()` — the person's rules and plan, in their words.
 2. `get_habits(strategy_id=<the run's strategy_id>, window_days=21)` — round trips, holding
    time of winners vs losers, the disposition ratio (`pgr_to_plr` > 1: gains were taken more
-   readily than losses), turnover, per-rule results while breached vs not, and what was not
+   readily than losses), attention buys (bought the day the name was on the premarket gap
+   scan, and how those trips did vs the others), turnover, per-rule results while breached vs not, and what was not
    measured.
 3. If `holding.trips` is 0 and `turnover.fills` is 0, call `report_no_op` citing the
    get_habits read. Nothing else.
@@ -53,5 +54,5 @@ like against the rules they wrote.
 
 ## Limitations
 
-- Sees only what was recorded in the pot's book and checks; costs and attention buys are
-  not measured (`not_measured`).
+- Sees only what was recorded in the pot's book and checks; costs are not measured and
+  buys on days without a stored scan are not classified (`not_measured`).

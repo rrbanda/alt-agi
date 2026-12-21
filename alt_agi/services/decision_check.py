@@ -12,6 +12,7 @@ from alt_agi.analytics.profile_check import CheckInputs, evaluate
 from alt_agi.analytics.profile_facts import money
 from alt_agi.contracts.decision_check import ConsideredAction, DecisionCheck
 from alt_agi.market_calendar import session_date_et
+from alt_agi.services.attention import scan_symbols
 from alt_agi.services.pot_changes import owned_pot
 from alt_agi.services.principals import enforce_record_access
 from alt_agi.services.profile_checks import stored_book_and_ideas
@@ -35,6 +36,7 @@ async def check_decision(
     after_book = book_after(book, action, price)
     before = evaluate(CheckInputs(profile, on, book, ideas, facts))
     after = evaluate(CheckInputs(profile, on, after_book, ideas_after, facts))
+    scan = await scan_symbols(on)
     needs_quantity = action.quantity is None and any(r.kind == "max_weight" for r in profile.rules)
     check = DecisionCheck(
         strategy_id=profile.strategy_id,
@@ -47,6 +49,7 @@ async def check_decision(
         data_gaps=after["data_gaps"],
         reason_missing=not (action.reason or "").strip(),
         needs_quantity=needs_quantity,
+        on_attention_list=None if scan is None else action.symbol in scan,
         # before de-risking, the person sees the plan they wrote while calm
         your_plan=profile.plan if action.side in ("sell", "buy_to_cover") else None,
     )

@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Attention lists from the stored premarket gap scan: the decision check's neutral `on_attention_list`, and `get_habits` attention buys (buys the day the name was on the scan, their trips vs the others; days without a scan counted, not classified).
 - Disposition ratio (Odean 1998) in `get_habits`: PGR, PLR and PGR/PLR from the book's lots and fetched closes on each sale day; days without a close are counted `unpriced`.
 - Monthly feedback: skill `profile-feedback` (PROFILE_FEEDBACK from `get_habits`; a month with no activity is a justified no-op), begun per pot by the daily `altagi-pot-reviews` job on the month's first session (`feedback_due`). Advisory profiles take their skills from code (`ADVISE_SKILLS`). All pots together: `GET /v1/persons/me/overview` / MCP `get_person_overview` — combined holdings across pots and stated vs revealed risk.
 - The drawdown plan, shown back: `ProfilePlan.drawdown_trigger_pct` / `drawdown_window_sessions` (the person's numbers); the daily check carries `plan:drawdown` when current holdings are that far below the window high; the decision check returns `your_plan` before a risk-reducing trade. Agent-set triggers must be stated by the person.

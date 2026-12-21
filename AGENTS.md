@@ -807,7 +807,8 @@ agent-written rule may carry only numbers that appear in `source_message` (422 `
 `analytics/rule_words.py`). **Before a decision:** `GET /v1/persons/me/decision-check` / MCP `check_decision`
 (owner only, read-only, nothing stored) evaluates the pot's rules on the book as it would be after the considered
 trade against fetched facts and returns what it changes (`services/decision_check.py`); never a recommendation;
-a trade that reduces risk also returns `your_plan`. **Drawdown plan:** with the person's `plan.drawdown_trigger_pct` the
+a trade that reduces risk also returns `your_plan`, and `on_attention_list` says (neutrally) whether the symbol is on
+the session's stored premarket gap scan (`services/attention.py`; `get_habits` counts attention buys the same way). **Drawdown plan:** with the person's `plan.drawdown_trigger_pct` the
 daily check carries `plan:drawdown` (attention) when their holdings are that far below the window high
 (`analytics/profile_plan.py`); the review quotes their plan verbatim. **Monthly feedback:** on the month's first
 session (`feedback_due`) the daily job begins a `profile-feedback` run per pot (PROFILE_FEEDBACK from `get_habits`;

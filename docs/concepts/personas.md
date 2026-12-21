@@ -137,7 +137,10 @@ disposition effect), the disposition ratio in Odean's form (on each sale day eve
 realized or paper gain or loss: `pgr`, `plr`, `pgr_to_plr` > 1 = gains taken more readily than losses),
 turnover, and per rule the results of trips held while that rule showed a
 breach versus trips without one — what breaking it cost. `not_measured` names what the data cannot
-show: costs (fills carry no fees) and attention buys (no mover history is stored). Numbers, not
+show: costs (fills carry no fees). Attention buys come from the stored premarket gap scan
+(PremktScanResult): buys made the day the name was on the scan and how those trips did vs the others;
+buys on days with no stored scan are counted, not classified (`services/attention.py`). The decision check
+carries the same neutral flag, `on_attention_list`. Numbers, not
 verdicts; the agent asks what the person makes of them (`analytics/habits.py`).
 
 ## Monthly feedback and all pots together
