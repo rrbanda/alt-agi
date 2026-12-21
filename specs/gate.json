@@ -1,20 +1,72 @@
 {
-  "always_allowed": ["specs/**", "tests/**", "docs/**", "CHANGELOG.md", "AGENTS.md", "mkdocs.yml"],
-  "code_paths": ["alt_agi/**", "scripts/**", "skills/**", "agent-profiles/**", "engineer/**", "contracts/**",
-                 "deploy/**", ".github/**", ".githooks/**", ".claude/**", ".opencode/**", "engineering/**",
-                 "Containerfile*", "pyproject.toml", "uv.lock"],
+  "always_allowed": [
+    "specs/**",
+    "tests/**",
+    "docs/**",
+    "CHANGELOG.md",
+    "AGENTS.md",
+    "mkdocs.yml"
+  ],
+  "code_paths": [
+    "alt_agi/**",
+    "scripts/**",
+    "skills/**",
+    "agent-profiles/**",
+    "engineer/**",
+    "contracts/**",
+    "deploy/**",
+    ".github/**",
+    ".githooks/**",
+    ".claude/**",
+    ".opencode/**",
+    "engineering/**",
+    "Containerfile*",
+    "pyproject.toml",
+    "uv.lock",
+    "specs/gate.json",
+    "specs/allowed_signers",
+    "specs/0000-process.md"
+  ],
   "contracts": {
-    "api": ["tests/golden/data/openapi.json"],
-    "mcp": ["tests/golden/data/mcp_tools.json"],
-    "schema": ["alt_agi/storage/migrations/m*.py"],
-    "settings": ["alt_agi/config/*.py"],
-    "skills": ["skills/**"],
-    "hermes": ["agent-profiles/**"],
-    "contracts": ["contracts/**"],
-    "deploy": ["deploy/**", "Containerfile*"],
-    "dependencies": ["pyproject.toml", "uv.lock"],
-    "process": ["scripts/scope_gate.py", "scripts/spec", "specs/gate.json", "specs/allowed_signers",
-                ".githooks/**", ".github/workflows/**", ".claude/settings.json"]
+    "api": [
+      "tests/golden/data/openapi.json"
+    ],
+    "mcp": [
+      "tests/golden/data/mcp_tools.json"
+    ],
+    "schema": [
+      "alt_agi/storage/migrations/m*.py"
+    ],
+    "settings": [
+      "alt_agi/config/*.py"
+    ],
+    "skills": [
+      "skills/**"
+    ],
+    "hermes": [
+      "agent-profiles/**"
+    ],
+    "contracts": [
+      "contracts/**"
+    ],
+    "deploy": [
+      "deploy/**",
+      "Containerfile*"
+    ],
+    "dependencies": [
+      "pyproject.toml",
+      "uv.lock"
+    ],
+    "process": [
+      "scripts/scope_gate.py",
+      "scripts/spec",
+      "specs/gate.json",
+      "specs/allowed_signers",
+      ".githooks/**",
+      ".github/workflows/**",
+      ".claude/settings.json",
+      "specs/0000-process.md"
+    ]
   },
   "fix_max_lines": 150,
   "chore_max_lines": 300
