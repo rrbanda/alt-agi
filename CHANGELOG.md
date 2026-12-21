@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Single-owner install: `ALT_AGI_OWNER_PERSON_ID` / `_DISPLAY_NAME` / `_PRINCIPALS` / `_STRATEGIES` / `_MATTERMOST_USER_IDS` — the owner's person record is created or updated from settings at every start; unsafe owner logins refuse production start. Engineer: `ENGINEER_REPO` (each install's own fork; default unchanged). Guide: `docs/guides/own-install.md`.
 - Backups: a catch-up backup ~2 min after start when the most recent scheduled slot has no completed backup (alt-agi restarted across the slot, e.g. by deploys); `CatchUpDailyAtET` scheduler trigger.
 - Approval health: `GET /v1/persons/me/approvals` — chat actions, explicit cards approved vs declined or not written (from run outcomes), implicit entries, undos, approve rate and `rubber_stamp_risk`.
 - Quarterly re-confirmation: `PersonaProfile.rules_confirmed_on` (set on create, rule change and `confirm_rules` / `POST /v1/persons/me/changes/confirm`, implicit tier); `get_pot_reviews.reconfirm` after 91 days; the weekly heartbeat asks once a week until confirmed.

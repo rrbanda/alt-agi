@@ -62,6 +62,11 @@ ADDED_FIELDS = {
     "AGENT_CHAT_PRINCIPALS": "hermes-chat",
     "RUN_READER_PRINCIPALS": "altinfra-bridge",
     "EXPERIMENT_TRIAL_CORRECTION": "bonferroni",
+    "OWNER_PERSON_ID": "",
+    "OWNER_DISPLAY_NAME": "",
+    "OWNER_PRINCIPALS": "alt-ui,hermes-chat",
+    "OWNER_STRATEGIES": "",
+    "OWNER_MATTERMOST_USER_IDS": "",
 }
 # Defaults changed on purpose since the snapshot (with the reason).
 CHANGED_DEFAULTS = {

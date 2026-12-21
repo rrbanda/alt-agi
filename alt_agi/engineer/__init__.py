@@ -1,4 +1,4 @@
-"""alt-agi engineer: a Pi coding agent that opens human-gated PRs on rrbanda/alt-agi.
+"""alt-agi engineer: a Pi coding agent that opens human-gated PRs on this install's alt-agi repository (ENGINEER_REPO).
 
 Stdlib only (the engineer image ships Node + Pi + python3, not alt-agi's server dependencies).
 Deterministic code owns every GitHub-facing decision; Pi only edits code inside a fresh clone:

@@ -71,6 +71,18 @@ class AuthSettings(BaseModel):
     # only when API_TOKEN is set (alt_agi.config.roles).
     TRADE_SNAPSHOT_PRODUCERS: CsvNames = "orb-worker"
 
+    # The install's owner: one person runs their own Altoguarda (their Mac, their accounts). When
+    # OWNER_PERSON_ID is set, alt-agi keeps that person's record in step with these settings at
+    # every start (services/persons.ensure_owner): OWNER_PRINCIPALS are the logins that act for
+    # them (their UI login, the Mattermost chat principal), OWNER_STRATEGIES the autonomous
+    # strategies their alt-backend runs for them (e.g. ALT-ORB-01 on their Alpaca paper account).
+    # Empty = persons are written by an admin (PUT /v1/persons/{id}).
+    OWNER_PERSON_ID: str = ""
+    OWNER_DISPLAY_NAME: str = ""
+    OWNER_PRINCIPALS: CsvNames = "alt-ui,hermes-chat"
+    OWNER_STRATEGIES: CsvNames = ""
+    OWNER_MATTERMOST_USER_IDS: CsvNames = ""
+
     @property
     def pipeline_token(self) -> str:
         """Plain pipeline token: PIPELINE_API_TOKEN, falling back to API_TOKEN."""
@@ -96,3 +108,7 @@ class AuthSettings(BaseModel):
     @property
     def copilot_principals(self) -> frozenset[str]:
         return csv_set(self.COPILOT_PRINCIPALS)
+
+    @property
+    def owner_principals(self) -> frozenset[str]:
+        return csv_set(self.OWNER_PRINCIPALS)

@@ -35,6 +35,11 @@
       "description": "wall-clock limit for one Pi run",
       "default": "1800"
     },
+    "ENGINEER_REPO": {
+      "source": "direct",
+      "description": "owner/name of this install's alt-agi repository (its own fork)",
+      "default": "rrbanda/alt-agi"
+    },
     "ENGINEER_SECRETS_DIR": {
       "source": "direct",
       "description": "mint containers write git-credentials + netrc here",

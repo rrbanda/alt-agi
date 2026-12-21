@@ -1,4 +1,4 @@
-"""Mint 1-hour GitHub App installation tokens for rrbanda/alt-agi (the engineer's identity).
+"""Mint 1-hour GitHub App installation tokens for ENGINEER_REPO (the engineer's identity).
 
 Runs in the mint init container (``mint-once``) and sidecar (``mint-loop``), which alone mount the
 App key (/opt/app-key: app-id, installation-id, private-key). Writes 0400 ``git-credentials`` and
