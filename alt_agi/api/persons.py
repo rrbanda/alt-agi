@@ -13,6 +13,7 @@ from alt_agi.contracts.errors import Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.person import Person
 from alt_agi.contracts.pot_change import ChangeKind as ChangeKindQuery
 from alt_agi.contracts.pot_change import (
+    ConfirmRules,
     DecisionEntry,
     HoldingsChange,
     IdeaChange,
@@ -113,6 +114,12 @@ async def post_idea_change(body: IdeaChange, _principal: Principal = Depends(req
 async def post_decision(body: DecisionEntry, _principal: Principal = Depends(require_token)) -> dict:
     """Journal what you did or declined (implicit tier: undo within 24 h)."""
     return await pot_changes.record_decision(_principal, body)
+
+
+@router.post("/me/changes/confirm")
+async def post_confirm_rules(body: ConfirmRules, _principal: Principal = Depends(require_token)) -> dict:
+    """Your rules still hold as written: today becomes the pot's rules_confirmed_on (implicit tier)."""
+    return await pot_changes.confirm_rules(_principal, body)
 
 
 @router.post("/me/changes/note")

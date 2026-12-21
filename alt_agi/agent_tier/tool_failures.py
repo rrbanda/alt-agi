@@ -59,6 +59,7 @@ _KNOWN_TOOL_LABELS = frozenset(
         "list_my_changes",
         "get_person_overview",
         "record_note",
+        "confirm_rules",
         "create_pot",
         "change_profile",
         "change_holdings",

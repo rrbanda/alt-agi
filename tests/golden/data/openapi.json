@@ -292,6 +292,35 @@
         "title": "CashChange",
         "type": "object"
       },
+      "ConfirmRules": {
+        "additionalProperties": false,
+        "description": "The person says their rules still hold as written (implicit tier); quote their words.",
+        "properties": {
+          "source_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's own words this change came from (quoted on the card). From an agent, every number in a rule must appear here: thresholds are the person's, never the agent's.",
+            "title": "Source Message"
+          },
+          "strategy_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id"
+        ],
+        "title": "ConfirmRules",
+        "type": "object"
+      },
       "ContributionPlanRule": {
         "additionalProperties": false,
         "description": "Contributions recorded on the book this calendar month must reach ``monthly_amount``.",
@@ -8131,6 +8160,7 @@
                     "idea",
                     "decision",
                     "note",
+                    "confirm",
                     "undo"
                   ],
                   "type": "string"
@@ -8185,6 +8215,50 @@
           }
         },
         "summary": "Get My Changes",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
+    "/v1/persons/me/changes/confirm": {
+      "post": {
+        "description": "Your rules still hold as written: today becomes the pot's rules_confirmed_on (implicit tier).",
+        "operationId": "post_confirm_rules_v1_persons_me_changes_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Confirm Rules V1 Persons Me Changes Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Confirm Rules",
         "tags": [
           "persons"
         ]

@@ -13,7 +13,7 @@ import asyncio
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -29,6 +29,7 @@ from alt_agi.contracts.pot_change import (
     UNDO_HOURS,
     UNDOABLE,
     ChangeCard,
+    ConfirmRules,
     DecisionEntry,
     DiffLine,
     HoldingsChange,
@@ -292,6 +293,8 @@ async def change_profile(principal: Any, req: ProfileChange) -> dict[str, Any]:
         diff = [_apply_rule(rules, c) for c in req.rules]
         require_spoken(w.run_id, [d.new for d in diff if isinstance(d.new, dict)], req.source_message)
         updates: dict[str, Any] = {"rules": list(rules.values())}
+        if req.rules:
+            updates["rules_confirmed_on"] = date.fromisoformat(session_date_et())
         diff += _label_and_plan(w, req, updates)
         try:
             profile = PersonaProfile.model_validate({**w.profile.model_dump(), **updates})
@@ -335,7 +338,13 @@ async def create_pot(principal: Any, req: PotCreate) -> dict[str, Any]:
             raise Conflict(detail=f"a pot {sid!r} already exists — choose another label")
         base = profile_from_template(sid, req.template, rules, "paper")
         profile = PersonaProfile.model_validate(
-            {**base.model_dump(), "owner": person.person_id, "label": req.label, "plan": req.plan}
+            {
+                **base.model_dump(),
+                "owner": person.person_id,
+                "label": req.label,
+                "plan": req.plan,
+                "rules_confirmed_on": date.fromisoformat(session_date_et()),
+            }
         )
         await save_profile(profile)
         w = Writer(name, person, profile, run_id)
@@ -432,6 +441,17 @@ async def record_decision(principal: Any, req: DecisionEntry) -> dict[str, Any]:
         sid = await _write_snapshot(w, change_id, "PROFILE_DECISION", req.decision.model_dump(mode="json"))
         diff = [DiffLine(field=f"decision:{req.decision.symbol}", new=req.decision.model_dump(mode="json"))]
         return await _record(w, change_id, "decision", diff, (sid, req.source_message))
+
+
+async def confirm_rules(principal: Any, req: ConfirmRules) -> dict[str, Any]:
+    """The person re-confirms their rules as written: today becomes rules_confirmed_on."""
+    async with _lock():
+        w = await _writer(principal, req.strategy_id)
+        today = date.fromisoformat(session_date_et())
+        await save_profile(w.profile.model_copy(update={"rules_confirmed_on": today}))
+        old = w.profile.rules_confirmed_on.isoformat() if w.profile.rules_confirmed_on else None
+        diff = [DiffLine(field="rules_confirmed_on", old=old, new=today.isoformat())]
+        return await _record(w, _new_id(), "confirm", diff, (f"profile:{req.strategy_id}", req.source_message))
 
 
 async def record_note(principal: Any, req: NoteEntry) -> dict[str, Any]:

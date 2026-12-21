@@ -56,7 +56,9 @@ jobs:
       in `pots`: begin_run(skill="profile-feedback", subject=<its strategy_id>,
       label="altagi-pot-feedback"), follow the `profile-feedback` procedure, end_run. Your final reply is posted to the person's channel; write only: if
       `heartbeat_due` is true, first one line from get_pot_reviews(window_days=5) totals —
-      `week: <pots> pots, <checks> checks, <clean> clean, <breach> breaches, <reviews> reviews`;
+      `week: <pots> pots, <checks> checks, <clean> clean, <breach> breaches, <reviews> reviews`,
+      and for each pot in `reconfirm` one line — `<label>: rules last confirmed <rules_confirmed_on or
+      never> — still as written? Reply "still good" or tell me what changed`;
       then for each pot you reviewed or gave monthly feedback on: `<label>`: a one-sentence verdict, at most 2 lines of key
       numbers copied from the record you published, and `run <run_id>`. If you published nothing and
       `heartbeat_due` is false, reply exactly [SILENT].

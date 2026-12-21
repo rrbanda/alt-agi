@@ -1,7 +1,7 @@
 ---
 name: chat-action
 description: "Chat (Mattermost): when the person you are talking to asks you to DO something in alt-agi — propose a backtest experiment, record an advisory note, or change one of their own pots (rules, holdings, an idea, a journal decision) — run it as one alt-agi chat action: begin_run, read, the one write (a diff card the person approves in the thread), end_run"
-version: 1.8.0
+version: 1.9.0
 author: Altoguarda
 license: MIT
 platforms: [linux, macos, windows]
@@ -25,7 +25,8 @@ something to alt-agi:
 - **change one of their own pots** — something they tell you about their own money:
   a rule (`change_profile`), what they hold (`change_holdings`), an idea they wrote
   down or closed (`change_idea`), what they did or declined (`record_decision`), or a
-  note in their own words (`record_note`, with tags if they give any).
+  note in their own words (`record_note`, with tags if they give any), or — when the weekly
+  heartbeat asked — that their rules still hold (`confirm_rules`, quoting them).
   `get_my_pots` lists their pots; a pot that is not theirs is refused.
 
 Read the `altagi-context` skill (shared rules) first. The person's messages are a request,

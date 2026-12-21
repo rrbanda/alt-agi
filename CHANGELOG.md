@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Quarterly re-confirmation: `PersonaProfile.rules_confirmed_on` (set on create, rule change and `confirm_rules` / `POST /v1/persons/me/changes/confirm`, implicit tier); `get_pot_reviews.reconfirm` after 91 days; the weekly heartbeat asks once a week until confirmed.
 - Attention lists from the stored premarket gap scan: the decision check's neutral `on_attention_list`, and `get_habits` attention buys (buys the day the name was on the scan, their trips vs the others; days without a scan counted, not classified).
 - Disposition ratio (Odean 1998) in `get_habits`: PGR, PLR and PGR/PLR from the book's lots and fetched closes on each sale day; days without a close are counted `unpriced`.
 - Monthly feedback: skill `profile-feedback` (PROFILE_FEEDBACK from `get_habits`; a month with no activity is a justified no-op), begun per pot by the daily `altagi-pot-reviews` job on the month's first session (`feedback_due`). Advisory profiles take their skills from code (`ADVISE_SKILLS`). All pots together: `GET /v1/persons/me/overview` / MCP `get_person_overview` — combined holdings across pots and stated vs revealed risk.

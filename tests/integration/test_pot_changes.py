@@ -294,3 +294,21 @@ async def test_the_plans_trigger_is_the_persons_number_too(client, db):  # noqa:
                                   "show me my plan if I'm down 20% from the high over the last 63 days"}})  # fmt: skip
         assert not ok.is_error, ok.content
         await chat.call_tool("end_run", {})
+
+
+async def test_rules_are_reconfirmed_on_the_weekly_heartbeat_after_a_quarter(client, db):  # noqa: F811
+    await _setup(client)  # a PUT profile carries no confirmation date: asked until confirmed
+    gate = (await client.get("/v1/profiles/reviews", headers=H(ADMIN_TOK))).json()
+    assert gate["reconfirm"] == [POT] and gate["pots"][0]["rules_confirmed_on"] is None
+    r = await client.post("/v1/persons/me/changes/confirm",
+                          json={"strategy_id": POT, "source_message": "still good"}, headers=H(UI_TOK))  # fmt: skip
+    assert r.status_code == 200 and r.json()["kind"] == "confirm" and r.json()["tier"] == "implicit"
+    gate = (await client.get("/v1/profiles/reviews", headers=H(ADMIN_TOK))).json()
+    assert gate["reconfirm"] == [] and gate["pots"][0]["rules_confirmed_on"] is not None
+    later = (await client.get("/v1/profiles/reviews", params={"session_date": "2027-06-01"},
+                              headers=H(ADMIN_TOK))).json()  # fmt: skip
+    assert later["reconfirm"] == [POT]  # a quarter on
+    change = {"strategy_id": POT, "rules": [{"kind": "max_weight", "old": MAX_WEIGHT, "new": {"max_pct": "25"}}]}
+    assert (await client.post("/v1/persons/me/changes/profile", json=change, headers=H(UI_TOK))).status_code == 200
+    profile = (await client.get(f"/v1/profiles/{POT}", headers=H(READ_TOK))).json()["profile"]
+    assert profile["rules_confirmed_on"] is not None  # a rule change is a confirmation too

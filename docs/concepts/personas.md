@@ -143,6 +143,14 @@ buys on days with no stored scan are counted, not classified (`services/attentio
 carries the same neutral flag, `on_attention_list`. Numbers, not
 verdicts; the agent asks what the person makes of them (`analytics/habits.py`).
 
+## Quarterly re-confirmation
+
+Commitments decay. Each pot keeps `rules_confirmed_on`, set when the pot is created, when its rules
+change, and by `confirm_rules` (`POST /v1/persons/me/changes/confirm`, implicit tier: the person says
+their rules still hold, in their words). Once it is 91 days old (or was never set), `get_pot_reviews`
+lists the pot in `reconfirm` and the weekly heartbeat adds one line asking — weekly until confirmed.
+Every rule change is a card in `person_changes` with the person's own words as its reason.
+
 ## Monthly feedback and all pots together
 
 On the month's first session (`get_pot_reviews` `feedback_due`) the daily job also begins one
@@ -185,6 +193,7 @@ the current value, so what the person approves is the true before → after.
 | An idea (new, replaced, closed) | `change_idea` / `…/idea` | explicit | a new PROFILE_IDEA snapshot |
 | What they did or declined | `record_decision` / `…/decision` | implicit | a PROFILE_DECISION snapshot |
 | A note in their own words (tags, symbol) | `record_note` / `…/note` | implicit | the change ledger |
+| Rules still hold as written | `confirm_rules` / `…/confirm` | implicit | `rules_confirmed_on` |
 | Undo a decision or note (24 h) | `undo_change` / `…/undo` | implicit | the snapshot is quarantined / the note marked undone |
 
 Explicit changes wait for the person's approval in the thread (Hermes' untrusted chat write server);

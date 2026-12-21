@@ -13,7 +13,7 @@ Nothing here is an order, a position size or a broker route.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -230,6 +230,9 @@ class PersonaProfile(BaseModel):
     owner: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,64}$")
     label: str | None = Field(default=None, min_length=1, max_length=80)
     plan: ProfilePlan | None = None
+    # When the person last confirmed (or wrote) these rules; commitments decay, so a quarter on the
+    # weekly heartbeat asks them to re-confirm (services/pot_reviews.py).
+    rules_confirmed_on: date | None = None
     rules: tuple[Rule, ...] = Field(default=(), max_length=20)
     skill_ids: tuple[str, ...] = ()
     lever_ids: tuple[str, ...] = ()
