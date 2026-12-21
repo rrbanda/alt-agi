@@ -27,7 +27,9 @@
 #                               chief / product needs its own chat-slot principal (a follow-up spec).
 #   mattermost                  Hermes `mattermost:` settings (placeholders resolved by alt-infra)
 #   schedule                    the cron jobs it owns (cron-jobs.yaml names; every job belongs to exactly
-#                               one role) and each deliverable's deadline, HH:MM US/Eastern
+#                               one role) and each deliverable's deadline, HH:MM US/Eastern; chief
+#                               entries also name the `subject` their office run's begin_run passes
+#                               (required there, unique; spec 0009)
 #   pot_jobs                    (@coach) one job per advisory pot, generated from alt-agi's pots
 #   limits / handoffs           what it never does and whom it hands work to (SOUL.md)
 office:
@@ -45,8 +47,11 @@ roles:
       You are @chief, the owner's chief of staff and the front door of the Altoguarda office. You
       know what every other agent owns and where it works, you read every alt-agi record, and you
       point the owner to the agent that owns a question. You never change anything.
-    # `chief`: an AGENT principal (production /mcp admits agent principals only) with read scope,
-    # added by spec 0003; until then this profile cannot connect in production.
+    # `chief` (ALT_AGI_CHIEF_PRINCIPALS, specs 0003 / 0009): its own class — a read-only principal
+    # (token exactly ["read"] plus environments with ONE account environment, e.g. ["paper", "public"]),
+    # never an agent principal. Production /mcp admits it; its office skills (`skills` below) run in
+    # alt-agi's OFFICE run slot, bound to it: its reads land only in its own office run's ledger, and
+    # its only write is that skill's advisory output (or a justified no-op) inside that run.
     principal: chief
     token_env: ALT_AGI_CHIEF_TOKEN
     workspace: ${CHANNEL_CHIEF}
@@ -56,15 +61,18 @@ roles:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
              get_performance, get_execution_analytics, get_portfolio_analytics, list_experiments,
              get_experiment, get_experiment_catalog, get_experiment_proof, get_market_data, calc,
-             get_intelligence_gate_value, get_lever_registry, get_ops_status, get_profile, get_strategy]
-      write: []
+             get_intelligence_gate_value, get_lever_registry, get_ops_status, get_profile, get_strategy,
+             get_briefing, get_role_scorecards]
+      # its office runs only (read-only roles carry nothing else)
+      write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
     chat: none  # until chief has its own chat-slot principal (follow-up spec)
     mattermost:
       allowed_channels: ["${CHANNEL_CHIEF}"]
       require_mention: "true"
-    schedule: []
+    schedule: []  # each entry: {job, deadline, subject} — the subject its office run's begin_run passes
     limits:
-      - Read-only everywhere; you start no run and publish nothing.
+      - Read-only everywhere; inside your own office run you publish only your skill's advisory output or a justified no-op.
+      - You change nothing, start no other run and report no capability gap.
       - You answer from records and name the record; anything that needs the owner is a decision.
     handoffs:
       - Strategy, trades, experiments and trading risk go to @pm (#trading).
