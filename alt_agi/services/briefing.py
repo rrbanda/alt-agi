@@ -16,7 +16,8 @@ Decisions are the CURRENT state (an open PR stays a decision until it is merged 
 deliverables and pot checks are the asked-for session's. Every item carries its environment and is
 shown only to a principal allowed to read it (``public`` always): a public-only token sees no pot,
 run, account finding or position. ``role=chief`` (or no role) is the whole office; another role gets
-its own items; ``sre`` gets ops facts and every deliverable, no decisions.
+its own items; ``sre`` (HolmesGPT) gets ops facts and the office jobs' deliverables — no decisions,
+no per-pot row, no run id.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from alt_agi.services.ops_alerts import list_alerts
 from alt_agi.services.pot_reviews import pot_reviews
 from alt_agi.services.profile_checks import latest_check
 from alt_agi.services.risk import load_halt_state
+from alt_agi.services.scorecards import role_of_run
 from alt_agi.services.snapshots import SnapshotQuery, list_snapshots
 from alt_agi.services.strategies import shelf, tear_sheet
 from alt_agi.storage.agent_findings import AgentFindingsRepo
@@ -47,6 +49,7 @@ DRAWDOWN_RULE = "plan:drawdown"
 STALE_FINDING_DAYS = 7
 UNFILED_ESCALATION_HOURS = 24
 MAX_FINDING_DECISIONS = 10
+_ESCALATED_LIMIT = 500
 FIX_PR_AT = "18:30"  # the engineer's fix-pr run (engineer/schedule.toml), weekdays ET
 HEARTBEAT_AT = "18:05"  # the weekly heartbeat of the pot reviews (the week's last trading day)
 PRE_DEPLOY_AT = "07:30"  # alt-infra refuses deploys 07:30-16:15 ET: a merge before ships before the open
@@ -210,10 +213,14 @@ async def _finding_items(principal: Any, now: datetime) -> tuple[list[dict], dic
     repo = AgentFindingsRepo(get_duck())
     envs = getattr(principal, "environments", None)
     decisions = []
-    for f in await repo.list(status="escalated", kind="defect", environments=envs, limit=MAX_FINDING_DECISIONS):
+    waiting = []
+    for f in await repo.list(status="escalated", kind="defect", environments=envs, limit=_ESCALATED_LIMIT):
         issue = await repo.get_issue(f["finding_id"]) or {}
         if issue.get("state") not in (None, "open"):
             continue
+        waiting.append(f["finding_id"])
+        if len(waiting) > MAX_FINDING_DECISIONS:
+            continue  # counted in info (finding_issues_open / _not_listed), not a card each
         severity = (f.get("details") or {}).get("severity") or "unrated"
         decisions.append(_decision(
             f"finding:{f['finding_id']}", "chief", "finding_issue", f.get("environment") or "public",
@@ -226,16 +233,24 @@ async def _finding_items(principal: Any, now: datetime) -> tuple[list[dict], dic
     stale_before = now - timedelta(days=STALE_FINDING_DAYS)
     opened = await repo.list(status="open", kind="defect", environments=envs, limit=500)
     stale = [f["finding_id"] for f in opened if (f.get("created_at") or now) < stale_before]
-    unfiled = await repo.escalation_candidates(
-        settings.auto_escalate_severities, environments=envs,
+    return decisions, {
+        "finding_issues_open": len(waiting),
+        "finding_issues_not_listed": waiting[MAX_FINDING_DECISIONS:],
+        "open_defects_older_than_7_days": stale[:20],
+    }
+
+
+async def _unfiled_escalations(principal: Any, now: datetime) -> list[str]:
+    """Auto-escalation candidates the host-side issue filer has not filed for 24 h (an ops signal)."""
+    unfiled = await AgentFindingsRepo(get_duck()).escalation_candidates(
+        settings.auto_escalate_severities, environments=getattr(principal, "environments", None),
         escalate_environments=settings.auto_escalate_environments,
     )  # fmt: skip
     filed_by = now - timedelta(hours=UNFILED_ESCALATION_HOURS)
-    late = [f["finding_id"] for f in unfiled if (f.get("created_at") or now) < filed_by]
-    return decisions, {"open_defects_older_than_7_days": stale[:20], "escalations_unfiled_over_24h": late[:20]}
+    return [f["finding_id"] for f in unfiled if (f.get("created_at") or now) < filed_by][:20]
 
 
-async def _card_items(principal: Any) -> list[dict]:
+async def _card_items(schedule: OfficeSchedule, principal: Any) -> list[dict]:
     repo = AgentRunRepo(get_duck())
     envs = getattr(principal, "environments", None)
     runs = [
@@ -247,7 +262,7 @@ async def _card_items(principal: Any) -> list[dict]:
     for run in runs:
         started = datetime.fromisoformat(str(run["started_at"]))
         out.append(_decision(
-            f"card:{run['run_id']}", "coach" if (run.get("args") or {}).get("subject") else "pm", "chat_card",
+            f"card:{run['run_id']}", role_of_run(schedule, CHAT_SKILL, run.get("args")), "chat_card",
             str((run.get("args") or {}).get("environment") or settings.AGENT_SCHEDULE_ENVIRONMENT),
             subject=run["run_id"], links=_link("run", f"/v1/agent/runs/{run['run_id']}"),
             what="A chat change card may be waiting for your approval in its Mattermost thread",
@@ -284,11 +299,12 @@ async def _positions_at_risk(principal: Any, session: date) -> dict[str, Any]:
     }
 
 
-async def _sre_info(principal: Any, session: date, rows: list[dict]) -> dict[str, Any]:
+async def _sre_info(principal: Any, session: date, rows: list[dict], now: datetime) -> dict[str, Any]:
     halt = await load_halt_state()
     alerts = await list_alerts(principal, status="firing", severity=None, since=None, limit=1)
-    missed = [r["deliverable_id"] for r in rows if r["status"] == "missed"]
+    missed = [r["deliverable_id"] for r in rows if r["status"] in ("missed", "late_in_progress")]
     return {
+        "escalations_unfiled_over_24h": await _unfiled_escalations(principal, now),
         "kill_switch": {
             "trading_allowed": bool(halt.get("trading_allowed", True)),
             "reason": halt.get("halt_reason"),
@@ -307,6 +323,12 @@ def _for_role(items: list[dict], role: str | None) -> list[dict]:
     return items if role in (None, CHIEF) else [i for i in items if i["role"] == role]
 
 
+def _ops_rows(rows: list[dict]) -> list[dict]:
+    """What @sre (HolmesGPT) sees of the deliverables: the office jobs only — no per-pot row (a
+    person's pot) and no run id; ops facts, not personal records."""
+    return [{**r, "run_id": None} for r in rows if not r.get("subject")]
+
+
 async def briefing(
     schedule: OfficeSchedule, principal: Any, session: date, role: str | None, now: datetime | None = None
 ) -> dict[str, Any]:
@@ -319,15 +341,14 @@ async def briefing(
         exp_d, info["pm"]["experiments"] = await _experiment_items(principal, now)
         ready_d, info["pm"]["readiness"] = await _readiness_items(principal, now)
         find_d, info[CHIEF]["findings"] = await _finding_items(principal, now)
-        found = (*pot_d, *exp_d, *ready_d, *find_d, *await _card_items(principal))
+        found = (*pot_d, *exp_d, *ready_d, *find_d, *await _card_items(schedule, principal))
         visible = [d for d in found if _can(principal, d["environment"])]
         decisions = sorted(visible, key=lambda d: (d["deadline"], d["decision_id"]))
     for name, block in info.items():
         block["deliverables"] = summarize(x for x in rows if x["role"] == name)
-    whole = role in (None, CHIEF, SRE)
-    if whole:
-        info[SRE].update(await _sre_info(principal, session, rows))
-    shown = rows if whole else _for_role(rows, role)
+    if role in (None, CHIEF, SRE):
+        info[SRE].update(await _sre_info(principal, session, rows if role != SRE else _ops_rows(rows), now))
+    shown = _ops_rows(rows) if role == SRE else _for_role(rows, role)
     return {
         "session_date": session.isoformat(),
         "role": role,

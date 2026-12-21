@@ -132,8 +132,11 @@ async def test_a_day_s_briefing_lists_decisions_with_deadline_and_safe_default(c
     await _pot(client)
     pr = await _promotion_pr(client)
     finding = await _escalated_finding()
+    # a chat action about the pot, as begin_run records it: the pot is the run's strategy_id (no subject)
     await _run("agr_chatcard01", "chat-action", finished=None, verified=False, status="running", trigger="chat",
-               subject=SID, strategy_id=SID)  # fmt: skip
+               strategy_id=SID)  # fmt: skip
+    await _run("agr_chatcard02", "chat-action", finished=None, verified=False, status="running", trigger="chat",
+               strategy_id="ALT-ORB-01")  # fmt: skip
 
     brief = await _briefing(client)
     decisions = _by_id(brief["decisions"], "decision_id")
@@ -145,6 +148,9 @@ async def test_a_day_s_briefing_lists_decisions_with_deadline_and_safe_default(c
         assert datetime.fromisoformat(d["deadline"]).tzinfo is not None
         assert d["safe_default"]["action"] == "do nothing" and d["safe_default"]["effect"]
     assert reconfirm["role"] == "coach" and reconfirm["kind"] == "pot_reconfirm"
+    assert decisions["card:agr_chatcard01"]["role"] == "coach" and decisions["card:agr_chatcard02"]["role"] == "pm"
+    assert brief["info"]["chief"]["findings"]["finding_issues_open"] == 1
+    assert brief["info"]["chief"]["findings"]["finding_issues_not_listed"] == []
     assert decisions["promotion-pr:exp-rvol"]["links"][0] == {"rel": "pull_request", "href": pr}
     assert "rvol_min" in decisions["promotion-pr:exp-rvol"]["what"]
     assert any(link["href"].endswith("/issues/7") for link in decisions[f"finding:{finding}"]["links"])
@@ -154,13 +160,14 @@ async def test_a_day_s_briefing_lists_decisions_with_deadline_and_safe_default(c
     assert [d["decision_id"] for d in (await _briefing(client))["decisions"]] == list(decisions)
     # a role sees its own decisions only
     pm = await _briefing(client, role="pm")
-    assert {d["decision_id"] for d in pm["decisions"]} == {"promotion-pr:exp-rvol"} and set(pm["info"]) == {"pm"}
+    assert {d["decision_id"] for d in pm["decisions"]} == {"promotion-pr:exp-rvol", "card:agr_chatcard02"}
+    assert set(pm["info"]) == {"pm"}
     # the run-reader (alt-infra's bridge) renders the cards from the same briefing
     assert set(_by_id((await _briefing(client, BRIDGE_TOK))["decisions"], "decision_id")) == set(decisions)
     # a public-only token sees no pot, experiment, chat card or account data — only the public finding
     public = await _briefing(client, PUBLIC_TOK)
     assert [d["decision_id"] for d in public["decisions"]] == [f"finding:{finding}"]
-    assert SID not in json.dumps(public) and "agr_chatcard01" not in json.dumps(public)
+    assert SID not in json.dumps(public) and "agr_chatcard" not in json.dumps(public)
 
 
 async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
@@ -174,6 +181,7 @@ async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
     await _run("agr_premkt0001", "premarket-check", finished=_et("09:02"), verified=True, outcome="no_op")
     await _run("agr_other00001", "session-debrief", finished=_et("16:20"), verified=True, trigger="on_demand",
                day=(SESSION - timedelta(days=1)).isoformat())  # fmt: skip
+    await _run("agr_optim00001", "strategy-optimization", finished=None, verified=False, status="running")
 
     rows = _by_id((await _briefing(client))["deliverables"], "deliverable_id")
     assert rows[f"altagi-session-debrief:{DAY}"]["status"] == "on_time"
@@ -183,8 +191,8 @@ async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
     assert rows[f"altagi-premarket-check:{DAY}"]["status"] == "on_time"
     catalyst = rows[f"altagi-catalyst-review:{DAY}"]
     assert catalyst["status"] == "missed" and catalyst["attempts"] == 1 and catalyst["last_status"] == "completed"
-    nothing = rows[f"altagi-strategy-optimization:{DAY}"]
-    assert nothing["status"] == "missed" and nothing["attempts"] == 0 and nothing["run_id"] is None
+    running = rows[f"altagi-strategy-optimization:{DAY}"]  # still running past its deadline: not missed (yet)
+    assert running["status"] == "late_in_progress" and running["in_progress"] and running["attempts"] == 1
     pot = next(r for r in rows.values() if r["subject"] == SID and r["skill"] == "profile-review")
     assert pot["role"] == "coach" and pot["status"] == "missed" and pot["job"].startswith("altagi-pot-")
     assert not any(r["job"] == "altagi-pot-reviews" for r in rows.values())  # replaced by the per-pot jobs
@@ -193,11 +201,28 @@ async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
     brief = await _briefing(client)
     missed = brief["info"]["sre"]["deliverables_missed"]
     assert {f"altagi-catalyst-review:{DAY}", f"altagi-strategy-optimization:{DAY}"} <= set(missed)
-    assert brief["info"]["analyst"]["deliverables"]["missed"] == 1 and brief["deliverables_summary"]["missed"] >= 3
-    # a public-only token sees every scheduled deliverable, never its account runs
+    assert brief["info"]["analyst"]["deliverables"]["missed"] == 1 and brief["deliverables_summary"]["missed"] >= 2
+    assert any(m.startswith("altagi-pot-") for m in missed)  # the whole office sees the pot's missed review
+    # HolmesGPT (sre): the office jobs only — no pot row, no pot id, no run id
+    sre = await _briefing(client, HOLMES_TOK)
+    assert sre["deliverables"] and not any(r["subject"] or r["run_id"] for r in sre["deliverables"])
+    assert SID not in json.dumps(sre) and not any("altagi-pot-" in m for m in sre["info"]["sre"]["deliverables_missed"])
+    # a public-only token sees @analyst's public-scope jobs; account jobs only as not_visible, no pot
     public = _by_id((await _briefing(client, PUBLIC_TOK))["deliverables"], "deliverable_id")
-    assert public[f"altagi-catalyst-review:{DAY}"]["status"] == "not_visible"
-    assert all(r["run_id"] is None for r in public.values()) and not any(r["subject"] for r in public.values())
+    assert public[f"altagi-catalyst-review:{DAY}"]["status"] == "missed"
+    assert public[f"altagi-session-debrief:{DAY}"]["status"] == "not_visible"
+    assert public[f"altagi-session-debrief:{DAY}"]["run_id"] is None and not any(r["subject"] for r in public.values())
+
+
+async def test_feedback_is_owed_only_from_the_pot_s_first_check(client, db):  # noqa: F811
+    from alt_agi.api.briefing import office_schedule
+    from alt_agi.services.deliverables import deliverables, trading_days
+
+    await _pot(client)  # its only stored check is on SESSION
+    admin = Principal("operator", frozenset({"admin"}))
+    rows = await deliverables(office_schedule(), admin, trading_days(SESSION, 45))
+    feedback = [r for r in rows if r["skill"] == "profile-feedback"]
+    assert all(r["session_date"] >= DAY for r in feedback)  # no month before the pot's first check
 
 
 async def test_role_scorecards_cover_timeliness_quality_and_spend(client, db):  # noqa: F811
@@ -227,7 +252,7 @@ async def test_role_scorecards_cover_timeliness_quality_and_spend(client, db):  
                                         "unfinished": 0, "written_rate": 1.0}  # fmt: skip
     assert pm["approval_health"]["declined_or_not_written"] == 1
     assert pm["tokens"]["total"] == 3000 and pm["tokens"]["per_verified_run"] == 1500  # + its chat action
-    assert analyst["tokens"]["total"] == 3000  # eval replays are spend too
+    assert analyst["tokens"]["total"] == 2000  # the eval replay is excluded, like from its runs
     assert cards["product"]["deliverables"]["judged"] == 0
     # a public-only token counts no account run
     public = (await client.get("/v1/agent/roles/scorecard", headers=H(PUBLIC_TOK))).json()["roles"]
@@ -290,6 +315,7 @@ async def test_chief_reads_everything_and_holmesgpt_only_ops_facts(client, db): 
     assert sre["role"] == "sre" and sre["decisions"] == [] and set(sre["info"]) == {"sre"}
     facts = sre["info"]["sre"]
     assert facts["kill_switch"]["trading_allowed"] is True and facts["positions_at_risk"]["available"] is False
+    assert facts["escalations_unfiled_over_24h"] == [] and "alerts_firing" in facts
     assert (await client.get("/v1/briefing", params={"role": "pm"}, headers=H(HOLMES_TOK))).status_code == 403
     for path in ("/v1/intelligence", "/v1/snapshots", "/v1/agent/runs", "/v1/agent/roles/scorecard",
                  "/v1/experiments", "/v1/profiles"):  # fmt: skip

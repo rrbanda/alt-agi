@@ -14,7 +14,7 @@ Read scope. `session_date` defaults to today (US/Eastern). `role` is one of `chi
 | Field | What |
 |---|---|
 | `decisions[]` | What the owner must decide, each with a stable `decision_id`, the owning `role`, `kind`, `what`, `why`, a `deadline` (ISO-8601 UTC), the `safe_default` and `links`. Sorted by deadline. |
-| `deliverables[]` | The session's scheduled jobs, each `on_time`, `late`, `missed`, `pending` or `not_visible` (below). |
+| `deliverables[]` | The session's scheduled jobs, each `on_time`, `late`, `late_in_progress`, `missed`, `pending` or `not_visible` (below). |
 | `deliverables_summary` | Counts by status and the on-time rate over the judged ones. |
 | `info` | Per role, the facts it works from. |
 
@@ -42,8 +42,11 @@ Sources: `services.pot_reviews` (re-confirmation after 91 days) and the session'
 and are info); the strategy tear sheet's readiness card (a decision only when every criterion is
 met); escalated `defect` findings whose GitHub issue is open; and active `chat-action` runs (Hermes
 holds a chat write until an approver answers; alt-agi cannot see the prompt itself, so an active
-chat run is reported as "a card may be waiting"). A decision never carries agent free text: the
-finding decision names the severity, the skill and the issue number only.
+chat run is reported as "a card may be waiting"; it is @coach's when the run's `strategy_id` is a
+pot, @pm's when it is the scheduled strategy). A decision never carries agent free text: the
+finding decision names the severity, the skill and the issue number only. At most 10 finding
+decisions are listed; `info.chief.findings` gives `finding_issues_open` (all of them) and
+`finding_issues_not_listed` (the rest), so none is silently dropped.
 
 ### Deliverables
 
@@ -59,24 +62,30 @@ cron fires on.
   chat and evaluation runs never satisfy a deliverable.
 - **One deliverable per job and session, whatever the retries.** Delivered = the first VERIFIED
   attempt (a justified no-op counts), judged by its finish time: `on_time` at or before the
-  deadline, `late` after it. No verified attempt: `pending` before the deadline, `missed` after it,
-  with `attempts`, `last_status` and `in_progress`.
+  deadline, `late` after it. No verified attempt: `pending` before the deadline; after it
+  `late_in_progress` while an attempt is still running, else `missed`; with `attempts`,
+  `last_status` and `in_progress`.
 - Per-pot jobs (@coach): a pot whose session check is not clean owes a `profile-review`; on the
-  month's first session every pot owes a `profile-feedback`. Their deadline is the upper bound of
+  month's first session every pot with a stored check by then owes a `profile-feedback` (a pot
+  owes nothing for months before its first check). Their deadline is the upper bound of
   the pot's staggered slot: `pot_jobs.time + stagger_minutes × (position + 1) + deadline_minutes`.
   The single-profile `altagi-pot-reviews` job they replace is not counted separately.
 - Event-only jobs (alert investigation) have no deadline and are not deliverables.
-- A missed deliverable is listed, never dropped. A token that cannot read the job's account
-  environment sees it as `not_visible`, without run data; pots it cannot read are not listed.
+- A missed deliverable is listed, never dropped. Public-scope jobs (@analyst's premarket check,
+  regime and catalyst reviews) are visible to every reader. A token that cannot read an account
+  job's environment sees it as `not_visible`, without run data; pots it cannot read are not listed.
+- `role=sre` (HolmesGPT) gets the office jobs only: no per-pot row and no run id.
 
 ### Info
 
-- `chief`: unreviewed defect findings older than 7 days.
+- `chief`: escalated finding issues open (count and those not listed as decisions), unreviewed
+  defect findings older than 7 days.
 - `pm`: experiments promotable without a PR yet, reversals proposed, readiness gaps per strategy.
 - `coach`: pots, the pots due for review, re-confirmations, drawdown hits, `feedback_due`.
 - `sre`: the kill switch, positions at risk (the session's PORTFOLIO snapshot of the scheduled
   strategy: open positions, those losing; "no snapshot" is said, never "no positions"), firing
-  ops alerts, escalations unfiled for 24 h, the missed deliverables.
+  ops alerts, escalations the issue filer has not filed for 24 h, and the missed (or late, still
+  running) deliverables — for `role=sre` without per-pot ones.
 - every role: `deliverables` (its counts).
 
 ## `GET /v1/agent/roles/scorecard?window_days=30`
@@ -90,7 +99,7 @@ Read scope, 1–92 days. Per role:
 | `findings` | defects of its verified runs settled by **automatic** signals only: the auto-filed issue closed completed (`defects_confirmed`) or not planned / duplicate (`defects_rejected`); `admin_reviewed` is informational and never counts |
 | `experiments` | experiments its runs proposed, by lifecycle status (the server's verdicts) |
 | `approval_health` | its chat actions: written, declined or not written, unfinished, `written_rate` |
-| `tokens` | all of its runs' tokens (evaluation replays are spend too), per run and per verified run |
+| `tokens` | the tokens of its runs and chat actions, per run and per verified run over the same runs (evaluation replays excluded everywhere) |
 
 A run belongs to the role that owns its skill; a `chat-action` belongs to @pm when it is about the
 scheduled strategy, else to @coach. A token with an `environments` list counts only runs in those
@@ -119,12 +128,16 @@ the headline numbers. The default Hermes profiles get the tools with the skills 
   (no decisions; any other role → 403). Everything else → 403 `ROLE_PRINCIPAL_FORBIDDEN`.
 - The run reader (`altinfra-bridge`) also reads `GET /v1/briefing`.
 
-**MCP in production.** `/mcp` admits agent principals only in production
-(`mcp_server/asgi.py`), so neither `chief` nor `holmesgpt` can connect there yet; both read the REST
-endpoints. The narrowest safe path is one change in `asgi.py` (outside spec 0003's areas): admit
-`CHIEF_PRINCIPALS` and `HOLMESGPT_PRINCIPALS` as well. Behind `/mcp` every tool calls REST with the
-caller's token, so @chief stays read-only (write tools → 403) and HolmesGPT stays confined to its
-allowlist (e.g. `get_ops_status` works, `list_intelligence` does not); neither records evidence.
+**MCP.** `/mcp` admits agent principals only in production (`mcp_server/asgi.py`), so neither
+`chief` nor `holmesgpt` can connect there: @chief has no `/mcp` in production until spec 0009 gives
+it its own run slot and admission; both read the REST endpoints. Outside production they can
+connect, and tools that call REST behind `/mcp` use the caller's token: read tools work within the
+REST rules (HolmesGPT only its allowlist), publish / experiment tools get 403, and `begin_run` is
+refused (not an agent principal). Not every write tool goes through REST: `report_no_op` records a
+no-op in-process against the main slot's active run whoever calls, and is stopped only by its
+evidence check (the cited ids must come from that run's ledger, which @chief never writes to). So
+@chief's read-only guarantee over `/mcp` is "no REST write, no run of its own", not a per-tool
+refusal; spec 0009 should close it with the run slot.
 
 ## Rollback
 

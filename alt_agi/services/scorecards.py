@@ -13,7 +13,8 @@ Per role:
   server's: IMPROVED → PROMOTABLE, NOT_REPLICATED, WORSE, ...);
 - ``approval_health`` — its chat actions (a person approved or declined each write in Hermes):
   written vs declined / not written, unfinished;
-- ``tokens`` — every run's tokens (spend), per run and per verified run.
+- ``tokens`` — the tokens of its runs and chat actions (evaluation replays excluded, like everywhere
+  else here), per run and per verified run over the same runs.
 
 A run belongs to the role that owns its skill (roles.yaml); a ``chat-action`` belongs to @pm when it
 is about the scheduled strategy, else to @coach (a pot). Environment rules: a token with an
@@ -89,6 +90,8 @@ def _blank() -> dict[str, Any]:
 
 
 def _count_run(card: dict[str, Any], run: dict[str, Any]) -> None:
+    if run.get("trigger") == "eval":
+        return  # evaluation replays: not the role's work, in no block (tokens included)
     status, verified = run.get("status"), bool(run.get("verified"))
     card["tokens"]["total"] += run_tokens(_json(run.get("usage")))
     card["tokens"]["verified_runs"] += 1 if verified else 0
@@ -99,8 +102,6 @@ def _count_run(card: dict[str, Any], run: dict[str, Any]) -> None:
             health["unfinished"] += 1
         else:
             health["written" if verified else "declined_or_not_written"] += 1
-        return
-    if run.get("trigger") == "eval":
         return
     stats = card["runs"]
     stats["runs"] += 1

@@ -12,11 +12,14 @@ Rules:
 - Its runs are the job skill's attempts of that session with trigger ``harness`` (Hermes cron) or
   ``schedule`` (alt-agi's own AGENT_SCHEDULE) — the same pair begin_run deduplicates on. Retries and
   repeated attempts are ONE deliverable: delivered = a VERIFIED attempt (a justified no-op counts),
-  judged by its finish time; otherwise missed once the deadline passed, pending before it.
+  judged by its finish time; otherwise missed once the deadline passed (``late_in_progress`` while an
+  attempt is still running past it), pending before it.
 - Per-pot jobs (@coach): a pot whose session check was not clean owes a ``profile-review``; on the
-  month's first session every pot owes a ``profile-feedback``. Their deadline is the upper bound of
-  the pot's staggered slot (start + stagger * (position + 1) + deadline minutes).
-- Visibility: a principal whose token cannot read the job's account environment sees the deliverable
+  month's first session every pot with a stored check by then owes a ``profile-feedback``. Their
+  deadline is the upper bound of the pot's staggered slot (start + stagger * (position + 1) +
+  deadline minutes).
+- Visibility: a public-scope job (``environment="public"``, @analyst's reviews) is visible to every
+  reader. A principal whose token cannot read the job's account environment sees the deliverable
   (the schedule is configuration) with status ``not_visible`` and no run data; pots are listed only
   when the principal may read them (``services.pot_reviews``). A missed deliverable is reported,
   never silently absent.
@@ -38,7 +41,7 @@ from alt_agi.storage.duckdb_database import get_duck
 
 ET = ZoneInfo("America/New_York")
 TRIGGERS = ("harness", "schedule")
-STATUSES = ("on_time", "late", "missed", "pending", "not_visible")
+STATUSES = ("on_time", "late", "late_in_progress", "missed", "pending", "not_visible")
 REVIEW_SKILL, FEEDBACK_SKILL = "profile-review", "profile-feedback"
 _ACTIVE = ("queued", "running")
 _RUN_LIMIT = 20000
@@ -125,13 +128,15 @@ def judge(attempts: list[dict[str, Any]], deadline: datetime, now: datetime) -> 
     verified = [a for a in attempts if a.get("verified")]
     done = min(verified, key=lambda a: _finished(a, now), default=None)
     last = attempts[-1] if attempts else {}
+    running = any(a.get("status") in _ACTIVE for a in attempts)
+    overdue = "late_in_progress" if running else "missed"  # still running past its deadline: not (yet) missed
     out = {
-        "status": "pending" if now < deadline else "missed",
+        "status": "pending" if now < deadline else overdue,
         "run_id": last.get("run_id"),
         "finished_at": None,
         "attempts": len(attempts),
         "last_status": last.get("status"),
-        "in_progress": any(a.get("status") in _ACTIVE for a in attempts),
+        "in_progress": running,
         "outcome": None,
     }
     if done is None:
@@ -147,7 +152,7 @@ def judge(attempts: list[dict[str, Any]], deadline: datetime, now: datetime) -> 
 
 def _visible(principal: Any, environment: str) -> bool:
     allowed = getattr(principal, "environments", None)
-    return allowed is None or environment in allowed
+    return allowed is None or environment == "public" or environment in allowed
 
 
 def _row(what: tuple[str, str, str], day: date, deadline: datetime, subject: str | None = None) -> dict[str, Any]:
@@ -219,11 +224,14 @@ async def _pot_rows(slot: PotSlot, principal: Any, days: list[date], runs: _Runs
         sid = pot["strategy_id"]
         extra = slot.stagger_minutes * (order.index(sid) + 1 if sid in order else len(order)) + slot.deadline_minutes
         clean = {row["session_date"]: row.get("clean") for row in pot["days"]}
+        # the pot's first stored check in the window: before it the pot did not exist (or was not checked)
+        # and owes no feedback for that month
+        first = min((row["session_date"] for row in pot["days"] if row.get("check_id")), default=None)
         for day in days:
             if day.weekday() not in slot.weekdays:
                 continue
             owed = [REVIEW_SKILL] if clean.get(day.isoformat()) is False else []
-            owed += [FEEDBACK_SKILL] if _first_of_month(day) else []
+            owed += [FEEDBACK_SKILL] if _first_of_month(day) and first and day.isoformat() >= first else []
             for skill in owed:
                 deadline = _at(day, slot.start, extra)
                 row = _row((slot.job_name(sid), skill, slot.role), day, deadline, subject=sid)
@@ -251,5 +259,5 @@ def summarize(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     counts = dict.fromkeys(STATUSES, 0)
     for r in rows:
         counts[r["status"]] += 1
-    judged = counts["on_time"] + counts["late"] + counts["missed"]
+    judged = counts["on_time"] + counts["late"] + counts["late_in_progress"] + counts["missed"]
     return {**counts, "judged": judged, "on_time_rate": round(counts["on_time"] / judged, 4) if judged else None}

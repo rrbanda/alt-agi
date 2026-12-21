@@ -22,6 +22,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 
 from alt_agi.agent_tier import roles as office
+from alt_agi.agent_tier.skill_outputs import SKILL_SPECS
 from alt_agi.api.auth import require_token
 from alt_agi.config import settings
 from alt_agi.config.roles import Role, role_registry
@@ -63,7 +64,10 @@ def _scheduled_jobs(
             if slot.deadline is None or job is None or job.event_only or slot.job == replaced:
                 continue
             weekdays = cron_weekdays(job.schedule)
-            out.append(ScheduledJob(role.name, slot.job, job.skills[0], _clock(slot.deadline), weekdays, env))
+            skill = job.skills[0]
+            scope = SKILL_SPECS[skill].scope if skill in SKILL_SPECS else "account"
+            visible_in = "public" if scope == "public" else env
+            out.append(ScheduledJob(role.name, slot.job, skill, _clock(slot.deadline), weekdays, visible_in))
     return tuple(out)
 
 
