@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import re
 import subprocess
@@ -28,9 +29,13 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path.cwd() if (Path.cwd() / "specs").is_dir() else Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "specs" / "gate.json"
 SIGNERS = ROOT / "specs" / "allowed_signers"
+# The one bootstrap approval (spec 0000, approved in conversation) holds only for exactly this content:
+# any edit to specs/0000-process.md ends it. Every other spec needs a signed approval.
+BOOTSTRAP_SHA256 = "8eeb08e113060196aab5db896755d5bc7f58d7880ef6c33f182183e3f8cdbb5c"
+SIGNERS_FILE = "specs/allowed_signers"
 NEXT_STEP = (
     'Next step: run /triage. A feature needs an approved spec (scripts/spec new "<title>", then the owner '
     "runs scripts/spec approve NNNN) and a branch spec/NNNN-<slug>; an out-of-scope idea goes to an issue "
@@ -155,6 +160,12 @@ def done_when_problems(spec: Spec, root: Path = ROOT) -> list[str]:
     return [f"done_when tests missing: {', '.join(missing)}"] if missing else []
 
 
+def first_key_only(change: Change, signers_text: str) -> bool:
+    """The owner's first signing key: a change of nothing but the signers file while it is still empty
+    (after that, the signers file is a process contract: a signed, approved spec only)."""
+    return change.files == [SIGNERS_FILE] and not signers_text.strip()
+
+
 def evaluate(branch: str, change: Change, spec: Spec | None, approved: str | None, config: dict) -> list[str]:
     tier, _ref = tier_for(branch)
     if tier == "main":
@@ -211,10 +222,11 @@ def find_spec(spec_id: str | None) -> Spec | None:
 def approval_problem(spec: Spec, staged: frozenset[str] | set[str] = frozenset()) -> str | None:
     """None when the latest commit touching the spec is signed by an allowed signer (or the 0000 bootstrap)
     and the spec is unchanged since (also not staged or modified in the working tree)."""
-    if spec.id == "0000" and spec.meta.get("approval") == "bootstrap":
-        return None
     if spec.meta.get("approval") == "bootstrap":
-        return "only spec 0000 may use the bootstrap approval"
+        if spec.id != "0000":
+            return "only spec 0000 may use the bootstrap approval"
+        digest = hashlib.sha256((ROOT / spec.path).read_bytes()).hexdigest()
+        return None if digest == BOOTSTRAP_SHA256 else "spec 0000 changed after its bootstrap approval"
     if spec.path in staged or git("status", "--porcelain", "--", spec.path).strip():
         return "the spec has uncommitted edits (amend it, then re-approve)"
     sha = git("log", "-n1", "--format=%H", "--", spec.path).strip()
@@ -258,8 +270,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--range", metavar="BASE")
     mode.add_argument("--tool-check", action="store_true")
     ap.add_argument("--branch", help="branch name (CI runs detached)")
+    ap.add_argument("--config", help="gate.json to use (CI: the base branch's, not the PR's)")
+    ap.add_argument("--signers", help="allowed signers to trust (CI: the base branch's)")
     args = ap.parse_args(argv)
-    config = json.loads(CONFIG.read_text())
+    global SIGNERS
+    if args.signers:
+        SIGNERS = Path(args.signers)
+    config = json.loads(Path(args.config).read_text() if args.config else CONFIG.read_text())
     branch = args.branch or current_branch()
     tier, ref = tier_for(branch)
     spec = find_spec(ref) if tier == "feature" else None
@@ -276,6 +293,10 @@ def main(argv: list[str] | None = None) -> int:
     change = staged_change() if args.staged else range_change(args.range)
     staged = set(change.files) if args.staged else set()
     approved = approval_problem(spec, staged) if spec is not None else None
+    signers_text = SIGNERS.read_text() if SIGNERS.is_file() else ""
+    if first_key_only(change, signers_text):
+        print("scope gate: ok (the owner's first signing key)")
+        return 0
     problems = evaluate(branch, change, spec, approved, config)
     if tier == "feature" and spec is not None and not args.staged:
         problems += done_when_problems(spec)

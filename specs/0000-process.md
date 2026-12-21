@@ -1,7 +1,7 @@
 ---
 id: "0000"
 title: "Process before code — spec-lite, the scope gate and the agent commands"
-status: approved
+status: shipped
 approval: bootstrap
 areas:
   - specs/**
@@ -26,6 +26,7 @@ done_when:
   - tests/unit/test_scope_gate.py::test_code_on_an_unnamed_branch_is_blocked
   - tests/unit/test_scope_gate.py::test_tool_check_blocks_an_edit_outside_the_spec
   - tests/unit/test_agent_commands.py::test_installed_commands_match_their_source
+  - tests/unit/test_scope_gate.py::test_the_root_of_trust_cannot_be_edited_around
 non_goals:
   - an always-on product agent (spec 0001 discovery loop)
   - Hermes / Mattermost changes
@@ -60,3 +61,10 @@ bootstrap approval: every later spec is approved by a signed commit.
 
 ## Risks and rollback
 A false block shows the exact next step. Revert = remove the hooks path, the CI job and the ruleset.
+
+## Root of trust (closed before the first key)
+- **CI runs the base branch's gate, config and signers,** never the PR's.
+- **The process files are code** and a `process` contract: `specs/gate.json`,
+  `specs/allowed_signers`, this spec, the gate, the hooks, the workflows and the Claude settings.
+- **This bootstrap holds only for this file's exact content** (pinned by hash); any edit ends it.
+- **The first signing key** may be added alone, once, while the signers file is empty.

@@ -86,10 +86,26 @@ def test_tool_check_blocks_an_edit_outside_the_spec():
 
 def test_front_matter_and_done_when_are_read_from_the_spec(tmp_path):
     meta = gate.parse_front_matter((ROOT / "specs" / "0000-process.md").read_text())
-    assert (
-        meta["status"] == "approved" and "scripts/scope_gate.py" in meta["areas"] and meta["contracts"] == ["process"]
-    )
+    assert meta["status"] == "shipped" and "scripts/scope_gate.py" in meta["areas"] and meta["contracts"] == ["process"]
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_a.py").write_text("def test_here():\n    pass\n")
     spec = gate.Spec("x", {"id": "0042", "done_when": ["tests/test_a.py::test_here", "tests/test_a.py::test_gone"]})
     assert gate.done_when_problems(spec, tmp_path) == ["done_when tests missing: tests/test_a.py::test_gone"]
+
+
+def test_the_root_of_trust_cannot_be_edited_around(tmp_path, monkeypatch):
+    boot = gate.Spec("specs/0000-process.md", {"id": "0000", "approval": "bootstrap"})
+    assert gate.approval_problem(boot) is None  # the shipped content, as pinned
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "0000-process.md").write_text("widened areas")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    assert gate.approval_problem(boot) == "spec 0000 changed after its bootstrap approval"
+    for f in ("specs/gate.json", "specs/allowed_signers", "specs/0000-process.md", "scripts/scope_gate.py"):
+        assert gate.evaluate("docs/x", _c(f), None, None, CONFIG), f  # never on a docs branch
+        assert any(
+            "may not change contracts (process)" in p for p in gate.evaluate("chore/x", _c(f), None, None, CONFIG)
+        )
+    signers = gate.Change(["specs/allowed_signers"], {"specs/allowed_signers": 1})
+    assert gate.first_key_only(signers, "") is True
+    assert gate.first_key_only(signers, "owner@x ssh-ed25519 AAAA") is False  # later keys: a signed spec
+    assert gate.first_key_only(_c("specs/allowed_signers", "alt_agi/x.py"), "") is False
