@@ -1,0 +1,95 @@
+"""The scope gate (spec 0000): no feature code without an approved spec, and no change outside it."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("scope_gate", ROOT / "scripts" / "scope_gate.py")
+gate = importlib.util.module_from_spec(_spec)
+sys.modules["scope_gate"] = gate
+_spec.loader.exec_module(gate)  # type: ignore[union-attr]
+
+CONFIG = json.loads((ROOT / "specs" / "gate.json").read_text())
+SPEC = gate.Spec(
+    "specs/0042-x.md",
+    {"id": "0042", "status": "approved", "areas": ["alt_agi/services/thing.py", "alt_agi/api/thing.py"],
+     "contracts": ["api"], "done_when": []},
+)  # fmt: skip
+
+
+def _c(*files: str, lines: int = 10) -> gate.Change:
+    return gate.Change(list(files), {f: lines for f in files})
+
+
+def test_feature_files_outside_declared_areas_are_blocked():
+    ok = gate.evaluate("spec/0042-x", _c("alt_agi/services/thing.py", "tests/unit/test_thing.py", "docs/a.md"), SPEC,
+                       None, CONFIG)  # fmt: skip
+    assert ok == []
+    [problem] = gate.evaluate("spec/0042-x", _c("alt_agi/services/thing.py", "alt_agi/main.py"), SPEC, None, CONFIG)
+    assert "outside spec 0042's areas: alt_agi/main.py" in problem
+
+
+def test_undeclared_contract_change_is_blocked():
+    declared = gate.evaluate("spec/0042-x", _c("alt_agi/api/thing.py", "tests/golden/data/openapi.json"), SPEC, None,
+                             CONFIG)  # fmt: skip
+    assert declared == []
+    problems = gate.evaluate("spec/0042-x", _c("alt_agi/services/thing.py", "tests/golden/data/mcp_tools.json"), SPEC,
+                             None, CONFIG)  # fmt: skip
+    assert any("contract change not declared in spec 0042: mcp" in p for p in problems)
+
+
+def test_unapproved_or_edited_spec_blocks_the_build():
+    draft = gate.Spec(SPEC.path, {**SPEC.meta, "status": "draft"})
+    assert any(
+        "not approved" in p for p in gate.evaluate("spec/0042-x", _c("alt_agi/api/thing.py"), draft, None, CONFIG)
+    )
+    edited = gate.evaluate("spec/0042-x", _c("alt_agi/api/thing.py"), SPEC, "the spec has uncommitted edits", CONFIG)
+    assert any("approval does not hold" in p for p in edited)
+    assert gate.evaluate("spec/0042-x", _c("alt_agi/api/thing.py"), None, None, CONFIG)[0].startswith("no spec file")
+    boot = gate.Spec("specs/0042-x.md", {"id": "0042", "approval": "bootstrap"})
+    assert gate.approval_problem(boot) == "only spec 0000 may use the bootstrap approval"
+
+
+def test_fix_and_chore_tiers_have_caps_and_no_contract_changes():
+    assert (
+        gate.evaluate("fix/123-null-close", _c("alt_agi/services/x.py", "tests/unit/test_x.py"), None, None, CONFIG)
+        == []
+    )
+    no_test = gate.evaluate("fix/123-null-close", _c("alt_agi/services/x.py"), None, None, CONFIG)
+    assert any("regression test" in p for p in no_test)
+    big = gate.evaluate("chore/tidy", _c("alt_agi/services/x.py", lines=400), None, None, CONFIG)
+    assert any("at most 300 lines" in p for p in big)
+    contract = gate.evaluate("chore/tidy", _c("alt_agi/storage/migrations/m0099_x.py"), None, None, CONFIG)
+    assert any("may not change contracts (schema)" in p for p in contract)
+
+
+def test_code_on_an_unnamed_branch_is_blocked():
+    [problem] = gate.evaluate("my-idea", _c("alt_agi/services/x.py", "docs/a.md"), None, None, CONFIG)
+    assert "code changed on branch 'my-idea'" in problem
+    assert (
+        gate.evaluate("my-idea", _c("docs/a.md", "specs/0042-x.md"), None, None, CONFIG) == []
+    )  # docs / specs are fine
+    assert gate.tier_for("spec/0042-x") == ("feature", "0042") and gate.tier_for("fix/12-y") == ("fix", "12")
+
+
+def test_tool_check_blocks_an_edit_outside_the_spec():
+    assert gate.tool_check("spec/0042-x", "alt_agi/services/thing.py", SPEC, CONFIG) is None
+    assert "outside spec 0042" in gate.tool_check("spec/0042-x", "alt_agi/main.py", SPEC, CONFIG)
+    assert "editing code on main" in gate.tool_check("main", "alt_agi/main.py", None, CONFIG)
+    assert gate.tool_check("main", "docs/a.md", None, CONFIG) is None
+    assert "may not change contracts" in gate.tool_check("fix/1-x", "skills/chat-action/SKILL.md", None, CONFIG)
+
+
+def test_front_matter_and_done_when_are_read_from_the_spec(tmp_path):
+    meta = gate.parse_front_matter((ROOT / "specs" / "0000-process.md").read_text())
+    assert (
+        meta["status"] == "approved" and "scripts/scope_gate.py" in meta["areas"] and meta["contracts"] == ["process"]
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("def test_here():\n    pass\n")
+    spec = gate.Spec("x", {"id": "0042", "done_when": ["tests/test_a.py::test_here", "tests/test_a.py::test_gone"]})
+    assert gate.done_when_problems(spec, tmp_path) == ["done_when tests missing: tests/test_a.py::test_gone"]

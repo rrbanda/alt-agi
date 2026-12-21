@@ -18,6 +18,18 @@ permissions:
 # in the trailing comment via the GitHub API on 2026-12-16). Bump deliberately.
 
 jobs:
+  # Spec 0000: no feature code without an approved spec, nothing outside it. A required check on
+  # main with no bypass (the git hooks run the same script locally, for every coding tool).
+  scope-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Scope gate
+        run: python3 scripts/scope_gate.py --range "origin/${{ github.base_ref }}" --branch "${{ github.head_ref }}"
+
   lint:
     runs-on: ubuntu-latest
     steps:

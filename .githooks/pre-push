@@ -1,0 +1,5 @@
+#!/bin/sh
+# Scope gate over everything this branch adds to main (the CI scope-gate check runs the same).
+root="$(git rev-parse --show-toplevel)"
+git -C "$root" fetch -q origin main 2>/dev/null
+exec python3 "$root/scripts/scope_gate.py" --range origin/main

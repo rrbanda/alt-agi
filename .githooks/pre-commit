@@ -1,0 +1,3 @@
+#!/bin/sh
+# Scope gate: no feature code without an approved spec, nothing outside it (scripts/scope_gate.py).
+exec python3 "$(git rev-parse --show-toplevel)/scripts/scope_gate.py" --staged
