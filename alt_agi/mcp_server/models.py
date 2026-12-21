@@ -17,6 +17,8 @@ from alt_agi.contracts.core import SnapshotType
 DATE = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD (US/Eastern)")]
 STRATEGY = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")]
 Scope = Literal["paper", "live", "public"]
+# The agent office's roles a briefing can be asked for (api.briefing.BriefingRole; sre = HolmesGPT).
+OfficeRoleName = Literal["chief", "pm", "analyst", "coach", "product", "sre"]
 # Derived from the contract enum so new snapshot types (e.g. UNIVERSE) are never missing.
 if TYPE_CHECKING:  # a Literal built at runtime from the enum is opaque to mypy
     SnapshotTypeName = str

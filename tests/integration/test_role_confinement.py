@@ -503,6 +503,26 @@ def test_run_reader_allowlist_is_exactly_the_run_ledger_and_single_records():
         ("GET", "/v1/intelligence/{intelligence_id}"),
         ("GET", "/v1/profiles/reviews"),  # list pots for channel reconciliation (spec 0008)
         ("PUT", "/v1/profiles/{strategy_id}/channel"),  # pots -> channels (spec 0004)
+        ("GET", "/v1/briefing"),  # the office brief / wrap and decision cards (spec 0003)
+    }
+
+
+def test_holmesgpt_allowlist_is_exactly_the_ops_facts():
+    """HolmesGPT (spec 0003): ops facts only, derived from the OpenAPI paths like the run reader's."""
+    from alt_agi.api.auth import role_allows
+    allowed = {
+        (method.upper(), path)
+        for path, ops in app.openapi()["paths"].items()
+        for method in ops
+        if role_allows(frozenset({"holmesgpt"}), method.upper(), path.replace("{", "").replace("}", ""))
+    }
+    assert allowed == {
+        ("GET", "/v1/session/today"),
+        ("GET", "/v1/ops/freshness"),
+        ("GET", "/v1/ops/alerts"),
+        ("GET", "/v1/pipeline/status"),
+        ("GET", "/v1/agent/status"),
+        ("GET", "/v1/briefing"),
     }
 
 

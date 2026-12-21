@@ -4051,6 +4051,54 @@
         ]
       }
     },
+    "/v1/agent/roles/scorecard": {
+      "get": {
+        "description": "Per office role over the window: deliverables on time, verified rate, defects confirmed by automatic\nsignals (admin reviews informational), experiment verdicts, approval health and tokens.",
+        "operationId": "get_role_scorecards_v1_agent_roles_scorecard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 92,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Role Scorecards V1 Agent Roles Scorecard Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Role Scorecards",
+        "tags": [
+          "office"
+        ]
+      }
+    },
     "/v1/agent/runs": {
       "get": {
         "description": "Runs visible to the caller: a token with an ``environments`` list sees only runs\nwhose account environment is in it (ENVIRONMENT_FORBIDDEN for other environment=).",
@@ -5089,6 +5137,87 @@
         "summary": "Admin Audit Log",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/v1/briefing": {
+      "get": {
+        "description": "The office briefing: decisions (stable id, what, why, deadline, safe default = do nothing, links), the\nsession's deliverables on time / late / missed / pending, and info per role. Deterministic, read-only.",
+        "operationId": "get_briefing_v1_briefing_get",
+        "parameters": [
+          {
+            "description": "NYSE session (YYYY-MM-DD); default today ET",
+            "in": "query",
+            "name": "session_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "NYSE session (YYYY-MM-DD); default today ET",
+              "title": "Session Date"
+            }
+          },
+          {
+            "description": "One office role; omitted or chief = the whole office",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "chief",
+                    "pm",
+                    "analyst",
+                    "coach",
+                    "product",
+                    "sre"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One office role; omitted or chief = the whole office",
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Briefing V1 Briefing Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Briefing",
+        "tags": [
+          "office"
         ]
       }
     },

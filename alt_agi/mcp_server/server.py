@@ -72,6 +72,8 @@ TOOL_NAMES = (
     "get_ops_status",
     "get_product_signals",
     "list_product_proposals",
+    "get_briefing",
+    "get_role_scorecards",
     "get_profile",
     "get_strategy",
     "get_my_pots",

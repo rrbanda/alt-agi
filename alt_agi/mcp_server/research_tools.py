@@ -29,7 +29,7 @@ from alt_agi.agent_tier.read_views import (
 )
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
 from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _principal_name, _record, _resolve, mcp
-from alt_agi.mcp_server.models import DATE, EVIDENCE_IDS, REF_HELP, STRATEGY, ExperimentStatusName
+from alt_agi.mcp_server.models import DATE, EVIDENCE_IDS, REF_HELP, STRATEGY, ExperimentStatusName, OfficeRoleName
 from alt_agi.services.signals import GapRefused
 from alt_agi.services.signals import report_capability_gap as record_gap
 
@@ -431,6 +431,98 @@ async def list_product_proposals(
             source="alt-agi:product-proposals",
             source_reference=query_ref("product/proposals", params),
             derived_from=[p["proposal_id"] for p in items],
+        ),
+    )
+
+
+def _compact_briefing(data: dict[str, Any]) -> dict[str, Any]:
+    """Decisions and info as they are; of the deliverables only those not on time (the summary counts all)."""
+    rows = [d for d in data.get("deliverables") or [] if d.get("status") != "on_time"]
+    return {
+        **data,
+        "deliverables": rows,
+        "deliverables_omitted_on_time": len(data.get("deliverables") or []) - len(rows),
+    }
+
+
+@mcp.tool(
+    description=(
+        "The office briefing for one session (read-only, deterministic; GET /v1/briefing): decisions waiting "
+        "for the owner (stable decision_id, what, why, deadline, safe_default = do nothing, links) — pot rule "
+        "re-confirmations, drawdown triggers, experiment promotion / revert PRs, the paper → live readiness card, "
+        "escalated finding issues, chat cards waiting — the session's deliverables (each scheduled job on_time | "
+        "late | missed | pending against its roles.yaml deadline) and info per role. role omitted or chief = the "
+        "whole office. Compact by default (deliverables not on time only); include_full=true for every row."
+    )
+)
+@_compact_result
+async def get_briefing(
+    ctx: Context,
+    session_date: DATE | None = None,
+    role: OfficeRoleName | None = None,
+    include_full: bool = False,
+) -> dict[str, Any]:
+    params = {"session_date": session_date, "role": role}
+    data = await _call(ctx, "GET", "/v1/briefing", params=params)
+    if not include_full:
+        data = _compact_briefing(data)
+    ids = [d["run_id"] for d in data.get("deliverables") or [] if d.get("run_id")]
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_briefing",
+            {"session_date": session_date, "role": role, "include_full": include_full},
+            source="alt-agi:briefing",
+            source_reference=query_ref("briefing", {k: v for k, v in params.items() if v is not None}),
+            derived_from=ids[:200],
+        ),
+    )
+
+
+_HEADLINE = (
+    ("deliverables", ("on_time", "late", "missed", "on_time_rate")),
+    ("runs", ("attempted", "verified", "verified_rate", "no_ops", "failed")),
+    ("findings", ("defects_confirmed", "defects_rejected", "defects_open", "defects_escalated")),
+    ("experiments", ("proposed", "by_status")),
+    ("approval_health", ("chat_actions", "written", "declined_or_not_written", "written_rate")),
+    ("tokens", ("total", "per_verified_run")),
+)
+
+
+def _compact_scorecards(data: dict[str, Any]) -> dict[str, Any]:
+    roles = {
+        name: {block: {k: (card.get(block) or {}).get(k) for k in keys} for block, keys in _HEADLINE}
+        for name, card in (data.get("roles") or {}).items()
+    }
+    return {**data, "roles": roles}
+
+
+@mcp.tool(
+    description=(
+        "Role scorecards over the last window_days (read-only, deterministic; GET /v1/agent/roles/scorecard): per "
+        "office role — deliverables on time / late / missed and the on-time rate, runs and verified rate, defects "
+        "confirmed / rejected by their auto-filed issue (admin reviews are informational, never counted), "
+        "experiments proposed by lifecycle verdict, approval health of chat actions, and tokens. Compact by "
+        "default (headline numbers); include_full=true adds missed deliverable ids and admin-review counts."
+    )
+)
+@_compact_result
+async def get_role_scorecards(
+    ctx: Context, window_days: int = Field(default=30, ge=1, le=92), include_full: bool = False
+) -> dict[str, Any]:
+    params = {"window_days": str(window_days)}
+    data = await _call(ctx, "GET", "/v1/agent/roles/scorecard", params=params)
+    if not include_full:
+        data = _compact_scorecards(data)
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_role_scorecards",
+            {"window_days": window_days, "include_full": include_full},
+            source="alt-agi:role-scorecards",
+            source_reference=query_ref("agent/roles/scorecard", params),
         ),
     )
 

@@ -26,6 +26,8 @@
     "get_ops_status",
     "get_product_signals",
     "list_product_proposals",
+    "get_briefing",
+    "get_role_scorecards",
     "get_profile",
     "get_strategy",
     "get_my_pots",
@@ -2236,6 +2238,56 @@
     },
     {
       "annotations": null,
+      "description": "The office briefing for one session (read-only, deterministic; GET /v1/briefing): decisions waiting for the owner (stable decision_id, what, why, deadline, safe_default = do nothing, links) — pot rule re-confirmations, drawdown triggers, experiment promotion / revert PRs, the paper → live readiness card, escalated finding issues, chat cards waiting — the session's deliverables (each scheduled job on_time | late | missed | pending against its roles.yaml deadline) and info per role. role omitted or chief = the whole office. Compact by default (deliverables not on time only); include_full=true for every row.",
+      "input_schema": {
+        "properties": {
+          "include_full": {
+            "default": false,
+            "type": "boolean"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chief",
+                  "pm",
+                  "analyst",
+                  "coach",
+                  "product",
+                  "sre"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "session_date": {
+            "anyOf": [
+              {
+                "description": "Session date YYYY-MM-DD (US/Eastern)",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_briefing",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "Deterministic execution-quality metrics (fill ratio, slippage, rejections) from an EXECUTIONS snapshot.",
       "input_schema": {
         "properties": {
@@ -2835,6 +2887,30 @@
         "type": "object"
       },
       "name": "get_profile",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Role scorecards over the last window_days (read-only, deterministic; GET /v1/agent/roles/scorecard): per office role — deliverables on time / late / missed and the on-time rate, runs and verified rate, defects confirmed / rejected by their auto-filed issue (admin reviews are informational, never counted), experiments proposed by lifecycle verdict, approval health of chat actions, and tokens. Compact by default (headline numbers); include_full=true adds missed deliverable ids and admin-review counts.",
+      "input_schema": {
+        "properties": {
+          "include_full": {
+            "default": false,
+            "type": "boolean"
+          },
+          "window_days": {
+            "default": 30,
+            "maximum": 92,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_role_scorecards",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

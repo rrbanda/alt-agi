@@ -1,7 +1,7 @@
 ---
 id: "0003"
 title: "Agent office: /v1/briefing, deliverable deadlines, role scorecards, read principals"
-status: draft
+status: approved
 areas:
   - alt_agi/services/briefing.py
   - alt_agi/services/deliverables.py
