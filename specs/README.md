@@ -27,6 +27,14 @@ Claude Code before an edit.
    - undeclared contracts;
    - a spec edited after approval;
    - missing `done_when` tests.
+
+   Merging main into the branch (spec 0010): while the merge is in progress, the pre-commit check
+   judges the change that pre-push and CI will judge once it is committed — the branch's own changes
+   against main, including any edit made while resolving a conflict — not everything main brought in.
+   That holds only when every merged commit is in `origin/main` as this clone last fetched it. If it
+   is not (or `origin/main` is missing), the merge is judged against HEAD and the refusal says to run
+   `git fetch origin main` and commit again. Merges of other branches, rebases and cherry-picks are
+   judged against HEAD as before.
 5. **`/review-vs-spec`** in a fresh, read-only session; its last line goes in the PR body.
 6. Merge after the `scope-gate` check, then `scripts/spec ship NNNN`.
 
