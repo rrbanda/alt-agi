@@ -8129,6 +8129,54 @@
         ]
       }
     },
+    "/v1/persons/me/approvals": {
+      "get": {
+        "description": "Approval health: chat actions, explicit cards approved vs declined (or not written), implicit\nentries and undos, and whether every card is being approved (rubber-stamp risk).",
+        "operationId": "get_my_approvals_v1_persons_me_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get My Approvals V1 Persons Me Approvals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Approvals",
+        "tags": [
+          "persons"
+        ]
+      }
+    },
     "/v1/persons/me/changes": {
       "get": {
         "description": "The caller's person's change cards (notes included), newest first.",
