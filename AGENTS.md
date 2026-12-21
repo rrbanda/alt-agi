@@ -393,7 +393,8 @@ token that does not authenticate to a write-scoped `DETERMINISTIC_PRODUCERS` pri
 CANDIDATES producers, or not holding exactly `["write"]` (`["read"]` for run-reader and holmesgpt);
 `COPILOT_PRINCIPALS` overlapping agent / role principals or deterministic producers; worker-alert
 principals that are agent or role principals; `CHIEF_PRINCIPALS` overlapping agent / role / copilot /
-worker principals or producers, or not holding exactly `["read"]`; and, while `agent_required`: missing `AGENT_URL`, missing or placeholder `AGENT_API_KEY`, MCP
+worker principals or producers, not holding exactly `["read"]`, or whose token's `environments` do not
+hold exactly one account environment (plus optionally `public`); and, while `agent_required`: missing `AGENT_URL`, missing or placeholder `AGENT_API_KEY`, MCP
 disabled, empty/invalid `AGENT_SCHEDULE`, no write-scoped agent
 principal, an agent principal with admin scope, `AGENT_SCHEDULE_ENVIRONMENT` not paper/live or outside the
 agent principal's environments. Non-production logs the same problems as warnings. Invalid
@@ -447,8 +448,10 @@ constant time against every configured digest. `required_scope(method, path)`:
   `ADVISORY_TYPED_OUTPUTS` (AdvisoryAnalysis, ExecutionAnalysis, PerformanceEvaluation,
   ExperimentSpecification, ExperimentResult), never `POST /v1/snapshots`
   (403 `AGENT_WRITE_FORBIDDEN`), and must be grounded in the run's evidence ledger (below). A non-agent
-  principal may not cite an agent run id (`agr_…` or the active run) as producer_run_id (422). In
-  production only agent principals may connect to `/mcp`.
+  principal may not cite an agent run id (`agr_…` or the active run) as producer_run_id (422), except a
+  chief principal its own office run. In production only agent, chief and holmesgpt principals may
+  connect to `/mcp` (holmesgpt: `get_ops_status` and `get_briefing` as sre only, a server-side
+  per-principal tool allow-list in `mcp_server/core.py`).
 - **Role principals** — `EXPERIMENT_RUNNER_PRINCIPALS` (alt-backend backtest runner),
   `EXPERIMENT_PROMOTER_PRINCIPALS` (host-side PR promoter), `ISSUE_FILER_PRINCIPALS` (host-side
   `alt_agi/ops/issue_filer.py`, exported with `export-issue-filer`), `MONITORING_PRINCIPALS` (Alertmanager / Prometheus) — are confined to `ROLE_ALLOWLISTS` whatever their scopes; anything
@@ -463,12 +466,14 @@ constant time against every configured digest. `required_scope(method, path)`:
   - `run-reader` (alt-infra's bridge, read scope): the run ledger, single records, pot channels, `GET /v1/briefing`
   - `holmesgpt` (alt-infra's HolmesGPT, read scope, spec 0003): `GET /v1/session/today`, `/v1/ops/freshness`,
     `/v1/ops/alerts`, `/v1/pipeline/status`, `/v1/agent/status`, `GET /v1/briefing` as `role=sre` only
-- **Read-only principal `chief`** (`CHIEF_PRINCIPALS`, spec 0003): reads every GET route (environment rules
-  apply) and the pure analytics POSTs; any other request → 403 `READ_ONLY_PRINCIPAL` whatever its scopes
-  (`api/auth.py::enforce_read_only`). Token exactly `["read"]`; never an agent / role / copilot / worker
-  principal or producer (production refuses). Not an agent principal: no runs, no evidence ledger. In
-  production `/mcp` still admits agent principals only, so `chief` and `holmesgpt` use REST
-  (`docs/concepts/briefing.md`).
+- **Read-only principal `chief`** (`CHIEF_PRINCIPALS`, specs 0003 / 0009), its own class: reads every GET
+  route (environment rules apply) and the pure analytics POSTs; any other request → 403
+  `READ_ONLY_PRINCIPAL` whatever its scopes (`api/auth.py::enforce_read_only`) — except exactly
+  `POST /v1/intelligence` while it holds the office run it began (`office_write_allowed`; provenance
+  rules 1–7, grounding and run scope as for agents; no findings, no escalation). Token exactly
+  `["read"]` plus `environments` with exactly one account environment (`paper` | `live`, optionally
+  `public`); never an agent / role / copilot / worker principal or producer (production refuses). Not
+  an agent principal: its reads enter only its own office run's ledger (`docs/concepts/briefing.md`).
 - **CANDIDATES snapshot producers**: the pipeline ranks only CANDIDATES snapshots whose `produced_by` is
   in `CANDIDATE_SNAPSHOT_PRODUCERS` ∪ the pipeline principal ∪ admin principals, minus role and agent
   principals (`provenance.candidate_snapshot_producers`); NULL `produced_by` is accepted only for rows
@@ -524,7 +529,8 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
 3. Agent principals publish advisory typed outputs only.
 4. Operational typed outputs only from deterministic producers (403).
 5. Agent principals never write snapshots (403).
-6. Only agent principals may cite agent run ids.
+6. Only agent principals may cite agent run ids (and a chief principal its own office run; rules 1–3 and 7
+   hold for chief's office writes exactly as for agent writes).
 7. **Evidence grounding + run scope** (`agent_tier/evidence/`): evidence is cited only by the
    server-minted ids of the run's own ledger; unknown / other-run ids, claims with empty
    `grounded_in`, `evidence[]` that differs from the server rendering, `reviewed_record_ids` that exist
@@ -538,8 +544,11 @@ Recommended: `hermes` → `["paper"]`, `alt-ui` → `["paper"]`, ORB worker and 
    `get_execution_analytics` output.
 
 The hermes token is for alt-agi-started runs only: MCP calls carry no gateway run id, so attribution is
-principal + the active run of its slot (the chat principal's chat slot, else the main slot). Reads outside an
-active run are not recorded; writes are refused.
+principal + the active run of its slot (the chat principal's chat slot, a chief principal's own office run,
+else the main slot). Reads outside an active run are not recorded; writes are refused. Every other
+principal (holmesgpt, run-reader, role principals, dashboards) resolves to no run — fail closed
+(`services/agent_runs.current_run`); only principal-less in-process calls and the anonymous test principal keep
+the main slot.
 
 Session dates are **US/Eastern NYSE trading days** (`market_calendar.py`), never UTC dates.
 
@@ -596,6 +605,19 @@ harness sends the run id as Hermes `session_id` and `Idempotency-Key`, follows S
 and answers any `approval.request` with deny (`approval_denied`). Statuses: queued, running, completed,
 failed, cancelled, interrupted, timeout, approval_denied, error, skipped. Runs left active by a crash are
 marked `error` (orphaned) at startup and stopped on the gateway.
+
+**Office run slot** (spec 0009; `AgentTierState.office`, beside main and chat). The office skills (the
+chief role's `skills` in roles.yaml) are begun only by a `CHIEF_PRINCIPALS` principal through `begin_run`
+(trigger `harness`; `start_run`, `POST /v1/agent/runs` and `AGENT_SCHEDULE` refuse them, and a chief begins
+nothing else). The run is bound to the chief that began it (`requested_by`): only its reads, `calc` refs and
+writes resolve to it. It never blocks, and is never blocked by, main or chat runs; it needs a trading day
+and a `subject` declared by a chief schedule entry (`{job, deadline, subject}`) whose cron job runs the skill
+(dedupe and deliverables per skill, subject and session); it skips the ALT-ORB-01 profile check, keeps the
+default strategy and takes the chief token's one account environment. Chief writes only its skill's
+AdvisoryAnalysis kind (or a justified no-op, rule `nothing_to_report`: a quiet whole-office `get_briefing`
+read of the run's session); `report_capability_gap` is refused. Timeouts (`expire_abandoned`) and the
+startup orphan sweep cover it; `/v1/agent/status` shows `office_run`; office runs count in
+`/v1/agent/value` and the chief scorecard.
 
 **Skill delivery.** Hermes does not expand `/skill` commands and the profile disables its `skills`
 toolset, so alt-agi sends `skills/<skill>/SKILL.md` + `skills/_shared/context.md` in the `/v1/runs`
@@ -1276,7 +1298,8 @@ point-in-time. Purged rows are gone.
 ## API
 
 Interactive docs (when `DOCS_ENABLED`): `/docs`, `/redoc`, `/openapi.json`. `POST /mcp` is the MCP
-streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production agent principals only).
+streamable-HTTP endpoint (not in OpenAPI; read scope to connect, in production agent, chief and holmesgpt
+principals only).
 
 <!-- BEGIN GENERATED: endpoints -->
 <!-- generated by scripts/gen_docs.py from the code — do not edit by hand -->

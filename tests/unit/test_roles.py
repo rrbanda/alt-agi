@@ -116,8 +116,11 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
                 assert needed <= cron_tools, (role.name, skill, needed - cron_tools)
 
     chief, analyst, coach = roles["chief"], roles["analyst"], roles["coach"]
-    assert not {t for t in chief.tools if t.startswith(("publish_", "create_", "change_", "record_"))}
-    assert "begin_run" not in chief.tools and office.WRITE_SERVER not in office.mcp_servers(chief)
+    # @chief (spec 0009): its office runs' tools only — register, publish its advisory output, no-op, end
+    assert set(chief.write_tools) == office.READ_ONLY_RUN_TOOLS
+    assert {"get_briefing", "get_role_scorecards"} <= chief.tools
+    assert not {t for t in chief.tools if t.startswith(("create_", "change_", "record_"))}
+    assert "report_capability_gap" not in chief.tools and office.platform_toolsets(chief)["mattermost"] == []
     # the public analyst: public-only token, nobody chats with it (its memory stays public)
     assert analyst.token_env == "ALT_AGI_HERMES_PUBLIC_TOKEN" and office.platform_toolsets(analyst)["mattermost"] == []
     assert not analyst.tools & {"get_profile", "get_pot_reviews", "get_my_pots", "create_experiment"}
@@ -176,10 +179,53 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
     assert set(chat_principals) <= {p.strip() for p in default.split(",")}
 
     def chief_writes(r):
-        r["chief"]["tools"]["write"] = ["publish_advisory_analysis"]
+        r["chief"]["tools"]["write"] = ["publish_session_debrief"]
 
     with pytest.raises(office.RoleFileError, match="read-only"):
         office.load_roles(_variant(tmp_path, chief_writes))
+
+
+def test_chief_role_has_run_tools_its_advisory_output_and_jobs_only(tmp_path: Path):
+    """A read-only role (spec 0009) may carry begin_run, end_run, report_no_op, publish_advisory_analysis
+    and scheduled jobs — never any other write tool, chat writes or report_capability_gap; a subject sits
+    on chief schedule entries only, is required there and unique within the role."""
+    chief = office.load_roles(tool_names=TOOL_NAMES)["chief"]
+    assert chief.read_only and set(chief.write_tools) == {"begin_run", "end_run", "report_no_op",
+                                                          "publish_advisory_analysis"}  # fmt: skip
+    servers = office.mcp_servers(chief)
+    assert set(servers[office.WRITE_SERVER]["tools"]["include"]) == office.READ_ONLY_RUN_TOOLS
+    assert "${ALT_AGI_CHIEF_TOKEN}" in servers[office.WRITE_SERVER]["headers"]["Authorization"]
+
+    def with_jobs(r):
+        r["chief"]["schedule"] = [{"job": "altagi-chief-x", "deadline": "08:50", "subject": "brief"},
+                                  {"job": "altagi-chief-y", "deadline": "18:05", "subject": "wrap"}]  # fmt: skip
+
+    jobs = office.load_roles(_variant(tmp_path, with_jobs))["chief"].schedule
+    assert [(s.job, s.subject) for s in jobs] == [("altagi-chief-x", "brief"), ("altagi-chief-y", "wrap")]
+
+    refused = {
+        "another write tool": (lambda r: r["chief"]["tools"]["write"].append("create_experiment"), "read-only"),
+        "a capability gap (write)": (
+            lambda r: r["chief"]["tools"]["write"].append("report_capability_gap"), "read-only"),
+        "a capability gap (read)": (
+            lambda r: r["chief"]["tools"]["read"].append("report_capability_gap"), "report_capability_gap"),
+        "chat writes": (lambda r: r["chief"].update(chat="actions", chat_servers={
+            "principal": "hermes-chat", "token_env": "ALT_AGI_HERMES_CHAT_TOKEN",
+            "approve": ["publish_advisory_analysis"]}), "chat writes"),
+        "a chief job without a subject": (
+            lambda r: r["chief"].update(schedule=[{"job": "altagi-chief-x", "deadline": "08:50"}]), "needs a subject"),
+        "a subject twice": (lambda r: r["chief"].update(schedule=[
+            {"job": "altagi-chief-x", "deadline": "08:50", "subject": "brief"},
+            {"job": "altagi-chief-y", "deadline": "18:05", "subject": "brief"}]), "subjects listed twice"),
+        "a subject on another role": (
+            lambda r: r["pm"]["schedule"][0].update(subject="debrief"), "only chief schedule entries"),
+        "an empty subject": (
+            lambda r: r["chief"].update(schedule=[{"job": "altagi-chief-x", "subject": " "}]), "non-empty string"),
+    }  # fmt: skip
+    for what, (edit, match) in refused.items():
+        with pytest.raises(office.RoleFileError, match=match):
+            office.load_roles(_variant(tmp_path, edit))
+        assert what
 
 
 def _job_skill(job_name: str) -> str | None:

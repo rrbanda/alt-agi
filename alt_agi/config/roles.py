@@ -17,12 +17,13 @@ splits), so runtime overrides take effect immediately and nothing caches a stale
     monitoring                  MONITORING_PRINCIPALS             confined role
     run-reader                  RUN_READER_PRINCIPALS             confined role (read scope)
     holmesgpt                   HOLMESGPT_PRINCIPALS              confined role (read scope, ops facts)
-    chief                       CHIEF_PRINCIPALS                  read-only everywhere (no write ever)
+    chief                       CHIEF_PRINCIPALS                  its own class: read-only, own office run
 
 Confined roles are dedicated identities limited to their own endpoints
 (``api.auth.ROLE_ALLOWLISTS``). ``chief`` is not confined to a list — it reads everything — but
-it never writes (``api.auth.enforce_read_only``). :meth:`RoleRegistry.problems` holds every
-startup role-conflict rule.
+it never writes (``api.auth.enforce_read_only``) except its own office skill's advisory output
+inside the office run it began (spec 0009). :meth:`RoleRegistry.problems` holds every startup
+role-conflict rule.
 """
 
 from __future__ import annotations
@@ -196,10 +197,12 @@ class RoleRegistry:
         return problems + self._office_problems(tokens)
 
     def _office_problems(self, tokens: Iterable[TokenLike]) -> list[str]:
-        """The agent office's read principals (spec 0003): @chief reads everything and writes
-        nothing — never an agent (it would start / write runs), a producer, a copilot / worker
-        sender or a role principal, and its token holds exactly ``read``; HolmesGPT is a confined
-        read-only role, never an agent or deterministic producer."""
+        """The agent office's read principals (specs 0003, 0009): @chief is its own class — it reads
+        everything and writes only its office skill's output inside its own office run; never an
+        agent (it would take the main slot), a producer, a copilot / worker sender or a role
+        principal; its token holds exactly ``read`` and exactly one account environment (plus
+        optionally ``public``). HolmesGPT is a confined read-only role, never an agent or
+        deterministic producer."""
         m = self.members
         chief = m[Role.CHIEF]
         writers = (
@@ -216,10 +219,38 @@ class RoleRegistry:
             Role.HOLMESGPT, m[Role.HOLMESGPT], m[Role.AGENT] | m[Role.DETERMINISTIC_PRODUCER],
             "agent principals / deterministic producers",
         )  # fmt: skip
+        tokens = list(tokens)
         bad = sorted(t.name for t in tokens if t.name in chief and set(t.scopes) != {"read"})
         if bad:
             problems.append(f"ALT_AGI_CHIEF_PRINCIPALS {bad} must hold exactly the read scope in ALT_AGI_API_TOKENS")
+        no_env = sorted(
+            t.name
+            for t in tokens
+            if t.name in chief and chief_account_environment(getattr(t, "environments", None)) is None
+        )
+        if no_env:
+            problems.append(
+                f"ALT_AGI_CHIEF_PRINCIPALS {no_env} need an environments list in ALT_AGI_API_TOKENS holding exactly "
+                'one account environment (paper or live), optionally plus public (e.g. ["paper", "public"]): '
+                "the office run takes that environment"
+            )
         return problems
+
+
+ACCOUNT_ENVIRONMENTS = frozenset({"paper", "live"})
+
+
+def chief_account_environment(environments: Iterable[str] | None) -> str | None:
+    """The one account environment a chief token's ``environments`` holds (``paper`` or ``live``,
+    optionally plus ``public``), else None — no list, no account environment, two of them or any
+    other name. An office run takes it, so no live-derived number reaches a paper record."""
+    if environments is None:
+        return None
+    envs = frozenset(environments)
+    account = envs & ACCOUNT_ENVIRONMENTS
+    if len(account) != 1 or envs - ACCOUNT_ENVIRONMENTS - {"public"}:
+        return None
+    return next(iter(account))
 
 
 def _overlap(role: Role, names: frozenset[str], others: frozenset[str], what: str) -> list[str]:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import time as dtime
 from typing import Any
 
+from alt_agi.agent_tier import catalog
 from alt_agi.agent_tier.catalog import AGENT_SKILLS, load_skill_text
 from alt_agi.config import settings
 from alt_agi.services.agent_runs import COPILOT_SKILLS
@@ -44,7 +45,14 @@ class ScheduleEntry:
 _CHAT_NOT_SCHEDULABLE = "AGENT_SCHEDULE skill 'chat-action' is begun only from chat"
 
 
+class OfficeSkillNotSchedulable(ValueError):
+    def __init__(self, skill: str) -> None:
+        super().__init__(f"AGENT_SCHEDULE skill {skill!r} is an office skill, begun only by @chief (begin_run)")
+
+
 def _check_skill(skill: str) -> None:
+    if skill in catalog.office_skills():
+        raise OfficeSkillNotSchedulable(skill)
     if skill not in AGENT_SKILLS:
         raise ValueError(f"AGENT_SCHEDULE skill {skill!r} is not an agent skill {sorted(AGENT_SKILLS)}")
     if skill == "chat-action":

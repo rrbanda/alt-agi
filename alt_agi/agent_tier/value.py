@@ -338,5 +338,7 @@ async def refresh_metrics(now_et: datetime | None = None) -> None:
         missing, failed = _schedule_entry_flags(
             entry, now_et=now_et, trading_day=state["trading_day"], missed_reason=service.MISSED_REASON
         )
-        obs.AGENT_SCHEDULED_MISSING.labels(skill=entry["skill"]).set(1 if missing else 0)
-        obs.AGENT_SCHEDULED_FAILED.labels(skill=entry["skill"]).set(1 if failed else 0)
+        # office jobs (two per office skill) are labelled by job name; every other entry by its skill
+        label = entry.get("metric_label") or entry["skill"]
+        obs.AGENT_SCHEDULED_MISSING.labels(skill=label).set(1 if missing else 0)
+        obs.AGENT_SCHEDULED_FAILED.labels(skill=label).set(1 if failed else 0)

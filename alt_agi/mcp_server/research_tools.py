@@ -30,6 +30,7 @@ from alt_agi.agent_tier.read_views import (
 from alt_agi.agent_tier.refs import InputRef, RefError, as_numbers, given_flags
 from alt_agi.mcp_server.core import _call, _compact_result, _ledger_run, _principal_name, _record, _resolve, mcp
 from alt_agi.mcp_server.models import DATE, EVIDENCE_IDS, REF_HELP, STRATEGY, ExperimentStatusName, OfficeRoleName
+from alt_agi.services.provenance import is_office_principal
 from alt_agi.services.signals import GapRefused
 from alt_agi.services.signals import report_capability_gap as record_gap
 
@@ -550,6 +551,9 @@ async def report_capability_gap(
     evidence_ids: EVIDENCE_IDS = Field(min_length=1, description="This run's evidence ids (ev_...) that show it"),
 ) -> CapabilityGapReported:
     try:
+        if is_office_principal(_principal_name(ctx)):  # @chief writes only its skill's output (spec 0009)
+            message = "capability gap refused: a chief principal does not report capability gaps"
+            raise ToolError(message)
         active_run()  # the standard "no active run" refusal
         run = _ledger_run(ctx)  # agent principals only: the run whose ledger holds this caller's reads
         if run is None:

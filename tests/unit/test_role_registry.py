@@ -47,9 +47,35 @@ def test_production_principals_hold_the_expected_roles():
     assert reg.confined_roles_of("holmesgpt") == {"holmesgpt"}
     assert reg.roles_of("chief") == {Role.CHIEF} and reg.confined_roles_of("chief") == frozenset()
     readers = ("altinfra-bridge", "holmesgpt", "chief")
-    tokens = [SimpleNamespace(name=n, scopes=frozenset({"read" if n in readers else "write"}))
+    tokens = [SimpleNamespace(name=n, scopes=frozenset({"read" if n in readers else "write"}),
+                              environments=frozenset({"paper", "public"}) if n == "chief" else None)
               for n in (*reg.confined_names(), "chief")]
     assert reg.problems(tokens) == []
+
+
+def test_chief_is_its_own_class():
+    """@chief (spec 0009): never an agent, role, copilot or worker principal or a producer; its token
+    holds exactly read (never admin) and exactly one account environment, optionally plus public."""
+    from alt_agi.config.roles import chief_account_environment
+
+    def token(scopes=("read",), environments=("paper",)):
+        envs = None if environments is None else frozenset(environments)
+        return SimpleNamespace(name="chief", scopes=frozenset(scopes), environments=envs)
+
+    reg = _reg(**PROD)
+    assert reg.problems([token()]) == [] and reg.problems([token(environments=("live", "public"))]) == []
+    for scopes in (("write",), ("admin",), ("read", "write")):
+        assert any("must hold exactly the read scope" in p for p in reg.problems([token(scopes=scopes)])), scopes
+    for envs in (None, ("public",), ("paper", "live"), ("paper", "staging")):
+        assert any("need an environments list" in p for p in reg.problems([token(environments=envs)])), envs
+    assert chief_account_environment(["paper", "public"]) == "paper"
+    assert chief_account_environment(["live"]) == "live"
+    assert chief_account_environment(None) is None and chief_account_environment(["paper", "live"]) is None
+    for setting in ("AGENT_PRINCIPALS", "DETERMINISTIC_PRODUCERS", "COPILOT_PRINCIPALS", "WORKER_ALERT_PRINCIPALS",
+                    "TRADE_SNAPSHOT_PRODUCERS", "CANDIDATE_SNAPSHOT_PRODUCERS", "MONITORING_PRINCIPALS",
+                    "RUN_READER_PRINCIPALS", "HOLMESGPT_PRINCIPALS"):  # fmt: skip
+        clashing = _reg(**{**PROD, setting: f"{getattr(Settings(_env_file=None), setting)},chief"})
+        assert any("ALT_AGI_CHIEF_PRINCIPALS ['chief'] overlap" in p for p in clashing.problems([token()])), setting
 
 
 def test_trade_snapshot_producers_gate_test_and_legacy_principals():

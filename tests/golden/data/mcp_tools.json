@@ -96,7 +96,7 @@
               }
             ],
             "default": null,
-            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews)"
+            "description": "What this run is about — event skills: the alert fingerprint; chat-action: the person's own pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews); office skills: the job's declared subject, given in its prompt"
           }
         },
         "required": [
