@@ -1,0 +1,3 @@
+#!/bin/sh
+# Use the repo's git hooks (.githooks: the scope gate on commit and push) in this clone.
+git -C "$(dirname "$0")/.." config core.hooksPath .githooks && echo "git hooks: .githooks (scope gate on commit and push)"

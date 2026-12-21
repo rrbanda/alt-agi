@@ -9,6 +9,20 @@
 
 ---
 
+## Process before code (read first — `specs/README.md`)
+
+**No feature code without an approved spec.** Before editing:
+1. Run `/triage` to get the tier and the branch.
+2. A feature needs an approved spec (`/spec` drafts it; the owner approves with a signed commit).
+3. Build only what the spec declares, on `spec/NNNN-slug`, `fix/<issue>-slug` or `chore/slug`.
+4. Ideas outside the spec go to an issue, never into the diff.
+5. Before the PR, run `/review-vs-spec` in a fresh session.
+
+`scripts/scope_gate.py` enforces this in the git hooks, the CI `scope-gate` check and the Claude Code
+hook. Never bypass it (`--no-verify`), and never edit a spec's `status`.
+
+---
+
 ## What this system is and is not
 
 **alt-agi** is a FastAPI REST service that provides typed, evidence-backed intelligence to any

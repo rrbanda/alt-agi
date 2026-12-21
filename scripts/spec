@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Specs: new | approve | ship | park | list.
+
+    scripts/spec new "Short title"     # next id, from specs/TEMPLATE.md, status draft
+    scripts/spec approve 0007          # OWNER ONLY: status approved, in a SIGNED commit (Touch ID)
+    scripts/spec ship 0007             # status shipped (after release)
+    scripts/spec park 0007             # status parked
+    scripts/spec list
+
+Approval is a signed commit verified against specs/allowed_signers by the scope gate. Coding agents run
+as your git user, but they cannot pass the signing key's biometric prompt.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SPECS = ROOT / "specs"
+
+
+def _git(*args: str, check: bool = True) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=check).stdout
+
+
+def _find(spec_id: str) -> Path:
+    found = sorted(SPECS.glob(f"{int(spec_id):04d}-*.md"))
+    if not found:
+        sys.exit(f"no spec {spec_id}")
+    return found[0]
+
+
+def _set_status(path: Path, status: str) -> None:
+    text = path.read_text()
+    path.write_text(re.sub(r"(?m)^status:.*$", f"status: {status}", text, count=1))
+
+
+def new(title: str) -> None:
+    ids = [int(p.name[:4]) for p in SPECS.glob("[0-9][0-9][0-9][0-9]-*.md")]
+    nid = f"{max(ids, default=0) + 1:04d}"
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50]
+    text = (SPECS / "TEMPLATE.md").read_text().replace('"NNNN"', f'"{nid}"').replace("NNNN", nid)
+    text = text.replace('title: ""', f'title: "{title}"').replace("<title>", title)
+    path = SPECS / f"{nid}-{slug}.md"
+    path.write_text(text)
+    print(f"{path.relative_to(ROOT)} (draft). Branch for the build: spec/{nid}-{slug}")
+
+
+def approve(spec_id: str) -> None:
+    path = _find(spec_id)
+    if not _git("config", "--get", "user.signingkey", check=False).strip():
+        sys.exit("no signing key: set gpg.format=ssh and user.signingkey (see specs/README.md)")
+    _set_status(path, "approved")
+    rel = str(path.relative_to(ROOT))
+    _git("add", rel)
+    _git("commit", "-S", "-m", f"spec({path.name[:4]}): approve", "--", rel)
+    print(f"approved {rel} in a signed commit")
+
+
+def _status(spec_id: str, status: str) -> None:
+    path = _find(spec_id)
+    _set_status(path, status)
+    print(f"{path.relative_to(ROOT)} → {status} (commit it)")
+
+
+def listing() -> None:
+    for p in sorted(SPECS.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        m = re.search(r"(?m)^status:\s*(\S+)", p.read_text())
+        print(f"{p.name[:4]}  {(m.group(1) if m else '?'):9}  {p.name[5:-3]}")
+
+
+if __name__ == "__main__":
+    cmd, *rest = sys.argv[1:] or ["list"]
+    if cmd == "new" and rest:
+        new(" ".join(rest))
+    elif cmd == "approve" and rest:
+        approve(rest[0])
+    elif cmd in ("ship", "park") and rest:
+        _status(rest[0], {"ship": "shipped", "park": "parked"}[cmd])
+    elif cmd == "list":
+        listing()
+    else:
+        sys.exit(__doc__)

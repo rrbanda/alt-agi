@@ -16,3 +16,7 @@ venv/
 .ruff_cache/
 htmlcov/
 .coverage
+
+# Claude Code: local state (the committed parts are settings.json and skills/)
+.claude/worktrees/
+.claude/settings.local.json
