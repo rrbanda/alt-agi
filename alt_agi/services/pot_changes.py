@@ -49,7 +49,7 @@ from alt_agi.runtime import get_runtime
 from alt_agi.services.agent_runs import CHAT_SKILL, current_run, is_chat_principal
 from alt_agi.services.persons import person_for_principal
 from alt_agi.services.principals import enforce_record_access
-from alt_agi.services.profile_checks import recheck_after_change
+from alt_agi.services.profile_checks import has_event_recheck, recheck_after_change
 from alt_agi.services.profiles import get_profile, save_profile
 from alt_agi.services.provenance import is_agent_principal
 from alt_agi.services.quarantine import QuarantineSnapshot, quarantine_snapshot
@@ -359,14 +359,25 @@ async def create_pot(principal: Any, req: PotCreate) -> dict[str, Any]:
 # ── event re-check (the pot's cadence) ───────────────────────────────────────
 
 
-async def _event_recheck(w: Writer) -> list[DiffLine]:
-    """A trading pot's check runs again after the change; its result is the card's ``check`` line
-    (the check before → the check now, e.g. a reported fill that reaches the loss limit)."""
-    result = await recheck_after_change(w.profile)
-    if result is None:
-        return []
-    before, now = result
-    return [DiffLine(field="check", old=before, new=now)]
+# The change is recorded under the pot-change lock with a pending ``check`` line; the re-check runs
+# after the lock is released (bounded, it fetches public facts), so a slow provider never holds up
+# anyone else's change. The stored card keeps ``pending`` (the ledger has no card update); the result
+# is the pot's ProfileCheck for the session and is returned on the card the person sees.
+_PENDING = {"status": "pending", "note": "the re-check result is the pot's ProfileCheck for this session"}
+
+
+def _pending_check(w: Writer) -> list[DiffLine]:
+    return [DiffLine(field="check", new=_PENDING)] if has_event_recheck(w.profile) else []
+
+
+async def _with_recheck(w: Writer, card: dict[str, Any]) -> dict[str, Any]:
+    """Outside the lock: run the pot's check again and put the result on the returned card's ``check``
+    line (the check before → the check now, e.g. a reported fill that reaches the loss limit)."""
+    if not any(d["field"] == "check" for d in card["diff"]):
+        return card
+    before, now = await recheck_after_change(w.profile)
+    line = DiffLine(field="check", old=before, new=now).model_dump(mode="json")
+    return {**card, "diff": [line if d["field"] == "check" else d for d in card["diff"]]}
 
 
 # ── holdings ─────────────────────────────────────────────────────────────────
@@ -418,8 +429,8 @@ async def change_holdings(principal: Any, req: HoldingsChange) -> dict[str, Any]
         payload = EquityBook.model_validate(new_book.model_dump()).model_dump(mode="json")
         change_id = _new_id()
         sid = await _write_snapshot(w, change_id, "EQUITY_BOOK", payload)
-        diff += await _event_recheck(w)
-        return await _record(w, change_id, "holdings", diff, (sid, req.source_message))
+        card = await _record(w, change_id, "holdings", diff + _pending_check(w), (sid, req.source_message))
+    return await _with_recheck(w, card)
 
 
 # ── ideas and decisions ──────────────────────────────────────────────────────
@@ -446,8 +457,8 @@ async def change_idea(principal: Any, req: IdeaChange) -> dict[str, Any]:
         sid = await _write_snapshot(w, change_id, "PROFILE_IDEA", req.new.model_dump(mode="json"))
         old = None if current is None else current.model_dump(mode="json")
         diff = [DiffLine(field=f"idea:{req.symbol}", old=old, new=req.new.model_dump(mode="json"))]
-        diff += await _event_recheck(w)
-        return await _record(w, change_id, "idea", diff, (sid, req.source_message))
+        card = await _record(w, change_id, "idea", diff + _pending_check(w), (sid, req.source_message))
+    return await _with_recheck(w, card)
 
 
 async def record_decision(principal: Any, req: DecisionEntry) -> dict[str, Any]:

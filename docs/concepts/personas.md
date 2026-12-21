@@ -148,15 +148,21 @@ when it is not clean, the weekly heartbeat, the monthly feedback and the quarter
 - **Pre-open check.** The scheduler job `profile.pre_open_checks` (08:45 ET, NYSE trading days)
   publishes the ProfileCheck of every pot whose cadence has a pre-open check (stand-down names,
   macro blackout, loss limit; `producer_run_id profile-check-pre-open-<date>`). The 16:05 check
-  supersedes it the same day. Removing the job returns those pots to the 16:05 check only. Known
-  limit: the macro blackout rule looks at the *next* session's prints, so today's prints are in the
-  previous session's 16:05 check.
+  supersedes it the same day. Removing the job returns those pots to the 16:05 check only. The macro
+  blackout rule warns about the *next* session's prints (right for the evening check); in the
+  pre-open check that one rule is evaluated for *today's* prints instead (same facts, every other
+  rule unchanged), so a print at 08:30 shows up before the open.
 - **Re-check on a change.** On a pot whose cadence re-checks on events, a holdings or idea change runs
   the pot's check again right away (`producer_run_id profile-check-event-<date>`, superseding the
-  day's earlier check). The change card carries the result as its `check` diff line — the check before
-  → the check now (`check_id`, `clean`, `counts`, and every rule that is not ok), e.g. "Realized P&L
-  -600.00 is past the 500.00 daily loss limit." A failed re-check never fails the change; the card
-  says it did not run.
+  day's earlier check). The change itself (snapshot, `person_changes` row, card) is recorded first,
+  under the pot-change lock, with a `check` line `{"status": "pending"}`; the re-check runs after the
+  lock is released, bounded to 20 s overall (`RECHECK_TIMEOUT_SECONDS`), so a slow data provider never
+  holds up anyone else's change. The card returned to the person carries the result as its `check`
+  diff line — the check before → the check now (`status: done`, `check_id`, `clean`, `counts`, and
+  every rule that is not ok), e.g. "Realized P&L -600.00 is past the 500.00 daily loss limit." The
+  stored card keeps `pending` (the change ledger has no card update); the result is the pot's
+  ProfileCheck for the session. A failed or timed-out re-check (`status: failed | timeout`) never
+  fails the change.
 - **What is due.** `get_pot_reviews` lists per pot its `template`, `cadence`, `channel_id` and
   `due_by_cadence` (`pre_open`: the date is a trading day; `daily`: the post-close review is due;
   `weekly`: the week's last trading day; `monthly`: the month's first trading day; `quarterly`: the

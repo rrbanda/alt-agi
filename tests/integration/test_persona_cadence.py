@@ -6,6 +6,7 @@ alt-infra bridge records."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import date
 from typing import Any
@@ -17,7 +18,7 @@ from alt_agi.config import settings
 from alt_agi.contracts.profile import DEFAULT_CADENCE, TEMPLATES, Cadence, ProfileTemplate
 from alt_agi.market_calendar import session_date_et
 from alt_agi.scheduler.jobs import build_scheduler, profile_pre_open_job
-from alt_agi.services import profile_facts
+from alt_agi.services import profile_checks, profile_facts
 from alt_agi.services.profile_checks import check_strategy, latest_check, publish_due_checks, publish_pre_open_checks
 from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
     ADMIN_TOK,
@@ -32,6 +33,7 @@ from tests.integration.test_agent_tier import (  # noqa: F401 — fixtures
 from tests.integration.test_profiles import ON, ON_S, SID, _providers, _setup_swing
 
 UI_TOK = "alt-ui-token-0123456789abcdef"
+OTHER_TOK = "other-ui-token-0123456789abcdef"
 BRIDGE_TOK = "altinfra-bridge-token-0123456789abcdef"
 TODAY = date.fromisoformat(session_date_et())
 _REAL_PROVIDERS = profile_facts.FactProviders
@@ -48,16 +50,21 @@ def principals(monkeypatch, auth_on):  # noqa: F811
         *json.loads(TOKENS),
         {"name": "alt-ui", "token": UI_TOK, "scopes": ["write"], "environments": ["paper"]},
         {"name": "altinfra-bridge", "token": BRIDGE_TOK, "scopes": ["read"]},
+        {"name": "other-ui", "token": OTHER_TOK, "scopes": ["write"], "environments": ["paper"]},
     ]
     monkeypatch.setattr(settings, "API_TOKENS", json.dumps(tokens))
-    monkeypatch.setattr(settings, "COPILOT_PRINCIPALS", "alt-ui")
+    monkeypatch.setattr(settings, "COPILOT_PRINCIPALS", "alt-ui,other-ui")
     monkeypatch.setattr(settings, "RUN_READER_PRINCIPALS", "altinfra-bridge")
 
 
-def _offline(on: date, earnings_today: tuple[str, ...] = ()) -> Any:
-    """Recorded provider answers — no network."""
+def _offline(
+    on: date, earnings_today: tuple[str, ...] = (), macro: tuple[dict[str, Any], ...] = (), slow: Any = None
+) -> Any:
+    """Recorded provider answers — no network. ``slow``: an awaitable factory the closes fetch waits on."""
 
     async def closes(symbols: list[str], days: int, _on: date) -> dict[str, Any]:
+        if slow is not None:
+            await slow()
         return {"symbols": {s: {"available": True, "dates": [on.isoformat()], "closes": [100.0]} for s in symbols}}
 
     async def filings(symbol: str) -> dict[str, Any]:
@@ -69,7 +76,7 @@ def _offline(on: date, earnings_today: tuple[str, ...] = ()) -> Any:
         earnings=lambda s: {"available": True, "dates": [on.isoformat()] if s in earnings_today else []},
         dividends=lambda s: {"available": True, "dividends": []},
         halts=lambda: {"available": True, "halts": []},
-        macro=lambda: [{"available": True, "events": []}],
+        macro=lambda: [{"available": True, "events": list(macro)}],
     )
 
 
@@ -102,7 +109,8 @@ async def test_every_template_declares_a_cadence(client):  # noqa: F811
 
 
 async def test_the_pre_open_check_covers_intraday_pots_only(client, db, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(profile_facts, "FactProviders", _offline(ON, earnings_today=("SPY",)))
+    cpi = {"date": ON_S, "time_et": "08:30", "title": "CPI"}  # a print this morning
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(ON, earnings_today=("SPY",), macro=(cpi,)))
     await _pot(client, "DAY-1", "day_trader", DAY_RULES)
     await _pot(client, "FUT-1", "futures_day_trader", [{"kind": "macro_blackout", "minutes": 10}])
     await _pot(client, "SWING-1", "swing_trader", [{"kind": "max_weight", "max_pct": "30"}])
@@ -115,11 +123,19 @@ async def test_the_pre_open_check_covers_intraday_pots_only(client, db, monkeypa
     assert {"stand_down_names", "macro_blackout", "loss_limit"} <= set(results)
     stand_down = results["stand_down_names"]
     assert stand_down["status"] == "breach" and "earnings today" in stand_down["summary"]
+    # before the open, the macro blackout is about today's prints (the evening check warns about tomorrow's)
+    blackout = results["macro_blackout"]
+    assert blackout["status"] == "attention" and f"Stand aside on {ON_S}" in blackout["summary"], blackout
+    counts = row["typed_output"]["counts"]
+    assert counts["attention"] == sum(1 for r in results.values() if r["status"] == "attention")
     assert await latest_check("SWING-1", "paper", ON) is None and await latest_check("ALLOC-1", "paper", ON) is None
     # the 16:05 check covers every pot and supersedes the pre-open record
     await publish_due_checks(ON)
     after = await latest_check("DAY-1", "paper", ON)
     assert after["supersedes_id"] == row["intelligence_id"] and after["producer_run_id"] == f"profile-check-{ON_S}"
+    evening = {r["rule"]: r for r in after["typed_output"]["results"]}
+    assert evening["macro_blackout"]["status"] == "ok"  # no print on the next session (2026-12-21)
+    assert evening["stand_down_names"] == stand_down  # other rules evaluate the same either way
     assert await latest_check("SWING-1", "paper", ON) is not None
     # the job: 08:45 ET on trading days, registered next to the 16:05 check
     job = profile_pre_open_job()
@@ -155,9 +171,11 @@ async def test_a_reported_fill_that_breaks_the_loss_limit_says_so_on_the_card(cl
     stored = await latest_check("RAGHU-DAY", "paper", TODAY)
     assert stored["intelligence_id"] == now["check_id"]
     assert stored["producer_run_id"] == f"profile-check-event-{day}"
-    # the card is kept with the result (the change ledger)
+    assert now["status"] == "done"
+    # the change was recorded before the re-check ran: the ledger keeps the line as pending, and the
+    # result is the pot's stored ProfileCheck
     kept = (await client.get("/v1/persons/me/changes", headers=H(UI_TOK))).json()["changes"][0]
-    assert kept["change_id"] == card["change_id"] and kept["diff"][-1]["new"]["check_id"] == now["check_id"]
+    assert kept["change_id"] == card["change_id"] and kept["diff"][-1]["new"]["status"] == "pending"
     # an idea change re-checks too, and the card shows the check before -> now
     idea = {"symbol": "MSFT", "side": "long", "thesis": "Opening drive.", "opened_on": day}
     r = await client.post("/v1/persons/me/changes/idea", json={"strategy_id": "RAGHU-DAY", "symbol": "MSFT",
@@ -171,6 +189,71 @@ async def test_a_reported_fill_that_breaks_the_loss_limit_says_so_on_the_card(cl
     assert r.status_code == 200, r.text
     assert [d["field"] for d in r.json()["diff"]] == ["position:MSFT"]
     assert await latest_check("RAGHU-LONG", "paper", TODAY) is None
+
+
+async def _two_people(client) -> None:  # noqa: F811
+    for pid, principal in (("raghu", "alt-ui"), ("sam", "other-ui")):
+        me = {"person_id": pid, "display_name": pid.title(), "principals": [principal], "strategies": []}
+        assert (await client.put(f"/v1/persons/{pid}", json=me, headers=H(ADMIN_TOK))).status_code == 200
+        await _pot(client, f"{pid.upper()}-DAY", "day_trader", [{"kind": "loss_limit", "amount": "500"}], owner=pid)
+
+
+async def _changes(client, tok: str) -> list[str]:  # noqa: F811
+    return [c["change_id"] for c in (await client.get("/v1/persons/me/changes", headers=H(tok))).json()["changes"]]
+
+
+async def test_a_slow_re_check_does_not_hold_up_another_persons_change(client, db, monkeypatch):  # noqa: F811
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow() -> None:  # the held name's closes fetch hangs until released
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(TODAY, slow=slow))
+    await _two_people(client)
+    hold = {"strategy_id": "RAGHU-DAY", "positions": [{"symbol": "SLOW", "new": {"quantity": "10", "side": "long"}}]}
+    first = asyncio.create_task(client.post("/v1/persons/me/changes/holdings", json=hold, headers=H(UI_TOK)))
+    await asyncio.wait_for(entered.wait(), 5)  # raghu's re-check is fetching facts now
+    assert len(await _changes(client, UI_TOK)) == 1  # ... and his change is already recorded
+    fill = {"fill_id": "s1", "symbol": "AAPL", "side": "buy", "quantity": "1", "price": "10",
+            "filled_at": f"{TODAY.isoformat()}T15:00:00Z"}  # fmt: skip
+    other = client.post("/v1/persons/me/changes/holdings", json={"strategy_id": "SAM-DAY", "fills_added": [fill]},
+                        headers=H(OTHER_TOK))  # fmt: skip
+    r = await asyncio.wait_for(other, 5)  # not blocked by the pot-change lock
+    assert r.status_code == 200, r.text
+    assert next(d for d in r.json()["diff"] if d["field"] == "check")["new"]["status"] == "done"
+    release.set()
+    r = await asyncio.wait_for(first, 5)
+    assert r.status_code == 200, r.text
+    assert next(d for d in r.json()["diff"] if d["field"] == "check")["new"]["status"] == "done"
+
+
+async def test_the_change_is_recorded_when_the_re_check_times_out_or_fails(client, db, monkeypatch):  # noqa: F811
+    async def slow() -> None:
+        await asyncio.sleep(2)
+
+    monkeypatch.setattr(profile_facts, "FactProviders", _offline(TODAY, slow=slow))
+    monkeypatch.setattr(profile_checks, "RECHECK_TIMEOUT_SECONDS", 0.05)
+    await _two_people(client)
+    hold = {"strategy_id": "RAGHU-DAY", "positions": [{"symbol": "SLOW", "new": {"quantity": "10", "side": "long"}}]}
+    r = await client.post("/v1/persons/me/changes/holdings", json=hold, headers=H(UI_TOK))
+    assert r.status_code == 200, r.text
+    check = next(d for d in r.json()["diff"] if d["field"] == "check")["new"]
+    assert check["status"] == "timeout" and check["check_id"] is None
+    assert await _changes(client, UI_TOK) == [r.json()["change_id"]]
+    book = await client.get(f"/v1/snapshots/{r.json()['applied_ref']}", headers=H(UI_TOK))
+    assert book.status_code == 200 and book.json()["payload"]["positions"][0]["symbol"] == "SLOW"
+
+    async def broken(*a: Any, **k: Any) -> None:  # the "before" read fails too
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(profile_checks, "latest_check", broken)
+    idea = {"symbol": "SLOW", "side": "long", "thesis": "Opening drive.", "opened_on": TODAY.isoformat()}
+    r = await client.post("/v1/persons/me/changes/idea", json={"strategy_id": "RAGHU-DAY", "symbol": "SLOW",
+                          "new": idea}, headers=H(UI_TOK))  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert next(d for d in r.json()["diff"] if d["field"] == "check")["new"]["status"] == "failed"
+    assert len(await _changes(client, UI_TOK)) == 2
 
 
 async def test_pot_reviews_list_what_is_due_by_cadence(client, db):  # noqa: F811

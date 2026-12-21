@@ -13,6 +13,7 @@ change for pots whose cadence re-checks on events (``recheck_after_change``, sho
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -24,7 +25,8 @@ from alt_agi.analytics.profile_check import CheckInputs, evaluate
 from alt_agi.contracts.book import EquityBook
 from alt_agi.contracts.journal import ProfileIdea
 from alt_agi.contracts.profile import PersonaProfile, cadence_for
-from alt_agi.market_calendar import session_date_et
+from alt_agi.contracts.profile_check import ProfileCheck
+from alt_agi.market_calendar import previous_trading_day, session_date_et
 from alt_agi.services.intelligence.publish import PublishIntelligence, publish_intelligence
 from alt_agi.services.principals import Principal
 from alt_agi.services.profile_facts import FactProviders, gather_facts
@@ -43,6 +45,8 @@ _SOURCE = {"paper": "PAPER_ACTUAL", "live": "LIVE_ACTUAL"}
 # When a check runs: the 08:45 ET pre-open check, a re-check after a pot change, the 16:05 ET check.
 CheckPhase = Literal["pre_open", "event", "post_close"]
 _PHASE_LABEL = {"pre_open": "pre-open", "event": "re-check after a change", "post_close": "post-close"}
+# Upper bound on one event re-check (its fact fetches are sequential network calls).
+RECHECK_TIMEOUT_SECONDS = 20.0
 
 
 def _principal() -> Principal | None:
@@ -163,6 +167,24 @@ async def _publish(body: dict[str, Any], principal: Principal) -> str:
         return (await publish_intelligence(PublishIntelligence(body=body, principal=principal))).intelligence_id
 
 
+def _blackout_for_today(typed: dict[str, Any], prior: CheckInputs) -> dict[str, Any]:
+    """Pre-open: the macro blackout rule looks at the session after the one it is given, so the
+    evening check warns about tomorrow. Before the open the prints that matter are today's, so the
+    pre-open check evaluates that one rule as of the previous session (= today's prints), with the
+    same facts. Every other rule keeps its result for today; counts and clean follow."""
+    rule = prior.profile.rule("macro_blackout")
+    if rule is None:
+        return typed
+    only = prior.profile.model_copy(update={"rules": (rule,), "plan": None})  # this one rule, nothing else
+    today = evaluate(CheckInputs(only, prior.on, None, [], prior.facts, {}))["results"]
+    results: list[dict[str, Any]] = []
+    for r in typed["results"]:
+        results += today if r["rule"] == "macro_blackout" else [r]
+    counts = {s: sum(1 for r in results if r["status"] == s) for s in ("ok", "attention", "breach", "unknown")}
+    check = {**typed, "results": results, "counts": counts, "clean": all(r["status"] == "ok" for r in results)}
+    return ProfileCheck.model_validate(check).model_dump(mode="json")
+
+
 async def check_profile(
     profile: PersonaProfile,
     on: date,
@@ -184,6 +206,8 @@ async def check_profile(
             row = await latest_check(member, profile.environment, on)
             members[member] = (row or {}).get("typed_output")
     typed = evaluate(CheckInputs(profile, on, book, ideas, facts, members))
+    if phase == "pre_open":
+        typed = _blackout_for_today(typed, CheckInputs(profile, previous_trading_day(on), book, ideas, facts, members))
     if not publish:
         return {"strategy_id": profile.strategy_id, "published": False, "reason": "dry_run", "check": typed}
     principal = _principal()
@@ -244,20 +268,34 @@ def _card_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
             "flags": flags}  # fmt: skip
 
 
-async def recheck_after_change(profile: PersonaProfile) -> tuple[dict[str, Any] | None, dict[str, Any]] | None:
-    """After a holdings or idea change on a pot whose cadence re-checks on events: run its check again
-    for today's session and return (the check before, the check now) as the change card shows them.
-    ``None`` when the cadence has no event re-check. A failed re-check never fails the change."""
-    if not cadence_for(profile).event_recheck or profile.decision_right != "advise":
-        return None
-    day = date.fromisoformat(session_date_et())
+def has_event_recheck(profile: PersonaProfile) -> bool:
+    return profile.decision_right == "advise" and cadence_for(profile).event_recheck
+
+
+async def _recheck(profile: PersonaProfile, day: date) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     before = _card_view(await latest_check(profile.strategy_id, profile.environment, day))
+    out = await check_profile(profile, day, phase="event")
+    if not out.get("published"):
+        return before, {"status": "not_run", "check_id": None, "clean": None, "error": str(out.get("reason"))}
+    now = {k: out[k] for k in ("clean", "counts", "flags")}
+    return before, {"status": "done", "check_id": out["intelligence_id"], **now}
+
+
+async def recheck_after_change(
+    profile: PersonaProfile, timeout_seconds: float | None = None
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """After a holdings or idea change on a pot whose cadence re-checks on events: run its check again
+    for today's session, bounded by ``timeout_seconds`` overall (the fact fetches are network calls),
+    and return (the check before, the check now) as the change card shows them. Never raises an error:
+    a failed or timed-out re-check is a status on the card (``failed`` / ``timeout``); the change itself
+    was recorded before this runs. A cancellation propagates."""
+    day = date.fromisoformat(session_date_et())
+    limit = RECHECK_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     try:
-        out = await check_profile(profile, day, phase="event")
+        return await asyncio.wait_for(_recheck(profile, day), limit)
+    except TimeoutError:
+        logger.warning("event re-check %s timed out after %.0f s", profile.strategy_id, limit)
+        return None, {"status": "timeout", "check_id": None, "clean": None, "error": f"re-check took over {limit:g} s"}
     except Exception:  # the change is already stored; the card says the re-check did not run
         logger.exception("event re-check %s failed", profile.strategy_id)
-        return before, {"check_id": None, "clean": None, "error": "re-check failed"}
-    if not out.get("published"):
-        return before, {"check_id": None, "clean": None, "error": str(out.get("reason"))}
-    now = {k: out[k] for k in ("clean", "counts", "flags")}
-    return before, {"check_id": out["intelligence_id"], **now}
+        return None, {"status": "failed", "check_id": None, "clean": None, "error": "re-check failed"}
