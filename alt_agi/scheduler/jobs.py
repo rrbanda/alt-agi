@@ -1,6 +1,7 @@
 """The production job table — every background job alt-agi runs, in one place.
 
-* ``backup`` — BACKUP_SCHEDULE_TIME_ET on NYSE trading days (BACKUP_SCHEDULE_ENABLED,
+* ``backup`` — BACKUP_SCHEDULE_TIME_ET on NYSE trading days, plus a catch-up ~2 min after start when the
+  last slot has no completed backup (a restart across the slot) (BACKUP_SCHEDULE_ENABLED,
   file DB only).
 * ``purge`` — PURGE_SCHEDULE_TIME_ET on trading days; retried every 600 s (at most 6
   times) while today's backup is missing (PURGE_SCHEDULE_ENABLED, file DB only).
@@ -31,7 +32,7 @@ from typing import Any
 
 from alt_agi.config import settings
 from alt_agi.market_calendar import session_date_et
-from alt_agi.scheduler.core import DailyAtET, Interval, Job, Retry, Scheduler
+from alt_agi.scheduler.core import CatchUpDailyAtET, DailyAtET, Interval, Job, Retry, Scheduler
 
 
 def _et_date_key(now: datetime) -> str:
@@ -47,7 +48,11 @@ def backup_job(get_db: Callable[[], Any]) -> Job:
     return Job(
         "backup",
         run,
-        DailyAtET(lambda: settings.BACKUP_SCHEDULE_TIME_ET, announce=backup.announce_next_backup),
+        CatchUpDailyAtET(
+            lambda: settings.BACKUP_SCHEDULE_TIME_ET,
+            announce=backup.announce_next_backup,
+            missed=lambda now: backup.missed_backup_slot(now, settings.BACKUP_DIR, settings.BACKUP_SCHEDULE_TIME_ET),
+        ),
         idempotency_key=_et_date_key,
     )
 

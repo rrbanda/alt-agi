@@ -86,7 +86,11 @@ async def _drive_backup_loop(sim: Sim, monkeypatch, at_et: str = "16:30") -> Non
     from alt_agi.config import settings
     from alt_agi.scheduler.jobs import backup_job
 
+    from alt_agi.storage import backup
+
     monkeypatch.setattr(settings, "BACKUP_SCHEDULE_TIME_ET", at_et)
+    # the regular cadence; the start-up catch-up is pinned in test_backup_catch_up.py
+    monkeypatch.setattr(backup, "missed_backup_slot", lambda *_a: False)
     await _drive(sim, [backup_job(lambda: "db")])
 
 

@@ -94,6 +94,21 @@ class DailyAtET:
         return max(target, now + timedelta(seconds=self.min_wait_seconds))
 
 
+@dataclass(frozen=True)
+class CatchUpDailyAtET(DailyAtET):
+    """``DailyAtET`` that, at scheduler start, runs once soon (``catch_up_after_seconds``) when
+    ``missed(now)`` says the most recent slot passed without its work done — a restart across the slot
+    (deploys) would otherwise wait for the next trading day."""
+
+    missed: Callable[[datetime], bool] = lambda _now: False
+    catch_up_after_seconds: float = 120.0
+
+    def first(self, now: datetime) -> datetime:
+        if self.missed(now):
+            return now + timedelta(seconds=self.catch_up_after_seconds)
+        return self.next(now)
+
+
 @dataclass
 class Job:
     name: str
