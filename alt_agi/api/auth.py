@@ -76,6 +76,8 @@ apply) and the pure analytics POSTs; anything else → 403 ``READ_ONLY_PRINCIPAL
 scopes (``enforce_read_only``) — except exactly ``POST /v1/intelligence`` while it holds the
 active office run it began (spec 0009; ``office_write_allowed``): its read token passes both the
 read-only and the scope check there, and provenance (rules 1 to 7) holds the write to that run.
+Chat readers (``CHAT_READER_PRINCIPALS``, spec 0011: @chief's / @product's chat identities) are
+read-only the same way, with no office write: they never hold a run.
 
 In ``test``/``fixture`` environments auth is skipped (anonymous admin principal),
 preserving the behaviour the test-suite relies on.
@@ -286,10 +288,16 @@ def office_write_allowed(request: Request, principal: Principal) -> bool:
     return office_run_of(principal.name) is not None
 
 
+READ_ONLY_CLASSES = (Role.CHIEF, Role.CHAT_READER)
+
+
 def enforce_read_only(request: Request, principal: Principal) -> None:
-    """403 READ_ONLY_PRINCIPAL when @chief attempts anything but a read (or its office write),
-    whatever its scopes."""
-    if not principal.authenticated or not role_registry().has(principal.name, Role.CHIEF):
+    """403 READ_ONLY_PRINCIPAL when @chief or a chat reader (spec 0011) attempts anything but a read
+    (or chief's own office write — never a chat reader's), whatever its scopes."""
+    if not principal.authenticated:
+        return
+    registry = role_registry()
+    if not any(registry.has(principal.name, role) for role in READ_ONLY_CLASSES):
         return
     if not read_only_allows(request.method, request.url.path) and not office_write_allowed(request, principal):
         raise Forbidden(

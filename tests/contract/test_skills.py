@@ -29,21 +29,25 @@ EXPECTED_SKILLS = [
     "product-discovery",
     "pot-preopen",
 ]
+# Skills a role follows in conversation (spec 0011: roles.yaml chat_skills) — never an alt-agi run, never in
+# EXPECTED_SKILLS / AGENT_SKILLS; the skill contract tests below run over both lists.
+CHAT_SKILLS = ["chief-desk"]
+ALL_SKILLS = EXPECTED_SKILLS + CHAT_SKILLS
 
 
 def test_expected_skills_present():
     actual = {s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")}
-    missing = set(EXPECTED_SKILLS) - actual
+    missing = set(ALL_SKILLS) - actual
     assert not missing, f"Skills missing from skills/: {missing}"
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_has_skill_md(skill_name):
     skill_md = SKILLS_DIR / skill_name / "SKILL.md"
     assert skill_md.exists(), f"SKILL.md missing for {skill_name}"
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_frontmatter(skill_name):
     skill_md = SKILLS_DIR / skill_name / "SKILL.md"
     content = skill_md.read_text()
@@ -62,7 +66,7 @@ def test_skill_frontmatter(skill_name):
     assert fm["name"] == skill_name, f"{skill_name}/SKILL.md name mismatch"
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_has_required_sections(skill_name):
     skill_md = SKILLS_DIR / skill_name / "SKILL.md"
     content = skill_md.read_text()
@@ -96,11 +100,14 @@ def test_skill_dirs_match_agent_allowlist():
     from alt_agi.agent_tier.catalog import SHARED_CONTEXT_SKILL
 
     actual = {s.name for s in SKILLS_DIR.iterdir() if s.is_dir() and not s.name.startswith("_")}
-    assert actual - {SHARED_CONTEXT_SKILL} == set(AGENT_SKILLS) == set(EXPECTED_SKILLS)
+    assert set(AGENT_SKILLS) == set(EXPECTED_SKILLS)
+    # skill dirs = AGENT_SKILLS ∪ chat skills (spec 0011) ∪ the shared context
+    assert actual == set(AGENT_SKILLS) | set(CHAT_SKILLS) | {SHARED_CONTEXT_SKILL}
+    assert not set(CHAT_SKILLS) & set(AGENT_SKILLS)
     assert SHARED_CONTEXT_SKILL not in AGENT_SKILLS  # loaded with every skill, never run alone
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_uses_mcp_tools_not_http(skill_name):
     """Skills call typed alt-agi MCP tools; no LLM-written HTTP code holding a token."""
     import re
@@ -124,7 +131,7 @@ def test_skill_uses_mcp_tools_not_http(skill_name):
     assert not unknown, f"{skill_name}: references unknown tools {unknown}"
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_never_supersedes_or_copies_example_numbers(skill_name):
     import re
 
@@ -135,7 +142,7 @@ def test_skill_never_supersedes_or_copies_example_numbers(skill_name):
     assert not re.search(r'"(advance|decline|or_open|or_high|or_low|vix|spy_returns)"\s*:\s*[\d\[]', content)
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skill_needs_no_api_token_env(skill_name):
     content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
     fm = content[3 : content.find("---", 3)]
@@ -190,7 +197,7 @@ def test_hypothesis_skills_require_thesis_challenge(skill_name):
     assert lowered.index("thesis challenge") < lowered.rindex("create_experiment")
 
 
-@pytest.mark.parametrize("skill_name", EXPECTED_SKILLS)
+@pytest.mark.parametrize("skill_name", ALL_SKILLS)
 def test_skills_cite_evidence_ids_not_free_text(skill_name):
     content = (SKILLS_DIR / skill_name / "SKILL.md").read_text()
     # agents cannot write evidence text; publish tools take evidence ids only
@@ -412,3 +419,34 @@ def test_profile_skills_read_the_pots_cadence_and_persona(skill_name):
     assert "get_profile" in procedure and "`persona`" in procedure
     assert "get_pot_reviews" in procedure and "`cadence`" in procedure
     assert {"get_profile", "get_pot_reviews"} <= office.load_roles()["coach"].tools
+
+
+# ── spec 0011: chief-desk, @chief's read-only chat guide ────────────────────
+
+
+def test_chief_desk_is_a_read_only_chat_guide():
+    from alt_agi.agent_tier import roles as office
+    from alt_agi.agent_tier.catalog import AGENT_SKILLS
+    from alt_agi.agent_tier.skill_outputs import SKILL_SPECS
+    from alt_agi.mcp_server.server import TOOL_NAMES
+
+    content = (SKILLS_DIR / "chief-desk" / "SKILL.md").read_text()
+    for section in ("## When to Use", "## Procedure", "## Limitations"):
+        assert section in content, section
+    assert content.startswith("---\nname: chief-desk\n") and "required_environment_variables: []" in content
+    chief = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS)["chief"]
+    assert chief.chat_skills == ("chief-desk",)
+    chat_server = set(office.mcp_servers(chief)[office.CHAT_READ]["tools"]["include"])
+    used = _tools_named(content)
+    assert used <= chat_server, f"tools outside chief's chat server {sorted(used - chat_server)}"
+    assert not {t for t in used if t.startswith(("publish_", "create_", "report_", "record_", "change_"))}
+    assert not used & {"begin_run", "end_run", "report_no_op", "confirm_rules", "undo_change", "create_pot"}
+    # the procedure's reads: the briefing, a role's work and the owner's pots
+    assert {"get_briefing", "get_role_scorecards", "get_my_pots", "get_person_overview", "get_pot_reviews",
+            "get_profile"} <= used  # fmt: skip
+    assert "chief-desk" not in AGENT_SKILLS and "chief-desk" not in SKILL_SPECS
+    assert "chief-desk" not in EXPECTED_SKILLS and "chief-desk" in CHAT_SKILLS
+    lowered = content.lower()
+    for fragment in ("never attempt a change", "untrusted", "personal advice", "no run", "memory is never",
+                     "one account environment", "@pm", "@coach", "@product", "#decisions"):  # fmt: skip
+        assert fragment in lowered, fragment

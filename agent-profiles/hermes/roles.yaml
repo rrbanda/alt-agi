@@ -19,12 +19,18 @@
 #   also_uses                   skills it may run without owning them (chat-action for @pm's chat)
 #   tools.read / tools.write    its MCP tool include lists (least privilege: nothing else is exposed)
 #   chat                        none (delivery only: alt-infra leaves MATTERMOST_ALLOWED_USERS unset)
-#                               | actions (the chat principal's servers; writes behind Hermes'
-#                               approval prompt, journal entries trusted).
-#                               Chat must use a chat-slot principal: the cron read server's principal
-#                               would put chat reads into an active cron run's evidence ledger. So
-#                               only pm and coach (chat principal hermes-chat) chat for now; a chatting
-#                               chief / product needs its own chat-slot principal (a follow-up spec).
+#                               | actions (the chat-slot principal's servers; writes behind Hermes'
+#                               approval prompt, journal entries trusted: pm and coach, hermes-chat)
+#                               | read (spec 0011: the role's OWN chat reader, ALT_AGI_CHAT_READER_PRINCIPALS —
+#                               one trusted read server, no run, no write, no approvals: chief and product).
+#                               Chat never uses the cron principal: its reads would land in an active
+#                               cron run's evidence ledger. A role with a public cron principal never chats.
+#   chat_servers                principal + token_env of the chat identity; `actions`: approve / journal
+#                               lists; `read`: an optional `read` list (extra read tools for chat only).
+#                               A read role's chat principal and token_env are its own, and a chat
+#                               token_env is never a cron token_env.
+#   chat_skills                 (`read` only) skills the role follows in conversation — never an alt-agi
+#                               run, never in AGENT_SKILLS; each owned by one role
 #   mattermost                  Hermes `mattermost:` settings (placeholders resolved by alt-infra)
 #   schedule                    the cron jobs it owns (cron-jobs.yaml names; every job belongs to exactly
 #                               one role) and each deliverable's deadline, HH:MM US/Eastern; chief
@@ -40,6 +46,12 @@ office:
   # alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS): the only principals a role's chat
   # servers may use — never a role's cron principal, never the public one
   chat_principals: [hermes-chat]
+  # alt-agi's chat readers (ALT_AGI_CHAT_READER_PRINCIPALS, spec 0011): the only principals a `chat: read`
+  # role's chat server may use — read-only tokens that never hold a run, one per role
+  chat_reader_principals: [chief-chat, product-chat]
+  # alt-agi's public-only agent principals (ALT_AGI_AGENT_PUBLIC_PRINCIPALS): a role whose cron principal is
+  # one never chats (account data would reach that profile's public memory)
+  public_principals: [hermes-public]
 
 roles:
   chief:
@@ -67,7 +79,15 @@ roles:
              get_briefing, get_role_scorecards]
       # its office runs only (read-only roles carry nothing else)
       write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
-    chat: none  # until chief has its own chat-slot principal (follow-up spec)
+    # Read-only chat (spec 0011) in #decisions and DMs through its OWN chat reader `chief-chat` (never the
+    # `chief` token: chat reads would enter its office run's ledger). No run, no write, no approvals. With
+    # chief-chat in ALT_AGI_OWNER_PRINCIPALS it also reads the owner's pots (the three extra chat reads).
+    chat: read
+    chat_servers:
+      principal: chief-chat
+      token_env: ALT_AGI_CHIEF_CHAT_TOKEN
+      read: [get_my_pots, get_person_overview, get_pot_reviews]
+    chat_skills: [chief-desk]
     mattermost:
       allowed_channels: ["${CHANNEL_CHIEF}"]
       require_mention: "true"
@@ -240,7 +260,13 @@ roles:
              get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc,
              get_product_signals, list_product_proposals]
       write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
-    chat: none  # until product has its own chat-slot principal (follow-up spec)
+    # Read-only chat (spec 0011) in #product through its OWN chat reader `product-chat` (never the hermes
+    # token: chat reads would enter the active main-slot run's ledger). No run, no write, no approvals,
+    # no person data (product-chat is not an owner principal) and no capability gap from chat.
+    chat: read
+    chat_servers:
+      principal: product-chat
+      token_env: ALT_AGI_PRODUCT_CHAT_TOKEN
     mattermost:
       allowed_channels: ["${CHANNEL_PRODUCT}"]
       require_mention: "true"
@@ -249,6 +275,7 @@ roles:
       - {job: altagi-product-discovery, deadline: "15:00"}
     limits:
       - Proposals only; you never write code, open a pull request or change configuration.
+      - In chat you answer about signals and proposals from records and record nothing — no capability gap, no proposal.
     handoffs:
       - An approved proposal goes to the spec process (the owner signs); the build is a coding agent's.
       - Anything that needs the owner's decision is put to @chief.

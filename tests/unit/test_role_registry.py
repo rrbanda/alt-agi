@@ -78,6 +78,52 @@ def test_chief_is_its_own_class():
         assert any("ALT_AGI_CHIEF_PRINCIPALS ['chief'] overlap" in p for p in clashing.problems([token()])), setting
 
 
+def test_chat_readers_are_their_own_class(monkeypatch):
+    """Spec 0011: a chat reader (@chief's / @product's read-only chat) is never an agent, chief, confined role,
+    copilot or worker principal or a producer; its token holds exactly read and exactly one account
+    environment (optionally plus public). An OWNER_PRINCIPALS login is fine; the defaults are clean."""
+    from alt_agi.config import settings
+    from alt_agi.services.persons import owner_config_problems
+
+    def token(name="chief-chat", scopes=("read",), environments=("paper", "public")):
+        envs = None if environments is None else frozenset(environments)
+        return SimpleNamespace(name=name, scopes=frozenset(scopes), environments=envs)
+
+    defaults = Settings(_env_file=None)
+    assert defaults.CHAT_READER_PRINCIPALS == "chief-chat,product-chat"
+    assert role_registry(defaults).problems() == []
+    reg = _reg(**PROD)
+    assert reg.roles_of("chief-chat") == {Role.CHAT_READER} == reg.roles_of("product-chat")
+    assert reg.confined_roles_of("chief-chat") == frozenset() and Role.CHAT_READER not in CONFINED_ROLES
+    assert reg.problems([token(), token("product-chat", environments=("live",))]) == []
+    for scopes in (("write",), ("admin",), ("read", "write")):
+        problems = reg.problems([token(scopes=scopes)])
+        assert any("ALT_AGI_CHAT_READER_PRINCIPALS ['chief-chat'] must hold exactly the read scope" in p
+                   for p in problems), scopes  # fmt: skip
+    for envs in (None, ("public",), ("paper", "live"), ("paper", "live", "public"), ("paper", "staging")):
+        problems = reg.problems([token(environments=envs)])
+        assert any("ALT_AGI_CHAT_READER_PRINCIPALS ['chief-chat'] need an environments list" in p
+                   for p in problems), envs  # fmt: skip
+    for setting in ("AGENT_PRINCIPALS", "CHIEF_PRINCIPALS", "DETERMINISTIC_PRODUCERS", "COPILOT_PRINCIPALS",
+                    "WORKER_ALERT_PRINCIPALS", "TRADE_SNAPSHOT_PRODUCERS", "CANDIDATE_SNAPSHOT_PRODUCERS",
+                    "EXPERIMENT_RUNNER_PRINCIPALS", "EXPERIMENT_PROMOTER_PRINCIPALS", "ISSUE_FILER_PRINCIPALS",
+                    "MONITORING_PRINCIPALS", "RUN_READER_PRINCIPALS", "HOLMESGPT_PRINCIPALS"):  # fmt: skip
+        clashing = _reg(**{**PROD, setting: f"{getattr(Settings(_env_file=None), setting)},chief-chat"})
+        needle = "ALT_AGI_CHAT_READER_PRINCIPALS ['chief-chat'] overlap"
+        assert any(needle in p for p in clashing.problems([token()])), setting
+    # the agent principals hermes / hermes-public / hermes-chat are never chat readers
+    for name in ("hermes", "hermes-public", "hermes-chat"):
+        clashing = _reg(CHAT_READER_PRINCIPALS=f"chief-chat,{name}")
+        assert any(f"ALT_AGI_CHAT_READER_PRINCIPALS ['{name}'] overlap" in p for p in clashing.problems()), name
+    # a chat reader may act for the install owner
+    monkeypatch.setattr(settings, "OWNER_PERSON_ID", "owner-1")
+    monkeypatch.setattr(settings, "OWNER_DISPLAY_NAME", "Owner")
+    monkeypatch.setattr(settings, "OWNER_PRINCIPALS", "alt-ui,hermes-chat,chief-chat")
+    assert owner_config_problems() == []
+    owner_reg = _reg(**PROD, OWNER_PERSON_ID="owner-1", OWNER_PRINCIPALS="alt-ui,hermes-chat,chief-chat")
+    assert owner_reg.problems([token()]) == []
+
+
 def test_trade_snapshot_producers_gate_test_and_legacy_principals():
     listed = "orb-worker,anonymous-test,legacy-api-token"
     prod = _reg(ENVIRONMENT="production", TRADE_SNAPSHOT_PRODUCERS=listed)

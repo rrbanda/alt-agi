@@ -12,16 +12,16 @@ The design of record is spec 0001 (owner-approved).
 
 | Channel | Kind | Owner and bot | alt-agi principal | Chat | State |
 |---|---|---|---|---|---|
-| `#decisions` | notifying | `@chief`; cards from alt-infra's bridge and actuator | `chief` (read; its own office run slot, spec 0009) | none | live: digest and cards; `@chief` planned |
+| `#decisions` | notifying | `@chief`; cards from alt-infra's bridge and actuator | `chief` (read; its own office run slot, spec 0009); chat `chief-chat` | read: answers from records, no run, no write (spec 0011, `chief-desk`) | live: digest and cards; `@chief` chat live in alt-agi, bot planned (I1) |
 | `#trading` | channel | `@pm` (today: the single Hermes bot `analyst`) | `hermes`; chat `hermes-chat` | actions, writes approved in the thread | live |
 | `#research` | channel | `@analyst` | `hermes-public` (public data only) | none, post only | planned (alt-infra I1) |
 | `#pot-<label>` | private, one per pot | `@coach` | `hermes`; chat `hermes-chat` | actions plus journal | planned (alt-infra I3); pot reviews post to `#trading` until then |
-| `#product` | channel | `@product` | `hermes` | none | planned (I1) |
+| `#product` | channel | `@product` | `hermes`; chat `product-chat` | read: signals and proposals from records, records nothing (spec 0011) | `@product` chat live in alt-agi, bot planned (I1) |
 | `#ops`, `#ops-critical` | channel / notifying | `@sre` (HolmesGPT) | `holmesgpt` (confined; spec 0003) | HolmesGPT's own | live; principal planned |
 | `#engineering` | channel | `@engineer` (Pi) status, mirrored by alt-infra | none | none | live: incident handoffs; PR mirror planned (I5) |
 | `#deploys` | feed | alt-infra's release reconciler | none | none | live |
 | `#desk` | feed | alt-backend desk events (deterministic) | none | none | planned (I1) |
-| DM | direct | `@chief`, `@coach` | as above | as above | planned |
+| DM | direct | `@chief`, `@coach` | as above | as above | planned (alt-infra I1 DM wiring) |
 
 Rules every channel follows (spec 0001, the workspace contract):
 
@@ -47,7 +47,9 @@ Rules every channel follows (spec 0001, the workspace contract):
 | Pot cadence, pre-open check, pot `channel_id` (`PUT /v1/profiles/{id}/channel`, bridge only) | alt-agi | spec 0004 |
 | Briefing, deliverables, scorecards, `chief` / `holmesgpt` principals | alt-agi | spec 0003 |
 | Office run slot for `@chief`, subjects, `nothing_to_report`; chief / HolmesGPT on `/mcp` | alt-agi | spec 0009 |
-| Office skills (`chief-brief`, `chief-desk`, `staff-review`, `product-discovery`, `pot-preopen`) | alt-agi | spec 0007 |
+| Office skills (`chief-brief`, `staff-review`, `product-discovery`, `pot-preopen`) | alt-agi | spec 0007 |
+| Read-only chat for `@chief` / `@product`: chat readers `chief-chat` / `product-chat`, `chat: read`, the `chief-desk` chat skill | alt-agi | spec 0011 |
+| Chat-reader tokens (`ALT_AGI_CHIEF_CHAT_TOKEN`, `ALT_AGI_PRODUCT_CHAT_TOKEN`), `chief-chat` in `ALT_AGI_OWNER_PRINCIPALS`, the two bots' `MATTERMOST_ALLOWED_USERS` | alt-infra | I1 rollout of spec 0011 |
 | Bots per role, `#research` / `#product` / `#desk`, sidebar, tokens, `CHANNEL_*` ids | alt-infra | I1 |
 | Deterministic brief fallback | alt-infra | I2 |
 | Pots → private channels (create, then record the id) | alt-infra | I3 |
@@ -61,11 +63,11 @@ Rules every channel follows (spec 0001, the workspace contract):
 
 | Role | Channel | Principal | Owns |
 |---|---|---|---|
-| `chief` | #decisions | `chief`: its own class — a read-only principal (spec 0003) whose office skills run in alt-agi's office run slot, bound to it (spec 0009; production `/mcp` admits it) | the front door; chief-brief (brief + wrap), staff-review (spec 0007) |
+| `chief` | #decisions | `chief`: its own class — a read-only principal (spec 0003) whose office skills run in alt-agi's office run slot, bound to it (spec 0009; production `/mcp` admits it); chat: `chief-chat` (spec 0011) | the front door; chief-brief (brief + wrap), staff-review (spec 0007); in chat it follows `chief-desk` |
 | `pm` | #trading | `hermes` (chat: `hermes-chat`) | session-debrief, pipeline-audit, strategy-optimization, weekly-review, alert-investigation, the on-demand strategy skills and the strategy / operator copilots |
 | `analyst` | #research | `hermes-public` | premarket-check, regime-review, catalyst-review |
 | `coach` | one channel per pot, DMs | `hermes` (chat: `hermes-chat`) | profile-review, profile-feedback, profile-copilot, chat-action, pot-preopen; one job per pot (+ a pre-open job per pre-open pot) |
-| `product` | #product | `hermes` | product-discovery (spec 0007) |
+| `product` | #product | `hermes` (chat: `product-chat`) | product-discovery (spec 0007) |
 
 The loader enforces these rules:
 
@@ -79,11 +81,30 @@ The loader enforces these rules:
 - A `subject` sits on chief schedule entries only (`{job, deadline, subject}`), required there and
   unique within the role: the subject the job's office run passes to `begin_run`, so one office
   skill can run (and be owed) twice a session.
-- Chat goes only through a role's own chat-slot principal (`chat: actions`, never the cron
-  principal). The cron read server on Mattermost would record chat reads in an active cron run's
-  evidence ledger (the main slot) and break that run's grounding. Only `pm` and
-  `coach` (chat principal `hermes-chat`) chat for now. A chatting `chief` or `product` needs its own
-  chat-slot principal first (a follow-up spec), so both are `chat: none`.
+- Chat never goes through the cron principal: the cron read server on Mattermost would record chat
+  reads in an active cron run's evidence ledger and break that run's grounding. Two chat modes:
+  - `chat: actions` (`pm`, `coach`): the chat-slot principal `hermes-chat` (`office.chat_principals`),
+    writes behind Hermes' approval prompt, journal entries trusted;
+  - `chat: read` (`chief`, `product`; spec 0011): the role's own **chat reader**
+    (`office.chat_reader_principals`, mirror of `ALT_AGI_CHAT_READER_PRINCIPALS`: `chief-chat`,
+    `product-chat`) — a read token that never holds or resolves to a run. Its reads enter no evidence
+    ledger, every write is refused (`READ_ONLY_PRINCIPAL`), and chat answers are not records (not
+    grounded or verified). `chat_servers` holds `principal`, `token_env` and an optional `read` list
+    (extra read tools for chat only; never a run, write, chat-only or capability-gap tool); `approve` /
+    `journal` are refused.
+- One chat reader per `read` role: no two roles share a chat principal or chat `token_env`, and a chat
+  `token_env` is never any role's cron `token_env` (else chief's chat reads would enter its office
+  run). An `actions` principal is never a chat reader, and a chat reader is never a cron or chat-slot
+  principal.
+- A role whose cron principal is public-only (`office.public_principals`, mirror of
+  `ALT_AGI_AGENT_PUBLIC_PRINCIPALS`) never chats: `analyst` stays `chat: none`.
+- `chat_skills` (`read` roles only) are skills the role follows in conversation — never an alt-agi
+  run: each owned by one role, never one of any role's `skills` / `also_uses` / pot-job skills, never
+  in `AGENT_SKILLS` (so `begin_run`, `start_run`, `POST /v1/agent/runs`, `AGENT_SCHEDULE` and
+  copilot refuse them). `chief` follows `chief-desk`.
+- `@chief`'s chat reads the owner's pots (`get_my_pots`, `get_person_overview`, `get_pot_reviews`)
+  when `chief-chat` is in `ALT_AGI_OWNER_PRINCIPALS`, in its token's one account environment;
+  `product-chat` reads no person data.
 - A role's workspace is a `${CHANNEL_<ROLE>}` placeholder, and no two roles share one.
 - Each scheduled job has a deadline (HH:MM ET). Spec 0003 measures deliverables against it.
 
@@ -100,7 +121,11 @@ analyst token cannot see.
   - `mcp_servers` exposing only the role's tools, under the role's token;
   - explicit `platform_toolsets`. `api_server: []`, because only the default profile runs the API
     server and the webhook. `mattermost` follows the role's `chat` mode: `none` = `[]`, `actions` =
-    the chat principal's servers, with writes behind Hermes' approval prompt;
+    the chat principal's servers, with writes behind Hermes' approval prompt; `read` =
+    `[altagi_chat, memory, skills, session_search]`, where `altagi_chat` is the role's read tools plus
+    `chat_servers.read` under the chat reader's token (`trust: full`, no run or write tool, no
+    `approvals` block, no `MATTERMOST_APPROVERS`); a `read` role's SOUL.md says how it answers in chat
+    and names its chat skills;
   - the role's `mattermost:` settings, with placeholders.
 - `DEST/roles/<role>/SOUL.md`: the persona. It covers who the agent is, where it posts, what it
   owns (skills, jobs, deadlines), its limits and hand-offs, and the rest of the office.

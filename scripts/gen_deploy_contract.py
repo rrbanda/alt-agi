@@ -245,8 +245,20 @@ def hermes_roles() -> dict[str, Any]:
             "skills run in alt-agi's office run slot, which takes that environment",
             "holmesgpt": "production /mcp admits ALT_AGI_HOLMESGPT_PRINCIPALS for the get_ops_status and "
             "get_briefing (role sre) tools only; every other tool is refused server-side",
-            "chat": "only roles with chat=actions chat, through their chat-slot principal; chief / product "
-            "have chat=none until they get a chat-slot principal of their own (follow-up spec)",
+            "chat": "chat=actions (pm, coach) chats through the chat-slot principal (hermes-chat), writes behind "
+            "Hermes' approvals; chat=read (chief, product; spec 0011) through the role's own chat reader "
+            "(chat_principal) — one read server, no run, no write, no MATTERMOST_APPROVERS; chat=none never chats. "
+            "Each chat token env (in profile_env) holds that chat principal's token, never the role's cron token",
+            "chat_readers": "ALT_AGI_CHAT_READER_PRINCIPALS (default chief-chat,product-chat) is its own class: "
+            "read-only, never a run, never an agent / chief / role / copilot / worker principal or a producer. "
+            'Each needs an ALT_AGI_API_TOKENS entry with exactly ["read"] and an environments list holding exactly '
+            'one account environment (paper or live), optionally plus public, e.g. ["paper", "public"] — an '
+            "entry of another shape makes production refuse to start (no entry = that chat fails to "
+            "authenticate, cron is unaffected). Production /mcp admits them. Put chief-chat in "
+            "ALT_AGI_OWNER_PRINCIPALS (e.g. alt-ui,hermes-chat,chief-chat; with ALT_AGI_OWNER_PERSON_ID set, its "
+            "account environment = the owner's pots') for @chief to read the owner's pots; product-chat is never "
+            "an owner principal. ALT_AGI_CHIEF_CHAT_TOKEN / ALT_AGI_PRODUCT_CHAT_TOKEN in the Hermes pod hold "
+            "these tokens; MATTERMOST_ALLOWED_USERS for the two bots = the owner",
             "switch": "hermes-cron-sync --roles reads every profile before writing (any unreadable profile "
             "= no write) and creates before it disables; mount the role profiles first. "
             "altagi-pot-reviews (+ altagi-pot-reviews-retry) is kept, for only the pots without a job of "

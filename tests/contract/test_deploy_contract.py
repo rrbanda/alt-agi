@@ -84,6 +84,21 @@ def test_role_profiles_and_their_env_are_in_the_contract():
     assert POTS_TOKEN_ENV in office["sync_env"] and CONTRACT["env"][POTS_TOKEN_ENV]["secret"] is True
     for name, role in office["roles"].items():
         assert role["workspace_env"] == f"CHANNEL_{name.upper()}" and role["workspace_env"] in office["sync_env"]
+    # spec 0011: chief / product chat `read` through their own chat reader, without approvals
+    for name, principal in (("chief", "chief-chat"), ("product", "product-chat")):
+        role = office["roles"][name]
+        assert role["chat"] == "read" and role["chat_principal"] == principal, name
+        assert f"ALT_AGI_{name.upper()}_CHAT_TOKEN" in role["profile_env"], name
+        assert "MATTERMOST_APPROVERS" not in role["profile_env"], name
+    assert CONTRACT["env"]["ALT_AGI_CHAT_READER_PRINCIPALS"] == {
+        "source": "settings", "default": "chief-chat,product-chat"
+    }  # fmt: skip
+    notes = office["notes"]
+    assert "chat=read" in notes["chat"] and "chat=actions" in notes["chat"] and "follow-up" not in notes["chat"]
+    for fragment in ("ALT_AGI_CHAT_READER_PRINCIPALS", '["read"]', "one account environment",
+                     "ALT_AGI_OWNER_PRINCIPALS", "chief-chat", "never a run"):  # fmt: skip
+        assert fragment in notes["chat_readers"], fragment
+    test_contract_is_current()
 
 
 @pytest.fixture
