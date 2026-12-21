@@ -9,6 +9,7 @@ areas:
   - alt_agi/agent_tier/catalog.py
   - alt_agi/contracts/advisory.py
   - contracts/v1/**
+  - contracts/deploy-contract.json
 contracts:
   - skills
   - hermes
