@@ -40,10 +40,16 @@ environment-restricted bridge token sees only its environments' pots; the run-re
 `ROLE_PRINCIPAL_FORBIDDEN` on `GET /v1/profiles`, `GET /v1/profiles/{id}` and `GET /v1/persons/me`.
 
 ## Risks and rollback
-- The bridge learns what `GET /v1/profiles/reviews` returns per pot: `strategy_id`, `label`,
-  `channel_id`, `owner` (the owner's person id; on a single-owner install, the founder), `template`,
-  `cadence`, `rules_confirmed_on`, and per day the review status (check id, clean, counts of breaches /
-  attention / unknown, whether the review ran), plus `due`, heartbeat, feedback and re-confirmation.
+- The bridge learns everything `GET /v1/profiles/reviews` returns (`alt_agi/services/pot_reviews.py`):
+  - per pot: `strategy_id`, `label`, `owner` (the owner's person id; on a single-owner install, the
+    founder), `environment`, `template`, `channel_id`, `rules_confirmed_on`, `cadence`, `due_review`,
+    `reconfirm_due`, `due_by_cadence`, and `days[]`, each with `session_date`, `check_id`, `clean`,
+    counts of `breach` / `attention` / `unknown`, and `reviewed` (the review run's outcome, e.g.
+    `published` / `no_op`, or none);
+  - at the top: `session_date`, `window`, `heartbeat_due`, `feedback_due`, `pots`, the `due` /
+    `reconfirm` / `due_by_cadence` lists of strategy ids, and `totals` (pots, checks, clean, breach,
+    attention, missing, reviews, summed across the pots it may see).
+
   It needs the label and channel to name and record channels, and it posts about the review status
   already. No book, P&L or rule content is exposed: the check itself stays closed (above).
 - Revert = this spec's commit; the bridge then can't list pots again.
