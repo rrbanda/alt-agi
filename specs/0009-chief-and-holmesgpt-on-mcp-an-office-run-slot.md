@@ -1,7 +1,7 @@
 ---
 id: "0009"
 title: "Chief and HolmesGPT on MCP: an office run slot"
-status: draft
+status: approved
 areas:
   - alt_agi/services/agent_runs.py
   - alt_agi/agent_tier/service.py
