@@ -181,6 +181,19 @@ def announce_next_backup(target: datetime) -> None:
     logger.info("backup: next scheduled backup at %s", target.isoformat())
 
 
+def missed_backup_slot(now: datetime, backup_dir: str, at_et: str) -> bool:
+    """True when the most recent scheduled slot (a trading day, ``at_et``) has no completed backup at or
+    after it — e.g. alt-agi was restarted across the slot. Logged when true (the catch-up)."""
+    from alt_agi.observability import last_scheduled_backup, newest_backup_timestamp  # noqa: PLC0415
+
+    slot = last_scheduled_backup(now, at_et)
+    newest = newest_backup_timestamp(backup_dir)
+    missed = slot is not None and (newest is None or newest < slot)
+    if missed:
+        logger.warning("backup: the %s slot has no completed backup — running a catch-up backup", at_et)
+    return missed
+
+
 async def scheduled_backup(get_db, backup_dir: str, retention: int) -> None:
     """Scheduler job ``backup`` (after the close on each trading day): one backup;
     failures are logged, the next trading day's backup is still scheduled."""

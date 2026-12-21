@@ -1064,7 +1064,8 @@ heartbeat never).
 Never purged: experiments (+ lifecycle), quarantine_log, QUARANTINED_FIXTURE rows, agent findings/issues,
 the historical agent lessons, ops tables. Never `DELETE` directly.
 
-**Backups:** `POST /v1/db/backup` (admin) and the daily 16:30 ET schedule run CHECKPOINT + `EXPORT
+**Backups:** `POST /v1/db/backup` (admin) and the daily 16:30 ET schedule (plus a catch-up ~2 min after start when
+the last slot has no completed backup — a restart across the slot) run CHECKPOINT + `EXPORT
 DATABASE` into `BACKUP_DIR/alt-agi-<ts>` (keep `BACKUP_RETENTION_COUNT`); restore offline with
 `alt-agi db-restore` (`docs/reference/backup-and-restore.md`). Never copy the live `.duckdb` file.
 

@@ -207,7 +207,9 @@ groups:
 
       - alert: AltAgiBackupStale
         # Older than 26h AND the most recent scheduled slot (trading days only) has no
-        # backup after it — weekends and holidays do not fire.
+        # backup after it — weekends and holidays do not fire. last_scheduled is computed from the
+        # clock (the slot that SHOULD have run), so a skipped slot fires too; alt-agi also runs a
+        # catch-up backup at start when the last slot was missed.
         expr: >
           (time() - altagi_backup_last_success_timestamp_seconds) > 26 * 3600
           and on(instance)

@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Backups: a catch-up backup ~2 min after start when the most recent scheduled slot has no completed backup (alt-agi restarted across the slot, e.g. by deploys); `CatchUpDailyAtET` scheduler trigger.
 - Approval health: `GET /v1/persons/me/approvals` — chat actions, explicit cards approved vs declined or not written (from run outcomes), implicit entries, undos, approve rate and `rubber_stamp_risk`.
 - Quarterly re-confirmation: `PersonaProfile.rules_confirmed_on` (set on create, rule change and `confirm_rules` / `POST /v1/persons/me/changes/confirm`, implicit tier); `get_pot_reviews.reconfirm` after 91 days; the weekly heartbeat asks once a week until confirmed.
 - Attention lists from the stored premarket gap scan: the decision check's neutral `on_attention_list`, and `get_habits` attention buys (buys the day the name was on the scan, their trips vs the others; days without a scan counted, not classified).
