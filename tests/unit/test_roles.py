@@ -120,7 +120,8 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
     assert set(chief.write_tools) == office.READ_ONLY_RUN_TOOLS
     assert {"get_briefing", "get_role_scorecards"} <= chief.tools
     assert not {t for t in chief.tools if t.startswith(("create_", "change_", "record_"))}
-    assert "report_capability_gap" not in chief.tools and office.platform_toolsets(chief)["mattermost"] == []
+    assert "report_capability_gap" not in chief.tools
+    assert office.platform_toolsets(chief)["mattermost"] == [office.CHAT_READ, *office.HERMES_TOOLSETS]
     # the public analyst: public-only token, nobody chats with it (its memory stays public)
     assert analyst.token_env == "ALT_AGI_HERMES_PUBLIC_TOKEN" and office.platform_toolsets(analyst)["mattermost"] == []
     assert not analyst.tools & {"get_profile", "get_pot_reviews", "get_my_pots", "create_experiment"}
@@ -142,21 +143,22 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
     with pytest.raises(office.RoleFileError, match="unknown MCP tools"):
         office.load_roles(_variant(tmp_path, unknown), tool_names=TOOL_NAMES)
 
-    # chat only through a chat-slot principal: never the cron read server on Mattermost (its reads
-    # would land in an active cron run's ledger); chief / product do not chat until they have one
+    # chat never through the cron read server on Mattermost (its reads would land in an active cron
+    # run's ledger): pm / coach chat through the chat-slot principal, chief / product through their own
+    # chat reader (spec 0011)
     for role in roles.values():
         chat = office.platform_toolsets(role)["mattermost"]
         assert office.READ_SERVER not in chat and office.WRITE_SERVER not in chat, role.name
         if role.chat_servers:
             assert role.chat_servers.principal != role.principal
-    assert roles["chief"].chat == roles["product"].chat == "none"
-    assert {r.name for r in roles.values() if r.chat != "none"} == {"pm", "coach"}
+    assert roles["chief"].chat == roles["product"].chat == "read"
+    assert {r.name for r in roles.values() if r.chat == "actions"} == {"pm", "coach"}
 
-    def chat_read(r):
-        r["chief"]["chat"] = "read"
+    def chat_typo(r):
+        r["chief"]["chat"] = "write"
 
     with pytest.raises(office.RoleFileError, match="chat must be one of"):
-        office.load_roles(_variant(tmp_path, chat_read))
+        office.load_roles(_variant(tmp_path, chat_typo))
 
     def cron_principal_chats(r):
         r["pm"]["chat_servers"]["principal"] = "hermes"
@@ -235,6 +237,139 @@ def _job_skill(job_name: str) -> str | None:
 def _tools_named_in(skill: str) -> set[str]:
     text = (SKILLS_DIR / skill / "SKILL.md").read_text()
     return {t for t in TOOL_NAMES if re.search(rf"\b{t}\b", text)}
+
+
+_RUN_OR_WRITE = {*office.RUN_TOOLS, *office.READ_ONLY_RUN_TOOLS, *CHAT_ONLY_TOOLS, "report_capability_gap",
+                 "publish_session_debrief", "publish_execution_analysis", "create_experiment",
+                 "publish_experiment_result"}  # fmt: skip
+
+
+def test_read_chat_roles_get_one_read_server_and_no_approvals():
+    """Spec 0011: chief and product chat `read` — one trusted read server under their own chat reader's token
+    (the role's read tools, chief plus its chat_servers.read), no run or write tool, no approvals; the cron
+    servers and toolsets stay as they were; pm / coach / analyst are unchanged."""
+    roles = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS, jobs=_jobs())
+    base = office.base_profile(office.load_document())
+    chat_tokens = {"chief": "ALT_AGI_CHIEF_CHAT_TOKEN", "product": "ALT_AGI_PRODUCT_CHAT_TOKEN"}
+    extra = {"chief": ("get_my_pots", "get_person_overview", "get_pot_reviews"), "product": ()}
+    for name, token_env in chat_tokens.items():
+        role = roles[name]
+        cfg = office.render_profile(role, base)
+        servers, toolsets = cfg["mcp_servers"], cfg["platform_toolsets"]
+        assert toolsets["mattermost"] == ["altagi_chat", "memory", "skills", "session_search"], name
+        chat = servers["altagi_chat"]
+        assert chat["tools"]["include"] == [*role.read_tools, *extra[name]], name
+        assert chat["headers"]["Authorization"] == f"Bearer ${{{token_env}}}" and chat["trust"] == "full"
+        assert not set(chat["tools"]["include"]) & _RUN_OR_WRITE, name
+        assert set(servers) == {"altagi", "altagi_write", "altagi_chat"} and "approvals" not in cfg, name
+        # the cron servers and toolsets are the role's own, under its cron token
+        assert servers["altagi"]["tools"]["include"] == list(role.read_tools)
+        assert servers["altagi_write"]["tools"]["include"] == list(role.write_tools)
+        assert {s["headers"]["Authorization"] for n, s in servers.items() if n != "altagi_chat"} == {
+            f"Bearer ${{{role.token_env}}}"
+        }
+        assert toolsets["cron"] == ["altagi", "altagi_write", *office.HERMES_TOOLSETS, *(
+            ["delegation"] if role.delegation else [])]  # fmt: skip
+        envs = office.profile_envs(role)
+        assert token_env in envs and "MATTERMOST_APPROVERS" not in envs, name
+        soul = office.render_soul(role, roles)
+        assert "In chat you answer the owner from alt-agi records, read-only" in soul
+        assert ("follow the `chief-desk` skill" in soul) == (name == "chief")
+    assert roles["chief"].chat_skills == ("chief-desk",) and roles["product"].chat_skills == ()
+    assert "record nothing" in " ".join(roles["product"].limits)
+    # pm / coach: their chat-slot servers, approvals and envs as before; analyst: never chats
+    for name in ("pm", "coach"):
+        role = roles[name]
+        cfg = office.render_profile(role, base)
+        assert role.chat == "actions" and role.chat_servers.principal == "hermes-chat" and not role.chat_skills
+        assert cfg["platform_toolsets"]["mattermost"] == ["altagi_chat", "altagi_chat_write", "altagi_chat_journal",
+                                                           *office.HERMES_TOOLSETS]  # fmt: skip
+        assert cfg["mcp_servers"]["altagi_chat"]["tools"]["include"] == [*role.read_tools, "begin_run", "end_run"]
+        assert cfg["approvals"] == {"approvers": "${MATTERMOST_APPROVERS}", "approvers_only": True}
+        assert {"ALT_AGI_HERMES_CHAT_TOKEN", "MATTERMOST_APPROVERS"} <= set(office.profile_envs(role))
+        assert "In chat you answer" not in office.render_soul(role, roles)
+    analyst = roles["analyst"]
+    assert analyst.chat == "none" and office.platform_toolsets(analyst)["mattermost"] == []
+    assert set(office.mcp_servers(analyst)) == {"altagi", "altagi_write"}
+    assert office.profile_envs(analyst) == sorted({"ALT_AGI_HERMES_PUBLIC_TOKEN", "CHANNEL_ANALYST", "ALT_AGI_MCP_URL"})
+    # the office's lists mirror alt-agi's settings
+    from alt_agi.config import Settings  # noqa: PLC0415
+
+    def default(field: str) -> set[str]:
+        return {p.strip() for p in Settings.model_fields[field].default.split(",")}
+
+    doc = office.load_document()["office"]
+    assert set(doc["chat_reader_principals"]) <= default("CHAT_READER_PRINCIPALS")
+    assert set(doc["public_principals"]) <= default("AGENT_PUBLIC_PRINCIPALS")
+    assert set(office.DEFAULT_CHAT_READER_PRINCIPALS) == default("CHAT_READER_PRINCIPALS")
+    assert set(office.DEFAULT_PUBLIC_PRINCIPALS) == default("AGENT_PUBLIC_PRINCIPALS")
+
+
+def test_read_chat_validator_rules(tmp_path: Path):
+    def chief_chat(**servers):
+        return lambda r: r["chief"].update(chat="read", chat_servers={
+            "principal": "chief-chat", "token_env": "ALT_AGI_CHIEF_CHAT_TOKEN", **servers})  # fmt: skip
+
+    refused = {
+        "read with approve": (chief_chat(approve=["publish_advisory_analysis"]), "no chat writes"),
+        "read with journal": (chief_chat(journal=["record_note"]), "no chat writes"),
+        "a principal outside the readers": (chief_chat(principal="someone-else"), "needs a chat reader"),
+        "a cron principal": (chief_chat(principal="hermes"), "needs a chat reader"),
+        "the chief cron principal": (chief_chat(principal="chief"), "needs a chat reader"),
+        "a chat-slot principal": (chief_chat(principal="hermes-chat", token_env="ALT_AGI_X"), "needs a chat reader"),
+        "a reader shared by two roles": (
+            lambda r: r["product"]["chat_servers"].update(principal="chief-chat"), "shared with"),
+        "a chat token env shared by two roles": (
+            lambda r: r["product"]["chat_servers"].update(token_env="ALT_AGI_CHIEF_CHAT_TOKEN"), "shared with"),
+        "a chat token env = its cron token env": (chief_chat(token_env="ALT_AGI_CHIEF_TOKEN"), "cron token_env"),
+        "a chat token env = another cron token env": (
+            chief_chat(token_env="ALT_AGI_HERMES_TOKEN"), "cron token_env"),
+        "a chat reader under actions": (
+            lambda r: r["pm"]["chat_servers"].update(principal="product-chat"), "chat-slot principal"),
+        "chat read with a write tool": (chief_chat(read=["create_experiment"]), "write / run tools"),
+        "chat read with a run tool": (chief_chat(read=["begin_run"]), "write / run tools"),
+        "chat read with a chat-only tool": (chief_chat(read=["record_note"]), "write / run tools"),
+        "chat read with the capability gap": (
+            lambda r: r["product"]["chat_servers"].update(read=["report_capability_gap"]), "write / run tools"),
+        "chat read repeating a read tool": (chief_chat(read=["get_briefing"]), "repeats"),
+        "chat read on an actions role": (
+            lambda r: r["pm"]["chat_servers"].update(read=["get_my_pots"]), "only with chat `read`"),
+        "a public cron principal chatting read": (lambda r: (
+            r["analyst"].update(chat="read", chat_servers=r["product"].pop("chat_servers")),
+            r["product"].update(chat="none")), "public-only"),
+        "a public cron principal chatting actions": (lambda r: r["analyst"].update(chat="actions", chat_servers={
+            "principal": "hermes-chat", "token_env": "ALT_AGI_HERMES_CHAT_TOKEN",
+            "approve": ["publish_advisory_analysis"]}), "public-only"),
+        "chat_skills on a non-read role": (lambda r: r["pm"].update(chat_skills=["pm-desk"]), "only with chat `read`"),
+        "a chat skill owned twice": (
+            lambda r: r["product"].update(chat_skills=["chief-desk"]), "owned by several roles"),
+        "a chat skill that is a run skill": (
+            lambda r: r["chief"].update(chat_skills=["chief-brief"]), "never run skills"),
+        "read without chat_servers": (lambda r: r["chief"].pop("chat_servers"), "chat_servers is required"),
+        "a read-only role with chat actions": (lambda r: r["chief"].update(chat="actions", chat_servers={
+            "principal": "hermes-chat", "token_env": "ALT_AGI_HERMES_CHAT_TOKEN"}), "chat writes"),
+    }  # fmt: skip
+    for what, (edit, match) in refused.items():
+        with pytest.raises(office.RoleFileError, match=match):
+            office.load_roles(_variant(tmp_path, edit), tool_names=TOOL_NAMES)
+        assert what
+    with pytest.raises(office.RoleFileError, match="unknown MCP tools"):
+        office.load_roles(_variant(tmp_path, chief_chat(read=["run_sql"])), tool_names=TOOL_NAMES)
+    # a chat reader under actions is refused even when the office also lists it as a chat-slot principal
+    doc = yaml.safe_load(office.ROLES_FILE.read_text())
+    doc["office"]["chat_principals"] = ["hermes-chat", "product-chat"]
+    doc["roles"]["product"].update(chat="none")
+    doc["roles"]["product"].pop("chat_servers")
+    doc["roles"]["pm"]["chat_servers"]["principal"] = "product-chat"
+    (both := tmp_path / "both.yaml").write_text(yaml.safe_dump(doc, sort_keys=False))
+    with pytest.raises(office.RoleFileError, match="chat-slot principal"):
+        office.load_roles(both)
+    # a chat skill that is in AGENT_SKILLS (owned by no role's `skills`) is refused when skills= is given
+    with pytest.raises(office.RoleFileError, match="never alt-agi run skills"):
+        office.load_roles(skills=[*AGENT_SKILLS, "chief-desk"])
+    # chief (read-only) passes with chat `read`; chief-desk is not an alt-agi skill
+    chief = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS)["chief"]
+    assert chief.read_only and chief.chat == "read" and "chief-desk" not in AGENT_SKILLS
 
 
 def test_workspaces_are_channel_placeholders_and_bad_files_are_refused(tmp_path: Path):

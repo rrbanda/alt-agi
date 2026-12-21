@@ -15,6 +15,33 @@ Spec 0007 adds two schedule shapes: a schedule entry with ``first_session: true`
 only on the month's first trading day (@chief's staff review), and @coach's ``pot_jobs.pre_open`` block
 describes the pre-open per-pot jobs — their skill, slot, stagger, minute-level retries and an absolute
 deadline in the same hour (the whole-hours retry rule stays for the review ``pot_jobs`` only).
+
+Chat (Hermes' Mattermost platform) has three modes. ``none``: delivery only. ``actions`` (spec 0002;
+@pm, @coach): the chat-slot principal's servers — reads plus ``begin_run`` / ``end_run`` (trusted), the
+writes held for Hermes' approval prompt (untrusted) and the journal entries (trusted). ``read`` (spec
+0011; @chief, @product): the role's own chat reader (ALT_AGI_CHAT_READER_PRINCIPALS) — one trusted
+read server with the role's read tools plus ``chat_servers.read``, no run tool, no write, no approvals.
+A chat reader never holds a run, so its reads enter no evidence ledger and alt-agi refuses every write.
+
+The chat rules the loader enforces (one ``RoleFileError`` per broken rule):
+
+- chat never uses a cron principal or a cron token env — the chat server would carry the cron token and
+  chat reads would enter a cron run's evidence ledger;
+- ``actions`` names a chat-slot principal (``office.chat_principals``), ``read`` a chat reader
+  (``office.chat_reader_principals``); the two lists never mix;
+- a ``read`` role's chat principal and chat token env are its own (one reader per role);
+- ``read`` carries no ``approve`` / ``journal``; ``chat_servers.read`` and ``chat_skills`` exist only
+  with ``read``, and ``chat_servers.read`` lists reads only — no run, write, chat-only or
+  capability-gap tool and nothing ``tools.read`` already lists;
+- a read-only role (@chief) may chat ``read``, never ``actions``;
+- a role whose cron principal is public-only (``office.public_principals``) never chats: account data
+  would reach that profile's public memory;
+- ``chat_skills`` are skills a role follows in conversation, never an alt-agi run: owned by one role,
+  never a run skill of any role and never in ``AGENT_SKILLS``.
+
+Rendering a ``read`` role: ``mattermost`` = ``[altagi_chat, memory, skills, session_search]``, no
+``approvals`` block, the chat token env in the profile env without ``MATTERMOST_APPROVERS``, and a
+SOUL.md line on how it answers in chat (plus one per chat skill). The cron servers never change.
 """
 
 from __future__ import annotations
@@ -32,11 +59,11 @@ import yaml
 _HERMES_DIR = Path(__file__).resolve().parent.parent.parent / "agent-profiles" / "hermes"
 ROLES_FILE = _HERMES_DIR / "roles.yaml"
 ROLE_NAMES = ("chief", "pm", "analyst", "coach", "product")
-# Chat always goes through a chat-slot principal's servers (`actions`): putting the cron read server
-# (the role's cron principal) on Mattermost would record chat reads in an active cron run's evidence
-# ledger (one main slot) and break its grounding. A read-only chatting role needs its own chat-slot
-# principal first (follow-up spec).
-CHAT_MODES = ("none", "actions")
+# Chat never uses the role's cron principal: putting the cron read server on Mattermost would record
+# chat reads in an active cron run's evidence ledger and break its grounding. `actions` chats through a
+# chat-slot principal's servers (writes behind Hermes' approvals); `read` (spec 0011) through the role's
+# own chat reader (ALT_AGI_CHAT_READER_PRINCIPALS): one read server, no run, no write.
+CHAT_MODES = ("none", "actions", "read")
 WORKSPACE = re.compile(r"^\$\{(CHANNEL_[A-Z0-9_]+)\}$")
 DEADLINE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_TOOLS = ("begin_run", "end_run")
@@ -48,6 +75,14 @@ READ_ONLY_RUN_TOOLS = frozenset({*RUN_TOOLS, "report_no_op", "publish_advisory_a
 SUBJECT_ROLE = "chief"
 # alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS default); roles.yaml office.chat_principals
 DEFAULT_CHAT_PRINCIPALS: tuple[str, ...] = ("hermes-chat",)
+# alt-agi's chat readers (ALT_AGI_CHAT_READER_PRINCIPALS default); roles.yaml office.chat_reader_principals
+DEFAULT_CHAT_READER_PRINCIPALS: tuple[str, ...] = ("chief-chat", "product-chat")
+# alt-agi's public-only agent principals (ALT_AGI_AGENT_PUBLIC_PRINCIPALS default); office.public_principals.
+# A role whose cron principal is one never chats: chat reads account data into that profile's memory.
+DEFAULT_PUBLIC_PRINCIPALS: tuple[str, ...] = ("hermes-public",)
+# A run's "asked for, cannot do" record (spec 0005): never on a read-only role (spec 0009) nor on a
+# chat read server (spec 0011: product records nothing from chat).
+CAPABILITY_GAP_TOOL = "report_capability_gap"
 # A person's pot changes and journal entries: chat servers only (mirrors mcp_server.CHAT_ONLY_TOOLS,
 # checked by tests/unit/test_roles.py).
 CHAT_ONLY_TOOLS = frozenset(
@@ -94,13 +129,19 @@ class Slot:
 
 @dataclass(frozen=True)
 class ChatServers:
-    """The chat principal's servers (``chat: actions``): reads + run registration (trusted), the
-    writes held for Hermes' approval prompt (untrusted) and the trusted journal entries."""
+    """The chat principal's servers. ``chat: actions``: reads + run registration (trusted), the
+    writes held for Hermes' approval prompt (untrusted) and the trusted journal entries. ``chat: read``
+    (spec 0011): one trusted read server under the role's chat reader — the role's read tools plus
+    ``read`` (extra read tools for chat only); no run tool, no write."""
 
     principal: str
     token_env: str
-    approve: tuple[str, ...]
+    approve: tuple[str, ...] = ()
     journal: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
+
+
+_NO_CHAT = ChatServers("", "")  # a role without chat servers (``chat: none``)
 
 
 @dataclass(frozen=True)
@@ -162,6 +203,8 @@ class OfficeRole:
     pot_jobs: PotJobs | None = None
     limits: tuple[str, ...] = ()
     handoffs: tuple[str, ...] = ()
+    # skills the role follows in conversation (spec 0011; `chat: read` only) — never an alt-agi run
+    chat_skills: tuple[str, ...] = ()
 
     @property
     def workspace_env(self) -> str:
@@ -176,10 +219,8 @@ class OfficeRole:
     @property
     def tools(self) -> frozenset[str]:
         """Every MCP tool any server of this role's profile exposes."""
-        out = set(self.read_tools) | set(self.write_tools)
-        if self.chat_servers is not None:
-            out |= set(RUN_TOOLS) | set(self.chat_servers.approve) | set(self.chat_servers.journal)
-        return frozenset(out)
+        chat = self.chat_servers or _NO_CHAT
+        return frozenset({*self.read_tools, *self.write_tools, *chat_read_tools(self), *chat.approve, *chat.journal})
 
 
 # ── loading ──────────────────────────────────────────────────────────────────
@@ -207,6 +248,8 @@ def _slot(raw: Any, role: str) -> Slot:
 
 
 def _chat_servers(raw: Any, role: str) -> ChatServers | None:
+    """``chat_servers``: the chat identity (``principal``, ``token_env``) and its tool lists — ``approve``
+    and ``journal`` for ``actions``, ``read`` for ``read`` (which list fits which mode is checked later)."""
     if raw is None:
         return None
     if not isinstance(raw, dict) or not raw.get("principal") or not raw.get("token_env"):
@@ -216,6 +259,7 @@ def _chat_servers(raw: Any, role: str) -> ChatServers | None:
         token_env=str(raw["token_env"]),
         approve=_strs(raw.get("approve"), f"{role}.chat_servers.approve"),
         journal=_strs(raw.get("journal"), f"{role}.chat_servers.journal"),
+        read=_strs(raw.get("read"), f"{role}.chat_servers.read"),
     )
 
 
@@ -293,6 +337,7 @@ def _role(name: str, raw: Any) -> OfficeRole:
         pot_jobs=_pot_jobs(raw.get("pot_jobs"), name),
         limits=_strs(raw.get("limits"), f"{name}.limits"),
         handoffs=_strs(raw.get("handoffs"), f"{name}.handoffs"),
+        chat_skills=_strs(raw.get("chat_skills"), f"{name}.chat_skills"),
     )
 
 
@@ -301,6 +346,11 @@ def load_document(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(doc, dict) or not isinstance(doc.get("roles"), dict):
         _fail("top-level `roles:` mapping missing")
     return doc
+
+
+def _office_list(office: dict[str, Any], key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """A principal list of roles.yaml ``office:``; absent or empty = alt-agi's default (its settings' mirror)."""
+    return _strs(office.get(key), f"office.{key}") or default
 
 
 def load_roles(
@@ -315,8 +365,13 @@ def load_roles(
     doc = load_document(path)
     roles = {str(n): _role(str(n), raw) for n, raw in doc["roles"].items()}
     office = doc.get("office") or {}
-    chat_principals = _strs(office.get("chat_principals"), "office.chat_principals") or DEFAULT_CHAT_PRINCIPALS
-    validate(roles, tool_names=tool_names, chat_principals=chat_principals)
+    validate(
+        roles,
+        tool_names=tool_names,
+        chat_principals=_office_list(office, "chat_principals", DEFAULT_CHAT_PRINCIPALS),
+        chat_reader_principals=_office_list(office, "chat_reader_principals", DEFAULT_CHAT_READER_PRINCIPALS),
+        public_principals=_office_list(office, "public_principals", DEFAULT_PUBLIC_PRINCIPALS),
+    )
     if skills is not None or jobs is not None:
         check_ownership(roles, skills=skills, jobs=jobs)
     return roles
@@ -325,20 +380,34 @@ def load_roles(
 # ── validation ───────────────────────────────────────────────────────────────
 
 
+def _refuse(where: str, checks: Iterable[tuple[Any, str]]) -> None:
+    """Fail on the first check whose value is truthy; a ``{}`` in its problem text shows that value.
+
+    A rule table reads as the rules themselves: each entry is ``(value, problem)``, in the order the
+    rules are documented, and the error names the role (``where``) and the first broken rule."""
+    for hit, problem in checks:
+        if hit:
+            _fail(f"{where}: {problem.replace('{}', str(hit))}")
+
+
 def _check_shape(role: OfficeRole) -> None:
-    where = f"role {role.name!r}"
-    if not role.workspace_env:
-        _fail(f"{where}: workspace must be a ${{CHANNEL_<NAME>}} placeholder")
-    if role.chat not in CHAT_MODES:
-        _fail(f"{where}: chat must be one of {CHAT_MODES}")
-    if (role.chat == "actions") != (role.chat_servers is not None):
-        _fail(f"{where}: chat_servers is required exactly when chat is `actions`")
-    if role.read_only and (extra := set(role.write_tools) - READ_ONLY_RUN_TOOLS):
-        _fail(f"{where}: a read-only role carries only {sorted(READ_ONLY_RUN_TOOLS)}, not {sorted(extra)}")
-    if role.read_only and role.chat_servers is not None:
-        _fail(f"{where}: a read-only role has no chat writes")
-    if role.read_only and "report_capability_gap" in role.tools:
-        _fail(f"{where}: a read-only role never carries report_capability_gap")
+    """One role on its own: a ``${CHANNEL_<ROLE>}`` workspace, a known chat mode with chat servers
+    exactly when it chats, a read-only role's limits (its office-run tools only, chat ``read`` at most,
+    never ``report_capability_gap``), the ``read``-only chat fields (spec 0011) and chief's subjects."""
+    chat, ro, reading = role.chat_servers or _NO_CHAT, role.read_only, role.chat == "read"
+    _refuse(f"role {role.name!r}", (
+        (not role.workspace_env, "workspace must be a ${CHANNEL_<NAME>} placeholder"),
+        (role.chat not in CHAT_MODES, f"chat must be one of {CHAT_MODES}"),
+        ((role.chat in ("actions", "read")) != (role.chat_servers is not None),
+         "chat_servers is required exactly when chat is `actions` or `read`"),
+        (ro and sorted(set(role.write_tools) - READ_ONLY_RUN_TOOLS),
+         f"a read-only role carries only {sorted(READ_ONLY_RUN_TOOLS)}, not {{}}"),
+        (ro and role.chat == "actions", "a read-only role has no chat writes (chat `read` at most)"),
+        (ro and CAPABILITY_GAP_TOOL in role.tools, "a read-only role never carries report_capability_gap"),
+        (reading and (chat.approve or chat.journal), "chat `read` has no chat writes (no approve / journal)"),
+        (chat.read and not reading, "chat_servers.read is allowed only with chat `read`"),
+        (role.chat_skills and not reading, "chat_skills are allowed only with chat `read`"),
+    ))  # fmt: skip
     _check_subjects(role)
 
 
@@ -356,6 +425,9 @@ def _check_subjects(role: OfficeRole) -> None:
 
 
 def _check_tools(role: OfficeRole, known_tools: frozenset[str] | None) -> None:
+    """The role's tool lists: run registration only on write servers, a person's pot changes and journal
+    entries only on chat servers, no tool listed twice and, with ``known_tools``, every exposed tool
+    (chat servers included) a real MCP tool."""
     where = f"role {role.name!r}"
     if leaked := set(RUN_TOOLS) & set(role.read_tools):
         _fail(f"{where}: {sorted(leaked)} are write-server tools")
@@ -368,14 +440,55 @@ def _check_tools(role: OfficeRole, known_tools: frozenset[str] | None) -> None:
         _fail(f"{where}: unknown MCP tools {sorted(unknown)}")
 
 
-def _check_chat_principals(roles: dict[str, OfficeRole], chat_principals: frozenset[str]) -> None:
-    """Chat only through a chat-slot principal (``office.chat_principals``, mirrored in
-    ALT_AGI_AGENT_CHAT_PRINCIPALS): never any role's cron principal, never e.g. ``hermes-public``."""
-    cron = {r.principal for r in roles.values()}
+def _twice(items: Iterable[str]) -> list[str]:
+    """The items listed more than once, sorted (a duplicate is a broken registry, never a no-op)."""
+    return sorted(x for x, n in Counter(items).items() if n > 1)
+
+
+def _check_chat(roles: dict[str, OfficeRole], slot: Iterable[str], readers: Iterable[str], public: Iterable[str]):
+    """The chat rules of the module docstring. ``slot`` = office.chat_principals (``actions``),
+    ``readers`` = office.chat_reader_principals (``read``), ``public`` = office.public_principals (never
+    chat). ``cron`` holds every role's cron principal and cron token env; ``writes`` every run, write,
+    chat-only, approve and journal tool."""
+    slot, readers = frozenset(slot) - frozenset(readers), frozenset(readers) - frozenset(slot)
+    cron = {x for r in roles.values() for x in (r.principal, r.token_env)}
+    chats = {r.name: r.chat_servers or _NO_CHAT for r in roles.values()}
+    writes = {*RUN_TOOLS, *READ_ONLY_RUN_TOOLS, *CHAT_ONLY_TOOLS, CAPABILITY_GAP_TOOL}
+    writes |= {t for r in roles.values() for t in (*r.write_tools, *chats[r.name].approve, *chats[r.name].journal)}
     for role in roles.values():
-        principal = role.chat_servers.principal if role.chat_servers else None
-        if principal is not None and (principal in cron or principal not in chat_principals):
-            _fail(f"role {role.name!r}: chat needs a chat-slot principal {sorted(chat_principals)}, not {principal!r}")
+        chat, reading = chats[role.name], role.chat == "read"
+        _refuse(f"role {role.name!r}", (
+            (role.chat == "actions" and chat.principal not in slot - cron,
+             f"chat needs a chat-slot principal {sorted(slot)}, not {chat.principal!r}"),
+            (reading and chat.principal not in readers - cron,
+             f"chat `read` needs a chat reader {sorted(readers)}, not {chat.principal!r}"),
+            (chat.token_env in cron, f"chat token_env {chat.token_env!r} is a cron token_env"),
+            (reading and _sharing(role.name, chats), "its chat reader / chat token_env is shared with {}"),
+            (sorted(set(chat.read) & writes), "chat_servers.read carries write / run tools {}"),
+            (sorted(set(chat.read) & set(role.read_tools)) or _twice(chat.read), "chat_servers.read repeats {}"),
+            (role.principal in public and role.chat != "none",
+             f"its cron principal {role.principal!r} is public-only, so it never chats"),
+        ))  # fmt: skip
+
+
+def _check_chat_skills(roles: dict[str, OfficeRole]) -> None:
+    """Chat skills are followed in conversation, never run: each is owned by one role and is no role's
+    run skill (``skills``, ``also_uses`` or a per-pot job's)."""
+    owned = [s for r in roles.values() for s in r.chat_skills]
+    run_skills = {s for r in roles.values() for s in (*r.skills, *r.also_uses, *_pot_job_skills(r))}
+    _refuse("chat_skills", ((_twice(owned), "owned by several roles {}"),
+                            (sorted(set(owned) & run_skills), "are never run skills {}")))  # fmt: skip
+
+
+def _sharing(name: str, chats: dict[str, ChatServers]) -> list[str]:
+    """The other roles whose chat principal or chat token env is also role ``name``'s."""
+    mine = {chats[name].principal, chats[name].token_env}
+    return [n for n, c in chats.items() if n != name and mine & {c.principal, c.token_env}]
+
+
+def _pot_job_skills(role: OfficeRole) -> tuple[str, ...]:
+    """Every skill the role's per-pot jobs run (@coach's reviews and pre-open checks), else none."""
+    return role.pot_jobs.all_skills if role.pot_jobs else ()
 
 
 def validate(
@@ -383,14 +496,26 @@ def validate(
     *,
     tool_names: Iterable[str] | None = None,
     chat_principals: Iterable[str] = DEFAULT_CHAT_PRINCIPALS,
+    chat_reader_principals: Iterable[str] = DEFAULT_CHAT_READER_PRINCIPALS,
+    public_principals: Iterable[str] = DEFAULT_PUBLIC_PRINCIPALS,
 ) -> None:
+    """Every rule on the whole office; the first broken one raises ``RoleFileError``.
+
+    - exactly the office's roles (``ROLE_NAMES``);
+    - each role's shape (workspace placeholder, chat mode and servers, read-only limits, subjects) and
+      tools (none listed twice, pot / journal tools on chat servers only, all real with ``tool_names``);
+    - the chat rules of the module docstring, against the office's chat-slot principals, chat readers
+      and public principals (roles.yaml ``office``; defaults mirror alt-agi's settings);
+    - no shared workspace, and at most one role owns the per-pot jobs.
+    """
     if set(roles) != set(ROLE_NAMES):
         _fail(f"roles must be {list(ROLE_NAMES)}, got {list(roles)}")
     known = frozenset(tool_names) if tool_names is not None else None
     for role in roles.values():
         _check_shape(role)
         _check_tools(role, known)
-    _check_chat_principals(roles, frozenset(chat_principals))
+    _check_chat(roles, chat_principals, chat_reader_principals, public_principals)
+    _check_chat_skills(roles)
     workspaces = Counter(r.workspace for r in roles.values())
     if shared := [w for w, n in workspaces.items() if n > 1]:
         _fail(f"workspaces shared by several roles {shared}")
@@ -421,6 +546,8 @@ def check_ownership(
                 owners.setdefault(skill, []).append(role.name)
             if role.pot_jobs and (extra := set(role.pot_jobs.all_skills) - set(role.skills)):
                 _fail(f"{role.name}.pot_jobs runs skills it does not own {sorted(extra)}")
+        run_skill = sorted({s for r in roles.values() for s in r.chat_skills} & set(skills))
+        _refuse("chat_skills", ((run_skill, "are never alt-agi run skills (AGENT_SKILLS) {}"),))
         _exactly_once("skill", owners, set(skills))
         if unknown := {s for r in roles.values() for s in r.also_uses} - set(skills):
             _fail(f"also_uses names unknown skills {sorted(unknown)}")
@@ -443,6 +570,9 @@ def role_of_job(roles: dict[str, OfficeRole], job: str) -> OfficeRole:
 
 
 def _server(url_token_env: str, tools: Iterable[str], trust: str) -> dict[str, Any]:
+    """One MCP server entry of a Hermes profile: alt-agi's ``/mcp`` URL, the bearer token as a
+    ``${VAR}`` placeholder the deploy fills (never the token itself), Hermes' trust level for the
+    server (``full``, or ``untrusted`` = each call waits for an approver) and the only tools it shows."""
     return {
         "url": "${ALT_AGI_MCP_URL}",
         "headers": {"Authorization": f"Bearer ${{{url_token_env}}}"},
@@ -458,13 +588,26 @@ def mcp_servers(role: OfficeRole) -> dict[str, Any]:
     servers: dict[str, Any] = {READ_SERVER: _server(role.token_env, role.read_tools, "full")}
     if role.write_tools:
         servers[WRITE_SERVER] = _server(role.token_env, role.write_tools, "full")
-    chat = role.chat_servers
-    if chat is not None:
-        servers[CHAT_READ] = _server(chat.token_env, (*role.read_tools, *RUN_TOOLS), "full")
-        servers[CHAT_WRITE] = _server(chat.token_env, chat.approve, "untrusted")
-        if chat.journal:
-            servers[CHAT_JOURNAL] = _server(chat.token_env, chat.journal, "full")
+    token = role.chat_servers.token_env if role.chat_servers else ""
+    servers.update({name: _server(token, tools, trust) for name, tools, trust in _chat_servers_of(role)})
     return servers
+
+
+def chat_read_tools(role: OfficeRole) -> tuple[str, ...]:
+    """The chat read server's tools: the role's reads plus run registration (``actions``) or its
+    chat-only reads (``read``, spec 0011: no run tool — a chat reader never runs)."""
+    if role.chat_servers is None:
+        return ()
+    return (*role.read_tools, *role.chat_servers.read, *(RUN_TOOLS if role.chat == "actions" else ()))
+
+
+def _chat_servers_of(role: OfficeRole) -> list[tuple[str, tuple[str, ...], str]]:
+    """(server, tools, trust) of the chat servers with tools: reads (trusted), the writes held for
+    Hermes' approval (untrusted) and the trusted journal. A ``read`` role has the first only."""
+    chat = role.chat_servers or _NO_CHAT
+    specs = ((CHAT_READ, chat_read_tools(role), "full"), (CHAT_WRITE, chat.approve, "untrusted"),
+             (CHAT_JOURNAL, chat.journal, "full"))  # fmt: skip
+    return [spec for spec in specs if spec[1]]
 
 
 def platform_toolsets(role: OfficeRole) -> dict[str, list[str]]:
@@ -473,15 +616,12 @@ def platform_toolsets(role: OfficeRole) -> dict[str, list[str]]:
     cron = [READ_SERVER, *([WRITE_SERVER] if role.write_tools else []), *HERMES_TOOLSETS]
     if role.delegation:
         cron.append("delegation")
-    chat: list[str] = []
-    if role.chat == "actions" and role.chat_servers is not None:
-        journal = [CHAT_JOURNAL] if role.chat_servers.journal else []
-        chat = [CHAT_READ, CHAT_WRITE, *journal, *HERMES_TOOLSETS]
-    return {"api_server": [], "cron": cron, "mattermost": chat}
+    chat = [name for name, _, _ in _chat_servers_of(role)]
+    return {"api_server": [], "cron": cron, "mattermost": [*chat, *HERMES_TOOLSETS] if chat else []}
 
 
 # Default-profile parts a role profile never carries: its own servers / toolsets replace them, the
-# webhook belongs to the default profile only, approvals only where chat writes exist.
+# webhook belongs to the default profile only, approvals only where chat writes exist (`actions`).
 _DROPPED = ("mcp_servers", "platform_toolsets", "platforms", "approvals")
 
 
@@ -503,11 +643,19 @@ _PRE_OPEN_SOUL = (
 )
 
 
+_READ_CHAT_SOUL = (
+    "- In chat you answer the owner from alt-agi records, read-only: name the record behind each fact, never "
+    "begin a run or write anything, and hand a request to change something to the role that owns it."
+)
+
+
 def render_soul(role: OfficeRole, roles: dict[str, OfficeRole]) -> str:
     """The role's persona file (Hermes SOUL.md): who it is, where it works, what it owns, its
     limits and hand-offs, and who else is in the office."""
     lines = [f"# @{role.name} — {role.title}", "", role.persona, "", "## Where you work", ""]
     lines.append(f"Your scheduled results are posted to {role.channel}; post results only.")
+    if role.chat == "read":
+        lines += ["", _READ_CHAT_SOUL, *(f"- In chat, follow the `{s}` skill." for s in role.chat_skills)]
     lines += ["", "## What you own", ""]
     owned = ", ".join(f"`{s}`" for s in role.skills) or "no skills yet"
     lines.append(f"- Skills: {owned}.")
@@ -545,11 +693,12 @@ HEADER = (
 
 
 def profile_envs(role: OfficeRole) -> list[str]:
-    """Environment variables this role's profile needs from the deploy."""
-    envs = {role.token_env, role.workspace_env, "ALT_AGI_MCP_URL"}
-    if role.chat_servers is not None:
-        envs |= {role.chat_servers.token_env, "MATTERMOST_APPROVERS"}
-    return sorted(envs)
+    """Environment variables this role's profile needs from the deploy: its cron token, channel id and
+    the MCP URL; a chatting role's chat token (never the cron token, checked by ``validate``); and
+    ``MATTERMOST_APPROVERS`` only where chat writes wait for Hermes' approval (``actions``)."""
+    chat = role.chat_servers or _NO_CHAT
+    approvers = ("MATTERMOST_APPROVERS",) if role.chat == "actions" else ()
+    return sorted({role.token_env, role.workspace_env, "ALT_AGI_MCP_URL", chat.token_env, *approvers} - {""})
 
 
 def export_role_profiles(dest: Path, *, tool_names: Iterable[str] | None = None) -> list[str]:
