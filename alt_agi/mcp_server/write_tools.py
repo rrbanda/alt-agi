@@ -402,10 +402,12 @@ class HarnessPrincipalOnly(ToolError):
 
 
 def _agent_caller(ctx: Context, tool: str) -> str:
-    from alt_agi.services.provenance import agent_principals  # noqa: PLC0415
+    """The calling run principal of begin_run / end_run: an agent principal, or a chief principal
+    (its office runs, spec 0009)."""
+    from alt_agi.services.provenance import is_run_principal  # noqa: PLC0415
 
     name = _principal_name(ctx)
-    if name is None or name not in agent_principals():
+    if name is None or not is_run_principal(name):
         raise HarnessPrincipalOnly(tool)
     return name
 
@@ -437,7 +439,8 @@ async def begin_run(
         description=(
             "What this run is about — event skills: the alert fingerprint; chat-action: the person's own "
             "pot (its strategy_id from get_my_pots) when the action changes it (default ALT-ORB-01); "
-            "profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews)"
+            "profile-review / profile-feedback: the pot (a strategy_id from get_pot_reviews); "
+            "office skills: the job's declared subject, given in its prompt"
         ),
     ),
 ) -> RunBegun:

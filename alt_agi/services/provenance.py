@@ -29,6 +29,11 @@
 The "deterministic" claim itself is restricted to DETERMINISTIC_PRODUCERS in
 alt_agi/services/intelligence.py.
 
+Run principals (spec 0009): a chief principal (``ALT_AGI_CHIEF_PRINCIPALS``) writing inside the
+office run it began is held to rules 1, 2, 3, 6 and 7 exactly as an agent principal: it must cite
+its own active office run (any other run → 422), publishes advisory typed outputs only and is
+grounded in that run's ledger. Its findings are never extracted (agent principals only).
+
 ``alt_agi.api.provenance`` re-exports this module (back-compat).
 """
 
@@ -73,6 +78,16 @@ def is_agent_principal(name: str | None) -> bool:
     return bool(name) and name in agent_principals()
 
 
+def is_office_principal(name: str | None) -> bool:
+    """A CHIEF_PRINCIPALS name: it writes only inside the office run it began (spec 0009)."""
+    return role_registry().has(name, Role.CHIEF)
+
+
+def is_run_principal(name: str | None) -> bool:
+    """A principal whose writes are bound to an alt-agi run: agent or chief principals."""
+    return is_agent_principal(name) or is_office_principal(name)
+
+
 def forbid_agent_principal(principal: Any, what: str) -> None:
     """403 when an agent principal attempts an observation write (rule 5)."""
     name = getattr(principal, "name", None)
@@ -114,7 +129,7 @@ async def provenance_errors(
     errors: list[str] = []
     model = model_id or "deterministic"
     run_ref = (producer_run_id or "").strip()
-    agent = is_agent_principal(producer)
+    agent = is_run_principal(producer)
 
     if (model != "deterministic" or agent) and not run_ref:
         errors.append(
@@ -123,7 +138,8 @@ async def provenance_errors(
     if run_ref and not agent and _cites_agent_run(run_ref):
         errors.append(
             f"producer_run_id {run_ref!r} is an alt-agi agent run; only agent principals "
-            f"{sorted(agent_principals())} may cite it (principal={producer!r})"
+            f"{sorted(agent_principals())} (or a chief principal, its own office run) may cite it "
+            f"(principal={producer!r})"
         )
     if agent:
         errors += await _agent_write_errors(producer, run_ref, typed_output_type)
@@ -134,7 +150,8 @@ async def provenance_errors(
 
 
 async def _agent_write_errors(producer: str | None, run_ref: str, typed_output_type: str | None) -> list[str]:
-    """Rules 2 and 3 for an agent principal: advisory typed outputs only, active run."""
+    """Rules 2 and 3 for a run principal (agent or chief): advisory typed outputs only, its own
+    active run (a chief principal: only the office run it began)."""
     errors: list[str] = []
     if typed_output_type is not None and typed_output_type not in ADVISORY_TYPED_OUTPUTS:
         errors.append(
@@ -145,15 +162,16 @@ async def _agent_write_errors(producer: str | None, run_ref: str, typed_output_t
         errors.append(f"producer_run_id {run_ref!r} is not an active alt-agi agent run")
     elif run_ref and _cites_other_slot(producer, run_ref):
         errors.append(
-            f"producer_run_id {run_ref!r} is another agent principal's active run (chat runs and "
+            f"producer_run_id {run_ref!r} is another agent principal's active run (chat runs, office runs and "
             f"scheduled/harness runs have separate run slots); principal={producer!r}"
         )
     return errors
 
 
 def _cites_other_slot(producer: str | None, run_ref: str) -> bool:
-    """True when ``run_ref`` is an active run of the OTHER slot than ``producer``'s (a chat
-    principal citing the main run, or any other agent principal citing the chat run)."""
+    """True when ``run_ref`` is an active run of another slot than ``producer``'s own run (a chat
+    principal citing the main run, an agent principal citing the chat or office run, a chief
+    principal citing any run but the office run it began)."""
     cited = active_run_by_id(run_ref)
     own = current_run(producer)
     return cited is not None and (own is None or own.run_id != cited.run_id)
@@ -177,7 +195,7 @@ async def grounding_errors(
     injected by the interface layer so this service does not import the agent tier. A
     write path without it refuses agent writes (fail closed)."""
     run_ref = (producer_run_id or "").strip()
-    if not is_agent_principal(producer) or not run_ref:
+    if not is_run_principal(producer) or not run_ref:
         return []
     if check is None:
         return [GROUNDING_UNAVAILABLE]

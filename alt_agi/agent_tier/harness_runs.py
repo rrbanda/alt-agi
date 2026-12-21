@@ -22,6 +22,13 @@ Chat (Hermes' Mattermost platform): a chat principal (AGENT_CHAT_PRINCIPALS) may
 because of a scheduled run, never blocking one), any day, no per-session dedupe, stamped
 ``trigger=chat``. The human approval of each write happens in Hermes (an untrusted MCP
 server), not here.
+
+Office (spec 0009): the office skills (the chief role's ``skills`` in roles.yaml) are begun only
+by a CHIEF_PRINCIPALS principal, and a chief principal begins only them. The run takes the OFFICE
+slot (never ``busy`` because of a main or chat run, never blocking one), is bound to the chief
+that began it, stamped ``trigger=harness``, needs a trading day and a ``subject`` declared by a
+chief schedule entry whose cron job runs the skill (dedupe per skill, subject and session), skips
+the ALT-ORB-01 profile check and takes the chief token's one account environment.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from alt_agi.agent_tier import catalog
 from alt_agi.agent_tier.catalog import AGENT_SKILLS, load_skill_text, normalize_args
 from alt_agi.agent_tier.execution import _record_finished
 from alt_agi.agent_tier.schedule import scheduled_args
@@ -48,6 +56,8 @@ from alt_agi.services.agent_runs import (
     ActiveRun,
     agent_tier_state,
     is_chat_principal,
+    is_chief_principal,
+    office_run_of,
 )
 from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
@@ -72,6 +82,31 @@ class ChatSkillOnly(AgentToolRefused):
             f"begin_run: chat principal {principal!r} may begin only {CHAT_SKILL!r} (got {skill!r})"
             if is_chat_principal(principal)
             else f"begin_run: {CHAT_SKILL!r} is begun only from chat (an ALT_AGI_AGENT_CHAT_PRINCIPALS principal)"
+        )
+
+
+class OfficeSkillOnly(AgentToolRefused):
+    def __init__(self, principal: str, skill: str) -> None:
+        super().__init__(
+            f"begin_run: chief principal {principal!r} may begin only the office skills (got {skill!r})"
+            if is_chief_principal(principal)
+            else f"begin_run: {skill!r} is an office skill, begun only by @chief (a chief principal)"
+        )
+
+
+class OfficeSubjectRefused(AgentToolRefused):
+    def __init__(self, skill: str, subject: str | None, allowed: frozenset[str]) -> None:
+        got = "no subject" if not subject else f"subject {subject!r}"
+        super().__init__(
+            f"begin_run: {skill} needs the job's declared subject {sorted(allowed)} (given in its prompt); got {got}"
+        )
+
+
+class OfficeEnvironmentRefused(AgentToolRefused):
+    def __init__(self, principal: str) -> None:
+        super().__init__(
+            f"begin_run: chief principal {principal!r} needs a token whose environments hold exactly one "
+            "account environment (paper or live, optionally plus public) — the office run takes it"
         )
 
 
@@ -205,6 +240,11 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
         req.subject,
         req.strategy_id,
     )
+    chief = is_chief_principal(principal)
+    if chief != (skill in catalog.office_skills()):
+        raise OfficeSkillOnly(principal, skill)
+    if chief:
+        return await _begin_office_run(principal, req)
     chat = is_chat_principal(principal)
     if chat != (skill == CHAT_SKILL):
         raise ChatSkillOnly(principal, skill)
@@ -285,14 +325,75 @@ async def _begin_chat_run(
     return {"run_id": run_id, "skill": CHAT_SKILL, **args, "skill_sha256": sha}
 
 
+def _office_environment(principal: str) -> str:
+    """The chief token's one account environment (auth off: the schedule environment)."""
+    from alt_agi.config.roles import chief_account_environment  # noqa: PLC0415
+    from alt_agi.services.principals import configured_tokens  # noqa: PLC0415
+
+    if not settings.require_auth:
+        return settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
+    entry = next((e for e in configured_tokens() if e.name == principal), None)
+    env = chief_account_environment(entry.environments if entry is not None else None)
+    if env is None:
+        raise OfficeEnvironmentRefused(principal)
+    return env
+
+
+async def _begin_office_run(principal: str, req: BeginRequest) -> dict[str, Any]:
+    """An office-skill run in the office slot, bound to ``principal`` (spec 0009)."""
+    st = agent_tier_state()
+    skill = req.skill
+    if skill not in schedulable_skills():
+        raise NotSchedulable(skill, schedulable_skills())
+    environment = _office_environment(principal)
+    day = req.session_date or datetime.now(_ET).date().isoformat()
+    if not is_trading_day(datetime.fromisoformat(day)):
+        raise NotATradingDay(day)
+    allowed = catalog.office_subjects(skill)
+    subject = req.subject
+    if not subject or subject not in allowed:
+        raise OfficeSubjectRefused(skill, subject, allowed)
+    sha = _skill_sha256(skill)
+    # the default strategy (no profile check: office skills are never on the ALT-ORB-01 profile)
+    args = {
+        "session_date": day,
+        "strategy_id": settings.AGENT_SCHEDULE_STRATEGY_ID or "ALT-ORB-01",
+        "environment": environment,
+        "subject": subject,
+    }
+    async with st.lock:
+        if st.office is not None:
+            raise RunBusy(st.office)
+        await _refuse_duplicate(skill, day, subject, str(args["strategy_id"]))
+        run_id = f"agr_{uuid.uuid4().hex}"
+        repo = _repo()
+        await repo.create(
+            run_id=run_id, skill=skill, trigger=HARNESS_TRIGGER, args=args, session_date=day, requested_by=principal
+        )
+        await repo.update(
+            run_id,
+            status="running",
+            runtime={"initiated_by": "hermes-office", "label": (req.label or "")[:200], "skill_sha256": sha},
+        )
+        st.office = ActiveRun(
+            run_id, skill, "agent:hermes", day, str(args["strategy_id"]), environment, requested_by=principal
+        )
+    logger.info("agent_tier: office run %s started skill=%s subject=%s by=%s", run_id, skill, subject, principal)
+    return {"run_id": run_id, "skill": skill, **args, "skill_sha256": sha}
+
+
 def _take_slot(principal: str) -> ActiveRun | None:
     st = agent_tier_state()
+    if is_chief_principal(principal):
+        return office_run_of(principal)
     return st.chat if is_chat_principal(principal) else st.active
 
 
 def _clear_slot(run: ActiveRun) -> None:
     st = agent_tier_state()
-    if st.chat is not None and st.chat.run_id == run.run_id:
+    if st.office is not None and st.office.run_id == run.run_id:
+        st.office = None
+    elif st.chat is not None and st.chat.run_id == run.run_id:
         st.chat = None
     elif st.active is not None and st.active.run_id == run.run_id:
         st.active = None
@@ -319,10 +420,11 @@ async def end_harness_run(principal: str, note: str | None) -> dict[str, Any]:
 
 
 async def expire_abandoned(now: datetime | None = None) -> str | None:
-    """Time out an active harness / chat run that outlived AGENT_RUN_TIMEOUT_SECONDS
+    """Time out an active harness / chat / office run that outlived AGENT_RUN_TIMEOUT_SECONDS
     (returns the first run id timed out)."""
     st = agent_tier_state()
-    expired = [rid for run in (st.active, st.chat) if run is not None and (rid := await _expire(run, now))]
+    runs = (st.active, st.chat, st.office)
+    expired = [rid for run in runs if run is not None and (rid := await _expire(run, now))]
     return expired[0] if expired else None
 
 

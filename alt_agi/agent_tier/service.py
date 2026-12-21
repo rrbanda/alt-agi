@@ -45,6 +45,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from alt_agi.adapters import agent_harness
+from alt_agi.agent_tier import catalog
 from alt_agi.agent_tier.catalog import (
     AGENT_SKILLS,
     COPILOT_SKILL,
@@ -137,6 +138,7 @@ _ET = ZoneInfo("America/New_York")
 
 
 _CHAT_ONLY = "skill 'chat-action' is begun only from chat (begin_run by a chat principal)"
+_OFFICE_ONLY = "skill {skill!r} is an office skill, begun only by @chief (begin_run by a chief principal)"
 
 
 def state() -> AgentTierState:
@@ -147,14 +149,17 @@ def state() -> AgentTierState:
 def ledger_run_for(principal: str | None) -> ActiveRun | None:
     """The active run whose evidence ledger ``principal``'s reads are recorded in, or None.
 
-    Only agent principals (ALT_AGI_AGENT_PRINCIPALS) record evidence, and only into their
-    own active run: the first agent principal to read during a run binds it; reads by any
-    other principal (dashboards, researchers, a second agent identity) are never recorded
-    and so can never be cited.
+    Only run principals record evidence, and only into their own active run: a chief principal
+    into the office run it began (spec 0009); an agent principal (ALT_AGI_AGENT_PRINCIPALS) into
+    its slot's run — the first agent principal to read during a main-slot run binds it. Reads by
+    any other principal (holmesgpt, the run reader, dashboards, researchers, another chief, a
+    second agent identity) are never recorded and so can never be cited.
     """
     st = state()
     from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
 
+    if _agent_runs.is_chief_principal(principal):
+        return _agent_runs.office_run_of(principal)
     if not is_agent_principal(principal):
         return None
     if _agent_runs.is_chat_principal(principal):
@@ -180,6 +185,23 @@ def new_run_id() -> str:
     return f"agr_{uuid.uuid4().hex}"
 
 
+def _refuse_unstartable(skill: str, trigger: str) -> None:
+    """Skills alt-agi never starts itself (office skills: @chief's begin_run; chat-action: chat),
+    unknown skills and copilot skills outside the copilot trigger (and vice versa)."""
+    if skill in catalog.office_skills():
+        raise InvalidRunArgs(_OFFICE_ONLY.format(skill=skill))
+    if skill not in AGENT_SKILLS:
+        raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
+    if skill == _agent_runs.CHAT_SKILL:
+        raise InvalidRunArgs(_CHAT_ONLY)
+    if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
+        raise InvalidRunArgs(
+            f"skill {skill!r} runs only through POST /v1/copilot/requests"
+            if skill in COPILOT_SKILLS
+            else f"trigger {COPILOT_TRIGGER!r} is reserved for the copilot skills {sorted(COPILOT_SKILLS)}"
+        )
+
+
 async def start_run(
     skill: str,
     args: dict[str, Any],
@@ -201,16 +223,7 @@ async def start_run(
     st = state()
     if not settings.AGENT_URL:
         raise AgentTierDisabled("agent tier disabled — ALT_AGI_AGENT_URL is not set")
-    if skill not in AGENT_SKILLS:
-        raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
-    if skill == _agent_runs.CHAT_SKILL:
-        raise InvalidRunArgs(_CHAT_ONLY)
-    if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
-        raise InvalidRunArgs(
-            f"skill {skill!r} runs only through POST /v1/copilot/requests"
-            if skill in COPILOT_SKILLS
-            else f"trigger {COPILOT_TRIGGER!r} is reserved for the copilot skills {sorted(COPILOT_SKILLS)}"
-        )
+    _refuse_unstartable(skill, trigger)
     timeout = settings.AGENT_RUN_TIMEOUT_SECONDS
     if timeout_seconds is not None:
         timeout = min(timeout, max(1.0, float(timeout_seconds)))

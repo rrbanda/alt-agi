@@ -35,6 +35,12 @@ CHAT_MODES = ("none", "actions")
 WORKSPACE = re.compile(r"^\$\{(CHANNEL_[A-Z0-9_]+)\}$")
 DEADLINE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 RUN_TOOLS = ("begin_run", "end_run")
+# What a read-only role (@chief) may still carry (spec 0009): its own office runs — register, publish its
+# skill's advisory output or a justified no-op, end. Never another write tool, chat writes or
+# report_capability_gap.
+READ_ONLY_RUN_TOOLS = frozenset({*RUN_TOOLS, "report_no_op", "publish_advisory_analysis"})
+# The role whose jobs run in alt-agi's office slot: each of its schedule entries names a `subject`.
+SUBJECT_ROLE = "chief"
 # alt-agi's chat-slot principals (ALT_AGI_AGENT_CHAT_PRINCIPALS default); roles.yaml office.chat_principals
 DEFAULT_CHAT_PRINCIPALS: tuple[str, ...] = ("hermes-chat",)
 # A person's pot changes and journal entries: chat servers only (mirrors mcp_server.CHAT_ONLY_TOOLS,
@@ -69,10 +75,13 @@ def _fail(problem: str) -> NoReturn:
 
 @dataclass(frozen=True)
 class Slot:
-    """A cron job a role owns and its deliverable deadline (HH:MM US/Eastern; None = event-only)."""
+    """A cron job a role owns and its deliverable deadline (HH:MM US/Eastern; None = event-only).
+    ``subject`` (chief entries only, required there): what the job's office run is about — the
+    subject its ``begin_run`` passes, so one office skill can run twice a session (spec 0009)."""
 
     job: str
     deadline: str | None = None
+    subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -161,7 +170,10 @@ def _slot(raw: Any, role: str) -> Slot:
     deadline = raw.get("deadline")
     if deadline is not None and not DEADLINE.match(str(deadline)):
         _fail(f"{role}.schedule {raw['job']}: deadline {deadline!r} is not HH:MM")
-    return Slot(str(raw["job"]), None if deadline is None else str(deadline))
+    subject = raw.get("subject")
+    if subject is not None and (not isinstance(subject, str) or not subject.strip()):
+        _fail(f"{role}.schedule {raw['job']}: subject must be a non-empty string")
+    return Slot(str(raw["job"]), None if deadline is None else str(deadline), subject)
 
 
 def _chat_servers(raw: Any, role: str) -> ChatServers | None:
@@ -270,8 +282,26 @@ def _check_shape(role: OfficeRole) -> None:
         _fail(f"{where}: chat must be one of {CHAT_MODES}")
     if (role.chat == "actions") != (role.chat_servers is not None):
         _fail(f"{where}: chat_servers is required exactly when chat is `actions`")
-    if role.read_only and (role.write_tools or role.chat_servers is not None or role.schedule):
-        _fail(f"{where}: a read-only role has no write tools, chat writes or jobs")
+    if role.read_only and (extra := set(role.write_tools) - READ_ONLY_RUN_TOOLS):
+        _fail(f"{where}: a read-only role carries only {sorted(READ_ONLY_RUN_TOOLS)}, not {sorted(extra)}")
+    if role.read_only and role.chat_servers is not None:
+        _fail(f"{where}: a read-only role has no chat writes")
+    if role.read_only and "report_capability_gap" in role.tools:
+        _fail(f"{where}: a read-only role never carries report_capability_gap")
+    _check_subjects(role)
+
+
+def _check_subjects(role: OfficeRole) -> None:
+    """A subject on chief entries only — required there and unique within the role."""
+    where = f"role {role.name!r}"
+    if role.name != SUBJECT_ROLE:
+        if with_subject := [s.job for s in role.schedule if s.subject is not None]:
+            _fail(f"{where}: only {SUBJECT_ROLE} schedule entries carry a subject, not {with_subject}")
+        return
+    if missing := [s.job for s in role.schedule if not s.subject]:
+        _fail(f"{where}: every schedule entry needs a subject (its office run's begin_run subject): {missing}")
+    if shared := [x for x, n in Counter(s.subject for s in role.schedule).items() if n > 1]:
+        _fail(f"{where}: subjects listed twice {shared}")
 
 
 def _check_tools(role: OfficeRole, known_tools: frozenset[str] | None) -> None:
