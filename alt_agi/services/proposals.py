@@ -38,6 +38,7 @@ from typing import Any, Literal
 
 from alt_agi.config import settings
 from alt_agi.runtime import get_runtime
+from alt_agi.contracts.advisory import PROPOSAL_VERDICTS
 from alt_agi.contracts.errors import Conflict, Forbidden, NotFound
 from alt_agi.services import signals
 from alt_agi.services.principals import Principal, environment_forbidden
@@ -50,6 +51,7 @@ Decision = Literal["approve", "park", "reject"]
 STATUSES = ("OPEN", "DUPLICATE", "UNGROUNDED", "APPROVED", "PARKED", "REJECTED", "RELEASED")
 _DECIDED = {"approve": "APPROVED", "park": "PARKED", "reject": "REJECTED"}
 _DECIDABLE = frozenset({"OPEN", "PARKED"})
+PENDING, IMPROVED, NO_EFFECT, INCONCLUSIVE = PROPOSAL_VERDICTS
 
 
 def _repo() -> SignalsRepo:
@@ -72,9 +74,9 @@ async def _grounding(proposal: dict[str, Any], proposed_at: datetime, environmen
     measure = proposal["success_measure"]
     ids = list(proposal.get("signal_record_ids") or [])
     problems: list[str] = []
-    missing = sorted(set(ids) - await signals.existing_record_ids(ids))
+    missing = sorted(set(ids) - await signals.existing_record_ids(ids, environment))
     if missing:
-        problems.append(f"signal_record_ids {missing} name no stored signal record")
+        problems.append(f"signal_record_ids {missing} name no stored signal record in {environment!r} or public")
     window = timedelta(days=int(measure.get("window_days") or 14))
     baseline = await signals.count(
         measure["signal"], measure.get("key"), proposed_at - window, proposed_at, environment
@@ -186,7 +188,7 @@ async def _frozen_before(row: dict[str, Any], released: datetime) -> dict[str, A
     window = timedelta(days=int(row["window_days"]))
     before = await signals.count(row["signal"], row["signal_key"], released - window, released, row["environment"])
     return {
-        "verdict": "PENDING",
+        "verdict": PENDING,
         "before": before,
         "before_window": [(released - window).isoformat(), released.isoformat()],
         "after_window": [released.isoformat(), (released + window).isoformat()],
@@ -202,7 +204,7 @@ async def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
     stored = row.get("outcome")
     if row["status"] != "RELEASED" or row.get("released_at") is None or not stored:
         return stored
-    if stored.get("verdict") != "PENDING":
+    if stored.get("verdict") != PENDING:
         return stored
     released = _dt(row["released_at"])
     window = timedelta(days=int(row["window_days"]))
@@ -214,7 +216,7 @@ async def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
     outcome.pop("evaluable_at", None)
     if retention is not None and now - released > timedelta(days=retention):
         outcome.update(
-            verdict="INCONCLUSIVE",
+            verdict=INCONCLUSIVE,
             after=None,
             reason=(
                 f"read {(now - released).days} days after the release: rows older than the {retention}-day "
@@ -224,7 +226,7 @@ async def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
     else:
         after = await signals.count(row["signal"], row["signal_key"], released, released + window, row["environment"])
         outcome.update(
-            verdict="IMPROVED" if after < stored["before"] else "NO_EFFECT",
+            verdict=IMPROVED if after < stored["before"] else NO_EFFECT,
             after=after,
             rule="IMPROVED when the count in the window after the release is below the window before it",
         )

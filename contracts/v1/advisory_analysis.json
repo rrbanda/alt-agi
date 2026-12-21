@@ -503,7 +503,7 @@
     },
     "SuccessMeasure": {
       "additionalProperties": false,
-      "description": "What a shipped proposal must move: the count of one signal (optionally one group ``key`` of\nit, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The\ncount of the ``window_days`` before the release is frozen at release; once the same span after\nit has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT.",
+      "description": "What a shipped proposal must move: the count of one signal (optionally one group ``key`` of\nit, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The\ncount of the ``window_days`` before the release is frozen at release (PENDING); once the same\nspan after it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT;\nINCONCLUSIVE when read later than the signal's purge retention after the release (rows of the\nafter window may be gone).",
       "properties": {
         "key": {
           "anyOf": [

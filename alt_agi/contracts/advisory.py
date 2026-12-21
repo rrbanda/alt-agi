@@ -315,8 +315,8 @@ PRODUCT_SIGNALS: tuple[str, ...] = (
 
 # A released proposal's outcome: PENDING until the window after the release closes; then IMPROVED
 # (the measure's count fell) or NO_EFFECT; INCONCLUSIVE when the after-window was read so late that
-# retention may already have purged some of its rows (never a silent undercount).
-ProposalVerdict = Literal["PENDING", "IMPROVED", "NO_EFFECT", "INCONCLUSIVE"]
+# retention may already have purged some of its rows (never a silent undercount). The outcome is
+# server-computed ledger state (GET /v1/product/proposals), never client input.
 PROPOSAL_VERDICTS: tuple[str, ...] = ("PENDING", "IMPROVED", "NO_EFFECT", "INCONCLUSIVE")
 # Longest measure window: before + after must stay well inside the ~90-day retention of the purged
 # signal sources (tool failures, finished runs, non-actual intelligence).
@@ -326,8 +326,10 @@ MAX_MEASURE_WINDOW_DAYS = 45
 class SuccessMeasure(BaseModel):
     """What a shipped proposal must move: the count of one signal (optionally one group ``key`` of
     it, as listed by GET /v1/product/signals), in the proposal's environment, lower is better. The
-    count of the ``window_days`` before the release is frozen at release; once the same span after
-    it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT."""
+    count of the ``window_days`` before the release is frozen at release (PENDING); once the same
+    span after it has closed the server counts it: IMPROVED when the count fell, else NO_EFFECT;
+    INCONCLUSIVE when read later than the signal's purge retention after the release (rows of the
+    after window may be gone)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

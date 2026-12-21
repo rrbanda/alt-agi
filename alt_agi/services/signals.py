@@ -38,6 +38,7 @@ from alt_agi.contracts.errors import ValidationFailed
 from alt_agi.services.agent_runs import CHAT_SKILL, ActiveRun
 from alt_agi.services.habits import NOT_MEASURED
 from alt_agi.storage.agent_findings import normalize_statement, statement_hash
+from alt_agi.storage.agent_runs import AgentRunRepo
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.evidence_ledger import EvidenceLedgerRepo
 from alt_agi.storage.repos import common
@@ -102,6 +103,10 @@ async def report_capability_gap(
     unknown = [i for i in ids if i not in entries or entries[i]["run_id"] != run.run_id]
     if unknown:
         raise GapRefused(detail=f"evidence ids {unknown} are not in this run's ledger — cite this run's reads")
+    row = await AgentRunRepo(get_duck()).get(run.run_id)
+    if row is not None and row.get("trigger") == "eval":
+        # an evaluation replay is not product evidence (and its run row is purged later while gaps stay)
+        raise GapRefused(detail="eval runs don't report capability gaps — nothing was stored")
     repo = _repo()
     if await repo.gaps_for_run(run.run_id) >= MAX_GAPS_PER_RUN:
         raise GapRefused(detail=f"this run already reported {MAX_GAPS_PER_RUN} capability gaps")
@@ -197,8 +202,9 @@ async def count(signal: str, key: str | None, start: datetime, end: datetime, en
     return sum(1 for o in rows if o.signal == signal and (key is None or o.key == key))
 
 
-async def existing_record_ids(ids: list[str]) -> set[str]:
-    return await _repo().known_record_ids(ids)
+async def existing_record_ids(ids: list[str], environment: str) -> set[str]:
+    """The cited ids that name a stored signal record in ``environment`` (or public)."""
+    return await _repo().known_record_ids(ids, frozenset({environment}))
 
 
 # ── the report ───────────────────────────────────────────────────────────────

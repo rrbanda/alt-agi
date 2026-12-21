@@ -206,24 +206,28 @@ class SignalsRepo:
             [start, end, *params],
         )
 
-    async def known_record_ids(self, ids: builtins.list[str]) -> set[str]:
-        """The ids that name a stored signal record (gap, tool failure, run, finding, intelligence)."""
+    async def known_record_ids(self, ids: builtins.list[str], environments: frozenset[str] | None) -> set[str]:
+        """The ids that name a stored signal record (gap, tool failure, run, finding, intelligence)
+        visible in ``environments`` (+ public; None = any)."""
         wanted = sorted(set(ids))
         if not wanted:
             return set()
         marks = ",".join("?" for _ in wanted)
-        sql = " UNION ".join(
+        run_env, run_params = run_environment_sql()
+        parts: builtins.list[str] = []
+        params: builtins.list[Any] = []
+        for table, col, env_col, env_col_params in (
+            ("agent_capability_gaps", "gap_id", "environment", []),
+            ("agent_tool_failures", "failure_id", "environment", []),
+            ("agent_runs", "run_id", run_env, run_params),
+            ("agent_findings", "finding_id", "environment", []),
+            ("intelligence", "intelligence_id", "environment", []),
+        ):
+            env, env_params = env_clause(env_col, environments)
             # S608: table / column names are internal constants; values bound.
-            f"SELECT {col} FROM {table} WHERE {col} IN ({marks})"  # noqa: S608
-            for table, col in (
-                ("agent_capability_gaps", "gap_id"),
-                ("agent_tool_failures", "failure_id"),
-                ("agent_runs", "run_id"),
-                ("agent_findings", "finding_id"),
-                ("intelligence", "intelligence_id"),
-            )
-        )
-        rows = await self._rows(sql, wanted * 5)
+            parts.append(f"SELECT {col} FROM {table} WHERE {col} IN ({marks}){env}")  # noqa: S608
+            params += [*wanted, *(env_col_params if env else []), *env_params]
+        rows = await self._rows(" UNION ".join(parts), params)
         return {r[0] for r in rows}
 
     # ── product proposals ────────────────────────────────────────────────────
