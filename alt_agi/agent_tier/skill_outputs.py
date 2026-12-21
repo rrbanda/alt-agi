@@ -19,8 +19,8 @@ Used by the MCP publish tools (server-side stamping), the REST grounding check
   experiment queue full, no catalog published, or a deduplicated (identical) proposal.
   ``no_activity`` (agent_tier/clean_no_op.py) — the run's get_habits read shows no fills and no trips.
   ``nothing_to_report`` (agent_tier/clean_no_op.py, office skills, spec 0009) — the run's own
-  whole-office get_briefing read for its session is quiet: no decision, no missed / late_in_progress
-  deliverable, no firing alert, the kill switch allowing trading (a ``[SILENT]`` reply).
+  whole-office get_briefing read for its session is quiet: no decision, every deliverable on time /
+  late / pending (never not_visible), no firing alert, the kill switch allowing trading (a ``[SILENT]`` reply).
 * ``no_op_reads`` — the zero-row reads that justify a legitimate "nothing to review"
   outcome (``report_no_op``): each is (tool, required args). All must be present in the
   run's ledger with zero items for the run's session date. Empty → no-op not allowed.
@@ -54,7 +54,7 @@ class SkillSpec:
         if self.no_op_rule == NOTHING_TO_REPORT:
             return (
                 "cite this run's get_briefing read (role omitted or chief, the run's session) "
-                "showing no decision, no missed or late_in_progress deliverable, info.sre.alerts_firing 0 "
+                "showing no decision, every deliverable on time, late or pending, info.sre.alerts_firing 0 "
                 "and the kill switch allowing trading"
             )
         if self.no_op_rule == "no_activity":

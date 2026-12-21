@@ -7,7 +7,8 @@ deterministic profile check (``skill_name=profile-check``, ``model_id=determinis
 
 The office skills' ``nothing_to_report`` (spec 0009): this run's own ``get_briefing`` read of the
 whole office (``role`` omitted or ``chief``) for the run's session, payload kept, showing no
-decision, no ``missed`` / ``late_in_progress`` deliverable, ``info.sre.alerts_firing == 0`` and
+decision, every deliverable ``on_time`` / ``late`` / ``pending`` (``missed``, ``late_in_progress``,
+``not_visible`` or anything else is not quiet), ``info.sre.alerts_firing == 0`` and
 ``info.sre.kill_switch.trading_allowed`` true — every field computed by alt-agi's briefing.
 """
 
@@ -69,15 +70,17 @@ async def no_activity_no_op_problems(run_id: str, evidence_ids: list[str]) -> li
 
 
 _OFFICE_ROLES = (None, "chief")  # the whole office
-_NOT_DELIVERED = ("missed", "late_in_progress")
+# Fail closed: only these deliverable statuses are quiet — missed, late_in_progress, not_visible (the
+# reader's token cannot see the job's environment: it may hide a missed one) or anything unknown is not.
+_QUIET_STATUSES = frozenset({"on_time", "late", "pending"})
 
 
 def briefing_is_quiet(payload: dict[str, Any]) -> bool:
-    """No decision, no missed / late-in-progress deliverable, no firing alert, trading allowed."""
+    """No decision, every deliverable on time / late / pending, no firing alert, trading allowed."""
     decisions, rows = payload.get("decisions"), payload.get("deliverables")
     if not isinstance(decisions, list) or decisions or not isinstance(rows, list):
         return False
-    if any(not isinstance(r, dict) or r.get("status") in _NOT_DELIVERED for r in rows):
+    if any(not isinstance(r, dict) or r.get("status") not in _QUIET_STATUSES for r in rows):
         return False
     info = payload.get("info")
     sre = info.get("sre") if isinstance(info, dict) else None
@@ -112,6 +115,6 @@ async def nothing_to_report_no_op_problems(run_id: str, evidence_ids: list[str])
             return []
     return [
         "no-op not justified: cite this run's get_briefing read of the whole office (role omitted or chief) "
-        f"for session {scope.session_date!r} showing no decision, no missed or late_in_progress deliverable, "
+        f"for session {scope.session_date!r} showing no decision, every deliverable on time, late or pending, "
         "no firing alert and the kill switch allowing trading"
     ]

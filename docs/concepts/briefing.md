@@ -153,9 +153,11 @@ and `holmesgpt`.
     scope and number checks as for agents; no findings, no escalation) or a justified
     `report_no_op`. `report_capability_gap` is refused for chief; every other write stays 403.
   - The no-op rule `nothing_to_report`: the run's own `get_briefing` read of the whole office
-    (`role` omitted or `chief`) for its session, payload kept, with no decision, no `missed` /
-    `late_in_progress` deliverable, `info.sre.alerts_firing == 0` and the kill switch allowing
-    trading. That is what a `[SILENT]` reply records.
+    (`role` omitted or `chief`) for its session, payload kept, with no decision, every
+    deliverable `on_time`, `late` or `pending` (fail closed: `missed`, `late_in_progress`,
+    `not_visible` — a job in an environment chief's token cannot read — or anything else is not
+    quiet), `info.sre.alerts_firing == 0` and the kill switch allowing trading. That is what a
+    `[SILENT]` reply records.
   - Office runs time out like harness runs, are swept at startup, show as `office_run` in
     `/v1/agent/status` and count in `/v1/agent/value` and the chief scorecard.
 - **Everyone else fails closed:** holmesgpt, the run reader, role principals and any other
@@ -166,6 +168,8 @@ and `holmesgpt`.
 
 A chief job's deliverable is matched per job by (skill, subject, session): one office skill run
 twice a session (a brief and a wrap) is two deliverables; the row's own `subject` stays null.
+Office jobs are visible in the office run's environment (the chief token's account environment),
+not `AGENT_SCHEDULE_ENVIRONMENT`.
 
 ## Rollback
 

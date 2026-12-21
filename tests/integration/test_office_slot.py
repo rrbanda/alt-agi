@@ -459,3 +459,58 @@ async def test_office_runs_count_in_value_and_the_chief_scorecard(db, client):  
     assert runs["runs"] == 1 and runs["verified"] == 1, runs
     assert cards["roles"]["pm"]["runs"]["runs"] == 0
     assert (await AgentRunRepo(get_duck()).get(run_id))["trigger"] == "harness"
+
+
+async def test_nothing_to_report_fails_closed_on_a_deliverable_chief_cannot_see(db, monkeypatch):  # noqa: F811
+    """Review case: chief's account environment (live) differs from the schedule's (paper). A missed
+    session debrief is not_visible to chief — never quiet; office jobs are visible in chief's environment."""
+    from alt_agi.agent_tier.clean_no_op import briefing_is_quiet
+
+    monkeypatch.setattr(settings, "API_TOKENS", _tokens(["live", "public"]))
+    monkeypatch.setattr(settings, "AGENT_SCHEDULE_ENVIRONMENT", "paper")
+    _patch_registry(monkeypatch, chief_days="1-5", pm_job=True)
+    async with mcp_session(CHIEF_TOK) as chief:
+        assert (await _begin(chief)).structured_content["environment"] == "live"
+        brief = await _brief(chief, include_full=True)
+        rows = {d["job"]: d for d in brief["deliverables"]}
+        assert rows["altagi-session-debrief"]["status"] == "not_visible"  # paper: hidden from a live token
+        assert rows["altagi-office-am"]["status"] != "not_visible" and rows["altagi-office-am"]["run_id"]
+        assert rows["altagi-office-pm"]["status"] == "missed"  # visible in live: judged, not hidden
+        res = await chief.call_tool("report_no_op", {"reason": "quiet", "evidence_ids": [brief["evidence_id"]]})
+        assert res.is_error and "no-op refused" in _text(res)
+        # the reviewer's exact case: the hidden missed debrief is the only thing not quiet
+        _patch_registry(monkeypatch, pm_job=True)  # chief jobs on Saturdays: none owed this Tuesday
+        only_hidden = await _brief(chief, include_full=True)
+        assert [d["status"] for d in only_hidden["deliverables"]] == ["not_visible"] and not only_hidden["decisions"]
+        assert only_hidden["info"]["sre"]["alerts_firing"] == 0
+        res = await chief.call_tool("report_no_op", {"reason": "quiet", "evidence_ids": [only_hidden["evidence_id"]]})
+        assert res.is_error and "no-op refused" in _text(res)
+        await chief.call_tool("end_run", {})
+    quiet = {"decisions": [], "info": {"sre": {"alerts_firing": 0, "kill_switch": {"trading_allowed": True}}}}
+    assert briefing_is_quiet({**quiet, "deliverables": [{"status": "pending"}, {"status": "late"}]})
+    for status in ("not_visible", "missed", "late_in_progress", "unknown", None):
+        assert not briefing_is_quiet({**quiet, "deliverables": [{"status": status}]}), status
+
+
+async def test_two_office_jobs_of_one_skill_never_mask_each_other_in_the_run_alerts(db, monkeypatch):  # noqa: F811
+    """harness_schedule_state matches an office job's attempts by its subject; the scheduled-run gauges
+    label office jobs by job name (the label set stays `skill`, so the alert rules are unchanged)."""
+    from alt_agi import observability as obs
+    from alt_agi.agent_tier.value import refresh_metrics
+    from alt_agi.market_calendar import ET
+    from tests.integration.test_agent_value import _gauge
+
+    _patch_registry(monkeypatch, chief_days="1-5")
+    async with mcp_session(CHIEF_TOK) as chief:
+        am = await _verified_office_run(chief, "am")
+    now = datetime(2026, 12, 15, 19, 0, tzinfo=ET)  # both jobs' slots + grace have passed
+    entries = {e["job"]: e for e in await service.harness_schedule_state(now) if e.get("subject")}
+    assert entries["altagi-office-am"]["run_id"] == am and entries["altagi-office-am"]["verified"] is True
+    assert entries["altagi-office-pm"]["run_id"] is None  # the brief's run does not satisfy the wrap
+    assert entries["altagi-office-pm"]["metric_label"] == "altagi-office-pm"
+    plain = [e for e in await service.harness_schedule_state(now) if not e.get("subject")]
+    assert plain and all(e["metric_label"] == e["skill"] for e in plain)  # non-office labels unchanged
+    await refresh_metrics(now)
+    assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="altagi-office-am") == 0
+    assert _gauge(obs.AGENT_SCHEDULED_FAILED, skill="altagi-office-am") == 0
+    assert _gauge(obs.AGENT_SCHEDULED_MISSING, skill="altagi-office-pm") == 1

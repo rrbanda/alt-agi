@@ -84,6 +84,26 @@ def office_subjects(skill: str) -> frozenset[str]:
     )
 
 
+def office_environment(principal: str) -> str | None:
+    """The account environment an office run of ``principal`` takes: its token's one account
+    environment (None when the token has none, two or another name); auth off: the schedule
+    environment."""
+    from alt_agi.config.roles import chief_account_environment  # noqa: PLC0415
+    from alt_agi.services.principals import configured_tokens  # noqa: PLC0415
+
+    if not settings.require_auth:
+        return settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
+    entry = next((e for e in configured_tokens() if e.name == principal), None)
+    return chief_account_environment(entry.environments if entry is not None else None)
+
+
+def office_job_subjects() -> dict[str, str]:
+    """job name → declared subject of the chief role's schedule entries (the office jobs)."""
+    roles, _jobs = office_registry()
+    role = roles.get(OFFICE_ROLE)
+    return {slot.job: slot.subject for slot in role.schedule if slot.subject} if role is not None else {}
+
+
 class AgentTierDisabled(RuntimeError):
     pass
 

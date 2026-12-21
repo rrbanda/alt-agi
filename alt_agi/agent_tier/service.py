@@ -380,36 +380,52 @@ async def harness_schedule_state(now_et: datetime | None = None) -> list[dict[st
     """Today's EXPECTED Hermes-cron runs (agent-profiles/hermes/altagi/cron-jobs.yaml shipped in
     this image) with the latest harness attempt of each, shaped like ``schedule_state`` entries so
     the scheduled-run missing / failed alerts also cover runs Hermes starts (agentic-first: an
-    empty AGENT_SCHEDULE left them unalerted). Event-only jobs are never "expected"."""
-    from alt_agi.ops.hermes_cron import load_jobs  # noqa: PLC0415 — job file of this release
+    empty AGENT_SCHEDULE left them unalerted). Event-only jobs are never "expected".
 
+    Office jobs (chief entries with a ``subject``, spec 0009) match only their subject's attempts, so
+    two jobs of one office skill (a brief and a wrap) never mask each other; their entry's
+    ``metric_label`` is the job name (the gauges keep their ``skill`` label set)."""
     now_et = now_et or datetime.now(_ET)
     if not is_trading_day(now_et):
         return []
-    session_date = now_et.date().isoformat()
-    repo = _repo()
+    subjects = catalog.office_job_subjects()
     items = []
-    for job in load_jobs():
+    for job in _hermes_jobs(subjects):
         at_et = None if job.event_only else _cron_time_today(job.schedule, now_et)
-        if at_et is None:
-            continue
-        skill = job.skills[0]
-        attempts = await repo.attempts_for(skill=skill, trigger="harness", session_date=session_date)
-        run = attempts[-1] if attempts else None
-        items.append(
-            {
-                "skill": skill,
-                "at_et": at_et,
-                "source": "hermes-cron",
-                "job": job.name,
-                "run_id": run["run_id"] if run else None,
-                "status": run["status"] if run else None,
-                "verified": run["verified"] if run else None,
-                "error": run["error"] if run else None,
-                "retry_pending": False,
-            }
-        )
+        if at_et is not None:
+            items.append(await _harness_entry(job, at_et, subjects.get(job.name), now_et.date().isoformat()))
     return items
+
+
+def _hermes_jobs(subjects: dict[str, str]) -> list[Any]:
+    """This release's cron jobs, plus office jobs of the role registry the job file does not list."""
+    from alt_agi.ops.hermes_cron import load_jobs  # noqa: PLC0415 — job file of this release
+
+    jobs = list(load_jobs())
+    names = {j.name for j in jobs}
+    return jobs + [j for name, j in catalog.office_registry()[1].items() if name in subjects and name not in names]
+
+
+async def _harness_entry(job: Any, at_et: str, subject: str | None, session_date: str) -> dict[str, Any]:
+    """One expected Hermes-cron run with its latest harness attempt (an office job: its subject's only)."""
+    skill = job.skills[0]
+    attempts = await _repo().attempts_for(skill=skill, trigger="harness", session_date=session_date)
+    if subject is not None:
+        attempts = [a for a in attempts if (a.get("args") or {}).get("subject") == subject]
+    run = attempts[-1] if attempts else {}
+    return {
+        "skill": skill,
+        "at_et": at_et,
+        "source": "hermes-cron",
+        "job": job.name,
+        "subject": subject,
+        "metric_label": job.name if subject is not None else skill,
+        "run_id": run.get("run_id"),
+        "status": run.get("status"),
+        "verified": run.get("verified"),
+        "error": run.get("error"),
+        "retry_pending": False,
+    }
 
 
 async def _defer_for_inputs(entry: ScheduleEntry, session_date: str, now_et: datetime) -> str | None:

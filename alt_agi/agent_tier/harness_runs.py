@@ -327,13 +327,7 @@ async def _begin_chat_run(
 
 def _office_environment(principal: str) -> str:
     """The chief token's one account environment (auth off: the schedule environment)."""
-    from alt_agi.config.roles import chief_account_environment  # noqa: PLC0415
-    from alt_agi.services.principals import configured_tokens  # noqa: PLC0415
-
-    if not settings.require_auth:
-        return settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
-    entry = next((e for e in configured_tokens() if e.name == principal), None)
-    env = chief_account_environment(entry.environments if entry is not None else None)
+    env = catalog.office_environment(principal)
     if env is None:
         raise OfficeEnvironmentRefused(principal)
     return env

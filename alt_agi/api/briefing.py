@@ -55,9 +55,12 @@ def _scheduled_jobs(
 ) -> tuple[ScheduledJob, ...]:
     """Every clock-deadline job (event-only jobs have none; the job the per-pot jobs replace is
     counted per pot instead)."""
-    env = settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
+    schedule_env = settings.AGENT_SCHEDULE_ENVIRONMENT or "paper"
     out = []
     for role in roles.values():
+        # office jobs (chief) run in the office slot, in the chief token's account environment
+        office_env = catalog.office_environment(role.principal) if role.name == catalog.OFFICE_ROLE else None
+        env = office_env or schedule_env
         for slot in role.schedule:
             job = jobs.get(slot.job)
             if slot.deadline is None or job is None or job.event_only or slot.job == replaced:
