@@ -97,10 +97,20 @@ Notifying places: `#decisions`, `#ops-critical`. Sidebar: **Needs me** / **Desk*
 
 ### Control from chat
 
-- Pause, resume, kill and go-live for ALT-ORB-01 are decision cards. The owner's ✅ goes through the
-  gated executor to alt-backend's control endpoint.
-- Go-live also needs readiness = met. The safe default is "stay paper".
-- Off-host paging is a precondition for going live.
+- **Pause, resume and kill** for ALT-ORB-01 are decision cards. The owner's ✅ goes through alt-infra's
+  gated executor to alt-backend's control endpoint, which accepts only the executor's own credential
+  (never an agent token) and appends every action to an audit table.
+  - pause = no new entries (stops and exits keep working);
+  - kill = block entries and flatten;
+  - resume is refused while a flatten is running or positions remain open.
+- **Going live is not a runtime action, ever.** alt-backend's paper image refuses anything but paper.
+  The only route to live is a different, signed image and a deploy.
+  - The office carries a **go-live readiness card**: facts only, from alt-agi's readiness card against
+    the owner's live criteria.
+  - Any path to live needs the owner's explicit decision, outside this spec. alt-infra would then
+    act through the live image and a deploy.
+  - The endpoint answers `403 GO_LIVE_DISABLED` and audits the attempt.
+  - Off-host paging stays a precondition for any live decision.
 
 ### Engineering and discovery
 
@@ -117,6 +127,7 @@ Notifying places: `#decisions`, `#ops-critical`. Sidebar: **Needs me** / **Desk*
 - No multi-person install.
 - Agents never change trading logic (alt-backend).
 - Agents never merge.
+- No runtime switch to live trading (a live path, if ever, is a separate signed image + deploy on the owner's explicit decision).
 
 ## Tasks (the order of work)
 
@@ -176,18 +187,18 @@ worktrees), **I** = alt-infra session, **B** = alt-backend session, **O** = the 
 | I1 | I | one bot per role (multiplex), channels, sidebar categories, headers, notification rules, `/whois` | V2, R2 |
 | I2 | I | `@chief` deterministic fallback brief / wrap / decision cards from `/v1/briefing` | B1 |
 | I3 | I | pots → private channels reconciliation; DM and channel ids → cron placeholders | C4, R3 |
-| I4 | I | control executor (pause / resume / kill / go-live cards) | K1 |
+| I4 | I | control executor (pause / resume / kill cards; go-live is a readiness card only) | K1 |
 | I5 | I | `#engineering` PR mirror; `#product`, `#research`, `#desk` | — |
 | I6 | I | HolmesGPT MCP → alt-agi with the `holmesgpt` principal | B4 |
-| K1 | B | control endpoint for ALT-ORB-01 (pause / resume / kill / go-live) obeying only the gated executor | — |
-| K2 | B | session events for `#desk` (go/no-go, entries, exits, halts, end of day) | — |
+| K1 | B | `POST /v1/orb/controls {pause|resume|kill, reason, card_id}`, executor-only credential, `orb_control_events` audit (migration); go-live → `403 GO_LIVE_DISABLED` + audit | — |
+| K2 | B | facts-only desk event stream (`session.go_nogo`, `session.start`, `entry.filled`, `exit.filled`, `halt` (also paged), `session.eod`) with a published schema; never blocks trading | — |
 
 ### Phase L — live acceptance (each proven before the next; the owner watches)
 | ID | Journey |
 |---|---|
 | L1 | a normal trading day: 2 posts + cards; every deliverable on time or reported missed |
 | L2 | a persona day: day-trader pot pre-open brief, a reported fill trips the loss limit → card in its pot channel; an allocator pot stays silent |
-| L3 | control: pause and resume ALT-ORB-01 from a card |
+| L3 | control: pause and resume ALT-ORB-01 from a card (after a clean session; alt-backend lands K1/K2 after Monday's session) |
 | L4 | an incident rehearsal: `@sre` sees trading facts; impact in the thread |
 | L5 | discovery: a capability gap → proposal → spec → build in the gate → verdict |
 | L6 | a second owner's install with the same office (no lab) |
