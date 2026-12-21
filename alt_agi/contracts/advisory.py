@@ -47,6 +47,9 @@ class AdvisoryKind(str, Enum):
     PROFILE_ANSWER = "PROFILE_ANSWER"
     # Monthly targeted feedback on one pot from its own records (skills/profile-feedback).
     PROFILE_FEEDBACK = "PROFILE_FEEDBACK"
+    # A product proposal from evidence (GET /v1/product/signals): carries ``product_proposal``,
+    # a success measure tied to one signal; the owner decides it (services/proposals.py).
+    PRODUCT_PROPOSAL = "PRODUCT_PROPOSAL"
 
 
 # Kinds that carry ``checks`` / ``defects`` (audits of deterministic records).
@@ -286,6 +289,59 @@ class ProfileAnswer(BaseModel):
     grounded_in: list[str] = Field(min_length=1, max_length=50)
 
 
+# ── Product proposals (discovery signals) ────────────────────────────────────
+
+# The signal groups of GET /v1/product/signals a success measure can count (``not_measured`` is a
+# static list with no occurrences, so it cannot be a measure).
+ProductSignal = Literal[
+    "capability_gaps",
+    "tool_failures",
+    "refusals",
+    "unverified_runs",
+    "approval_health",
+    "data_gaps",
+    "findings",
+]
+PRODUCT_SIGNALS: tuple[str, ...] = (
+    "capability_gaps",
+    "tool_failures",
+    "refusals",
+    "unverified_runs",
+    "approval_health",
+    "data_gaps",
+    "findings",
+)
+
+
+class SuccessMeasure(BaseModel):
+    """What a shipped proposal must move: the count of one signal (optionally one group ``key`` of
+    it, as listed by GET /v1/product/signals), lower is better. After release the server compares
+    the ``window_days`` after the release with the same span before it: IMPROVED when the count
+    fell, else NO_EFFECT."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    signal: ProductSignal
+    key: str | None = Field(default=None, min_length=1, max_length=300)
+    window_days: int = Field(default=14, ge=7, le=90)
+
+
+class ProductProposal(BaseModel):
+    """One product proposal (AdvisoryAnalysis ``analysis_kind=PRODUCT_PROPOSAL``). A record and a
+    card, never a change: it cites the signal records it comes from (``signal_record_ids``: gap,
+    tool-failure, run, finding or intelligence ids the server resolves) and names its success
+    measure. Agent writes cite their own run's evidence in ``grounded_in`` like every claim."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    problem: str = Field(min_length=1, max_length=2000)
+    proposed_change: str = Field(min_length=1, max_length=2000)
+    success_measure: SuccessMeasure
+    signal_record_ids: list[str] = Field(min_length=1, max_length=50)
+    grounded_in: list[str] = Field(default_factory=list, max_length=50)
+
+
 class AdvisoryAnalysis(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -311,6 +367,19 @@ class AdvisoryAnalysis(BaseModel):
     copilot_answer: CopilotAnswer | None = None
     # PROFILE_ANSWER only (required there): the profile copilot's answer.
     profile_answer: ProfileAnswer | None = None
+    # PRODUCT_PROPOSAL only (required there): the proposal and its success measure.
+    product_proposal: ProductProposal | None = None
+
+    @model_validator(mode="after")
+    def _proposal_shape(self):
+        is_proposal = self.analysis_kind == AdvisoryKind.PRODUCT_PROPOSAL
+        if is_proposal and self.product_proposal is None:
+            msg = "a PRODUCT_PROPOSAL analysis needs product_proposal"
+            raise ValueError(msg)
+        if not is_proposal and self.product_proposal is not None:
+            msg = "product_proposal is only allowed on a PRODUCT_PROPOSAL analysis"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _copilot_shape(self):
