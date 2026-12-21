@@ -93,13 +93,14 @@ roles:
              get_experiment, get_experiment_catalog, get_experiment_proof, get_market_data, calc,
              get_intelligence_gate_value, get_lever_registry, get_ops_status, get_strategy]
       write: [publish_advisory_analysis, publish_session_debrief, publish_execution_analysis,
-              create_experiment, publish_experiment_result, report_no_op, begin_run, end_run]
+              create_experiment, publish_experiment_result, report_no_op, report_capability_gap,
+              begin_run, end_run]
     chat: actions
     chat_servers:
       principal: hermes-chat
       token_env: ALT_AGI_HERMES_CHAT_TOKEN
       approve: [create_experiment, publish_advisory_analysis]
-      journal: []
+      journal: [report_capability_gap]  # a record only (spec 0005): no approval prompt
     mattermost:
       allowed_channels: ["${CHANNEL_PM}"]
       require_mention: "true"
@@ -132,7 +133,7 @@ roles:
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
              get_market_data, calc, get_ops_status]
-      write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
     # Delivery only: this profile's token and memory are public-only, so nobody chats with it
     # (account data typed in chat would reach its memory and its public findings).
     chat: none
@@ -166,13 +167,13 @@ roles:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
              get_market_data, calc, get_profile, get_my_pots, get_approach_menu, check_decision,
              get_pot_reviews, get_habits, list_my_changes, get_person_overview]
-      write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
     chat: actions
     chat_servers:
       principal: hermes-chat
       token_env: ALT_AGI_HERMES_CHAT_TOKEN
       approve: [publish_advisory_analysis, create_pot, change_profile, change_holdings, change_idea]
-      journal: [record_decision, record_note, confirm_rules, undo_change]
+      journal: [record_decision, record_note, confirm_rules, undo_change, report_capability_gap]
     mattermost:
       require_mention: "true"
     schedule:
@@ -209,8 +210,9 @@ roles:
     skills: []
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_experiments, get_experiment,
-             get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc]
-      write: [publish_advisory_analysis, report_no_op, begin_run, end_run]
+             get_experiment_proof, get_ops_status, get_lever_registry, get_intelligence_gate_value, calc,
+             get_product_signals, list_product_proposals]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
     chat: none  # until product has its own chat-slot principal (follow-up spec)
     mattermost:
       allowed_channels: ["${CHANNEL_PRODUCT}"]
