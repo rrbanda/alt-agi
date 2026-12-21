@@ -128,6 +128,67 @@ and dedupes per pot and session). A clean day starts no run and the job replies 
 Hermes does not deliver. On the week's last trading day (`heartbeat_due`) it adds one line of weekly
 totals, so silence can be trusted.
 
+## Cadence by template
+
+Every template declares when its pots are looked at (`contracts/profile.py::Cadence`, required on
+`ProfileTemplate`, shown by `GET /v1/profiles/templates`; a pot follows its template's cadence):
+
+| Templates | Pre-open (08:45 ET) | Re-check on a change | Post-close | Periodic |
+|---|---|---|---|---|
+| day_trader, futures_day_trader | yes | yes | review if not clean | monthly |
+| swing_trader, event_trader, short_seller | — | yes | review if not clean | weekly, monthly |
+| options_trader, premium_seller | — | yes | review if not clean | monthly |
+| fundamental_investor, income_investor | — | — | review if not clean | monthly |
+| asset_allocator, tactical_allocator, retirement_investor | — | — | review if not clean | monthly, quarterly |
+| advisor (the default cadence) | — | — | review if not clean | weekly, monthly, quarterly |
+
+The default cadence is what every pot got before cadences existed: the 16:05 check, a review only
+when it is not clean, the weekly heartbeat, the monthly feedback and the quarterly re-confirmation.
+
+- **Pre-open check.** The scheduler job `profile.pre_open_checks` (08:45 ET, NYSE trading days)
+  publishes the ProfileCheck of every pot whose cadence has a pre-open check (stand-down names,
+  macro blackout, loss limit; `producer_run_id profile-check-pre-open-<date>`). The 16:05 check
+  supersedes it the same day. Removing the job returns those pots to the 16:05 check only. The macro
+  blackout rule warns about the *next* session's prints (right for the evening check); in the
+  pre-open check that one rule is evaluated for *today's* prints instead (same facts, every other
+  rule unchanged), so a print at 08:30 shows up before the open. An event re-check of such a pot made
+  before that session's close (early-close aware) does the same, so a 09:10 fill does not replace the
+  morning warning with tomorrow's prints.
+- **Re-check on a change.** On a pot whose cadence re-checks on events, a holdings or idea change runs
+  the pot's check again right away (`producer_run_id profile-check-event-<date>`, superseding the
+  day's earlier check). The change itself (snapshot, `person_changes` row, card) is recorded first,
+  under the pot-change lock, with a `check` line `{"status": "pending"}`; the re-check runs after the
+  lock is released, bounded to 20 s overall (`RECHECK_TIMEOUT_SECONDS`), so a slow data provider never
+  holds up anyone else's change. The card returned to the person carries the result as its `check`
+  diff line — the check before → the check now (`status: done`, `check_id`, `clean`, `counts`, and
+  every rule that is not ok), e.g. "Realized P&L -600.00 is past the 500.00 daily loss limit." The
+  stored card keeps `pending` (the change ledger has no card update); the result is the pot's
+  ProfileCheck for the session. A failed or timed-out re-check (`status: failed | timeout`) never
+  fails the change and stores nothing (publishing comes after the bounded evaluation); the session's
+  ProfileCheck is the truth, and an earlier check that could not be read shows as `unknown`. The 20 s bounds the
+  evaluation only, not the wait for the pot's lock.
+- **One check of a pot at a time.** Every path that publishes a pot's check — the 08:45 pre-open job,
+  the 16:05 job, the admin `POST /v1/profiles/{id}/check` and the event re-check — takes the pot's
+  check lock (never inside the change lock), uses the pot as stored now and, just before publishing,
+  re-reads the pot's latest book and ideas: a result whose inputs a newer change overtook is not
+  published (`reason: superseded`; on a card `status: superseded`, "superseded by a newer change").
+  The scheduled jobs log the skip and go on; the newer change's re-check becomes the current check.
+- **What is due.** `get_pot_reviews` lists per pot its `template`, `cadence`, `channel_id` and
+  `due_by_cadence` (`pre_open`: the date is a trading day; `daily`: the post-close review is due;
+  `weekly`: the week's last trading day; `monthly`: the month's first trading day; `quarterly`: the
+  quarter's first trading day — each only when the pot's cadence has it), and at the top level the
+  pots per moment (`due_by_cadence.{pre_open,daily,weekly,monthly,quarterly}`). `due`,
+  `heartbeat_due`, `feedback_due` and `reconfirm` are unchanged.
+
+## Pot channels
+
+Each pot can have its own chat channel. alt-infra's bridge creates it and records its id with
+`PUT /v1/profiles/{strategy_id}/channel {"channel_id": "<id>" | null}` — read scope at the policy
+layer plus a named check: only `RUN_READER_PRINCIPALS` (the bridge, `altinfra-bridge`) may call it;
+anyone else, admins included, gets 403 `PRINCIPAL_NOT_ALLOWED`. The id is stored on the profile
+document (`channel_id`, no migration), kept when a UI rewrites the profile, and returned per pot by
+`get_pot_reviews`. ALT-ORB-01 has no pot channel (422).
+
 ## How am I doing? Targeted feedback
 
 `GET /v1/persons/me/habits?strategy_id&window_days` (MCP `get_habits`, owner only, read-only) works

@@ -4,6 +4,8 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- Persona cadence (spec 0004): every template declares a `Cadence` (pre-open, event re-check, post-close review if not clean, periodic weekly / monthly / quarterly; the default is the behaviour before). 08:45 ET scheduler job `profile.pre_open_checks` publishes the pre-open ProfileCheck of intraday pots; a holdings or idea change on a trading pot re-checks it and the change card carries the result (`check` diff line, before → now). `get_pot_reviews` adds per pot `template`, `cadence`, `due_by_cadence` and `channel_id`, plus top-level `due_by_cadence` lists. Pot channels: `PUT /v1/profiles/{id}/channel` (alt-infra bridge, `RUN_READER_PRINCIPALS`, only; admins 403), stored on the profile document. Same-day check re-runs now use a nanosecond `-r` suffix.
+
 - Single-owner install: `ALT_AGI_OWNER_PERSON_ID` / `_DISPLAY_NAME` / `_PRINCIPALS` / `_STRATEGIES` / `_MATTERMOST_USER_IDS` — the owner's person record is created or updated from settings at every start; unsafe owner logins refuse production start. Engineer: `ENGINEER_REPO` (each install's own fork; default unchanged). Guide: `docs/guides/own-install.md`.
 - Backups: a catch-up backup ~2 min after start when the most recent scheduled slot has no completed backup (alt-agi restarted across the slot, e.g. by deploys); `CatchUpDailyAtET` scheduler trigger.
 - Approval health: `GET /v1/persons/me/approvals` — chat actions, explicit cards approved vs declined or not written (from run outcomes), implicit entries, undos, approve rate and `rubber_stamp_risk`.

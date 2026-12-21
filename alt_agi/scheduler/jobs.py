@@ -9,6 +9,9 @@
 * ``pipeline.poll`` — every PIPELINE_POLL_INTERVAL_SECONDS (PIPELINE_ENABLED).
 * ``profile.checks`` — 16:05 ET on NYSE trading days: each advisory profile's ProfileCheck
   (its rules vs its book, ideas and public facts). Never the opening-range poll.
+* ``profile.pre_open_checks`` — 08:45 ET on NYSE trading days: the pre-open ProfileCheck of every
+  advisory profile whose template cadence has one (the intraday templates). Removing it returns
+  those pots to the 16:05 check only.
 * group ``agent`` — every AGENT_POLL_INTERVAL_SECONDS, always, in this order:
   ``agent.gateway_probe``, ``agent.metrics``, ``experiments.claim_expiry``,
   ``agent.post_close_import`` (due close + 10 min, early-close aware; no-op without
@@ -92,6 +95,15 @@ def profile_checks_job() -> Job:
     return Job("profile.checks", run, DailyAtET(lambda: "16:05"), idempotency_key=_et_date_key)
 
 
+def profile_pre_open_job() -> Job:
+    from alt_agi.services.profile_checks import publish_pre_open_checks  # noqa: PLC0415
+
+    async def run() -> None:
+        await publish_pre_open_checks()
+
+    return Job("profile.pre_open_checks", run, DailyAtET(lambda: "08:45"), idempotency_key=_et_date_key)
+
+
 def pipeline_job() -> Job:
     from alt_agi.pipeline import runner  # noqa: PLC0415
 
@@ -139,6 +151,7 @@ def build_scheduler(get_db: Callable[[], Any], *, file_db: bool) -> Scheduler:
         sched.add(purge_job(get_db))
     # Freshness / DB-size gauges for Prometheus (cheap DuckDB reads once a minute).
     sched.add(freshness_job(get_db))
+    sched.add(profile_pre_open_job())
     sched.add(profile_checks_job())
     if settings.PIPELINE_ENABLED:
         sched.add(pipeline_job())
