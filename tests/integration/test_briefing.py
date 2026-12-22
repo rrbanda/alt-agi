@@ -139,6 +139,24 @@ async def test_a_briefing_with_an_unfiled_escalation_and_an_old_open_defect_answ
     assert finding in sre["info"]["sre"]["escalations_unfiled_over_24h"]
 
 
+async def test_a_pm_chat_actions_findings_count_on_pm_s_scorecard(client, db):  # noqa: F811
+    """#147: a chat-action about the scheduled strategy is @pm's (role_of_run); its findings were credited to
+    @coach (chat-action's owner in roles.yaml) while its run counted on @pm's card."""
+    await _run("agr_pmchat0001", "chat-action", finished=_et("19:10"), verified=True, trigger="chat",
+               strategy_id="ALT-ORB-01")  # fmt: skip
+    await AgentFindingsRepo(get_duck()).record_from_advisory(
+        intelligence_id="adv-chat-1", run_id="agr_pmchat0001", skill="chat-action", session_date=DAY,
+        typed_output={"hypotheses": [{"statement": "A later freeze might keep more gappers.", "grounded_in": ["ev_z"]}]},
+        strategy_id="ALT-ORB-01", environment="paper",
+    )  # fmt: skip
+    r = await client.get("/v1/agent/roles/scorecard", params={"window_days": 10}, headers=H(CHIEF_TOK))
+    assert r.status_code == 200, r.text
+    cards = r.json()["roles"]
+    # chat runs stay out of the run counts by design; the finding goes where the run's role is
+    assert cards["pm"]["findings"]["informational"] == 1
+    assert cards["coach"]["findings"]["informational"] == 0
+
+
 async def _briefing(client, tok: str = CHIEF_TOK, **params) -> dict:  # noqa: F811
     r = await client.get("/v1/briefing", params={"session_date": DAY, **params}, headers=H(tok))
     assert r.status_code == 200, r.text

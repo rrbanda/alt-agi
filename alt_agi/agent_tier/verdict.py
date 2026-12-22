@@ -186,6 +186,7 @@ class _FindingRow(NamedTuple):
     issue_state: str | None
     issue_reason: str | None
     issue_updated_at: datetime | None
+    run_id: str | None = None  # the producing run (scorecards map a finding to its run's role; #147)
 
 
 def _count_finding(agg: dict[str, Any], f: _FindingRow, auto: str | None) -> None:

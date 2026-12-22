@@ -112,7 +112,7 @@ def _count_run(card: dict[str, Any], run: dict[str, Any]) -> None:
 
 
 def _count_finding(card: dict[str, Any], row: tuple) -> None:
-    _skill, kind, status, _sev, _c, _r, run_verified, _g, has_issue, issue_state, issue_reason, _u = row
+    _skill, kind, status, _sev, _c, _r, run_verified, _g, has_issue, issue_state, issue_reason, _u = row[:12]
     f = card["findings"]
     if not run_verified:
         f["from_unverified_runs"] += 1
@@ -125,6 +125,18 @@ def _count_finding(card: dict[str, Any], row: tuple) -> None:
         return
     bucket = {"confirmed": "defects_confirmed", "rejected": "defects_rejected"}.get(auto or "")
     f[bucket or ("defects_escalated" if has_issue else "defects_open")] += 1
+
+
+_FINDING_RUN_ID = 12  # verdict_rows' finding column holding the producing run (#147)
+
+
+def _count_findings(schedule: OfficeSchedule, cards: dict[str, Any], findings: list, run_roles: dict[str, str]) -> None:
+    """Each finding to the role of its producing run (a chat-action about the scheduled strategy is @pm's,
+    #147), else to its skill's owner."""
+    for row in findings:
+        run_id = row[_FINDING_RUN_ID] if len(row) > _FINDING_RUN_ID else None
+        role = run_roles.get(run_id) if run_id else None
+        _count_finding(cards[role or role_of_run(schedule, row[0], None)], row)
 
 
 def _finish(card: dict[str, Any], delivered: list[dict[str, Any]]) -> dict[str, Any]:
@@ -176,8 +188,7 @@ async def role_scorecards(
     _unused, findings, exps = await AgentValueQueries(get_duck()).verdict_rows(
         start_dt=since, environments=environments, environment=None
     )
-    for row in findings:
-        _count_finding(cards[schedule.skill_roles.get(row[0] or "", UNASSIGNED)], row)
+    _count_findings(schedule, cards, findings, run_roles)
     _count_experiments(schedule, cards, exps, run_roles, environments is not None)
     by_role = {role: [d for d in delivered if d["role"] == role] for role in cards}
     if cards[UNASSIGNED] == _blank():

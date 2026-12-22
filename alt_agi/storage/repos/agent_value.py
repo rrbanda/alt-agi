@@ -135,7 +135,7 @@ class AgentValueQueries:
             findings = c.execute(
                 "SELECT f.skill, f.kind, f.status, json_extract_string(f.details, '$.severity'), f.created_at, "  # noqa: S608
                 "f.reviewed_at, (COALESCE(r1.verified, FALSE) OR COALESCE(r2.verified, FALSE)), f.grounded_in, "
-                "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at "
+                "i.finding_id IS NOT NULL, i.state, i.state_reason, i.state_updated_at, f.run_id "
                 "FROM agent_findings f LEFT JOIN agent_runs r1 ON r1.run_id = f.run_id "
                 "LEFT JOIN agent_finding_issues i ON i.finding_id = f.finding_id "
                 "LEFT JOIN agent_runs r2 ON r2.run_id = f.last_run_id "
