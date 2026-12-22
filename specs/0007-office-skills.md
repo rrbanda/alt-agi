@@ -1,7 +1,7 @@
 ---
 id: "0007"
 title: "Agent office skills: chief-brief, staff-review, product-discovery, pot-preopen"
-status: approved
+status: shipped
 areas:
   - skills/**
   - agent-profiles/**

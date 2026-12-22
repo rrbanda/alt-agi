@@ -1,7 +1,7 @@
 ---
 id: "0011"
 title: "Read-only chat for chief and product"
-status: approved
+status: shipped
 areas:
   - alt_agi/config/auth.py
   - alt_agi/config/roles.py

@@ -1,7 +1,7 @@
 ---
 id: "0006"
 title: "Process fix: the hook judges each file by its own checkout and refuses edits before approval"
-status: approved
+status: shipped
 areas:
   - scripts/scope_gate.py
   - .claude/settings.json
