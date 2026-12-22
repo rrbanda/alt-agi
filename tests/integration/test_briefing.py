@@ -118,6 +118,27 @@ async def _escalated_finding() -> str:
     return finding["finding_id"]
 
 
+async def test_a_briefing_with_an_unfiled_escalation_and_an_old_open_defect_answers(client, db):  # noqa: F811
+    """#140: the findings repo returns created_at as ISO text; the briefing compared it with a datetime and
+    every GET /v1/briefing was a 500 as soon as an escalation candidate or an open defect existed."""
+    await _run("agr_audit0002", "pipeline-audit", finished=_et("17:00"), verified=True)
+    repo = AgentFindingsRepo(get_duck())
+    typed = {"defects": [{"statement": "The event calendar misses an FOMC day.", "severity": "high",
+                          "check": "events", "grounded_in": ["ev_y"]}]}  # fmt: skip
+    await repo.record_from_advisory(intelligence_id="adv-audit-2", run_id="agr_audit0002", typed_output=typed,
+                                    skill="pipeline-audit", session_date=DAY, strategy_id="ALT-ORB-01",
+                                    environment="public")  # fmt: skip  — open, high, verified run: unfiled
+    finding = (await repo.list(kind="defect"))[0]["finding_id"]
+    old = datetime.now(UTC) - timedelta(days=10)
+    duck = get_duck()
+    await duck.run_async(lambda: duck._db.execute(
+        "UPDATE agent_findings SET created_at=? WHERE finding_id=?", [old, finding]))  # fmt: skip
+    chief = await _briefing(client)  # was a 500
+    assert finding in chief["info"]["chief"]["findings"]["open_defects_older_than_7_days"]
+    sre = await _briefing(client, HOLMES_TOK, role="sre")  # was a 500
+    assert finding in sre["info"]["sre"]["escalations_unfiled_over_24h"]
+
+
 async def _briefing(client, tok: str = CHIEF_TOK, **params) -> dict:  # noqa: F811
     r = await client.get("/v1/briefing", params={"session_date": DAY, **params}, headers=H(tok))
     assert r.status_code == 200, r.text
