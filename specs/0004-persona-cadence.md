@@ -1,7 +1,7 @@
 ---
 id: "0004"
 title: "Agent office: persona cadence, pre-open check, event re-checks, pot channels"
-status: approved
+status: shipped
 areas:
   - alt_agi/contracts/profile.py
   - alt_agi/services/profile_checks.py

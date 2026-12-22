@@ -1,7 +1,7 @@
 ---
 id: "0008"
 title: "Bridge lists pots for channel reconciliation"
-status: approved
+status: shipped
 areas:
   - alt_agi/api/auth.py
 contracts:

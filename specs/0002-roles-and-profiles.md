@@ -1,7 +1,7 @@
 ---
 id: "0002"
 title: "Agent office: role registry, one Hermes profile per role, cron by role (incl. per-pot jobs)"
-status: approved
+status: shipped
 areas:
   - agent-profiles/hermes/**
   - alt_agi/agent_tier/roles.py
