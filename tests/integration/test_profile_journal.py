@@ -199,7 +199,13 @@ async def test_a_skill_absent_from_the_profile_cannot_start(client):
         st.ledger_owner = None
 
 
-async def test_profile_copilot_needs_a_strategy_and_does_not_order(client):
+async def test_profile_copilot_needs_a_strategy_and_does_not_order(client, monkeypatch):
+    # #144: pin the clock outside the copilot blackout (16:00-17:30 ET on trading days), which is checked first
+    import alt_agi.services.copilot as copilot_svc  # noqa: PLC0415
+    from datetime import datetime  # noqa: PLC0415
+    from zoneinfo import ZoneInfo  # noqa: PLC0415
+
+    monkeypatch.setattr(copilot_svc, "now_et", lambda: datetime(2030, 1, 2, 10, 0, tzinfo=ZoneInfo("America/New_York")))
     missing = await client.post("/v1/copilot/requests", json={"text": "what is on the book", "mode": "profile"})
     assert missing.status_code == 422
     targeted = await client.post(
