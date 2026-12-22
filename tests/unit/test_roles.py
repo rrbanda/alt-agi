@@ -291,7 +291,9 @@ def test_read_chat_roles_get_one_read_server_and_no_approvals():
     analyst = roles["analyst"]
     assert analyst.chat == "none" and office.platform_toolsets(analyst)["mattermost"] == []
     assert set(office.mcp_servers(analyst)) == {"altagi", "altagi_write"}
-    assert office.profile_envs(analyst) == sorted({"ALT_AGI_HERMES_PUBLIC_TOKEN", "CHANNEL_ANALYST", "ALT_AGI_MCP_URL"})
+    assert office.profile_envs(analyst) == sorted(
+        {"ALT_AGI_HERMES_PUBLIC_TOKEN", "CHANNEL_ANALYST", "ALT_AGI_MCP_URL", "API_SERVER_KEY"}
+    )
     # the office's lists mirror alt-agi's settings
     from alt_agi.config import Settings  # noqa: PLC0415
 
@@ -411,3 +413,16 @@ def test_shared_context_and_personas_name_every_role():
         assert soul.startswith(f"# @{role.name}") and role.persona in soul and role.channel in soul
         assert all(limit in soul for limit in role.limits) and all(h in soul for h in role.handoffs)
         assert "${" not in soul  # a persona never carries an unresolved placeholder
+
+
+def test_every_role_profile_needs_the_gateway_api_key(tmp_path: Path):
+    """Spec 0013: Hermes' per-profile API authenticates with the profile's own API_SERVER_KEY, so every role
+    lists it in its profile env and the exported header names it (Hermes reads it; it's no ${VAR})."""
+    roles = office.load_roles()
+    assert roles and all("API_SERVER_KEY" in office.profile_envs(role) for role in roles.values())
+    names = office.export_role_profiles(tmp_path, tool_names=TOOL_NAMES)
+    for name in names:
+        header = "".join(line for line in (tmp_path / name / "config.yaml").read_text().splitlines(True)
+                         if line.startswith("#"))  # fmt: skip
+        assert "API_SERVER_KEY" in header and "Hermes reads itself" in header, name
+        assert "${API_SERVER_KEY}" not in (tmp_path / name / "config.yaml").read_text(), name

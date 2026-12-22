@@ -264,6 +264,10 @@ def hermes_roles() -> dict[str, Any]:
             "altagi-pot-reviews (+ altagi-pot-reviews-retry) is kept, for only the pots without a job of "
             "their own (no channel_id recorded yet, spec 0004), in the first stagger slot; per-pot jobs "
             "start one slot later; no fire crosses midnight ET",
+            "API_SERVER_KEY": "every profile hermes-cron-sync reaches (the default, altagi-public and each role) "
+            "needs API_SERVER_KEY (its own Hermes API key, read by Hermes, listed in each role's profile_env) set "
+            "to the value of ALT_AGI_AGENT_API_KEY: the sync authenticates to all of them with that one key, and a "
+            "different value means 401 and no write (spec 0013)",
         },
     }
 

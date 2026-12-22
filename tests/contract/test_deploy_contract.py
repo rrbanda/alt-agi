@@ -98,6 +98,9 @@ def test_role_profiles_and_their_env_are_in_the_contract():
     for fragment in ("ALT_AGI_CHAT_READER_PRINCIPALS", '["read"]', "one account environment",
                      "ALT_AGI_OWNER_PRINCIPALS", "chief-chat", "never a run"):  # fmt: skip
         assert fragment in notes["chat_readers"], fragment
+    # spec 0013: every role profile needs its own API_SERVER_KEY = ALT_AGI_AGENT_API_KEY's value
+    assert all("API_SERVER_KEY" in role["profile_env"] for role in office["roles"].values())
+    assert "ALT_AGI_AGENT_API_KEY" in notes["API_SERVER_KEY"] and "hermes-cron-sync" in notes["API_SERVER_KEY"]
     test_contract_is_current()
 
 
