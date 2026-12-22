@@ -232,7 +232,7 @@ async def _finding_items(principal: Any, now: datetime) -> tuple[list[dict], dic
         ))  # fmt: skip
     stale_before = now - timedelta(days=STALE_FINDING_DAYS)
     opened = await repo.list(status="open", kind="defect", environments=envs, limit=500)
-    stale = [f["finding_id"] for f in opened if (f.get("created_at") or now) < stale_before]
+    stale = [f["finding_id"] for f in opened if _when(f.get("created_at"), now) < stale_before]
     return decisions, {
         "finding_issues_open": len(waiting),
         "finding_issues_not_listed": waiting[MAX_FINDING_DECISIONS:],
@@ -247,7 +247,21 @@ async def _unfiled_escalations(principal: Any, now: datetime) -> list[str]:
         escalate_environments=settings.auto_escalate_environments,
     )  # fmt: skip
     filed_by = now - timedelta(hours=UNFILED_ESCALATION_HOURS)
-    return [f["finding_id"] for f in unfiled if (f.get("created_at") or now) < filed_by][:20]
+    return [f["finding_id"] for f in unfiled if _when(f.get("created_at"), now) < filed_by][:20]
+
+
+def _when(raw: Any, default: datetime) -> datetime:
+    """A finding row's timestamp: the findings repo returns ISO-8601 text (UTC); a datetime is accepted too,
+    anything missing or unparsable counts as ``default`` (i.e. not yet stale). #140."""
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=UTC)
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return default
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return default
 
 
 async def _card_items(schedule: OfficeSchedule, principal: Any) -> list[dict]:
