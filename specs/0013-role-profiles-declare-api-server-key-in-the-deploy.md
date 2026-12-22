@@ -1,7 +1,7 @@
 ---
 id: "0013"
 title: "Role profiles declare API_SERVER_KEY in the deploy contract"
-status: draft
+status: approved
 areas:
   - alt_agi/agent_tier/roles.py
   - scripts/gen_deploy_contract.py

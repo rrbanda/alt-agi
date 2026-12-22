@@ -132,7 +132,10 @@ analyst token cannot see.
 
 The deploy mounts each role directory at `/opt/data/profiles/<role>/`. It provides the tokens, the
 `CHANNEL_*` ids and the bot credentials. `contracts/deploy-contract.json` → `hermes_roles` lists,
-per role, the principal, the profile's env and its jobs. The analyst profile is delivery-only: its
+per role, the principal, the profile's env and its jobs. Every profile `hermes-cron-sync` reaches (the
+default, `altagi-public` and each role) also gets `API_SERVER_KEY`, its own Hermes API key, set to the
+value of `ALT_AGI_AGENT_API_KEY`: the sync authenticates to all of them with that one key, and a
+different value means 401 and no write (spec 0013). The analyst profile is delivery-only: its
 memory must stay public, so nobody chats with it (`MATTERMOST_ALLOWED_USERS` stays unset).
 
 ## Jobs by role (`hermes-cron-sync --roles`)
