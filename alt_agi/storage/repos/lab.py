@@ -18,7 +18,7 @@ def _j(value: Any) -> Any:
     return json.loads(value)
 
 
-_IDEA_COLS = ("idea_id, state, title, idea, research, research_run_id, reported_state, created_by, "
+_IDEA_COLS = ("idea_id, state, title, idea, research, research_run_id, reported_state, report_run_id, created_by, "
               "producer_run_id, created_at, updated_at")
 _SPEC_COLS = ("spec_id, idea_id, digest, spec, status, approved_by, approved_at, producer_run_id, issue_url, "
               "pr_url, commit_sha")
@@ -83,7 +83,7 @@ class LabRepo:
     async def insert_idea(self, idea_id: str, state: str, title: str, idea: dict[str, Any], by: str,
                           run_id: str | None, at: datetime) -> None:
         await self._exec(
-            f"INSERT INTO lab_ideas ({_IDEA_COLS}) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)",
+            f"INSERT INTO lab_ideas ({_IDEA_COLS}) VALUES (?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)",
             [idea_id, state, title, json.dumps(idea), by, run_id, at, at],
         )
 
@@ -119,8 +119,20 @@ class LabRepo:
         await self._exec("UPDATE lab_ideas SET research=?, research_run_id=?, updated_at=? WHERE idea_id=?",
                          [json.dumps(report), run_id, at, idea_id])
 
-    async def set_reported(self, idea_id: str, state: str) -> None:
-        await self._exec("UPDATE lab_ideas SET reported_state=? WHERE idea_id=?", [state, idea_id])
+    async def set_reported(self, idea_id: str, state: str, run_id: str | None) -> None:
+        await self._exec("UPDATE lab_ideas SET reported_state=?, report_run_id=? WHERE idea_id=?",
+                         [state, run_id, idea_id])
+
+    async def records_for_run(self, run_id: str) -> list[str]:
+        """``lab-idea:`` / ``lab-research:`` / ``lab-report:`` / ``lab-spec:`` refs a run produced."""
+        rows = await self._all(
+            "SELECT 'lab-idea:' || idea_id FROM lab_ideas WHERE producer_run_id=? "
+            "UNION ALL SELECT 'lab-research:' || idea_id FROM lab_ideas WHERE research_run_id=? "
+            "UNION ALL SELECT 'lab-report:' || idea_id FROM lab_ideas WHERE report_run_id=? "
+            "UNION ALL SELECT 'lab-spec:' || spec_id FROM lab_specs WHERE producer_run_id=?",
+            [run_id, run_id, run_id, run_id],
+        )
+        return [r[0] for r in rows]
 
     async def unreported(self, states: tuple[str, ...], limit: int = 20) -> list[dict[str, Any]]:
         marks = ",".join("?" for _ in states)

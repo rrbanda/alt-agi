@@ -37,6 +37,7 @@ def apply(conn: duckdb.DuckDBPyConnection) -> None:
             research        JSON,                     -- latest LabResearchReport
             research_run_id VARCHAR,
             reported_state  VARCHAR,                  -- the state @quant last reported
+            report_run_id   VARCHAR,                  -- the strategy-report run that reported it
             created_by      VARCHAR NOT NULL,
             producer_run_id VARCHAR,
             created_at      TIMESTAMPTZ NOT NULL,

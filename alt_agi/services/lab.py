@@ -242,11 +242,15 @@ async def pending_reports() -> dict[str, Any]:
     return {"ideas": rows}
 
 
+async def records_for_run(run_id: str) -> list[str]:
+    return await _repo().records_for_run(run_id)
+
+
 async def mark_reported(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
-    _agent_run_for(principal, REPORT_SKILL)
+    run_id = _agent_run_for(principal, REPORT_SKILL)
     report = parse(StrategyReport, {**body, "idea_id": idea_id})
     row = await _idea(idea_id)
     if report.state.value != row["state"]:
         raise Conflict(detail={"error": "IDEA_STATE_STALE", "detail": f"{idea_id} is {row['state']} now"})
-    await _repo().set_reported(idea_id, row["state"])
+    await _repo().set_reported(idea_id, row["state"], run_id)
     return {"idea_id": idea_id, "reported_state": row["state"], "summary": report.summary}

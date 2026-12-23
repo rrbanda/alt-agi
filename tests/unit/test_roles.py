@@ -30,7 +30,7 @@ def _variant(tmp_path: Path, edit) -> Path:
 
 def test_every_skill_and_job_belongs_to_exactly_one_role(tmp_path: Path):
     roles = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS, jobs=_jobs())
-    assert tuple(roles) == ("chief", "pm", "analyst", "coach", "product")
+    assert tuple(roles) == ("chief", "pm", "analyst", "coach", "product", "quant")
     owned = [s for r in roles.values() for s in r.skills]
     assert sorted(owned) == sorted(AGENT_SKILLS) and len(owned) == len(set(owned))
     jobs = [j for r in roles.values() for j in r.jobs]
@@ -152,7 +152,7 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
         if role.chat_servers:
             assert role.chat_servers.principal != role.principal
     assert roles["chief"].chat == roles["product"].chat == "read"
-    assert {r.name for r in roles.values() if r.chat == "actions"} == {"pm", "coach"}
+    assert {r.name for r in roles.values() if r.chat == "actions"} == {"pm", "coach", "quant"}
 
     def chat_typo(r):
         r["chief"]["chat"] = "write"
@@ -382,6 +382,7 @@ def test_workspaces_are_channel_placeholders_and_bad_files_are_refused(tmp_path:
         "CHANNEL_ANALYST",
         "CHANNEL_COACH",
         "CHANNEL_PRODUCT",
+        "CHANNEL_QUANT",
     }
 
     def literal(r):

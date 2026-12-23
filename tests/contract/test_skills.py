@@ -28,6 +28,10 @@ EXPECTED_SKILLS = [
     "staff-review",
     "product-discovery",
     "pot-preopen",
+    "strategy-intake",
+    "strategy-spec",
+    "strategy-research",
+    "strategy-report",
 ]
 # Skills a role follows in conversation (spec 0011: roles.yaml chat_skills) — never an alt-agi run, never in
 # EXPECTED_SKILLS / AGENT_SKILLS; the skill contract tests below run over both lists.

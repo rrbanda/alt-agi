@@ -54,6 +54,7 @@ from alt_agi.config import settings
 from alt_agi.market_calendar import is_trading_day, previous_trading_day
 from alt_agi.services.agent_runs import (
     CHAT_SKILL,
+    CHAT_SKILLS,
     CHAT_TRIGGER,
     COPILOT_SKILLS,
     ActiveRun,
@@ -91,9 +92,9 @@ class NotSchedulable(AgentToolRefused):
 class ChatSkillOnly(AgentToolRefused):
     def __init__(self, principal: str, skill: str) -> None:
         super().__init__(
-            f"begin_run: chat principal {principal!r} may begin only {CHAT_SKILL!r} (got {skill!r})"
+            f"begin_run: chat principal {principal!r} may begin only {sorted(CHAT_SKILLS)} (got {skill!r})"
             if is_chat_principal(principal)
-            else f"begin_run: {CHAT_SKILL!r} is begun only from chat (an ALT_AGI_AGENT_CHAT_PRINCIPALS principal)"
+            else f"begin_run: {skill!r} is begun only from chat (an ALT_AGI_AGENT_CHAT_PRINCIPALS principal)"
         )
 
 
@@ -185,7 +186,7 @@ def _repo() -> AgentRunRepo:
 
 
 def schedulable_skills() -> frozenset[str]:
-    return frozenset(AGENT_SKILLS - COPILOT_SKILLS - {CHAT_SKILL})
+    return frozenset(AGENT_SKILLS - COPILOT_SKILLS - CHAT_SKILLS)
 
 
 def _skill_sha256(skill: str) -> str:
@@ -247,7 +248,11 @@ def _first_session_of_month(day: str) -> bool:
 
 
 async def _profile_allows(strategy_id: str, skill: str) -> None:
+    from alt_agi.agent_tier.lab_runs import LAB_SKILLS  # noqa: PLC0415
     from alt_agi.services.profiles import ProfileSkillRefused, require_skill  # noqa: PLC0415
+
+    if skill in LAB_SKILLS:  # Strategy Lab runs (spec 0017) are about a lab idea, never a strategy profile
+        return
 
     try:
         await require_skill(strategy_id, skill)
@@ -281,10 +286,10 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     if chief:
         return await _begin_office_run(principal, req)
     chat = is_chat_principal(principal)
-    if chat != (skill == CHAT_SKILL):
+    if chat != (skill in CHAT_SKILLS):
         raise ChatSkillOnly(principal, skill)
     if chat:
-        return await _begin_chat_run(principal, session_date, label, strategy_id)
+        return await _begin_chat_run(principal, session_date, label, strategy_id, skill)
     st = agent_tier_state()
     if skill not in schedulable_skills():
         raise NotSchedulable(skill, schedulable_skills())
@@ -318,9 +323,12 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     return {"run_id": run_id, "skill": skill, **args, "skill_sha256": sha}
 
 
-async def _chat_args(principal: str, day: str, strategy_id: str | None) -> dict[str, Any]:
-    """ALT-ORB-01 by default; a person's own advisory pot (its environment) when named."""
+async def _chat_args(principal: str, day: str, strategy_id: str | None, skill: str = CHAT_SKILL) -> dict[str, Any]:
+    """ALT-ORB-01 by default; a person's own advisory pot (its environment) when named. A Strategy Lab
+    chat run (spec 0017) is about a lab idea, never a pot: the default scope, no profile check."""
     args = normalize_args(CHAT_SKILL, scheduled_args(CHAT_SKILL, day), day)
+    if skill != CHAT_SKILL:
+        return args
     if not strategy_id or strategy_id == args["strategy_id"]:
         await _profile_allows(str(args["strategy_id"]), CHAT_SKILL)
         return args
@@ -335,29 +343,33 @@ async def _chat_args(principal: str, day: str, strategy_id: str | None) -> dict[
 
 
 async def _begin_chat_run(
-    principal: str, session_date: str | None, label: str | None, strategy_id: str | None = None
+    principal: str,
+    session_date: str | None,
+    label: str | None,
+    strategy_id: str | None = None,
+    skill: str = CHAT_SKILL,
 ) -> dict[str, Any]:
-    """A chat-action run in the chat slot: any day, no dedupe (each is one approved action)."""
+    """A chat run in the chat slot (chat-action or a lab chat skill): any day, no dedupe."""
     st = agent_tier_state()
     day = session_date or datetime.now(_ET).date().isoformat()
-    sha = _skill_sha256(CHAT_SKILL)
-    args = await _chat_args(principal, day, strategy_id)
+    sha = _skill_sha256(skill)
+    args = await _chat_args(principal, day, strategy_id, skill)
     async with st.lock:
         if st.chat is not None:
             raise RunBusy(st.chat)
         run_id = f"agr_{uuid.uuid4().hex}"
         repo = _repo()
         await repo.create(
-            run_id=run_id, skill=CHAT_SKILL, trigger=CHAT_TRIGGER, args=args, session_date=day, requested_by=principal
+            run_id=run_id, skill=skill, trigger=CHAT_TRIGGER, args=args, session_date=day, requested_by=principal
         )
         await repo.update(
             run_id,
             status="running",
             runtime={"initiated_by": "hermes-chat", "label": (label or "")[:200], "skill_sha256": sha},
         )
-        st.chat = ActiveRun(run_id, CHAT_SKILL, "agent:hermes", day, str(args["strategy_id"]), str(args["environment"]))
-    logger.info("agent_tier: chat run %s started session=%s by=%s", run_id, day, principal)
-    return {"run_id": run_id, "skill": CHAT_SKILL, **args, "skill_sha256": sha}
+        st.chat = ActiveRun(run_id, skill, "agent:hermes", day, str(args["strategy_id"]), str(args["environment"]))
+    logger.info("agent_tier: chat run %s (%s) started session=%s by=%s", run_id, skill, day, principal)
+    return {"run_id": run_id, "skill": skill, **args, "skill_sha256": sha}
 
 
 def _office_environment(principal: str) -> str:

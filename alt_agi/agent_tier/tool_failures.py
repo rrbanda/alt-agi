@@ -32,6 +32,15 @@ MAX_MESSAGE_CHARS = 1000
 # Metric label values (bounded cardinality: an unknown tool name is counted as "other").
 _KNOWN_TOOL_LABELS = frozenset(
     {
+        "get_lab_knowledge",
+        "list_lab_ideas",
+        "get_lab_idea",
+        "list_lab_pending_reports",
+        "lab_save_idea",
+        "lab_refine_idea",
+        "lab_publish_research",
+        "lab_submit_spec",
+        "lab_report",
         "get_session_summary",
         "list_intelligence",
         "get_intelligence",
