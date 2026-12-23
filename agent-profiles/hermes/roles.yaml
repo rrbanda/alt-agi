@@ -140,6 +140,7 @@ roles:
     mattermost:
       allowed_channels: ["${CHANNEL_PM}"]
       require_mention: "true"
+      free_response_channels: ["${CHANNEL_PM}"]  # answers the owner in #trading without a mention (spec 0014)
     schedule:
       - {job: altagi-session-debrief, deadline: "16:40"}
       - {job: altagi-pipeline-audit, deadline: "17:28"}
@@ -270,6 +271,7 @@ roles:
     mattermost:
       allowed_channels: ["${CHANNEL_PRODUCT}"]
       require_mention: "true"
+      free_response_channels: ["${CHANNEL_PRODUCT}"]  # answers in #product without a mention (spec 0014)
     schedule:
       # Mondays 12:00 ET (retries 13:00 and 14:00 for a busy main slot); a holiday Monday owes nothing
       - {job: altagi-product-discovery, deadline: "15:00"}

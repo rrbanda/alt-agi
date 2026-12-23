@@ -426,3 +426,18 @@ def test_every_role_profile_needs_the_gateway_api_key(tmp_path: Path):
                          if line.startswith("#"))  # fmt: skip
         assert "API_SERVER_KEY" in header and "Hermes reads itself" in header, name
         assert "${API_SERVER_KEY}" not in (tmp_path / name / "config.yaml").read_text(), name
+
+
+def test_pm_and_product_answer_in_their_own_channel_without_a_mention():
+    """Spec 0014: pm (#trading) and product (#product) answer without a mention in their own channel only;
+    require_mention stays on and allowed_channels is unchanged; chief, analyst and coach get no free channel."""
+    roles = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS, jobs=_jobs())
+    base = office.base_profile(office.load_document())
+    for name in ("pm", "product"):
+        block = office.render_profile(roles[name], base)["mattermost"]
+        own = f"${{CHANNEL_{name.upper()}}}"
+        assert block["free_response_channels"] == [own], name
+        assert block["require_mention"] == "true" and block["allowed_channels"] == [own], name
+    for name in ("chief", "analyst", "coach"):
+        block = office.render_profile(roles[name], base).get("mattermost") or {}
+        assert "free_response_channels" not in block, name

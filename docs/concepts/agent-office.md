@@ -13,10 +13,10 @@ The design of record is spec 0001 (owner-approved).
 | Channel | Kind | Owner and bot | alt-agi principal | Chat | State |
 |---|---|---|---|---|---|
 | `#decisions` | notifying | `@chief` (bot `chief`); cards from alt-infra's bridge and actuator | `chief` (read; its own office run slot, spec 0009); chat `chief-chat` | read: answers from records, no run, no write (spec 0011, `chief-desk`); allowed users = owner | live (I1, 2026-12-22); chief jobs with role mode |
-| `#trading` | channel | `@pm` (bot `pm`, role profile `pm`); `@pm-alerts` (bot `pm-alerts`, the default profile, delivery-only: event-only jobs such as alert-investigation, answers nobody) | `hermes`; chat `hermes-chat` | `@pm`: actions, writes approved in the thread (approvers = owner, mention required); `@pm-alerts`: none | live (I1, 2026-12-22) |
+| `#trading` | channel | `@pm` (bot `pm`, role profile `pm`); `@pm-alerts` (bot `pm-alerts`, the default profile, delivery-only: event-only jobs such as alert-investigation, answers nobody) | `hermes`; chat `hermes-chat` | `@pm`: actions, writes approved in the thread (approvers = owner); no mention needed in #trading (free-response channel, spec 0014); `@pm-alerts`: none | live (I1, 2026-12-22) |
 | `#research` | channel | `@analyst` (bot `analyst`) | `hermes-public` (public data only) | none, post only (allowed users unset) | live (I1); jobs with role mode |
 | `#pot-<label>` | private, one per pot | `@coach` (bot `coach`) | `hermes`; chat `hermes-chat` | actions plus journal | I3 live (office-sync creates the channel and records it, spec 0008); pot reviews post to `#trading` until role mode |
-| `#product` | channel | `@product` (bot `product`) | `hermes`; chat `product-chat` | read: signals and proposals from records, records nothing (spec 0011) | live (I1); jobs with role mode |
+| `#product` | channel | `@product` (bot `product`) | `hermes`; chat `product-chat` | read: signals and proposals from records, records nothing (spec 0011); no mention needed in #product (spec 0014) | live (I1); jobs with role mode |
 | `#ops`, `#ops-critical` | channel / notifying | `@sre` (HolmesGPT) | `holmesgpt` (confined; spec 0003; /mcp per spec 0009) | HolmesGPT's own | live (REST facts; MCP after alt-infra's live compatibility test) |
 | `#engineering` | channel | `@engineer` (Pi) status, mirrored by alt-infra | none | none | live: incident handoffs; PR mirror planned (I5) |
 | `#deploys` | feed | alt-infra's release reconciler | none | none | live |
