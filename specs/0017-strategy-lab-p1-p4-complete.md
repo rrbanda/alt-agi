@@ -1,7 +1,7 @@
 ---
 id: "0017"
 title: "Strategy Lab P1-P4, complete (supersedes 0015 and 0016)"
-status: draft
+status: approved
 areas:
   - alt_agi/contracts/lab.py
   - alt_agi/contracts/strategy_spec.py
