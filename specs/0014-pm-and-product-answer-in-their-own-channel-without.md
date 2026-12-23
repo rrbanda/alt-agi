@@ -1,7 +1,7 @@
 ---
 id: "0014"
 title: "pm and product answer in their own channel without a mention"
-status: approved
+status: shipped
 areas:
   - agent-profiles/hermes/roles.yaml
 contracts:
