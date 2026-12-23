@@ -1,7 +1,7 @@
 ---
 id: "0015"
 title: "Strategy Lab P1: ask in lab, get researched honest feedback"
-status: draft
+status: approved
 areas:
   - alt_agi/contracts/lab.py
   - alt_agi/services/lab.py
