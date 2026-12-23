@@ -95,6 +95,10 @@ CHAT_ONLY_TOOLS = frozenset(
         "record_note",
         "confirm_rules",
         "undo_change",
+        # Strategy Lab (spec 0017): @quant's intake records (journal) and the owner-approved spec
+        "lab_save_idea",
+        "lab_refine_idea",
+        "lab_submit_spec",
     }
 )
 

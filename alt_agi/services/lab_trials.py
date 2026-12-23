@@ -76,12 +76,22 @@ async def claim(principal: Any) -> dict[str, Any] | None:
     if t["step"] == "development" and idea and idea["state"] == IdeaState.BUILDING.value:
         await lab.move(s["idea_id"], IdeaState.BUILDING, IdeaState.TESTING)
     doc = s["spec"]
-    return {"trial_id": t["trial_id"], "lease_id": lease, "attempt": t["attempts"], "step": t["step"],
-            "spec_id": s["spec_id"], "idea_id": s["idea_id"], "spec_digest": s["digest"],
-            "commit": s["commit_sha"], "pr_url": s["pr_url"], "package": doc["package"],
-            "strategy_id": doc["strategy_id"], "template": doc["pass_rule"]["template"],
-            "pass_overrides": doc["pass_rule"].get("overrides", {}),
-            "global_trials": await lab.global_trials()}
+    return {
+        "trial_id": t["trial_id"],
+        "lease_id": lease,
+        "attempt": t["attempts"],
+        "step": t["step"],
+        "spec_id": s["spec_id"],
+        "idea_id": s["idea_id"],
+        "spec_digest": s["digest"],
+        "commit": s["commit_sha"],
+        "pr_url": s["pr_url"],
+        "package": doc["package"],
+        "strategy_id": doc["strategy_id"],
+        "template": doc["pass_rule"]["template"],
+        "pass_overrides": doc["pass_rule"].get("overrides", {}),
+        "global_trials": await lab.global_trials(),
+    }
 
 
 def verdict(result: dict[str, Any]) -> tuple[bool | None, str]:

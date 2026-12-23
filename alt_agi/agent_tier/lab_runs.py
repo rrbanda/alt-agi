@@ -47,8 +47,13 @@ async def _cited_empty(run_id: str, evidence_ids: list[str], tool: str, args: di
 
 
 async def no_lab_research_no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:
-    return await _cited_empty(run_id, evidence_ids, "list_lab_ideas", {"state": "RESEARCHING"},
-                              "no idea waiting for research (state=RESEARCHING, count 0)")
+    return await _cited_empty(
+        run_id,
+        evidence_ids,
+        "list_lab_ideas",
+        {"state": "RESEARCHING"},
+        "no idea waiting for research (state=RESEARCHING, count 0)",
+    )
 
 
 async def no_lab_reports_no_op_problems(run_id: str, evidence_ids: list[str]) -> list[str]:

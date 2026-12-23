@@ -46,7 +46,16 @@
     "record_decision",
     "record_note",
     "confirm_rules",
-    "undo_change"
+    "undo_change",
+    "get_lab_knowledge",
+    "list_lab_ideas",
+    "get_lab_idea",
+    "list_lab_pending_reports",
+    "lab_save_idea",
+    "lab_refine_idea",
+    "lab_publish_research",
+    "lab_submit_spec",
+    "lab_report"
   ],
   "tools": [
     {
@@ -2473,6 +2482,41 @@
     },
     {
       "annotations": null,
+      "description": "One Strategy Lab idea: its intake, state, research report, approved spec and trials.",
+      "input_schema": {
+        "properties": {
+          "idea_id": {
+            "description": "A lab idea id (idea_<hex>)",
+            "pattern": "^idea_[0-9a-f]{8,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idea_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_lab_idea",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "The Strategy Lab knowledge catalog (read-only, published by the alt-backend runner from alt-data): findings with their do_not_retry lists, datasets and windows, the cost model trials charge (cost_model.charged_by_trials, bps per side), the pass templates, the global trial count and the SDK building blocks and v1 limits. Cite its `version` in research; take every cost number from it.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_lab_knowledge",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "Read-only, deterministic AI lever registry: every way alt-agi changes an ALT-ORB-01 entry (doubtful sizing, regime sizing, predicted-return scaling, model haircut, eligibility exclusion; plus the strategy's own rule levers for reference), each with its hard bound, observed mode (active | off) and value verdict COLLECTING | HELPS | HURTS | NO_DETECTABLE_EFFECT | NOT_MEASURABLE from the recorded per-lever size changes joined to realized trades (lever_effect = P&L with minus without that lever step). include_trades=true adds per-trade rows.",
       "input_schema": {
         "properties": {
@@ -3012,6 +3056,929 @@
     },
     {
       "annotations": null,
+      "description": "Publish the research report on a RESEARCHING idea (strategy-research run only): the matching findings with their do_not_retry entries quoted exactly, the cost check from the published cost model (annual_cost_pct = turnover_per_year x cost_bps_per_side / 100), data availability, published evidence with sources and a verdict promising | doubtful | already_failed | infeasible with reasons. Cite the current knowledge version.",
+      "input_schema": {
+        "$defs": {
+          "CostCheck": {
+            "additionalProperties": false,
+            "description": "Turnover x the published cost model (``cost_model.charged_by_trials``) against the gross edge.",
+            "properties": {
+              "annual_cost_pct": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "number"
+              },
+              "cost_bps_per_side": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "number"
+              },
+              "expected_gross_edge_pct": {
+                "anyOf": [
+                  {
+                    "maximum": 1000,
+                    "minimum": -100,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "knowledge_version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "note": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "turnover_per_year": {
+                "maximum": 500,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "knowledge_version",
+              "turnover_per_year",
+              "cost_bps_per_side",
+              "annual_cost_pct",
+              "note"
+            ],
+            "title": "CostCheck",
+            "type": "object"
+          },
+          "EvidenceSource": {
+            "additionalProperties": false,
+            "properties": {
+              "shows": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "title": {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "title",
+              "shows"
+            ],
+            "title": "EvidenceSource",
+            "type": "object"
+          },
+          "FindingMatch": {
+            "additionalProperties": false,
+            "properties": {
+              "do_not_retry": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "finding_id": {
+                "pattern": "^F-\\d{4}$",
+                "type": "string"
+              },
+              "why": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "finding_id",
+              "why"
+            ],
+            "title": "FindingMatch",
+            "type": "object"
+          },
+          "LabResearchReport": {
+            "additionalProperties": false,
+            "description": "``strategy-research`` (@analyst, public principal): five findings and a verdict, each cited.",
+            "properties": {
+              "cost": {
+                "$ref": "#/$defs/CostCheck"
+              },
+              "data": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "idea_id": {
+                "pattern": "^idea_[0-9a-f]{8,32}$",
+                "type": "string"
+              },
+              "knowledge_version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "published_evidence": {
+                "items": {
+                  "$ref": "#/$defs/EvidenceSource"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "reasons": {
+                "items": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              "record_matches": {
+                "items": {
+                  "$ref": "#/$defs/FindingMatch"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "verdict": {
+                "enum": [
+                  "promising",
+                  "doubtful",
+                  "already_failed",
+                  "infeasible"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "idea_id",
+              "knowledge_version",
+              "cost",
+              "data",
+              "verdict",
+              "reasons"
+            ],
+            "title": "LabResearchReport",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "report": {
+            "$ref": "#/$defs/LabResearchReport"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "type": "object"
+      },
+      "name": "lab_publish_research",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "The owner refined an idea after feedback: replace its intake and send it back to research (strategy-intake run only).",
+      "input_schema": {
+        "$defs": {
+          "LabIdea": {
+            "additionalProperties": false,
+            "description": "What ``strategy-intake`` makes precise from the thread (the owner's words, never invented).",
+            "properties": {
+              "cadence": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "entries": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "exits": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "goal": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "open_questions": {
+                "items": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "owner_words": {
+                "description": "The owner's idea, quoted",
+                "maxLength": 4000,
+                "minLength": 3,
+                "type": "string"
+              },
+              "risk": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "thread_ref": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Mattermost root post id"
+              },
+              "title": {
+                "maxLength": 200,
+                "minLength": 3,
+                "type": "string"
+              },
+              "universe": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "owner_words",
+              "universe",
+              "cadence",
+              "entries",
+              "exits",
+              "risk",
+              "goal"
+            ],
+            "title": "LabIdea",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "idea": {
+            "$ref": "#/$defs/LabIdea"
+          },
+          "idea_id": {
+            "description": "A lab idea id (idea_<hex>)",
+            "pattern": "^idea_[0-9a-f]{8,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idea",
+          "idea_id"
+        ],
+        "type": "object"
+      },
+      "name": "lab_refine_idea",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Record that you posted this idea's current state in #lab (strategy-report run only).",
+      "input_schema": {
+        "properties": {
+          "idea_id": {
+            "description": "A lab idea id (idea_<hex>)",
+            "pattern": "^idea_[0-9a-f]{8,32}$",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "DRAFT",
+              "RESEARCHING",
+              "FEEDBACK",
+              "SPEC_READY",
+              "APPROVED",
+              "BUILDING",
+              "TESTING",
+              "PASSED",
+              "FAILED"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 3000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "idea_id"
+        ],
+        "type": "object"
+      },
+      "name": "lab_report",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Save the owner's idea from this #lab thread as a precise LabIdea (universe, cadence, entries, exits, risk, goal; owner_words quoted, never invented) and send it to research. Only inside this chat's strategy-intake run. Ask until every field is the owner's answer.",
+      "input_schema": {
+        "$defs": {
+          "LabIdea": {
+            "additionalProperties": false,
+            "description": "What ``strategy-intake`` makes precise from the thread (the owner's words, never invented).",
+            "properties": {
+              "cadence": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "entries": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "exits": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "goal": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "open_questions": {
+                "items": {
+                  "maxLength": 1000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "owner_words": {
+                "description": "The owner's idea, quoted",
+                "maxLength": 4000,
+                "minLength": 3,
+                "type": "string"
+              },
+              "risk": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "thread_ref": {
+                "anyOf": [
+                  {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Mattermost root post id"
+              },
+              "title": {
+                "maxLength": 200,
+                "minLength": 3,
+                "type": "string"
+              },
+              "universe": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "owner_words",
+              "universe",
+              "cadence",
+              "entries",
+              "exits",
+              "risk",
+              "goal"
+            ],
+            "title": "LabIdea",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "idea": {
+            "$ref": "#/$defs/LabIdea"
+          }
+        },
+        "required": [
+          "idea"
+        ],
+        "type": "object"
+      },
+      "name": "lab_save_idea",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Submit the idea's StrategySpec for the owner's approval (strategy-spec run only). This call is shown to the owner in the thread and runs only if they approve it; once it runs the spec is approved, frozen and counted as a trial, and codegen starts. Pass rule: template beat-cash-v1, overrides may only tighten. At least two test vectors.",
+      "input_schema": {
+        "$defs": {
+          "Expect": {
+            "additionalProperties": false,
+            "properties": {
+              "enter": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "exit": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "no_decision": {
+                "anyOf": [
+                  {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "rebalance": {
+                "anyOf": [
+                  {
+                    "additionalProperties": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "title": "Expect",
+            "type": "object"
+          },
+          "Overrides": {
+            "additionalProperties": false,
+            "properties": {
+              "beat_equal_risk_blend": {
+                "anyOf": [
+                  {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "cagr_margin_vs_bil": {
+                "anyOf": [
+                  {
+                    "minimum": 0.03,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "holdout_years_above_bil": {
+                "anyOf": [
+                  {
+                    "maximum": 3,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "max_drawdown": {
+                "anyOf": [
+                  {
+                    "maximum": 0,
+                    "minimum": -0.15,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "max_turnover": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 10,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "min_deflated_sharpe": {
+                "anyOf": [
+                  {
+                    "maximum": 1,
+                    "minimum": 0.95,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "must_survive_stress": {
+                "anyOf": [
+                  {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "PassRule": {
+            "additionalProperties": false,
+            "properties": {
+              "overrides": {
+                "$ref": "#/$defs/Overrides"
+              },
+              "template": {
+                "const": "beat-cash-v1",
+                "type": "string"
+              }
+            },
+            "required": [
+              "template"
+            ],
+            "title": "PassRule",
+            "type": "object"
+          },
+          "Rules": {
+            "additionalProperties": false,
+            "properties": {
+              "building_blocks": {
+                "items": {
+                  "pattern": "^app\\.strategy_sdk\\.[a-z_]+\\.[a-z_]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "entries": {
+                "items": {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exits": {
+                "items": {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "review": {
+                "anyOf": [
+                  {
+                    "maxLength": 300,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "risk": {
+                "anyOf": [
+                  {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "signals": {
+                "items": {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "sizing": {
+                "maxLength": 500,
+                "type": "string"
+              }
+            },
+            "required": [
+              "signals",
+              "entries",
+              "exits",
+              "sizing"
+            ],
+            "title": "Rules",
+            "type": "object"
+          },
+          "Source": {
+            "additionalProperties": false,
+            "properties": {
+              "idea_id": {
+                "type": "string"
+              },
+              "preregistration": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "research_report_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "idea_id"
+            ],
+            "title": "Source",
+            "type": "object"
+          },
+          "StrategySpec": {
+            "additionalProperties": false,
+            "properties": {
+              "cadence": {
+                "const": "daily",
+                "type": "string"
+              },
+              "hypothesis": {
+                "maxLength": 2000,
+                "minLength": 20,
+                "type": "string"
+              },
+              "package": {
+                "pattern": "^[a-z][a-z0-9_]{2,48}$",
+                "type": "string"
+              },
+              "params": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "maxProperties": 30,
+                "type": "object"
+              },
+              "pass_rule": {
+                "$ref": "#/$defs/PassRule"
+              },
+              "rules": {
+                "$ref": "#/$defs/Rules"
+              },
+              "schema": {
+                "const": "altoguarda.strategy-spec.v1",
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/$defs/Source"
+              },
+              "strategy_id": {
+                "pattern": "^[a-z][a-z0-9-]{2,48}$",
+                "type": "string"
+              },
+              "test_vectors": {
+                "items": {
+                  "$ref": "#/$defs/TestVector"
+                },
+                "maxItems": 30,
+                "minItems": 2,
+                "type": "array"
+              },
+              "universe": {
+                "$ref": "#/$defs/Universe"
+              },
+              "version": {
+                "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "schema",
+              "strategy_id",
+              "package",
+              "version",
+              "hypothesis",
+              "cadence",
+              "universe",
+              "rules",
+              "pass_rule",
+              "test_vectors",
+              "source"
+            ],
+            "title": "StrategySpec",
+            "type": "object"
+          },
+          "TestVector": {
+            "additionalProperties": false,
+            "properties": {
+              "cash": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "day": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "expect": {
+                "$ref": "#/$defs/Expect"
+              },
+              "instruments": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "name": {
+                "maxLength": 200,
+                "type": "string"
+              },
+              "stocks": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            },
+            "required": [
+              "name",
+              "day",
+              "expect"
+            ],
+            "title": "TestVector",
+            "type": "object"
+          },
+          "Universe": {
+            "additionalProperties": false,
+            "properties": {
+              "instruments": {
+                "items": {
+                  "pattern": "^[A-Z][A-Z.]{0,9}$",
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "kind": {
+                "enum": [
+                  "instruments",
+                  "stocks"
+                ],
+                "type": "string"
+              },
+              "stock_filters": {
+                "anyOf": [
+                  {
+                    "maxLength": 1000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "title": "Universe",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "spec": {
+            "$ref": "#/$defs/StrategySpec"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "type": "object"
+      },
+      "name": "lab_submit_spec",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
       "description": "List experiments, newest first (summaries: id, hypothesis, lifecycle status, overrides, verdict, replication_verdict, per-corner verdicts, provisional, forward_verdict) plus the queue state (queue.active / max_queued / full). Filter with status (any of QUEUED, RUNNING, EVALUATED, PROMOTABLE, NOT_REPLICATED, ...). get_experiment(id) for the full spec, plan and results.",
       "input_schema": {
         "properties": {
@@ -3145,6 +4112,61 @@
         "type": "object"
       },
       "name": "list_intelligence",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Strategy Lab ideas, oldest update first, optionally of one state (read-only).",
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DRAFT",
+                  "RESEARCHING",
+                  "FEEDBACK",
+                  "SPEC_READY",
+                  "APPROVED",
+                  "BUILDING",
+                  "TESTING",
+                  "PASSED",
+                  "FAILED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_lab_ideas",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": null,
+      "description": "Ideas whose current state @quant has not reported in #lab yet (read-only).",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_lab_pending_reports",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

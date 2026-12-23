@@ -33,8 +33,9 @@ async def get_knowledge(_auth=Depends(require_token)) -> dict:
 
 
 @router.get("/ideas")
-async def list_ideas(state: str | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200),
-                     _auth=Depends(require_token)) -> dict:
+async def list_ideas(
+    state: str | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_token)
+) -> dict:
     return await lab.list_ideas(state, limit)
 
 

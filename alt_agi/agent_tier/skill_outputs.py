@@ -181,8 +181,9 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     # posted in #lab, or none due).
     "strategy-intake": SkillSpec(kinds=(), typed=("LabIdea",)),
     "strategy-spec": SkillSpec(kinds=(), typed=("StrategySpec",)),
-    "strategy-research": SkillSpec(kinds=(), typed=("LabResearchReport",), scope="public",
-                                   no_op_rule="no_lab_research_waiting"),
+    "strategy-research": SkillSpec(
+        kinds=(), typed=("LabResearchReport",), scope="public", no_op_rule="no_lab_research_waiting"
+    ),
     "strategy-report": SkillSpec(kinds=(), typed=("StrategyReport",), no_op_rule="no_lab_reports_due"),
 }
 

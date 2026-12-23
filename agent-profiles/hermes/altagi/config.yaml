@@ -126,6 +126,10 @@ mcp_servers:
         - list_product_proposals
         - get_briefing
         - get_role_scorecards
+        - get_lab_knowledge
+        - list_lab_ideas
+        - get_lab_idea
+        - list_lab_pending_reports
       resources: false
       prompts: false
   altagi_write:
@@ -146,6 +150,8 @@ mcp_servers:
         - report_capability_gap
         - begin_run
         - end_run
+        - lab_publish_research
+        - lab_report
       resources: false
       prompts: false
   # CHAT (Mattermost platform only): the same /mcp endpoint with the chat principal's own
@@ -190,6 +196,10 @@ mcp_servers:
         - list_product_proposals
         - get_briefing
         - get_role_scorecards
+        - get_lab_knowledge
+        - list_lab_ideas
+        - get_lab_idea
+        - list_lab_pending_reports
         - begin_run
         - end_run
       resources: false
@@ -213,6 +223,7 @@ mcp_servers:
         - change_profile
         - change_holdings
         - change_idea
+        - lab_submit_spec  # the owner's approval pre-registers a Strategy Lab spec (spec 0017)
       resources: false
       prompts: false
   # altagi_chat_journal — the implicit tier: journal entries (what the person already did or
@@ -230,6 +241,8 @@ mcp_servers:
         - record_note
         - confirm_rules
         - undo_change
+        - lab_save_idea  # Strategy Lab intake records (spec 0017)
+        - lab_refine_idea
         # a capability-gap note changes nothing: no approval prompt (needs the chat-action run)
         - report_capability_gap
       resources: false

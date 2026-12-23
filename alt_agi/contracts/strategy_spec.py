@@ -28,6 +28,9 @@ TEMPLATE_FLOORS: dict[str, dict[str, float]] = {
 }
 
 _Number = float
+MAX_CLOSES = 2000
+GENERATOR_ARGS = 3
+MAX_THEN = 500
 Series = list[_Number] | dict[str, Any]
 
 
@@ -37,17 +40,17 @@ class _Strict(BaseModel):
 
 class Universe(_Strict):
     kind: Literal["instruments", "stocks"]
-    instruments: list[Annotated[str, Field(pattern=r"^[A-Z][A-Z.]{0,9}$")]] = Field(
-        default_factory=list, max_length=20
-    )
+    instruments: list[Annotated[str, Field(pattern=r"^[A-Z][A-Z.]{0,9}$")]] = Field(default_factory=list, max_length=20)
     stock_filters: str | None = Field(default=None, max_length=1000)
 
     @model_validator(mode="after")
     def _shape(self) -> Universe:
         if len(set(self.instruments)) != len(self.instruments):
-            raise ValueError("universe.instruments must be unique")
+            msg = "universe.instruments must be unique"
+            raise ValueError(msg)
         if self.kind == "instruments" and not self.instruments:
-            raise ValueError("an instruments universe names at least one instrument")
+            msg = "an instruments universe names at least one instrument"
+            raise ValueError(msg)
         return self
 
 
@@ -90,13 +93,14 @@ class Expect(_Strict):
     @model_validator(mode="after")
     def _some(self) -> Expect:
         if all(v is None for v in (self.rebalance, self.enter, self.exit, self.no_decision)):
-            raise ValueError("expect needs at least one of rebalance, enter, exit, no_decision")
+            msg = "expect needs at least one of rebalance, enter, exit, no_decision"
+            raise ValueError(msg)
         return self
 
 
 def _series_ok(value: Any) -> bool:
     if isinstance(value, list):
-        return 1 <= len(value) <= 2000 and all(isinstance(x, int | float) for x in value)
+        return 1 <= len(value) <= MAX_CLOSES and all(isinstance(x, int | float) for x in value)
     if not isinstance(value, dict) or set(value) - {"linear", "geometric", "then"}:
         return False
     gens = [k for k in ("linear", "geometric") if k in value]
@@ -106,10 +110,10 @@ def _series_ok(value: Any) -> bool:
     then = value.get("then", [])
     return (
         isinstance(gen, list)
-        and len(gen) == 3
+        and len(gen) == GENERATOR_ARGS
         and all(isinstance(x, int | float) for x in gen)
         and isinstance(then, list)
-        and len(then) <= 500
+        and len(then) <= MAX_THEN
     )
 
 
@@ -127,7 +131,8 @@ class TestVector(_Strict):
     def _series(self) -> TestVector:
         for sym, s in {**self.instruments, **self.stocks}.items():
             if not _series_ok(s):
-                raise ValueError(f"vector {self.name!r}: series for {sym} must be closes or a linear/geometric generator")
+                msg = f"vector {self.name!r}: series for {sym} must be closes or a linear/geometric generator"
+                raise ValueError(msg)
         return self
 
 
@@ -156,12 +161,13 @@ class StrategySpec(_Strict):
     @model_validator(mode="after")
     def _package(self) -> StrategySpec:
         if self.package in RESERVED_PACKAGES:
-            raise ValueError(f"package {self.package!r} is reserved")
+            msg = f"package {self.package!r} is reserved"
+            raise ValueError(msg)
         return self
 
     def document(self) -> dict[str, Any]:
         """The JSON document alt-backend validates (``schema`` key, no unset optionals)."""
-        return self.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True, exclude_none=True)
 
     def digest(self) -> str:
         return hashlib.sha256(json.dumps(self.document(), sort_keys=True).encode()).hexdigest()[:16]

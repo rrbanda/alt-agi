@@ -11,13 +11,13 @@ open alt-backend PR a person merges.
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class IdeaState(str, Enum):
+class IdeaState(StrEnum):
     DRAFT = "DRAFT"
     RESEARCHING = "RESEARCHING"
     FEEDBACK = "FEEDBACK"
@@ -80,7 +80,7 @@ class FindingMatch(_Strict):
 
 
 class CostCheck(_Strict):
-    """Turnover × the published cost model (``cost_model.charged_by_trials``) against the gross edge."""
+    """Turnover x the published cost model (``cost_model.charged_by_trials``) against the gross edge."""
 
     knowledge_version: str = Field(min_length=1, max_length=64)
     turnover_per_year: float = Field(ge=0, le=500)

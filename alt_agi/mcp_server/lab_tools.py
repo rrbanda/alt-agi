@@ -25,8 +25,9 @@ from alt_agi.contracts.strategy_spec import StrategySpec
 from alt_agi.mcp_server.core import _call, _compact_result, _record, _refusals_as_tool_errors, mcp
 
 IDEA_ID = Field(pattern=r"^idea_[0-9a-f]{8,32}$", description="A lab idea id (idea_<hex>)")
-StateName = Literal["DRAFT", "RESEARCHING", "FEEDBACK", "SPEC_READY", "APPROVED", "BUILDING", "TESTING",
-                    "PASSED", "FAILED"]
+StateName = Literal[
+    "DRAFT", "RESEARCHING", "FEEDBACK", "SPEC_READY", "APPROVED", "BUILDING", "TESTING", "PASSED", "FAILED"
+]
 
 
 @mcp.tool(
@@ -40,31 +41,55 @@ StateName = Literal["DRAFT", "RESEARCHING", "FEEDBACK", "SPEC_READY", "APPROVED"
 @_compact_result
 async def get_lab_knowledge(ctx: Context) -> dict[str, Any]:
     data = await _call(ctx, "GET", "/v1/lab/knowledge")
-    return await _record(ctx, data, ReadEvidence(
-        "get_lab_knowledge", {}, source="alt-agi:lab-knowledge",
-        source_reference=query_ref("lab/knowledge", {}),
-        derived_from=[str(data.get("version"))] if data.get("version") else []))
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_lab_knowledge",
+            {},
+            source="alt-agi:lab-knowledge",
+            source_reference=query_ref("lab/knowledge", {}),
+            derived_from=[str(data.get("version"))] if data.get("version") else [],
+        ),
+    )
 
 
 @mcp.tool(description="Strategy Lab ideas, oldest update first, optionally of one state (read-only).")
 @_compact_result
-async def list_lab_ideas(ctx: Context, state: StateName | None = None,
-                         limit: int = Field(default=20, ge=1, le=100)) -> dict[str, Any]:
+async def list_lab_ideas(
+    ctx: Context, state: StateName | None = None, limit: int = Field(default=20, ge=1, le=100)
+) -> dict[str, Any]:
     params = {"state": state, "limit": str(limit)}
     data = await _call(ctx, "GET", "/v1/lab/ideas", params=params)
     ideas = data.get("ideas") or []
-    return await _record(ctx, {"ideas": ideas, "count": len(ideas)}, ReadEvidence(
-        "list_lab_ideas", {"state": state, "limit": limit}, source="alt-agi:lab-ideas",
-        source_reference=query_ref("lab/ideas", params), derived_from=[i["idea_id"] for i in ideas]))
+    return await _record(
+        ctx,
+        {"ideas": ideas, "count": len(ideas)},
+        ReadEvidence(
+            "list_lab_ideas",
+            {"state": state, "limit": limit},
+            source="alt-agi:lab-ideas",
+            source_reference=query_ref("lab/ideas", params),
+            derived_from=[i["idea_id"] for i in ideas],
+        ),
+    )
 
 
 @mcp.tool(description="One Strategy Lab idea: its intake, state, research report, approved spec and trials.")
 @_compact_result
 async def get_lab_idea(ctx: Context, idea_id: str = IDEA_ID) -> dict[str, Any]:
     data = await _call(ctx, "GET", f"/v1/lab/ideas/{idea_id}")
-    return await _record(ctx, data, ReadEvidence(
-        "get_lab_idea", {"idea_id": idea_id}, source="alt-agi:lab-ideas",
-        source_reference=query_ref(f"lab/ideas/{idea_id}", {}), derived_from=[idea_id]))
+    return await _record(
+        ctx,
+        data,
+        ReadEvidence(
+            "get_lab_idea",
+            {"idea_id": idea_id},
+            source="alt-agi:lab-ideas",
+            source_reference=query_ref(f"lab/ideas/{idea_id}", {}),
+            derived_from=[idea_id],
+        ),
+    )
 
 
 @mcp.tool(description="Ideas whose current state @quant has not reported in #lab yet (read-only).")
@@ -72,9 +97,17 @@ async def get_lab_idea(ctx: Context, idea_id: str = IDEA_ID) -> dict[str, Any]:
 async def list_lab_pending_reports(ctx: Context) -> dict[str, Any]:
     data = await _call(ctx, "GET", "/v1/lab/reports/pending")
     ideas = data.get("ideas") or []
-    return await _record(ctx, {"ideas": ideas, "count": len(ideas)}, ReadEvidence(
-        "list_lab_pending_reports", {}, source="alt-agi:lab-ideas",
-        source_reference=query_ref("lab/reports/pending", {}), derived_from=[i["idea_id"] for i in ideas]))
+    return await _record(
+        ctx,
+        {"ideas": ideas, "count": len(ideas)},
+        ReadEvidence(
+            "list_lab_pending_reports",
+            {},
+            source="alt-agi:lab-ideas",
+            source_reference=query_ref("lab/reports/pending", {}),
+            derived_from=[i["idea_id"] for i in ideas],
+        ),
+    )
 
 
 @mcp.tool(
@@ -90,8 +123,10 @@ async def lab_save_idea(ctx: Context, idea: LabIdea) -> dict[str, Any]:
     return await _call(ctx, "POST", "/v1/lab/ideas", body=idea.model_dump(mode="json", exclude_none=True))
 
 
-@mcp.tool(description="The owner refined an idea after feedback: replace its intake and send it back to research "
-                      "(strategy-intake run only).")
+@mcp.tool(
+    description="The owner refined an idea after feedback: replace its intake and send it back to research "
+    "(strategy-intake run only)."
+)
 @_refusals_as_tool_errors
 async def lab_refine_idea(ctx: Context, idea: LabIdea, idea_id: str = IDEA_ID) -> dict[str, Any]:
     writable_run("lab_refine_idea")
@@ -130,7 +165,8 @@ async def lab_submit_spec(ctx: Context, spec: StrategySpec) -> dict[str, Any]:
 
 @mcp.tool(description="Record that you posted this idea's current state in #lab (strategy-report run only).")
 @_refusals_as_tool_errors
-async def lab_report(ctx: Context, state: StateName, summary: str = Field(min_length=1, max_length=3000),
-                     idea_id: str = IDEA_ID) -> dict[str, Any]:
+async def lab_report(
+    ctx: Context, state: StateName, summary: str = Field(min_length=1, max_length=3000), idea_id: str = IDEA_ID
+) -> dict[str, Any]:
     writable_run("lab_report")
     return await _call(ctx, "POST", f"/v1/lab/ideas/{idea_id}/reported", body={"state": state, "summary": summary})

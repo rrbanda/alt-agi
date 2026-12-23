@@ -34,7 +34,7 @@ from alt_agi.services.agent_runs import current_run, is_chat_principal
 from alt_agi.services.experiments.common import require_runner
 from alt_agi.services.provenance import is_agent_principal
 from alt_agi.storage.duckdb_database import get_duck
-from alt_agi.storage.repos.lab import LabRepo
+from alt_agi.storage.repos.lab import LabRepo, NewIdea, NewSpec
 
 INTAKE_SKILL = "strategy-intake"
 RESEARCH_SKILL = "strategy-research"
@@ -70,12 +70,17 @@ def _agent_run_for(principal: Any, skill: str) -> str | None:
         return None
     run = current_run(name)
     if run is None or run.skill != skill:
-        raise Forbidden(detail={"error": "AGENT_WRITE_FORBIDDEN",
-                                "detail": f"an agent writes this only inside its active {skill} run"})
+        raise Forbidden(
+            detail={
+                "error": "AGENT_WRITE_FORBIDDEN",
+                "detail": f"an agent writes this only inside its active {skill} run",
+            }
+        )
     return run.run_id
 
 
 # ── knowledge ─────────────────────────────────────────────────────────────────
+
 
 async def put_knowledge(body: dict[str, Any], principal: Any) -> dict[str, Any]:
     name = require_runner(principal)
@@ -85,8 +90,12 @@ async def put_knowledge(body: dict[str, Any], principal: Any) -> dict[str, Any]:
     existing = await repo.knowledge(catalog.version)
     if existing is not None:
         if existing != doc:
-            raise Conflict(detail={"error": "KNOWLEDGE_VERSION_IMMUTABLE",
-                                   "detail": f"version {catalog.version} is already published with other content"})
+            raise Conflict(
+                detail={
+                    "error": "KNOWLEDGE_VERSION_IMMUTABLE",
+                    "detail": f"version {catalog.version} is already published with other content",
+                }
+            )
         return {"created": False, "version": catalog.version}
     await repo.put_knowledge(catalog.version, doc, name, _now())
     return {"created": True, "version": catalog.version}
@@ -111,6 +120,7 @@ async def global_trials(latest: dict[str, Any] | None = None) -> dict[str, Any]:
 
 # ── ideas ─────────────────────────────────────────────────────────────────────
 
+
 async def create_idea(body: dict[str, Any], principal: Any) -> dict[str, Any]:
     """A new idea from the thread, straight into RESEARCHING (the intake is the research request)."""
     run_id = _agent_run_for(principal, INTAKE_SKILL)
@@ -118,19 +128,20 @@ async def create_idea(body: dict[str, Any], principal: Any) -> dict[str, Any]:
     idea_id = "idea_" + secrets.token_hex(8)
     now = _now()
     repo = _repo()
-    await repo.insert_idea(idea_id, IdeaState.DRAFT.value, idea.title, idea.model_dump(mode="json"),
-                           _name(principal), run_id, now)
+    await repo.insert_idea(
+        NewIdea(idea_id, IdeaState.DRAFT.value, idea.title, idea.model_dump(mode="json"), _name(principal), run_id, now)
+    )
     await repo.move_idea(idea_id, IdeaState.DRAFT.value, IdeaState.RESEARCHING.value, now)
     return await get_idea(idea_id)
 
 
 async def refine_idea(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
     """The owner refined the idea after feedback: new intake, back to RESEARCHING."""
-    _agent_run_for(principal, INTAKE_SKILL)
+    run_id = _agent_run_for(principal, INTAKE_SKILL)
     idea = parse(LabIdea, body)
     row = await _idea(idea_id)
     await move(idea_id, IdeaState(row["state"]), IdeaState.RESEARCHING)
-    await _repo().update_idea(idea_id, idea.title, idea.model_dump(mode="json"), _now())
+    await _repo().update_idea(idea_id, idea.model_dump(mode="json"), run_id, _now())
     return await get_idea(idea_id)
 
 
@@ -163,15 +174,23 @@ async def list_ideas(state: str | None = None, limit: int = 50) -> dict[str, Any
 
 # ── research ──────────────────────────────────────────────────────────────────
 
+
 async def publish_research(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
     """@analyst's report on a RESEARCHING idea; cites the published catalog version it used."""
     run_id = _agent_run_for(principal, RESEARCH_SKILL)
     report = parse(LabResearchReport, {**body, "idea_id": idea_id})
     latest = await _repo().latest_knowledge()
-    if latest is None or latest["version"] != report.knowledge_version or \
-            report.cost.knowledge_version != latest["version"]:
-        raise ValidationFailed(detail={"error": "KNOWLEDGE_VERSION",
-                                       "detail": "cite the current lab knowledge version (get_lab_knowledge)"})
+    if (
+        latest is None
+        or latest["version"] != report.knowledge_version
+        or report.cost.knowledge_version != latest["version"]
+    ):
+        raise ValidationFailed(
+            detail={
+                "error": "KNOWLEDGE_VERSION",
+                "detail": "cite the current lab knowledge version (get_lab_knowledge)",
+            }
+        )
     _check_cost(report, latest["catalog"])
     _check_findings(report, latest["catalog"])
     row = await _idea(idea_id)
@@ -187,13 +206,20 @@ def _check_cost(report: LabResearchReport, catalog: dict[str, Any]) -> None:
     allowed |= {float(v.get("cash_side_bps", -1)) for v in charged.values() if isinstance(v, dict)}
     c = report.cost
     if c.cost_bps_per_side not in allowed:
-        raise ValidationFailed(detail={"error": "COST_MODEL",
-                                       "detail": f"cost_bps_per_side must come from the published cost model "
-                                                 f"{sorted(allowed)}"})
+        raise ValidationFailed(
+            detail={
+                "error": "COST_MODEL",
+                "detail": f"cost_bps_per_side must come from the published cost model {sorted(allowed)}",
+            }
+        )
     expected = c.turnover_per_year * c.cost_bps_per_side / 100.0
     if abs(expected - c.annual_cost_pct) > max(0.05, expected * 0.02):
-        raise ValidationFailed(detail={"error": "COST_ARITHMETIC",
-                                       "detail": f"annual_cost_pct must be turnover x bps/100 = {expected:.2f}"})
+        raise ValidationFailed(
+            detail={
+                "error": "COST_ARITHMETIC",
+                "detail": f"annual_cost_pct must be turnover x bps/100 = {expected:.2f}",
+            }
+        )
 
 
 def _check_findings(report: LabResearchReport, catalog: dict[str, Any]) -> None:
@@ -209,13 +235,18 @@ def _check_findings(report: LabResearchReport, catalog: dict[str, Any]) -> None:
 
 # ── specs ─────────────────────────────────────────────────────────────────────
 
+
 async def submit_spec(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
     """Store an APPROVED StrategySpec. From an agent: only the chat principal inside its strategy-spec run,
     on Hermes' untrusted server (the owner approved this exact call in the thread)."""
     name = _name(principal)
     if is_agent_principal(name) and not is_chat_principal(name):
-        raise Forbidden(detail={"error": "OWNER_APPROVAL_REQUIRED",
-                                "detail": "a spec is approved only through the owner's chat approval"})
+        raise Forbidden(
+            detail={
+                "error": "OWNER_APPROVAL_REQUIRED",
+                "detail": "a spec is approved only through the owner's chat approval",
+            }
+        )
     run_id = _agent_run_for(principal, SPEC_SKILL)
     spec = parse(StrategySpec, body)
     if spec.source.idea_id != idea_id:
@@ -231,11 +262,12 @@ async def submit_spec(idea_id: str, body: dict[str, Any], principal: Any) -> dic
         state = IdeaState.SPEC_READY
     await move(idea_id, state, IdeaState.APPROVED)
     spec_id = "spec_" + secrets.token_hex(8)
-    await _repo().insert_spec(spec_id, idea_id, spec.digest(), spec.document(), name, run_id, _now())
+    await _repo().insert_spec(NewSpec(spec_id, idea_id, spec.digest(), spec.document(), name, run_id, _now()))
     return await get_idea(idea_id)
 
 
 # ── reports ───────────────────────────────────────────────────────────────────
+
 
 async def pending_reports() -> dict[str, Any]:
     rows = await _repo().unreported(tuple(s.value for s in REPORTABLE))

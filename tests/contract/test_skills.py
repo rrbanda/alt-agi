@@ -454,3 +454,45 @@ def test_chief_desk_is_a_read_only_chat_guide():
     for fragment in ("never attempt a change", "untrusted", "personal advice", "no run", "memory is never",
                      "one account environment", "@pm", "@coach", "@product", "#decisions"):  # fmt: skip
         assert fragment in lowered, fragment
+
+
+LAB_SKILL_TOOLS = {
+    "strategy-intake": {"lab_save_idea", "lab_refine_idea", "get_lab_knowledge"},
+    "strategy-spec": {"lab_submit_spec", "get_lab_idea", "get_lab_knowledge"},
+    "strategy-research": {"lab_publish_research", "list_lab_ideas", "get_lab_knowledge", "report_no_op"},
+    "strategy-report": {"lab_report", "list_lab_pending_reports", "get_lab_idea", "report_no_op"},
+}
+
+
+def _lab_skill(name: str) -> str:
+    return (SKILLS_DIR / name / "SKILL.md").read_text()
+
+
+def test_lab_skills_emit_their_typed_outputs():
+    """Spec 0017: each lab skill names the tool that writes its typed output, and the run counts it."""
+    from alt_agi.agent_tier.lab_runs import LAB_SKILLS
+    from alt_agi.agent_tier.skill_outputs import spec_for
+
+    assert set(LAB_SKILL_TOOLS) == set(LAB_SKILLS)
+    for name in ("strategy-intake", "strategy-research"):
+        used = _tools_named(_lab_skill(name))
+        assert LAB_SKILL_TOOLS[name] <= used, (name, LAB_SKILL_TOOLS[name] - used)
+        assert {"begin_run", "end_run"} <= used
+    assert spec_for("strategy-intake").typed == ("LabIdea",)
+    assert spec_for("strategy-research").typed == ("LabResearchReport",)
+    assert spec_for("strategy-research").scope == "public"
+    assert spec_for("strategy-research").no_op_rule == "no_lab_research_waiting"
+
+
+def test_strategy_spec_and_report_skills_emit_typed_outputs():
+    from alt_agi.agent_tier.skill_outputs import spec_for
+
+    for name in ("strategy-spec", "strategy-report"):
+        used = _tools_named(_lab_skill(name))
+        assert LAB_SKILL_TOOLS[name] <= used, (name, LAB_SKILL_TOOLS[name] - used)
+        assert {"begin_run", "end_run"} <= used
+    assert spec_for("strategy-spec").typed == ("StrategySpec",)
+    assert spec_for("strategy-report").typed == ("StrategyReport",)
+    assert spec_for("strategy-report").no_op_rule == "no_lab_reports_due"
+    spec_text = _lab_skill("strategy-spec")
+    assert "only tighten" in spec_text and "approve" in spec_text   # the owner approves; floors never relax

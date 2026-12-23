@@ -125,11 +125,16 @@ def test_role_profiles_get_only_their_tools(tmp_path: Path):
     # the public analyst: public-only token, nobody chats with it (its memory stays public)
     assert analyst.token_env == "ALT_AGI_HERMES_PUBLIC_TOKEN" and office.platform_toolsets(analyst)["mattermost"] == []
     assert not analyst.tools & {"get_profile", "get_pot_reviews", "get_my_pots", "create_experiment"}
-    # only @coach can change a pot; only on its untrusted (approval) and journal chat servers
+    # only @coach can change a pot and only @quant writes lab intake / specs (spec 0017); both only on their
+    # untrusted (approval) and journal chat servers
+    lab_chat = {"lab_save_idea", "lab_refine_idea", "lab_submit_spec"}
+    pot_chat = set(CHAT_ONLY_TOOLS) - lab_chat
     for role in roles.values():
         if role.name != "coach":
-            assert not role.tools & set(CHAT_ONLY_TOOLS), role.name
-    assert set(CHAT_ONLY_TOOLS) <= coach.tools
+            assert not role.tools & pot_chat, role.name
+        if role.name != "quant":
+            assert not role.tools & lab_chat, role.name
+    assert pot_chat <= coach.tools and lab_chat <= roles["quant"].tools
 
     def grant(r):
         r["analyst"]["tools"]["write"].append("change_holdings")
@@ -442,3 +447,23 @@ def test_pm_and_product_answer_in_their_own_channel_without_a_mention():
     for name in ("chief", "analyst", "coach"):
         block = office.render_profile(roles[name], base).get("mattermost") or {}
         assert "free_response_channels" not in block, name
+
+
+def test_quant_role_owns_lab_and_chats_with_approvals():
+    """Spec 0017: @quant works in #lab, owns the lab chat skills and the report, chats `actions` on the chat
+    principal; the spec submission is behind Hermes' approval (untrusted server), intake records are journal
+    entries, and neither ever reaches a cron server. @analyst owns the public research."""
+    roles = office.load_roles(tool_names=TOOL_NAMES, skills=AGENT_SKILLS, jobs=_jobs())
+    quant = roles["quant"]
+    assert quant.channel == "#lab" and quant.workspace_env == "CHANNEL_QUANT" and quant.chat == "actions"
+    assert set(quant.skills) == {"strategy-intake", "strategy-spec", "strategy-report"}
+    assert "strategy-research" in roles["analyst"].skills and roles["analyst"].principal == "hermes-public"
+    assert quant.chat_servers.principal == "hermes-chat" and quant.principal == "hermes"
+    cfg = office.render_profile(quant, office.base_profile(office.load_document()))
+    servers = cfg["mcp_servers"]
+    assert servers[office.CHAT_WRITE]["trust"] == "untrusted"
+    assert servers[office.CHAT_WRITE]["tools"]["include"] == ["lab_submit_spec"]
+    assert set(servers[office.CHAT_JOURNAL]["tools"]["include"]) == {"lab_save_idea", "lab_refine_idea"}
+    cron_tools = {t for n, s in servers.items() if not n.startswith("altagi_chat") for t in s["tools"]["include"]}
+    assert not cron_tools & {"lab_submit_spec", "lab_save_idea", "lab_refine_idea"}
+    assert "approvals" in cfg and "MATTERMOST_APPROVERS" in office.profile_envs(quant)
