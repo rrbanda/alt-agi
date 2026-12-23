@@ -51,6 +51,7 @@ from alt_agi.api.snapshots import router as snapshots_router
 from alt_agi.api.intelligence import router as intelligence_router, premarket_router
 from alt_agi.api.analytics import router as analytics_router
 from alt_agi.api.experiments import router as experiments_router
+from alt_agi.api.lab import router as lab_router
 from alt_agi.api.imports import router as imports_router
 from alt_agi.api.quarantine import router as quarantine_router
 from alt_agi.api.market_data import router as market_data_router
@@ -528,6 +529,7 @@ app.include_router(intelligence_router)
 app.include_router(premarket_router)
 app.include_router(analytics_router, dependencies=[Depends(heavy_analytics_limit)])
 app.include_router(experiments_router)
+app.include_router(lab_router)
 app.include_router(imports_router)
 app.include_router(quarantine_router)
 app.include_router(market_data_router, dependencies=[Depends(market_data_limit)])
