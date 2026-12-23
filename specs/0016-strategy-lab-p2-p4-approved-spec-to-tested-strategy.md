@@ -1,7 +1,7 @@
 ---
 id: "0016"
 title: "Strategy Lab P2-P4: approved spec to tested strategy"
-status: draft
+status: approved
 areas:
   - alt_agi/contracts/lab.py
   - alt_agi/contracts/strategy_spec.py
