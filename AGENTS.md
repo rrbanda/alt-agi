@@ -877,7 +877,7 @@ outcomes are excluded. ALT-ORB-01 is not in that list.
 agent-authored skills, session search), ON with auto-applied writes, in two profiles: `altagi` (account, principal
 `hermes`, token `["paper"]`) and `altagi-public` (principal `hermes-public` in `AGENT_PUBLIC_PRINCIPALS`, token
 `["public"]`; premarket-check / regime-review / catalyst-review). A GET from an MCP tool asking for an account
-environment the caller's token lacks is sent without it (public records only, fail closed). With
+environment the caller's token lacks is sent as `environment=public` (public records only, fail closed). With
 `AGENT_MEMORY_ENABLED` every run not begun by a public-profile principal counts as non-public in `run_exposure`
 (alt-agi cannot see a profile's memory). The reviewed skills are a read-only mount (`skill_manage` cannot edit
 them); the skills toolset has no hub install. alt-agi keeps only tool-failure telemetry
