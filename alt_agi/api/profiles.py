@@ -113,6 +113,8 @@ async def get_persona_profile(
             k: row.get(k)
             for k in ("intelligence_id", "model_id", "skill_name", "recorded_at", "session_date", "typed_output")
         }
+        # the record keeps its session date in its context (#184: was always null here)
+        out["check"]["session_date"] = row.get("session_date") or (row.get("context") or {}).get("session_date")
     return out
 
 

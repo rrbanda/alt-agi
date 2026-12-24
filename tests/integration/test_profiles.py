@@ -124,6 +124,7 @@ async def test_check_from_the_book_the_idea_and_public_facts(db, client):
     # the read API returns the profile with that session's check
     got = (await client.get(f"/v1/profiles/{SID}", params={"session_date": ON_S}, headers=H(UI_TOK))).json()
     assert got["profile"]["template"] == "swing_trader" and got["check"]["intelligence_id"] == row["intelligence_id"]
+    assert got["check"]["session_date"] == ON_S  # #184: was null (the date lives in the record's context)
 
 
 async def test_a_rerun_with_changed_facts_supersedes(db, client):
