@@ -82,3 +82,9 @@ def against_random(verdict_reason: tuple[str, str], rows: Sequence[Mapping[str, 
     if p is None or p >= cfg.alpha:
         return "NO_DETECTABLE_EFFECT", f"{reason}; not distinguishable from resizing random trades (p={p})"
     return verdict, f"{reason}; beats resizing random trades (p={p:.4f}, net of costs)"
+
+
+def complete_session_rows(rows: Sequence[Mapping[str, Any]], sessions: Sequence[Mapping[str, Any]]) -> list:
+    """The rows of complete sessions only: the random baseline draws from what the verdict is checked on."""
+    complete = {(s["environment"], s["session_date"]) for s in sessions if s["complete"]}
+    return [r for r in rows if (r["environment"], r["session_date"]) in complete]

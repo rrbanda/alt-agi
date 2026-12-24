@@ -193,6 +193,7 @@ class _FindingRow(NamedTuple):
     reviewer: str | None = None
     statement_hash: str | None = None  # date-insensitive: the root-cause key with the skill (spec 0021)
     last_seen_at: datetime | None = None  # a repeat of the same finding bumps it
+    review_note: str | None = None
 
 
 def _count_finding(agg: dict[str, Any], f: _FindingRow, auto: str | None) -> None:
@@ -222,6 +223,8 @@ def human_verdict(f: _FindingRow) -> str | None:
 
     who = f.reviewer
     if not who or who in settings.issue_filer_principals or is_agent_principal(who):
+        return None
+    if (f.review_note or "").startswith("GitHub issue "):  # a synced close, even if an admin ran the sync
         return None
     return _HUMAN_VERDICT.get(f.status)
 

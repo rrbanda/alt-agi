@@ -347,11 +347,12 @@ def build_evaluation_plan(
     split_fraction: float,
     min_replication_days: int,
     thresholds: dict[str, Any],
-    used_replication_starts: frozenset[str] = frozenset(),
+    used_replication_windows: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, Any] | None:
     """The pre-registered plan, or None when the data window has < 2 trading days. The replication window is
-    the latest block before the primary window that this parameter family has never used
-    (``used_replication_starts``, ISO dates; spec 0021): a holdout is never reused."""
+    the latest block before the primary window that overlaps no window this parameter family already spent
+    (``used_replication_windows``, ISO (start, end); spec 0021): a holdout is never reused, even if the data
+    window moves."""
     primary_days = trading_days(max(data_start, shift_years(data_end, -window_years) + timedelta(days=1)), data_end)
     primary = split_window(primary_days, split_fraction)
     if primary is None:
@@ -362,7 +363,7 @@ def build_evaluation_plan(
         if len(rep_days) < min_replication_days:
             break
         candidate = split_window(rep_days, split_fraction)
-        if candidate and candidate["start"].isoformat() not in used_replication_starts:
+        if candidate and not _overlaps(candidate, used_replication_windows):
             replication = candidate
             break
     note = (
@@ -387,6 +388,11 @@ def build_evaluation_plan(
         "replication_note": note,
         "thresholds": dict(thresholds),
     }
+
+
+def _overlaps(window: dict[str, Any], used: tuple[tuple[str, str], ...]) -> bool:
+    start, end = window["start"].isoformat(), window["end"].isoformat()
+    return any(not (end < u_start or start > u_end) for u_start, u_end in used)
 
 
 def replication_blocks(data_start: date, primary_start: date, window_years: int) -> list[tuple[date, date]]:

@@ -42,7 +42,7 @@ from alt_agi.analytics.value_common import (
     normalize_trades,
 )
 
-METHOD_VERSION = "lever-value-v1"
+METHOD_VERSION = "lever-value-v2"
 
 # The published lever catalog. Must match alt-backend app/orb_entry.py / orb_utilities.py.
 # kind: how the lever acts on an entry — "size" (reduce-only size change) or "skip"

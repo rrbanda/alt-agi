@@ -39,7 +39,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
-from alt_agi.analytics.baseline import against_random, cost_caveat
+from alt_agi.analytics.baseline import against_random, complete_session_rows, cost_caveat
 from alt_agi.analytics.value_common import (
     net_per_share,
     TradeRow,
@@ -54,7 +54,7 @@ from alt_agi.analytics.value_common import (
 TIERS = ("approved", "doubtful", "unranked", "unknown")
 GATED_TIERS = frozenset({"approved", "doubtful"})
 VERDICTS = ("COLLECTING", "HELPS", "HURTS", "NO_DETECTABLE_EFFECT")
-METHOD_VERSION = "intel-gate-value-v1"
+METHOD_VERSION = "intel-gate-value-v2"
 
 DEFINITIONS: dict[str, str] = {
     "trade": "one closed, filled position from a TRADE_OUTCOME snapshot (latest snapshot per "
@@ -537,8 +537,10 @@ def _config_dict(cfg: GateValueConfig) -> dict[str, Any]:
     }
 
 
-def _verdict_block(ev: _Evidence, boot: dict[str, Any], cfg: GateValueConfig, rows: list) -> dict[str, Any]:
-    verdict, reason = against_random(_gate_verdict(ev, boot, cfg), rows, cfg)
+def _verdict_block(
+    ev: _Evidence, boot: dict[str, Any], cfg: GateValueConfig, rows: list, sessions: list[dict[str, Any]]
+) -> dict[str, Any]:
+    verdict, reason = against_random(_gate_verdict(ev, boot, cfg), complete_session_rows(rows, sessions), cfg)
     return {
         "verdict": verdict,
         "reason": reason,
@@ -609,7 +611,7 @@ def evaluate(
         "strategy_id": strategy_id,
         "window": _window(start, end, rows),
         "config": _config_dict(cfg),
-        "verdict": _verdict_block(ev, boot, cfg, rows),
+        "verdict": _verdict_block(ev, boot, cfg, rows, sessions),
         "per_tier": _tier_stats(rows),
         "gate_effect": totals,
         "by_environment": _by_environment(rows),

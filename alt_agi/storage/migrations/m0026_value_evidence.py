@@ -21,7 +21,9 @@ def apply(conn: duckdb.DuckDBPyConnection) -> None:
         CREATE TABLE IF NOT EXISTS value_evidence (
             evidence_key  VARCHAR PRIMARY KEY,
             kind          VARCHAR NOT NULL,
+            params_key    VARCHAR NOT NULL,         -- the query (kind + scope + options); only its latest row is kept
             report        JSON NOT NULL,
             computed_at   TIMESTAMPTZ NOT NULL
         )
     """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_value_evidence_params ON value_evidence (params_key)")

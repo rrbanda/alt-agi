@@ -80,18 +80,31 @@ def parameter_family(variant: dict[str, Any] | None) -> tuple[str, ...]:
     return tuple(sorted(changed_params(variant)))
 
 
-async def used_replication_starts(family: tuple[str, ...]) -> frozenset[str]:
-    """Replication windows earlier experiments of the same parameter family already used (spec 0021)."""
-    used = set()
-    for exp in await loop().list(limit=5000):
-        plan = exp.get("evaluation_plan") or {}
-        rep = plan.get("replication") if isinstance(plan, dict) else None
-        if rep and parameter_family(exp.get("variant")) == family:
-            used.add(str(rep.get("start"))[:10])
-    return frozenset(used)
+def _replicated(exp: dict[str, Any]) -> bool:
+    """The experiment ran (or is queued to run) its replication: only then is its window spent (spec 0021)."""
+    return bool(exp.get("replication_result_id") or exp.get("replication_verdict")) or exp.get("phase") == "replication"
 
 
-def _plan_for(catalog: dict[str, Any], used: frozenset[str] = frozenset()) -> dict[str, Any] | None:
+_PAGE = 1000
+
+
+async def used_replication_windows(family: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """(start, end) of the replication windows this parameter family already spent."""
+    used = []
+    offset = 0
+    while True:
+        page = await loop().list(limit=_PAGE, offset=offset)
+        for exp in page:
+            plan = exp.get("evaluation_plan") or {}
+            rep = plan.get("replication") if isinstance(plan, dict) else None
+            if rep and _replicated(exp) and parameter_family(exp.get("variant")) == family:
+                used.append((str(rep.get("start"))[:10], str(rep.get("end"))[:10]))
+        if len(page) < _PAGE:
+            return tuple(used)
+        offset += _PAGE
+
+
+def _plan_for(catalog: dict[str, Any], used: tuple[tuple[str, str], ...] = ()) -> dict[str, Any] | None:
     window = catalog["data_window"]
     return build_evaluation_plan(
         catalog_version=catalog["catalog_version"],
@@ -101,7 +114,7 @@ def _plan_for(catalog: dict[str, Any], used: frozenset[str] = frozenset()) -> di
         split_fraction=settings.EXPERIMENT_SPLIT_FRACTION,
         min_replication_days=settings.EXPERIMENT_MIN_REPLICATION_DAYS,
         thresholds=thresholds(),
-        used_replication_starts=used,
+        used_replication_windows=used,
     )
 
 
@@ -117,7 +130,7 @@ async def lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str,
     }
     plan = None
     if normalized is not None:
-        used = await used_replication_starts(parameter_family(normalized))
+        used = await used_replication_windows(parameter_family(normalized))
         plan = _plan_for(cast(dict[str, Any], catalog), used)  # normalized is None whenever catalog is None
         if plan is None:
             reasons = ["catalog data_window has fewer than 2 trading days — nothing to backtest"]

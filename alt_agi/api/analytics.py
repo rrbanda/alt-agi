@@ -244,20 +244,26 @@ async def _stored(kind: str, params: dict[str, Any], compute: Any) -> dict[str, 
     from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
     from alt_agi.storage.repos.value_evidence import ValueEvidenceRepo  # noqa: PLC0415
 
+    from alt_agi.analytics import intel_gate_value, lever_value  # noqa: PLC0415
+    from alt_agi.services.provenance import candidate_snapshot_producers, deterministic_producers  # noqa: PLC0415
+
     repo = ValueEvidenceRepo(get_duck())
-    fp = await repo.fingerprint(params["environment"], params.get("strategy_id"))
-    key = evidence_key(
-        kind,
-        params["environment"],
-        params.get("strategy_id"),
-        fp,
-        {k: v for k, v in params.items() if k not in ("environment", "strategy_id")},
-    )
+    env, strategy = params["environment"], params.get("strategy_id")
+    options = {k: v for k, v in params.items() if k not in ("environment", "strategy_id")}
+    # the methods and the trust rules are part of the evidence: a deploy that changes either recomputes
+    method = [
+        lever_value.METHOD_VERSION,
+        intel_gate_value.METHOD_VERSION,
+        sorted(candidate_snapshot_producers()),
+        sorted(deterministic_producers()),
+    ]
+    params_key = evidence_key(kind, env, strategy, options)
+    key = evidence_key(kind, env, strategy, await repo.fingerprint(env, strategy), options, method)
     found = await repo.get(key)
     if found is not None:
         return found
     report = await compute()
-    await repo.put(key, kind, report)
+    await repo.put(key, kind, params_key, report)
     return report
 
 

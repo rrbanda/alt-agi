@@ -32,8 +32,18 @@ async def test_a_defect_counts_only_when_the_owner_confirms_it_not_when_the_agen
     await AgentFindingsRepo(db).review(fid, verdict="confirmed", note="me", reviewer="hermes", actioned_ref=None)
     assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 0
     # the owner reviews one and confirms it: that counts
+    repo = AgentFindingsRepo(db)
     fid = await _defect_finding(db, run_id="agr_ev00000001", statement="owner checked this")
-    await AgentFindingsRepo(db).review(fid, verdict="confirmed", note="real", reviewer="operator", actioned_ref=None)
+    await repo.review(fid, verdict="confirmed", note="real", reviewer="operator", actioned_ref=None)
+    assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 1
+    # a later GitHub sync never overwrites the person's review
+    await repo.record_issue(fid, issue_url="https://github.com/o/r/issues/9", issue_number=9, filed_by="issue-filer")
+    await repo.apply_issue_state(fid, state="closed", state_reason="completed", updated_by="issue-filer")
+    assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 1
+    # an admin running the GitHub sync is not a person's review of the defect
+    sid = await _defect_finding(db, run_id="agr_ev00000001", statement="synced by an admin")
+    await repo.record_issue(sid, issue_url="https://github.com/o/r/issues/10", issue_number=10, filed_by="issue-filer")
+    await repo.apply_issue_state(sid, state="closed", state_reason="completed", updated_by="operator")
     assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 1
 
 
@@ -80,8 +90,9 @@ async def test_the_agent_sees_a_replication_verdict_not_its_details(db, monkeypa
     monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes")
     spec = {"experiment_id": "e1", "status": "QUEUED", "phase": "replication", "verdict": "IMPROVED",
             "replication_verdict": None}
-    results = [{"result_id": "p", "phase": "primary", "source_type": "PUBLIC_OBSERVATION"},
-               {"result_id": "r", "phase": "replication", "source_type": "PUBLIC_OBSERVATION"}]
+    # real stored rows: the phase lives in the result document
+    results = [{"result_id": "p", "result": {"phase": "primary"}, "source_type": "PUBLIC_OBSERVATION"},
+               {"result_id": "r", "result": {"phase": "replication"}, "source_type": "PUBLIC_OBSERVATION"}]
 
     class FakeLoop:
         async def get(self, _id):
@@ -98,6 +109,34 @@ async def test_the_agent_sees_a_replication_verdict_not_its_details(db, monkeypa
     owner = await queries.get_experiment("e1", SimpleNamespace(name="operator"))
     assert [r["result_id"] for r in agent["results"]] == ["p"]                     # no replication details
     assert [r["result_id"] for r in owner["results"]] == ["p", "r"]
-    spec["status"] = "NOT_REPLICATED"                                               # concluded: visible
+    for status in ("NOT_REPLICATED", "PROMOTABLE", "EVALUATED"):                    # the agent could iterate: hidden
+        spec["status"] = status
+        still = await queries.get_experiment("e1", SimpleNamespace(name="hermes"))
+        assert [r["result_id"] for r in still["results"]] == ["p"], status
+    spec["status"] = "PR_OPENED"                                                    # decided by people: visible
     done = await queries.get_experiment("e1", SimpleNamespace(name="hermes"))
     assert [r["result_id"] for r in done["results"]] == ["p", "r"]
+
+
+async def test_a_stored_report_is_reused_until_the_evidence_or_the_method_changes(db, monkeypatch):  # noqa: F811
+    from alt_agi.analytics import lever_value
+    from alt_agi.api import analytics
+    from alt_agi.storage.duckdb_database import get_duck
+
+    calls: list[int] = []
+
+    async def compute():
+        calls.append(1)
+        return {"n": len(calls)}
+
+    def rows() -> int:
+        return get_duck()._db.execute("SELECT count(*) FROM value_evidence").fetchone()[0]
+
+    params = {"environment": "paper", "strategy_id": "ALT-ORB-01", "days": 30}
+    assert await analytics._stored("levers", params, compute) == {"n": 1}
+    assert await analytics._stored("levers", params, compute) == {"n": 1}        # same evidence: stored
+    monkeypatch.setattr(lever_value, "METHOD_VERSION", "lever-value-test")
+    assert await analytics._stored("levers", params, compute) == {"n": 2}        # a new method recomputes
+    assert rows() == 1                                                            # one report kept per query
+    assert await analytics._stored("levers", {**params, "days": 60}, compute) == {"n": 3}
+    assert rows() == 2                                                            # another query keeps its own

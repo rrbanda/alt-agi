@@ -74,3 +74,17 @@ def test_verdicts_are_stored_once_not_recomputed_on_read():
                                     lv.LeverValueConfig())
     assert key2 != key
     assert _snap  # fixture import kept for parity with the lever tests
+
+
+def test_the_gate_baseline_draws_only_from_complete_sessions(monkeypatch):
+    from alt_agi.analytics import intel_gate_value as g
+
+    seen: list[list] = []
+    monkeypatch.setattr(g, "_gate_verdict", lambda ev, boot, cfg: ("HELPS", "r"))
+    monkeypatch.setattr(g, "against_random", lambda vr, pool, cfg: (seen.append(pool), vr)[1])
+    rows = [{"environment": "paper", "session_date": d, "symbol": s} for d, s in (("d1", "A"), ("d2", "B"))]
+    sessions = [{"environment": "paper", "session_date": "d1", "complete": True},
+                {"environment": "paper", "session_date": "d2", "complete": False}]
+    ev = g._Evidence(effects=[1.0], sessions=1, gated=1, doubtful=1, nonzero=1)
+    g._verdict_block(ev, {}, g.GateValueConfig(), rows, sessions)
+    assert [r["symbol"] for r in seen[0]] == ["A"]
