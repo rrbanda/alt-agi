@@ -81,6 +81,9 @@ def _sma(prices: list[Decimal], window: int) -> Decimal | None:
     return sum(subset) / _d(window)
 
 
+# Rows without prices are skipped and a missing volume counts as 0: yfinance can return a row
+# with no prices (e.g. a session not settled yet), and a Decimal('NaN') close raised
+# InvalidOperation on the first comparison, emptying the whole symbol (#155).
 def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict[str, Any]:
     """Synchronous yfinance fetch — called in a thread executor to avoid blocking the event loop.
 
@@ -141,7 +144,7 @@ def _fetch_bars_sync(symbol: str, days: int, before: date | None = None) -> dict
                 ],
             )
 
-        df = df.sort_index()
+        df = df.sort_index().dropna(subset=["Open", "High", "Low", "Close"]).fillna({"Volume": 0})
         if before is not None:
             # Prior-session features for `before`: drop that session's own (partial or
             # final) bar and anything later.
