@@ -40,6 +40,10 @@ Claude Code before an edit.
 
 Out-of-scope ideas go to an issue (the parking lot), or the spec is amended and re-approved.
 
+**Surface freeze (spec 0021):** until about 20 trading sessions are on record and one existing surface
+has real use, a spec may not add an endpoint, MCP tool, skill or role. Fixes, measurement, deletions and
+changes to existing surfaces are allowed.
+
 ## Setup (once per clone)
 
 ```sh

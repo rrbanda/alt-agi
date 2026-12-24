@@ -52,3 +52,20 @@ async def test_one_root_cause_counts_once_and_a_fix_must_change_the_record(db): 
     v = await value_verdict(_later())
     f = v["overall"]["findings"]
     assert v["overall"]["confirmed_defects"] == 0 and f["recurred_after_fix"] == 1
+
+
+async def test_a_proposal_cannot_be_measured_by_a_signal_agents_create(client, db):  # noqa: F811
+    from tests.integration.test_agent_tier import H
+    from tests.integration.test_discovery_signals import RESEARCH_TOK, _proposal
+
+    for pid, signal in (("p-gaps", "capability_gaps"), ("p-findings", "findings"), ("p-runs", "unverified_runs")):
+        r = await client.post("/v1/intelligence", json=_proposal(pid, f"Measure by {signal}", ["x"], signal=signal),
+                              headers=H(RESEARCH_TOK))
+        assert r.status_code in (200, 201), r.text
+        got = (await client.get(f"/v1/product/proposals/{pid}", headers=H(RESEARCH_TOK))).json()
+        assert got["status"] == "UNGROUNDED"
+        assert any("written by agents themselves" in p for p in got["problems"]), got["problems"]
+    r = await client.post("/v1/intelligence", json=_proposal("p-tf", "Fewer tool failures", ["x"], signal="tool_failures"),
+                          headers=H(RESEARCH_TOK))
+    got = (await client.get("/v1/product/proposals/p-tf", headers=H(RESEARCH_TOK))).json()
+    assert not any("written by agents themselves" in p for p in got["problems"])

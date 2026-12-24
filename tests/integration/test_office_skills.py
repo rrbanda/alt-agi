@@ -64,6 +64,16 @@ def _text(res) -> str:
     return res.content[0].text
 
 
+@pytest.fixture(autouse=True)
+def _measures_unrestricted(monkeypatch):
+    """These tests cover grounding, dedupe, environments and outcome mechanics, which are the same for every
+    signal; they keep capability gaps as a convenient measure. Spec 0021's rule (agents' own signals can't be
+    a success measure) is tested in tests/integration/test_value_evidence.py."""
+    from alt_agi.services import proposals
+
+    monkeypatch.setattr(proposals, "AGENT_WRITTEN_SIGNALS", frozenset())
+
+
 async def _call(sess, tool: str, **args) -> dict:
     res = await sess.call_tool(tool, args)
     assert not res.is_error, res.content

@@ -18,6 +18,15 @@
 4. Ideas outside the spec go to an issue, never into the diff.
 5. Before the PR, run `/review-vs-spec` in a fresh session.
 
+### Surface freeze (spec 0021, 2026-12-24)
+
+No new HTTP endpoint, MCP tool, skill or office role is accepted until **about 20 trading sessions are
+on record and one existing surface has real use** (a second user, or regular owner use of pots, the
+copilot, proposals or the Strategy Lab). The 2026-12-24 audit found about 130 endpoints, 47 tools and 28
+skills built on 3–4 sessions of evidence. Still allowed: fixes, measurement (value, baselines,
+evidence), deletions, and specs that only change existing surfaces. A spec that adds surface states
+how the freeze condition is met, with the record that shows it.
+
 `scripts/scope_gate.py` enforces this in the git hooks, the CI `scope-gate` check and the Claude Code
 hook. Never bypass it (`--no-verify`), and never edit a spec's `status`.
 

@@ -42,7 +42,9 @@ change: it becomes a spec only on the owner's signed approval.
      `proposed_change` (the capability, not an implementation plan);
    - `signal_record_ids`: the record ids of the groups it comes from, copied from the signals read;
    - `success_measure`: one `signal` of the read and optionally one group `key` of it, with a
-     `window_days`;
+     `window_days`. It must be a signal no agent writes (`tool_failures`, `refusals`,
+     `approval_health`, `data_gaps`): capability gaps, findings and unverified runs are agents' own
+     output and are refused as measures (they can still be cited in `signal_record_ids`);
    - `grounded_in`: the get_product_signals evidence id (and the proposals read when you name a
      rejection). Copy every number from the cited reads.
    A fourth proposal in the same run is refused.

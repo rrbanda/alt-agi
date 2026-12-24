@@ -40,6 +40,7 @@ from alt_agi.config import settings
 from alt_agi.runtime import get_runtime
 from alt_agi.contracts.advisory import PROPOSAL_VERDICTS
 from alt_agi.contracts.errors import Conflict, Forbidden, NotFound
+from alt_agi.contracts.advisory import PRODUCT_SIGNALS
 from alt_agi.services import signals
 from alt_agi.services.principals import Principal, environment_forbidden
 from alt_agi.services.provenance import is_agent_principal
@@ -48,6 +49,9 @@ from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.signals import SignalsRepo
 
 Decision = Literal["approve", "park", "reject"]
+# Signals agents produce themselves: a proposal can't prove its value by moving one (spec 0021). They stay
+# valid as cited evidence (signal_record_ids), never as the success measure.
+AGENT_WRITTEN_SIGNALS = frozenset({"capability_gaps", "findings", "unverified_runs"})
 STATUSES = ("OPEN", "DUPLICATE", "UNGROUNDED", "APPROVED", "PARKED", "REJECTED", "RELEASED")
 _DECIDED = {"approve": "APPROVED", "park": "PARKED", "reject": "REJECTED"}
 _DECIDABLE = frozenset({"OPEN", "PARKED"})
@@ -77,6 +81,12 @@ async def _grounding(proposal: dict[str, Any], proposed_at: datetime, environmen
     missing = sorted(set(ids) - await signals.existing_record_ids(ids, environment))
     if missing:
         problems.append(f"signal_record_ids {missing} name no stored signal record in {environment!r} or public")
+    if measure["signal"] in AGENT_WRITTEN_SIGNALS:
+        problems.append(
+            f"the success measure {measure['signal']!r} is written by agents themselves; measure the change with a "
+            f"signal no agent writes ({', '.join(s for s in PRODUCT_SIGNALS if s not in AGENT_WRITTEN_SIGNALS)}) "
+            "(spec 0021)"
+        )
     window = timedelta(days=int(measure.get("window_days") or 14))
     baseline = await signals.count(
         measure["signal"], measure.get("key"), proposed_at - window, proposed_at, environment
