@@ -38,6 +38,7 @@ from alt_agi.storage.duckdb_database import register_generation, complete_genera
 from alt_agi.contracts.core import MARKET_WIDE_STRATEGY_ID
 from alt_agi import events as event_bus
 from alt_agi import observability
+from alt_agi.pipeline.gate_filter import gate_profile_candidates
 from alt_agi.pipeline.state import state
 import contextlib
 
@@ -478,8 +479,7 @@ async def poll_job() -> None:
 
 async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_date: str) -> list[dict]:
     """CANDIDATES snapshots for a session across the configured environments (fixtures excluded)."""
-    snapshots: list[dict] = []
-    seen: set[str] = set()
+    by_id: dict[str, dict] = {}
     for env in settings.pipeline_environments:
         status, data = await api_get(
             base,
@@ -500,10 +500,8 @@ async def _list_candidate_snapshots(base: str, headers: dict[str, str], session_
             raise RuntimeError(f"snapshots list returned HTTP {status}")
         for snap in data.get("items", []):
             # PUBLIC_OBSERVATION snapshots appear under every environment — keep once
-            if snap.get("snapshot_id") not in seen:
-                seen.add(snap.get("snapshot_id"))
-                snapshots.append(snap)
-    return await _trusted_candidates(snapshots)
+            by_id.setdefault(snap.get("snapshot_id"), snap)
+    return await _trusted_candidates(gate_profile_candidates(list(by_id.values())))
 
 
 async def _trusted_candidates(snapshots: list[dict]) -> list[dict]:
