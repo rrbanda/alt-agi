@@ -614,3 +614,15 @@ def test_chief_jobs_only_in_role_mode():
     product = by_name["altagi-product-discovery"]
     assert product.schedule == "0 12,13,14 * * 1" and "[SILENT]" in product.prompt and "busy" in product.prompt
     assert "altagi-product-discovery" in created and roles_jobs["altagi-product-discovery"].profile == "product"
+
+
+def test_lab_jobs_label_each_run_by_its_minute():
+    """Spec 0020: a lab job run now never collides with the day's scheduled run (per-minute subject)."""
+    lab = [j for j in hc.load_jobs() if j.skills[0] in ("strategy-research", "strategy-report")]
+    assert len(lab) == 6
+    for j in lab:
+        assert f'subject="{j.name}-<HH:MM now in US/Eastern>"' in j.prompt, j.name
+    from alt_agi.ops import lab_bridge
+
+    names = {j.name for j in lab}
+    assert lab_bridge.RESEARCH[1] in names and lab_bridge.REPORT[1] in names

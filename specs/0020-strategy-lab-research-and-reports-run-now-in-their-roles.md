@@ -1,7 +1,7 @@
 ---
 id: "0020"
 title: "Strategy Lab: research and reports run now, in their roles (supersedes 0019)"
-status: draft
+status: approved
 areas:
   - alt_agi/ops/lab_bridge.py
   - alt_agi/ops/hermes_cron.py

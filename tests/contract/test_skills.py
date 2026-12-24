@@ -496,3 +496,12 @@ def test_strategy_spec_and_report_skills_emit_typed_outputs():
     assert spec_for("strategy-report").no_op_rule == "no_lab_reports_due"
     spec_text = _lab_skill("strategy-spec")
     assert "only tighten" in spec_text and "approve" in spec_text   # the owner approves; floors never relax
+
+
+def test_quant_states_the_real_schedule_and_state_never_a_guess():
+    """Spec 0020: asked about progress, @quant reads the record and states the real timing."""
+    text = _lab_skill("strategy-intake")
+    section = text.split("## When the owner asks about progress", 1)[1].split("## Rules", 1)[0]
+    assert "get_lab_idea" in section and "within minutes" in section
+    assert "10:00, 13:00 or" in section and "trading day" in section and "market holiday" in section
+    assert "Never give a reason that is not in the record" in section

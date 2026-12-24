@@ -20,11 +20,11 @@ saying so early is the value.
 
 ## When to Use
 
-- The `altagi-strategy-research` job begins a run every half hour on weekdays.
+- The `altagi-strategy-research` jobs run at 10:00, 13:00 and 19:00 ET on trading days, and alt-agi runs one now whenever an idea is saved or refined (spec 0020).
 
 ## Procedure
 
-1. `begin_run(skill="strategy-research", subject="<the job's slot label>")`.
+1. `begin_run(skill="strategy-research", subject="<the label the job gives, per minute>")`.
 2. `list_lab_ideas(state="RESEARCHING")`. If it returns no idea, call `report_no_op` citing that read,
    then `end_run`. Otherwise take the first idea and `get_lab_idea(idea_id=...)`.
 3. `get_lab_knowledge()` and check, citing what you use:
