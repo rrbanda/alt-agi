@@ -106,6 +106,8 @@ _TOKEN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.:/-]*[A-Za-z0-9])?")
 _SYMBOL = re.compile(r"^[A-Z]{2,5}$")
 _ENUM = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 _NUMERIC = re.compile(r"^[0-9.:+/TZ%-]+$")
+# Plain-English number-words ("2-ranked", "5-minute", "20-day") identify nothing (#178).
+_NUMBER_WORD = re.compile(r"^\d+(?:\.\d+)?(?:-[a-z]+)+$")
 # Generic upper-case words / index ETFs that identify nothing account-specific.
 _SYMBOL_STOP = frozenset(
     {
@@ -170,7 +172,7 @@ _SYMBOL_STOP = frozenset(
 
 def _distinctive(token: str) -> str | None:
     """Normalised form of a token that can identify data (an id or a ticker), else None."""
-    if _NUMERIC.match(token) or _ENUM.match(token):
+    if _NUMERIC.match(token) or _ENUM.match(token) or _NUMBER_WORD.match(token):
         return None
     if _SYMBOL.match(token):
         return None if token in _SYMBOL_STOP else token  # tickers: case-sensitive
