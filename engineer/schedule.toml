@@ -12,3 +12,20 @@ at = "18:30"
 task = "skill-graduation"  # weekly
 days = ["sat"]
 at = "10:00"
+
+# Strategy Lab (spec 0017): implement an approved StrategySpec handed over as an agent-strategy issue on
+# alt-backend; at most one open strategy PR, the daily cap applies.
+[[job]]
+task = "implement-strategy"
+days = ["mon", "tue", "wed", "thu", "fri"]
+at = "11:00"
+
+[[job]]
+task = "implement-strategy"
+days = ["mon", "tue", "wed", "thu", "fri"]
+at = "15:00"
+
+[[job]]
+task = "implement-strategy"
+days = ["mon", "tue", "wed", "thu", "fri"]
+at = "20:30"

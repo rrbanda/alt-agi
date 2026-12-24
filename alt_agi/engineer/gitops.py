@@ -58,12 +58,12 @@ class Repo:
         return self._run(["git", *args], self.path, self._env)
 
     @classmethod
-    def clone(cls, dest: Path, git_config: Path, run: Run | None = None) -> Repo:
+    def clone(cls, dest: Path, git_config: Path, run: Run | None = None, url: str = config.CLONE_URL) -> Repo:
         runner = run or _default_run
         if dest.exists():
             runner(["rm", "-rf", str(dest)], None, git_env(git_config))
         dest.parent.mkdir(parents=True, exist_ok=True)
-        runner(["git", "clone", "--depth", "50", config.CLONE_URL, str(dest)], None, git_env(git_config))
+        runner(["git", "clone", "--depth", "50", url, str(dest)], None, git_env(git_config))
         return cls(dest, git_config, runner)
 
     def new_branch(self, branch: str) -> None:

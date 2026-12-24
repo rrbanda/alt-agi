@@ -21,6 +21,13 @@ def _repo(value: str) -> str:
 
 REPO = _repo(os.environ.get("ENGINEER_REPO", DEFAULT_REPO))
 CLONE_URL = f"https://github.com/{REPO}.git"
+# Strategy Lab (spec 0017): the alt-backend repository the implement-strategy task writes strategies into
+# (one package under app/strategies/<package>/ per approved spec, handed over as an agent-strategy issue).
+DEFAULT_STRATEGY_REPO = "rrbanda/alt-backend"
+STRATEGY_REPO = _repo(os.environ.get("ENGINEER_STRATEGY_REPO", DEFAULT_STRATEGY_REPO))
+STRATEGY_CLONE_URL = f"https://github.com/{STRATEGY_REPO}.git"
+STRATEGY_LABEL = "agent-strategy"
+MAX_OPEN_STRATEGY_PRS = 1
 API = "https://api.github.com"
 BRANCH_PREFIX = "agent/"
 PR_LABEL = "agent-pr"
@@ -30,6 +37,11 @@ MAX_OPEN_AGENT_PRS = 2
 # name -> (default or None, secret, description). Secrets never carry a default.
 ENV_SPEC: dict[str, tuple[str | None, bool, str]] = {
     "ENGINEER_REPO": (DEFAULT_REPO, False, "owner/name of this install's alt-agi repository (its own fork)"),
+    "ENGINEER_STRATEGY_REPO": (
+        DEFAULT_STRATEGY_REPO,
+        False,
+        "owner/name of the alt-backend repository implement-strategy opens strategy PRs on (spec 0017)",
+    ),
     "LLM_BASE_URL": (None, False, "OpenAI-compatible endpoint for Pi (written into models.json)"),
     "LLM_MODEL": (None, False, "model id served by LLM_BASE_URL"),
     "LLM_API_KEY": (None, True, "API key; models.json references the variable NAME, never the value"),
@@ -57,7 +69,7 @@ MOUNTS: dict[str, tuple[str, str, str]] = {
 
 ENTRYPOINTS: dict[str, str] = {
     "scheduler": "default: run the tasks on engineer/schedule.toml (ET), honouring the pause switch",
-    "run fix-pr|skill-graduation [--dry-run]": "one task now",
+    "run fix-pr|skill-graduation|implement-strategy [--dry-run]": "one task now",
     "mint-once": "mint one App installation token into /opt/engineer-secrets (init container)",
     "mint-loop": "re-mint every 30 min (sidecar)",
     "models-json": "write $ENGINEER_WORK_DIR/.pi/agent/models.json from env (no secrets) and exit",
