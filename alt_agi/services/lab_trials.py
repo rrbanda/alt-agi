@@ -80,6 +80,7 @@ async def _fail_exhausted() -> None:
         state = IdeaState((idea or {}).get("state", IdeaState.FAILED.value))
         if state in (IdeaState.BUILDING, IdeaState.TESTING):
             await lab.move(s["idea_id"], state, IdeaState.FAILED)
+            lab._run_now("report", await lab.get_idea(s["idea_id"]))
 
 
 async def claim(principal: Any) -> dict[str, Any] | None:

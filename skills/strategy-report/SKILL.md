@@ -19,7 +19,7 @@ their ideas stands.
 
 ## When to Use
 
-- The `altagi-strategy-report` job jobs run at 10:30, 13:30 and 19:30 ET on weekdays, and alt-agi runs one now whenever an idea reaches a new reportable state (spec 0020).
+- The `altagi-strategy-report` jobs run at 10:30, 13:30 and 19:30 ET on trading days, and alt-agi runs one now whenever an idea reaches a new reportable state (spec 0020).
 
 ## Procedure
 

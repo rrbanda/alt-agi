@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from alt_agi.config import settings
+from alt_agi.market_calendar import is_trading_day
 from alt_agi.runtime import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -83,20 +84,23 @@ async def _run_now(profile: str, job: str, key: str) -> None:
             else:
                 resp = await client.post(f"{base}/p/{profile}/api/jobs/{job_id}/run")
                 outcome = "sent" if resp.status_code < _HTTP_OK_BELOW else f"http{resp.status_code}"
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         logger.warning("lab bridge: run-now %s/%s for %s failed: %s", profile, job, key, exc)
     if outcome != "sent":
         logger.warning("lab bridge: run-now %s/%s for %s: %s", profile, job, key, outcome)
     st.outcomes.append((key, job, outcome))
 
 
-def _fire(target: tuple[str, str], key: str) -> bool:
-    """Schedule one run-now (never raises, never blocks); False when off, deduplicated or capped."""
+def _fire(target: tuple[str, str], key: str, now: datetime | None = None) -> bool:
+    """Schedule one run-now (never raises, never blocks); False when off, not a trading day (the lab runs
+    begin only on trading days: the next trading day's first slot catches up), deduplicated or capped."""
     try:
-        if not _enabled() or not _admit(key):
+        loop = asyncio.get_running_loop()
+        today = (now or datetime.now(_ET)).astimezone(_ET).date()
+        if not _enabled() or not is_trading_day(today) or not _admit(key, now):
             return False
         profile, job = target
-        task = asyncio.get_running_loop().create_task(_run_now(profile, job, key))
+        task = loop.create_task(_run_now(profile, job, key))
         st = state()
         st.tasks.add(task)
         task.add_done_callback(st.tasks.discard)

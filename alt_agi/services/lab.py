@@ -156,7 +156,10 @@ async def refine_idea(idea_id: str, body: dict[str, Any], principal: Any) -> dic
 def _run_now(kind: str, idea: dict[str, Any]) -> None:
     """Spec 0020: start the research / report for this idea's new state now (fire-and-forget)."""
     key = f"{idea['state']}@{idea['updated_at']}"
-    (lab_bridge.research if kind == "research" else lab_bridge.report)(idea["idea_id"], key)
+    if kind == "research":
+        lab_bridge.research(idea["idea_id"], key)
+    elif idea["state"] in {s.value for s in REPORTABLE}:  # e.g. TESTING (holdout queued) has nothing to report
+        lab_bridge.report(idea["idea_id"], key)
 
 
 async def _idea(idea_id: str) -> dict[str, Any]:

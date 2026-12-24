@@ -20,7 +20,7 @@ saying so early is the value.
 
 ## When to Use
 
-- The `altagi-strategy-research` job jobs run at 10:00, 13:00 and 19:00 ET on weekdays, and alt-agi runs one now whenever an idea is saved or refined (spec 0020).
+- The `altagi-strategy-research` jobs run at 10:00, 13:00 and 19:00 ET on trading days, and alt-agi runs one now whenever an idea is saved or refined (spec 0020).
 
 ## Procedure
 

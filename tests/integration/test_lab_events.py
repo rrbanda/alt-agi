@@ -47,6 +47,7 @@ class FakeHermes(httpx.AsyncBaseTransport):
 def hermes(monkeypatch, lab_principals):  # noqa: F811
     monkeypatch.setattr(settings, "AGENT_URL", "http://hermes.test:8642")
     monkeypatch.setattr(settings, "AGENT_API_KEY", SecretStr("k"))
+    monkeypatch.setattr(lab_bridge, "is_trading_day", lambda d: True)   # the suite runs on any day
     fake = FakeHermes()
     st = lab_bridge.state()
     st.day, st.fired, st.outcomes, st.transport = "", set(), [], fake
@@ -88,12 +89,41 @@ async def test_research_a_spec_a_build_or_a_trial_result_runs_the_report_now(cli
     spec_id = res.structured_content["spec"]["spec_id"]
     sha, pr = "b" * 40, "https://github.com/rrbanda/alt-backend/pull/9"
     await client.post(f"/v1/lab/specs/{spec_id}/build", json={"commit": sha, "pr_url": pr}, headers=H(RUNNER_TOK))
-    trial = (await client.post("/v1/lab/trials/claim", headers=H(RUNNER_TOK))).json()
-    body = {"lease_id": trial["lease_id"], "result": {"status": "completed", "commit": sha, "result": {"pass": False}}}
-    await client.post(f"/v1/lab/trials/{trial['trial_id']}/results", json=body, headers=H(RUNNER_TOK))
+    for passed in (True, True):                                      # development passes, then the holdout
+        trial = (await client.post("/v1/lab/trials/claim", headers=H(RUNNER_TOK))).json()
+        body = {"lease_id": trial["lease_id"], "result": {"status": "completed", "commit": sha, "result": {"pass": passed}}}
+        await client.post(f"/v1/lab/trials/{trial['trial_id']}/results", json=body, headers=H(RUNNER_TOK))
     await lab_bridge.drain()
     reports = [k for k, job, _ in lab_bridge.state().outcomes if job == "altagi-strategy-report-am"]
-    assert [k.split(":")[2].split("@")[0] for k in reports] == ["FEEDBACK", "APPROVED", "BUILDING", "FAILED"]
+    # no report for TESTING (holdout queued after the development pass): nothing to tell the owner yet
+    assert [k.split(":")[2].split("@")[0] for k in reports] == ["FEEDBACK", "APPROVED", "BUILDING", "PASSED"]
+
+
+async def test_a_trial_whose_claims_run_out_reports_its_failure_now(client, db, hermes, monkeypatch):  # noqa: F811
+    from datetime import timedelta
+
+    from alt_agi.services import lab as lab_svc
+
+    await publish_knowledge(client)
+    idea = await intake()
+    await research(report_for(idea["idea_id"], verdict="doubtful", record_matches=[]))
+    res, _ = await submit(CHAT_TOK, spec_for(idea["idea_id"]))
+    spec_id = res.structured_content["spec"]["spec_id"]
+    pr = "https://github.com/rrbanda/alt-backend/pull/9"
+    await client.post(f"/v1/lab/specs/{spec_id}/build", json={"commit": "b" * 40, "pr_url": pr}, headers=H(RUNNER_TOK))
+    real_now = lab_svc._now
+    for hours in (0, 7, 14, 21):
+        monkeypatch.setattr(lab_svc, "_now", lambda h=hours: real_now() + timedelta(hours=h))
+        await client.post("/v1/lab/trials/claim", headers=H(RUNNER_TOK))
+    await lab_bridge.drain()
+    reports = [k for k, job, _ in lab_bridge.state().outcomes if job == "altagi-strategy-report-am"]
+    assert reports[-1].split(":")[2].startswith("FAILED@")
+
+
+async def test_no_run_now_on_a_non_trading_day(client, db, hermes, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(lab_bridge, "is_trading_day", lambda d: False)
+    assert lab_bridge.research("idea_w", "RESEARCHING@t") is False
+    assert "research:idea_w:RESEARCHING@t" not in lab_bridge.state().fired   # the key is not spent
 
 
 async def test_run_now_is_deduplicated_capped_and_never_blocks_the_write(client, db, hermes, monkeypatch):  # noqa: F811
