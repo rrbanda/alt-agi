@@ -418,12 +418,21 @@ def _none_found_item(run: CatalystRun, f: SymbolFindings) -> dict[str, Any]:
     news_note = "" if news_available else " (news provider not configured — news not assessed)"
     if not news_available:
         run.none_found_single_leg.append(f.sym)
+    # Filings found but none classified as a catalyst are reported as found, never denied
+    # (#149/#150); the item cites the ones the record's evidence lists.
+    n = len(f.recent_filings)
+    filings_text = (
+        f"{n} SEC filing{'s' if n != 1 else ''} in past {FILING_WINDOW_SESSIONS} trading days, "
+        "none classified as a catalyst,"
+        if n
+        else f"No SEC filings in past {FILING_WINDOW_SESSIONS} trading days"
+    )
     return catalyst_item(
         f.sym,
         "NONE_FOUND",
         None,
-        [],
-        f"No SEC filings in past {FILING_WINDOW_SESSIONS} trading days and no confirming news" + news_note,
+        f.ev_ids(f.recent_filings[:3]),
+        f"{filings_text} and no confirming news" + news_note,
         catalyst_type="NONE",
         catalyst_confidence=1.0 if news_available else SINGLE_LEG_NONE_CONFIDENCE,
     )
