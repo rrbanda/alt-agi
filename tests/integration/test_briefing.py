@@ -435,3 +435,13 @@ async def test_chief_reads_everything_and_holmesgpt_only_ops_facts(client, db): 
         assert any("ALT_AGI_CHIEF_PRINCIPALS ['chief'] overlap" in p for p in role_registry().problems())
     finally:
         settings.AGENT_PRINCIPALS = settings_agent
+
+
+async def test_one_lab_run_satisfies_only_its_own_slot(client, db):  # noqa: F811
+    """#182: the three same-skill Lab slots each owe their own run (matched by label / subject)."""
+    await _run("agr_labres0001", "strategy-research", finished=_et("09:40"), verified=True,
+               subject="altagi-strategy-research-am-09:38", label="altagi-strategy-research-am")  # fmt: skip
+    rows = _by_id((await _briefing(client))["deliverables"], "deliverable_id")
+    assert rows[f"altagi-strategy-research-am:{DAY}"]["status"] == "on_time"
+    assert rows[f"altagi-strategy-research-mid:{DAY}"]["status"] == "missed"
+    assert rows[f"altagi-strategy-research-pm:{DAY}"]["status"] == "missed"
