@@ -204,7 +204,7 @@ def test_at_most_two_open_agent_prs(env):
 def test_one_pr_per_issue_ever(env):
     gh = FakeGitHub(issues=[issue(5)], branch_prs={"agent/fix-5-freshness-check-wrong": [{"number": 9}]})
     assert tasks.fix_pr(deps(env, gh, FakeGit())).status == "skipped"
-    open_ref = [{"number": 3, "pull_request": {}, "body": "Refs #5"}]
+    open_ref = [{"number": 3, "pull_request": {}, "body": "Fixes #5"}]
     gh2 = FakeGitHub(issues=[issue(5)], open_prs=open_ref)
     assert tasks.fix_pr(deps(env, gh2, FakeGit())).status == "skipped" and pr_writes(gh2) == []
 
