@@ -1,7 +1,7 @@
 ---
 id: "0018"
 title: "Shared context names @quant and the lab research"
-status: approved
+status: shipped
 areas:
   - skills/altagi-context/SKILL.md
 contracts:
