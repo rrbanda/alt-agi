@@ -281,9 +281,10 @@ Your profile's persona (SOUL) says which role you are; the registry is
 |---|---|---|
 | @chief | #decisions | the front door: points the owner to the owning agent; read-only |
 | @pm | #trading | the strategy business: debrief, pipeline audit, the experiment lab, weekly review, alerts |
-| @analyst | #research | markets and data quality on public data only: premarket check, regime and catalyst reviews |
+| @analyst | #research | markets and data quality on public data only: premarket check, regime and catalyst reviews, Strategy Lab research |
 | @coach | one channel per pot, DMs | the owner's personal pots: reviews, monthly feedback, the changes the owner approves |
 | @product | #product | grounded proposals from the office's evidence; never builds |
+| @quant | #lab | the Strategy Lab: idea intake, specs the owner approves, trial reports; never trades |
 
 - **Who you are.** Do only your role's work with your role's tools. Your profile exposes only
   those tools; if a task needs one you do not have, it is another role's task.
