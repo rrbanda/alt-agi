@@ -1,0 +1,54 @@
+"""Spec 0021: agent value is measured like a strategy — owner-confirmed, one root cause once, fixes proven."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from alt_agi.agent_tier.value import value_verdict
+from alt_agi.storage.agent_findings import AgentFindingsRepo
+from tests.integration.test_agent_tier import client, db  # noqa: F401 — fixtures
+from tests.integration.test_pipeline_audit import _defect_finding, _issue_closed_defects
+
+
+async def _repeat(db, run_id: str, statement: str) -> None:  # noqa: F811
+    """Record the same defect again (it merges into the existing finding: the helper's lookup by text misses)."""
+    try:
+        await _defect_finding(db, run_id=run_id, statement=statement)
+    except IndexError:
+        pass
+
+
+def _later() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=1)
+
+
+async def test_a_defect_counts_only_when_the_owner_confirms_it_not_when_the_agents_fix_merges(db):  # noqa: F811
+    # the agents' fix PR merged: its "Refs/Fixes" closed the auto-filed issue as completed
+    await _issue_closed_defects(db, 2, run_id="agr_ev00000001")
+    v = await value_verdict(_later())
+    assert v["overall"]["confirmed_defects"] == 0 and v["overall"]["findings"]["defects"]["confirmed"] == 0
+    # an agent principal "reviewing" its own finding does not count either
+    fid = await _defect_finding(db, run_id="agr_ev00000001", statement="agent self review")
+    await AgentFindingsRepo(db).review(fid, verdict="confirmed", note="me", reviewer="hermes", actioned_ref=None)
+    assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 0
+    # the owner reviews one and confirms it: that counts
+    fid = await _defect_finding(db, run_id="agr_ev00000001", statement="owner checked this")
+    await AgentFindingsRepo(db).review(fid, verdict="confirmed", note="real", reviewer="operator", actioned_ref=None)
+    assert (await value_verdict(_later()))["overall"]["confirmed_defects"] == 1
+
+
+async def test_one_root_cause_counts_once_and_a_fix_must_change_the_record(db):  # noqa: F811
+    repo = AgentFindingsRepo(db)
+    # the same defect found on two days (dates normalised away): one row, one root cause
+    a = await _defect_finding(db, run_id="agr_ev00000002", statement="Gap sign wrong on 2026-12-15")
+    await _repeat(db, "agr_ev00000003", "Gap sign wrong on 2026-12-16")
+    rows = [f for f in await repo.list(kind="defect") if f["statement"].startswith("Gap sign wrong")]
+    assert len(rows) == 1 and rows[0]["occurrences"] == 2
+    await repo.review(a, verdict="confirmed", note="real", reviewer="operator", actioned_ref=None)
+    v = await value_verdict(_later())
+    assert v["overall"]["confirmed_defects"] == 1
+    # after the review the defect is found again: the fix did not change the record, nothing counts
+    await _repeat(db, "agr_ev00000004", "Gap sign wrong on 2026-12-17")
+    v = await value_verdict(_later())
+    f = v["overall"]["findings"]
+    assert v["overall"]["confirmed_defects"] == 0 and f["recurred_after_fix"] == 1

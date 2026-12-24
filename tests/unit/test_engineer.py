@@ -167,7 +167,7 @@ def test_fix_pr_opens_one_pr_for_the_human_approved_issue(env):
     assert out.status == "opened" and out.pr_url.endswith("/pull/77")
     assert pr_writes(gh) == [("POST", "/repos/rrbanda/alt-agi/pulls"), ("POST", "/repos/rrbanda/alt-agi/issues/77/labels")]
     pr_body = next(b for m, u, b in gh.calls if m == "POST" and u.split("?")[0].endswith("/pulls"))
-    assert pr_body["head"] == "agent/fix-5-freshness-check-wrong" and "Fixes #5" in pr_body["body"]
+    assert pr_body["head"] == "agent/fix-5-freshness-check-wrong" and "Refs #5" in pr_body["body"]
     assert "never merges" in pr_body["body"]
     pushes = [a for a in git.argvs if a[:2] == ["git", "push"]]
     assert pushes == [["git", "push", "origin", "HEAD:refs/heads/agent/fix-5-freshness-check-wrong"]]
@@ -204,7 +204,7 @@ def test_at_most_two_open_agent_prs(env):
 def test_one_pr_per_issue_ever(env):
     gh = FakeGitHub(issues=[issue(5)], branch_prs={"agent/fix-5-freshness-check-wrong": [{"number": 9}]})
     assert tasks.fix_pr(deps(env, gh, FakeGit())).status == "skipped"
-    open_ref = [{"number": 3, "pull_request": {}, "body": "Fixes #5"}]
+    open_ref = [{"number": 3, "pull_request": {}, "body": "Refs #5"}]
     gh2 = FakeGitHub(issues=[issue(5)], open_prs=open_ref)
     assert tasks.fix_pr(deps(env, gh2, FakeGit())).status == "skipped" and pr_writes(gh2) == []
 

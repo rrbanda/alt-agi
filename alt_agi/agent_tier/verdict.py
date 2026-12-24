@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, UTC
 from typing import Any, NamedTuple
 
-from alt_agi.storage.agent_findings import ISSUE_CLOSED_STATUS, SEVERITIES
+from alt_agi.storage.agent_findings import SEVERITIES
 from alt_agi.storage.agent_runs import run_tokens
 from alt_agi.storage.duckdb_database import get_duck
 from alt_agi.storage.repos.agent_value import AgentValueQueries
@@ -168,8 +168,11 @@ def _blank_findings() -> dict[str, Any]:
         "defects": {"open": 0, "escalated": 0, "confirmed": 0, "rejected": 0},
         "informational": 0,
         "from_unverified_runs": 0,
-        # human review verdicts: reported for information, never counted as value
+        # human review verdicts by status (informational; the value count is the deduplicated
+        # owner-confirmed root causes below, spec 0021)
         "admin_reviewed": dict.fromkeys(("confirmed", "actioned", "rejected", "duplicate"), 0),
+        "confirmed_findings": 0,  # owner-confirmed defect findings before root-cause dedupe
+        "recurred_after_fix": 0,  # confirmed root causes that came back in a later finding (not counted)
     }
 
 
@@ -187,6 +190,9 @@ class _FindingRow(NamedTuple):
     issue_reason: str | None
     issue_updated_at: datetime | None
     run_id: str | None = None  # the producing run (scorecards map a finding to its run's role; #147)
+    reviewer: str | None = None
+    statement_hash: str | None = None  # date-insensitive: the root-cause key with the skill (spec 0021)
+    last_seen_at: datetime | None = None  # a repeat of the same finding bumps it
 
 
 def _count_finding(agg: dict[str, Any], f: _FindingRow, auto: str | None) -> None:
@@ -194,7 +200,7 @@ def _count_finding(agg: dict[str, Any], f: _FindingRow, auto: str | None) -> Non
         agg["from_unverified_runs"] += 1
         return
     agg["by_kind"][f.kind] = agg["by_kind"].get(f.kind, 0) + 1
-    if f.status in agg["admin_reviewed"] and auto is None:
+    if f.status in agg["admin_reviewed"] and auto is not None:
         agg["admin_reviewed"][f.status] += 1
     if f.kind != "defect":
         agg["informational"] += 1  # opinions / hypotheses / questions: never "value"
@@ -205,22 +211,78 @@ def _count_finding(agg: dict[str, Any], f: _FindingRow, auto: str | None) -> Non
     agg["defects"][bucket] += 1
 
 
+_HUMAN_VERDICT = {"confirmed": "confirmed", "actioned": "confirmed", "rejected": "rejected", "duplicate": "rejected"}
+
+
+def human_verdict(f: _FindingRow) -> str | None:
+    """The owner's (or an operator's) review of a finding (spec 0021). A GitHub close synced by the issue
+    filer, an agent, or the merge of the agents' own fix never counts: only a person's review does."""
+    from alt_agi.config import settings  # noqa: PLC0415
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
+
+    who = f.reviewer
+    if not who or who in settings.issue_filer_principals or is_agent_principal(who):
+        return None
+    return _HUMAN_VERDICT.get(f.status)
+
+
+def _root(f: _FindingRow) -> tuple[str, str]:
+    return (f.skill or "", f.statement_hash or f"{f.kind}:{f.created_at}")
+
+
+def _latest_review(confirmed: list[_FindingRow]) -> dict[tuple[str, str], datetime | None]:
+    """Per root cause, the latest time a person confirmed it."""
+    roots: dict[tuple[str, str], datetime | None] = {}
+    for f in confirmed:
+        prev = roots.get(_root(f))
+        roots[_root(f)] = f.reviewed_at if prev is None else max(prev, f.reviewed_at or prev)
+    return roots
+
+
+def _seen_after(g: _FindingRow, at: datetime) -> bool:
+    return any(x is not None and x > at for x in (g.created_at, g.last_seen_at))
+
+
+def _confirmed_roots(rows: list[_FindingRow]) -> tuple[set[tuple[str, str]], set[tuple[str, str]], int]:
+    """(counted root causes, roots that recurred after their review, confirmed findings). A root counts once,
+    and only if no defect with the same root was seen after it was confirmed (the fix changed the record)."""
+    confirmed = [f for f in rows if f.kind == "defect" and f.run_verified and human_verdict(f) == "confirmed"]
+    roots = _latest_review(confirmed)
+    defects = [g for g in rows if g.kind == "defect"]
+    recurred = {
+        key
+        for key, at in roots.items()
+        if at is not None and any(_root(g) == key and _seen_after(g, at) for g in defects)
+    }
+    return set(roots) - recurred, recurred, len(confirmed)
+
+
+def _settle_dedupe(agg: dict[str, Any], rows: list[_FindingRow]) -> None:
+    counted, recurred, n_confirmed = _confirmed_roots(rows)
+    agg["defects"]["confirmed"] = len(counted)
+    agg["confirmed_findings"] = n_confirmed
+    agg["recurred_after_fix"] = len(recurred)
+
+
 def _aggregate_findings(findings: list) -> tuple[dict[str, dict[str, Any]], dict[str, Any], list[float]]:
     f_overall = _blank_findings()
     f_skill: dict[str, dict[str, Any]] = {}
+    by_skill: dict[str, list[_FindingRow]] = {}
+    rows: list[_FindingRow] = []
     settle_hours: list[float] = []
     for raw in findings:
         f = _FindingRow(*raw)
+        rows.append(f)
+        by_skill.setdefault(f.skill or "", []).append(f)
         fs = f_skill.setdefault(f.skill or "", _blank_findings())
-        # Only AUTOMATIC signals count: the auto-filed issue closed as completed confirms,
-        # not planned / duplicate rejects. An admin review verdict is reported separately.
-        closed = f.has_issue and f.issue_state == "closed"
-        auto = ISSUE_CLOSED_STATUS.get(f.issue_reason or "") if closed else None
+        verdict = human_verdict(f)
         for agg in (fs, f_overall):
-            _count_finding(agg, f, auto)
-        settled = f.created_at is not None and f.issue_updated_at is not None
-        if f.run_verified and f.kind == "defect" and auto and settled:
-            settle_hours.append((f.issue_updated_at - f.created_at).total_seconds() / 3600)  # type: ignore[operator]
+            _count_finding(agg, f, verdict)
+        if f.run_verified and f.kind == "defect" and verdict and f.created_at and f.reviewed_at:
+            settle_hours.append((f.reviewed_at - f.created_at).total_seconds() / 3600)
+    _settle_dedupe(f_overall, rows)
+    for skill, skill_rows in by_skill.items():
+        _settle_dedupe(f_skill[skill], skill_rows)
     return f_skill, f_overall, settle_hours
 
 

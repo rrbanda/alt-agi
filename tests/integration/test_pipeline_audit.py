@@ -488,8 +488,17 @@ async def _backdate(db, run_id: str, when: datetime) -> None:
 
 
 async def _confirmed_defects(db, n: int, *, run_id="agr_value0000001") -> None:
+    """n defects the owner confirmed after review (spec 0021: the only confirmation that counts)."""
     for i in range(n):
         fid = await _defect_finding(db, run_id=run_id, statement=f"defect number {chr(97 + i)}")
+        await AgentFindingsRepo(db).review(fid, verdict="confirmed", note="checked", reviewer="operator",
+                                           actioned_ref=None)
+
+
+async def _issue_closed_defects(db, n: int, *, run_id="agr_value0000001") -> None:
+    """n defects whose auto-filed issue was closed as completed (e.g. by merging the agents' own fix)."""
+    for i in range(n):
+        fid = await _defect_finding(db, run_id=run_id, statement=f"closed defect {chr(97 + i)}")
         repo = AgentFindingsRepo(db)
         await repo.record_issue(fid, issue_url=f"https://github.com/o/r/issues/{i + 1}", issue_number=i + 1,
                                 filed_by="issue-filer")
@@ -601,10 +610,12 @@ async def test_experiment_outcomes_hook_is_a_tolerant_import(db, monkeypatch):
     assert out["experiments_evaluated"] == 4 and out["experiments_improved"] == 1
 
 
-async def test_admin_review_verdicts_never_count_as_confirmed(db, client):
+async def test_only_human_reviews_confirm_issue_closures_never_do(db, client):
+    """Spec 0021 (reverses the earlier rule): a GitHub close synced by the issue filer never confirms a
+    defect; the owner's / an operator's review does."""
     fid = await _defect_finding(db, run_id="agr_admin0000001", statement="admin confirmed defect")
     await _defect_finding(db, run_id="agr_admin0000001", statement="admin actioned defect")
-    await _confirmed_defects(db, 1)                       # one confirmed by issue closure
+    await _issue_closed_defects(db, 1)                    # closed as completed: not a confirmation
     repo = AgentFindingsRepo(db)
     await repo.review(fid, verdict="confirmed", note="looks right", reviewer="admin", actioned_ref=None)
     other = [f for f in await repo.list(kind="defect") if f["statement"] == "admin actioned defect"][0]
@@ -612,7 +623,7 @@ async def test_admin_review_verdicts_never_count_as_confirmed(db, client):
                       actioned_ref="https://github.com/o/r/pull/1")
     v = await value_verdict(datetime.now(timezone.utc) + timedelta(days=1))
     f = v["overall"]["findings"]
-    assert f["defects"]["confirmed"] == 1 and v["overall"]["confirmed_defects"] == 1
+    assert f["defects"]["confirmed"] == 2 and v["overall"]["confirmed_defects"] == 2
     assert f["admin_reviewed"]["confirmed"] == 1 and f["admin_reviewed"]["actioned"] == 1
 
 
