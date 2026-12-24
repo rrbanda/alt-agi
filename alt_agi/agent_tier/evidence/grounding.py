@@ -47,6 +47,7 @@ _SCALES = {
     "trillion": Decimal(10) ** 12,
 }
 _ANY_NUM = re.compile(r"\d+(?:\.\d+)?")
+_SCALE_HINT = re.compile(r"\d\s?(?:thousand|million|billion|trillion|mn|bn|[kKMB])\b")
 _FULL_NUM = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _MAX_VALUES = 200_000
 SMALL_COUNT_MAX = 10  # plain integers up to this need an exact integer / count in evidence
@@ -142,6 +143,8 @@ def _add_string(v: str, out: PayloadValues) -> None:
             return
     for m in _ANY_NUM.findall(_without_ids(v)):
         out.embedded.add(Decimal(m))
+    if _SCALE_HINT.search(v):  # "1.6 billion" in the evidence also supports 1600000000 (#179)
+        out.embedded.update(n.value * n.scale for n in text_numbers(v) if n.scale != 1)
 
 
 def _visit(v: Any, stack: list[Any], out: PayloadValues) -> None:
