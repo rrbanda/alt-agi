@@ -1,7 +1,7 @@
 ---
 id: "0019"
 title: "Strategy Lab: research and reports start when there is work"
-status: draft
+status: approved
 areas:
   - alt_agi/ops/lab_bridge.py
   - alt_agi/ops/agent_bridge.py
