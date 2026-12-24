@@ -74,7 +74,24 @@ async def check_experiment_provenance(
     )
 
 
-def _plan_for(catalog: dict[str, Any]) -> dict[str, Any] | None:
+def parameter_family(variant: dict[str, Any] | None) -> tuple[str, ...]:
+    from alt_agi.analytics.experiment_variants import changed_params  # noqa: PLC0415
+
+    return tuple(sorted(changed_params(variant)))
+
+
+async def used_replication_starts(family: tuple[str, ...]) -> frozenset[str]:
+    """Replication windows earlier experiments of the same parameter family already used (spec 0021)."""
+    used = set()
+    for exp in await loop().list(limit=5000):
+        plan = exp.get("evaluation_plan") or {}
+        rep = plan.get("replication") if isinstance(plan, dict) else None
+        if rep and parameter_family(exp.get("variant")) == family:
+            used.add(str(rep.get("start"))[:10])
+    return frozenset(used)
+
+
+def _plan_for(catalog: dict[str, Any], used: frozenset[str] = frozenset()) -> dict[str, Any] | None:
     window = catalog["data_window"]
     return build_evaluation_plan(
         catalog_version=catalog["catalog_version"],
@@ -84,6 +101,7 @@ def _plan_for(catalog: dict[str, Any]) -> dict[str, Any] | None:
         split_fraction=settings.EXPERIMENT_SPLIT_FRACTION,
         min_replication_days=settings.EXPERIMENT_MIN_REPLICATION_DAYS,
         thresholds=thresholds(),
+        used_replication_starts=used,
     )
 
 
@@ -99,7 +117,8 @@ async def lifecycle_for(body: dict[str, Any], producer: str | None) -> dict[str,
     }
     plan = None
     if normalized is not None:
-        plan = _plan_for(cast(dict[str, Any], catalog))  # normalized is None whenever catalog is None
+        used = await used_replication_starts(parameter_family(normalized))
+        plan = _plan_for(cast(dict[str, Any], catalog), used)  # normalized is None whenever catalog is None
         if plan is None:
             reasons = ["catalog data_window has fewer than 2 trading days — nothing to backtest"]
     if normalized is not None and plan is not None:

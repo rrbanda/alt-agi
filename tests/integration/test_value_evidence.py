@@ -69,3 +69,35 @@ async def test_a_proposal_cannot_be_measured_by_a_signal_agents_create(client, d
                           headers=H(RESEARCH_TOK))
     got = (await client.get("/v1/product/proposals/p-tf", headers=H(RESEARCH_TOK))).json()
     assert not any("written by agents themselves" in p for p in got["problems"])
+
+
+async def test_the_agent_sees_a_replication_verdict_not_its_details(db, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from alt_agi.config import settings
+    from alt_agi.services.experiments import queries
+
+    monkeypatch.setattr(settings, "AGENT_PRINCIPALS", "hermes")
+    spec = {"experiment_id": "e1", "status": "QUEUED", "phase": "replication", "verdict": "IMPROVED",
+            "replication_verdict": None}
+    results = [{"result_id": "p", "phase": "primary", "source_type": "PUBLIC_OBSERVATION"},
+               {"result_id": "r", "phase": "replication", "source_type": "PUBLIC_OBSERVATION"}]
+
+    class FakeLoop:
+        async def get(self, _id):
+            return dict(spec)
+
+    class FakeRepo:
+        async def list_results(self, _id):
+            return list(results)
+
+    monkeypatch.setattr(queries, "loop", lambda: FakeLoop())
+    monkeypatch.setattr(queries, "repo", lambda: FakeRepo())
+    monkeypatch.setattr(queries, "result_visible", lambda p, s: True)
+    agent = await queries.get_experiment("e1", SimpleNamespace(name="hermes"))
+    owner = await queries.get_experiment("e1", SimpleNamespace(name="operator"))
+    assert [r["result_id"] for r in agent["results"]] == ["p"]                     # no replication details
+    assert [r["result_id"] for r in owner["results"]] == ["p", "r"]
+    spec["status"] = "NOT_REPLICATED"                                               # concluded: visible
+    done = await queries.get_experiment("e1", SimpleNamespace(name="hermes"))
+    assert [r["result_id"] for r in done["results"]] == ["p", "r"]

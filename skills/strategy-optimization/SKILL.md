@@ -35,7 +35,9 @@ opens a PR for a human — none of that is yours to do or judge.
    `catalog` is null or `queue.full` is true, call `report_no_op` citing that read's
    `evidence_id` and stop.
 2. `list_experiments(limit=25)` (then with `status` filters such as EVALUATED, PROMOTABLE, NOT_REPLICATED for older ones) — past experiments with `status`, `overrides`,
-   `verdict` and `replication_verdict`. `get_experiment` for the ones you build on
+   `verdict` and `replication_verdict`. `get_experiment` for the ones you build on (an unfinished
+   experiment shows its replication verdict only, never its replication results; each parameter family's
+   replication windows are used once, so tuning one family over and over runs out of holdouts: spec 0021)
    (plan, per-arm metrics, reasons). Never re-propose an identical variant.
 3. `list_intelligence(typed_output_type="AdvisoryAnalysis", include_expired=true,
    limit=25)` — recent debriefs, reviews and pipeline-audit findings (skill names

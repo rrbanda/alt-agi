@@ -36,7 +36,25 @@ async def get_experiment(experiment_id: str, principal: Any) -> dict[str, Any]:
     if spec is None:
         raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     results = [r for r in await repo().list_results(experiment_id) if result_visible(principal, r.get("source_type"))]
+    if _hides_replication(principal, spec):
+        results = [r for r in results if _phase(r) != "replication"]
     return {"spec": spec, "results": results}
+
+
+_IN_PROGRESS = frozenset({"QUEUED", "RUNNING"})
+
+
+def _phase(result: dict[str, Any]) -> str | None:
+    typed = result.get("typed_output") if isinstance(result.get("typed_output"), dict) else {}
+    return result.get("phase") or (typed or {}).get("phase")
+
+
+def _hides_replication(principal: Any, spec: dict[str, Any]) -> bool:
+    """Spec 0021: an agent sees an unfinished experiment's replication verdict, never its per-arm results (it
+    would iterate on the holdout)."""
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
+
+    return is_agent_principal(getattr(principal, "name", None)) and str(spec.get("status")) in _IN_PROGRESS
 
 
 async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
