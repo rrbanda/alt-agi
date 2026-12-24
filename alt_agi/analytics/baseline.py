@@ -51,3 +51,34 @@ def holm(pvalues: Mapping[str, float | None]) -> dict[str, float | None]:
         running = max(running, min(1.0, (m - i) * p))
         out[k] = running
     return out
+
+
+def _changed(r: Mapping[str, Any]) -> float:
+    """Shares a lever / the gate changed: ``_shares_changed``, or qty_with_gate - qty_without_gate."""
+    if "_shares_changed" in r:
+        return float(r["_shares_changed"])
+    with_q, without_q = r.get("qty_with_gate"), r.get("qty_without_gate")
+    return float(with_q - without_q) if with_q is not None and without_q is not None else 0.0
+
+
+def cost_caveat(cost_bps_per_side: float, what: str = "resizing random trades") -> str:
+    return (
+        f"Effects are net of an assumed round-trip cost ({cost_bps_per_side:g} bps per side of the entry price; "
+        f"trades without an entry price stay gross), and HELPS / HURTS must also beat {what} (spec 0021)."
+    )
+
+
+def against_random(verdict_reason: tuple[str, str], rows: Sequence[Mapping[str, Any]], cfg: Any) -> tuple[str, str]:
+    """A HELPS / HURTS verdict stands only if the evaluable rows' size changes (``_shares_changed`` at
+    ``_net_per_share``) beat the same changes applied to random rows; else NO_DETECTABLE_EFFECT (spec 0021).
+    ``cfg`` carries ``baseline_resamples``, ``seed`` and ``alpha``."""
+    verdict, reason = verdict_reason
+    if verdict not in ("HELPS", "HURTS"):
+        return verdict, reason
+    rows = [r for r in rows if r.get("evaluable", True)]
+    cuts = [(r["_net_per_share"], _changed(r)) for r in rows if _changed(r)]
+    b = random_subset_test([r["_net_per_share"] for r in rows], cuts, cfg.baseline_resamples, cfg.seed)
+    p = b["p_helps"] if verdict == "HELPS" else b["p_hurts"]
+    if p is None or p >= cfg.alpha:
+        return "NO_DETECTABLE_EFFECT", f"{reason}; not distinguishable from resizing random trades (p={p})"
+    return verdict, f"{reason}; beats resizing random trades (p={p:.4f}, net of costs)"

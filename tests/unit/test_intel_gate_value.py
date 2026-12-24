@@ -143,9 +143,14 @@ def test_collecting_below_gated_trade_threshold():
     tos, decs = _sessions(25, lambda i: -100.0, approved_per_session=0)   # 25 gated trades
     r = evaluate(tos, decs, [])
     assert r["verdict"]["verdict"] == "COLLECTING" and r["verdict"]["gated_trades"] == 25
-    r = evaluate(tos, decs, [], GateValueConfig(min_sessions=25, min_gated_trades=25, min_doubtful_trades=25))
-    assert r["verdict"]["verdict"] == "HELPS"
+    cfg = GateValueConfig(min_sessions=25, min_gated_trades=25, min_doubtful_trades=25)
+    r = evaluate(tos, decs, [], cfg)
+    # spec 0021: every trade halved alike (no approved trades to tell apart) is no better than random resizing
+    assert r["verdict"]["verdict"] == "NO_DETECTABLE_EFFECT" and "random" in r["verdict"]["reason"]
     assert r["config"]["min_gated_trades"] == 25
+    tos, decs = _sessions(25, lambda i: -100.0, approved_per_session=3)   # halves the losers, keeps the winners
+    r = evaluate(tos, decs, [], GateValueConfig(min_sessions=25, min_gated_trades=25, min_doubtful_trades=25))
+    assert r["verdict"]["verdict"] == "HELPS" and "beats resizing random trades" in r["verdict"]["reason"]
 
 
 def test_empty_window_is_collecting():
@@ -240,7 +245,8 @@ def test_full_report_is_deterministic():
 
 def test_synthetic_session_ranking_only_is_collecting():
     fx = json.loads(FIXTURE.read_text())
-    r = _valid(evaluate([fx["trade_outcome"]], [], [fx["candidate_ranking"]]))
+    # the counterfactual arithmetic is pinned gross (cost_bps_per_side=0); costs are tested separately
+    r = _valid(evaluate([fx["trade_outcome"]], [], [fx["candidate_ranking"]], GateValueConfig(cost_bps_per_side=0)))
     assert r["verdict"]["verdict"] == "COLLECTING"
     assert r["data_availability"]["trades_total"] == 4
     assert r["data_availability"]["decision_sessions"] == 0
@@ -255,7 +261,8 @@ def test_synthetic_session_ranking_only_is_collecting():
     # the session is incomplete (3 doubtful trades lack a counterfactual) → not in the verdict
     assert r["verdict"]["evaluable_sessions"] == 0 and r["verdict"]["gated_trades"] == 0
     assert r["sessions"][0]["complete"] is False and r["gate_effect"]["n_evaluable_trades"] == 1
-    est = evaluate([fx["trade_outcome"]], [], [fx["candidate_ranking"]], GateValueConfig(allow_rule_derived=True))
+    est = evaluate([fx["trade_outcome"]], [], [fx["candidate_ranking"]],
+                   GateValueConfig(allow_rule_derived=True, cost_bps_per_side=0))
     assert est["verdict"]["verdict"] == "COLLECTING" and est["verdict"]["evaluable_sessions"] == 1
     assert est["gate_effect"]["total_gate_effect"] == 20.0     # +12.5 − 22.5 + 30.0
 
@@ -266,7 +273,10 @@ def test_synthetic_session_with_recorded_decisions():
     exp = fx["decision_export"]
     dec_row = {"snapshot_id": exp["snapshot_id"], "environment": "paper",
                "session_date": exp["context"]["session_date"], "recorded_at": "1", "payload": exp["payload"]}
-    r = _valid(evaluate([fx["trade_outcome"]], [dec_row], [fx["candidate_ranking"]]))
+    r = _valid(evaluate([fx["trade_outcome"]], [dec_row], [fx["candidate_ranking"]],
+                        GateValueConfig(cost_bps_per_side=0)))
+    net = _valid(evaluate([fx["trade_outcome"]], [dec_row], [fx["candidate_ranking"]]))
+    assert any("net of an assumed round-trip cost" in c for c in net["caveats"])     # spec 0021
     assert r["data_availability"]["trades_tier_from_decision"] == 4
     assert r["data_availability"]["decisions_without_outcome"] == 1          # EEEE never filled
     tiers = {t["symbol"]: t["tier"] for t in r["trades"]}

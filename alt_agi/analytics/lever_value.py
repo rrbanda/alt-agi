@@ -32,6 +32,7 @@ from collections.abc import Iterable
 
 from alt_agi.analytics.baseline import holm, random_subset_test
 from alt_agi.analytics.value_common import (
+    net_per_share,
     _int,
     _latest_per_session,
     _money,
@@ -306,14 +307,6 @@ def _observed_modes(decisions: dict[tuple[str, str, str], dict[str, Any]]) -> di
         for e in dec["lever_effects"] or []:
             observed[e["lever_id"]] = {"mode": e["mode"], "session_date": sd}
     return observed
-
-
-def net_per_share(t: TradeRow, cost_bps_per_side: float) -> Decimal:
-    """P&L per share after a round trip's costs (2 sides x bps of the entry price; no price → gross)."""
-    gross = t.gross_pnl / Decimal(t.quantity)
-    if t.avg_entry is None or t.avg_entry <= 0:
-        return gross
-    return gross - Decimal(2) * Decimal(str(cost_bps_per_side)) / Decimal(10_000) * t.avg_entry
 
 
 def _lever_rows(t: TradeRow, effects: list[dict[str, Any]], cost_bps: float = 0.0) -> list[dict[str, Any]]:

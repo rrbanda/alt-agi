@@ -156,4 +156,5 @@ async def test_end_to_end_session_becomes_evaluable(db, client, monkeypatch):
     assert body["verdict"]["evaluable_sessions"] == 1 and body["verdict"]["gated_trades"] == 1
     assert body["verdict"]["verdict"] == "COLLECTING"
     d = next(t for t in body["trades"] if t["symbol"] == "DDDD")
-    assert d["counterfactual_source"] == "recorded" and d["gate_effect"] == 30.0
+    # 30.0 gross; net of the default 15 bps/side round-trip cost on the trade's entry price (spec 0021)
+    assert d["counterfactual_source"] == "recorded" and d["gate_effect"] == 31.8

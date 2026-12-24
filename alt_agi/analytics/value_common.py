@@ -70,6 +70,14 @@ class TradeRow:
     avg_entry: Decimal | None = None  # entry price: costs are bps of it (spec 0021)
 
 
+def net_per_share(t: TradeRow, cost_bps_per_side: float) -> Decimal:
+    """P&L per share after a round trip's costs (2 sides x bps of the entry price; no price → gross; spec 0021)."""
+    gross = t.gross_pnl / Decimal(t.quantity)
+    if t.avg_entry is None or t.avg_entry <= 0:
+        return gross
+    return gross - Decimal(2) * Decimal(str(cost_bps_per_side)) / Decimal(10_000) * t.avg_entry
+
+
 def normalize_trades(snapshots: Iterable[dict[str, Any]]) -> tuple[list[TradeRow], list[str]]:
     """Realized trades from TRADE_OUTCOME snapshots. Returns (trades, skipped-reasons)."""
     out: dict[tuple[str, str, str], TradeRow] = {}
