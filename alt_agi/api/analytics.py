@@ -171,13 +171,20 @@ async def intelligence_gate(
         allow_rule_derived=allow_rule_derived,
         doubtful_sizing_applied=doubtful_sizing_applied,
     )
-    report = await intelligence_gate_value(
-        get_duck(),
-        environment=environment,
-        strategy_id=strategy_id,
-        start=start.isoformat() if start else None,
-        end=end.isoformat() if end else None,
-        cfg=cfg,
+    s0, e0 = (start.isoformat() if start else None), (end.isoformat() if end else None)
+    params: dict[str, Any] = {
+        "environment": environment,
+        "strategy_id": strategy_id,
+        "start": s0,
+        "end": e0,
+        "cfg": cfg,
+    }
+    report = await _stored(
+        "gate",
+        params,
+        lambda: intelligence_gate_value(
+            get_duck(), environment=environment, strategy_id=strategy_id, start=s0, end=e0, cfg=cfg
+        ),
     )
     return IntelligenceGateValue.model_validate(report)
 
@@ -211,16 +218,47 @@ async def levers(
     cfg = LeverValueConfig(
         min_sessions=min_sessions, min_applied_trades=min_applied_trades, min_nonzero_sessions=min_nonzero_sessions
     )
-    report = await lever_registry(
-        get_duck(),
-        environment=environment,
-        strategy_id=strategy_id,
-        start=start.isoformat() if start else None,
-        end=end.isoformat() if end else None,
-        lever_id=lever_id,
-        cfg=cfg,
+    s0, e0 = (start.isoformat() if start else None), (end.isoformat() if end else None)
+    params: dict[str, Any] = {
+        "environment": environment,
+        "strategy_id": strategy_id,
+        "start": s0,
+        "end": e0,
+        "lever_id": lever_id,
+        "cfg": cfg,
+    }
+    report = await _stored(
+        "levers",
+        params,
+        lambda: lever_registry(
+            get_duck(), environment=environment, strategy_id=strategy_id, start=s0, end=e0, lever_id=lever_id, cfg=cfg
+        ),
     )
     return LeverRegistry.model_validate(report)
+
+
+async def _stored(kind: str, params: dict[str, Any], compute: Any) -> dict[str, Any]:
+    """Spec 0021: a report is computed once per evidence state and stored (value_evidence); a read returns the
+    stored report until a new session's records change the evidence."""
+    from alt_agi.analytics.value_store import evidence_key  # noqa: PLC0415
+    from alt_agi.storage.duckdb_database import get_duck  # noqa: PLC0415
+    from alt_agi.storage.repos.value_evidence import ValueEvidenceRepo  # noqa: PLC0415
+
+    repo = ValueEvidenceRepo(get_duck())
+    fp = await repo.fingerprint(params["environment"], params.get("strategy_id"))
+    key = evidence_key(
+        kind,
+        params["environment"],
+        params.get("strategy_id"),
+        fp,
+        {k: v for k, v in params.items() if k not in ("environment", "strategy_id")},
+    )
+    found = await repo.get(key)
+    if found is not None:
+        return found
+    report = await compute()
+    await repo.put(key, kind, report)
+    return report
 
 
 class SkipReplayItem(BaseModel):

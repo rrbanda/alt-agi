@@ -67,6 +67,7 @@ class TradeRow:
     gross_pnl: Decimal
     quantity: int
     snapshot_id: str
+    avg_entry: Decimal | None = None  # entry price: costs are bps of it (spec 0021)
 
 
 def normalize_trades(snapshots: Iterable[dict[str, Any]]) -> tuple[list[TradeRow], list[str]]:
@@ -87,7 +88,9 @@ def normalize_trades(snapshots: Iterable[dict[str, Any]]) -> tuple[list[TradeRow
                 out[key].gross_pnl += pnl
                 out[key].quantity += qty
             else:
-                out[key] = TradeRow(env, sd, sym, pnl, qty, str(snap.get("snapshot_id") or ""))
+                out[key] = TradeRow(
+                    env, sd, sym, pnl, qty, str(snap.get("snapshot_id") or ""), _dec(t.get("avg_entry"))
+                )
     return [out[k] for k in sorted(out)], skipped
 
 

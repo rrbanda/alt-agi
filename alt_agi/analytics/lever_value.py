@@ -25,11 +25,12 @@ the mean session effect, COLLECTING until enough sessions and applied trades exi
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 from collections.abc import Iterable
 
+from alt_agi.analytics.baseline import holm, random_subset_test
 from alt_agi.analytics.value_common import (
     _int,
     _latest_per_session,
@@ -140,7 +141,9 @@ CAVEATS: list[str] = [
     "from SIGNALS refusals with lever_effects) but have no outcome, so they are not in lever_effect.",
     "Lever steps are measured one at a time in the worker's fixed order; interactions between levers "
     "are attributed to whichever lever applied the cut.",
-    "Gross P&L only — costs are not stored.",
+    "Effects are net of an assumed round-trip cost (config.cost_bps_per_side x 2 of the entry price; trades "
+    "without an entry price stay gross), and HELPS / HURTS must also beat the same cuts on random trades "
+    "(Holm-corrected across levers).",
 ]
 
 
@@ -154,6 +157,11 @@ class LeverValueConfig:
     bootstrap_resamples: int = 5000
     confidence: float = 0.95
     seed: int = 1729
+    # spec 0021: effects are net of costs (bps of the entry price, per side), and a verdict must beat the same
+    # cuts applied to random trades, Holm-corrected across levers
+    cost_bps_per_side: float = 15.0
+    baseline_resamples: int = 2000
+    alpha: float = 0.05
 
 
 def parse_lever_effects(raw: Any) -> list[dict[str, Any]] | None:
@@ -300,10 +308,18 @@ def _observed_modes(decisions: dict[tuple[str, str, str], dict[str, Any]]) -> di
     return observed
 
 
-def _lever_rows(t: TradeRow, effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per lever step of a trade: lever_effect = P&L with minus without that step."""
+def net_per_share(t: TradeRow, cost_bps_per_side: float) -> Decimal:
+    """P&L per share after a round trip's costs (2 sides x bps of the entry price; no price → gross)."""
+    gross = t.gross_pnl / Decimal(t.quantity)
+    if t.avg_entry is None or t.avg_entry <= 0:
+        return gross
+    return gross - Decimal(2) * Decimal(str(cost_bps_per_side)) / Decimal(10_000) * t.avg_entry
+
+
+def _lever_rows(t: TradeRow, effects: list[dict[str, Any]], cost_bps: float = 0.0) -> list[dict[str, Any]]:
+    """One row per lever step of a trade: lever_effect = net P&L with minus without that step."""
     final_qty = effects[-1]["qty_after"]
-    per_share = t.gross_pnl / Decimal(t.quantity)
+    per_share = net_per_share(t, cost_bps)
     scale = Decimal(t.quantity) / Decimal(final_qty) if final_qty > 0 else Decimal("1")
     rows = []
     for e in effects:
@@ -323,7 +339,9 @@ def _lever_rows(t: TradeRow, effects: list[dict[str, Any]]) -> list[dict[str, An
                 "traded_quantity": t.quantity,
                 "gross_pnl": _money(t.gross_pnl),
                 "lever_effect": _money(eff),
+                "_net_per_share": float(per_share),
                 "_effect": eff,
+                "_shares_changed": float(Decimal(delta) * scale) if e["applied"] else 0.0,
             }
         )
     return rows
@@ -335,21 +353,26 @@ class _TradeJoin:
     per_lever: dict[str, list[dict[str, Any]]]
     # (environment, session_date) -> per trade: does it carry lever_effects?
     session_trades: dict[tuple[str, str], list[bool]]
+    # (environment, session_date) -> net P&L per share of each trade (the random-baseline pool)
+    pool: dict[tuple[str, str], list[float]] = field(default_factory=dict)
 
     @property
     def complete(self) -> set[tuple[str, str]]:
         return {k for k, flags in self.session_trades.items() if flags and all(flags)}
 
 
-def _join_trades(trades: list[TradeRow], decisions: dict[tuple[str, str, str], dict[str, Any]]) -> _TradeJoin:
+def _join_trades(
+    trades: list[TradeRow], decisions: dict[tuple[str, str, str], dict[str, Any]], cost_bps: float = 0.0
+) -> _TradeJoin:
     joined = _TradeJoin([], {}, {})
     for t in trades:
+        joined.pool.setdefault((t.environment, t.session_date), []).append(float(net_per_share(t, cost_bps)))
         trade_dec = decisions.get((t.environment, t.session_date, t.symbol))
         effects = trade_dec["lever_effects"] if trade_dec else None
         joined.session_trades.setdefault((t.environment, t.session_date), []).append(effects is not None)
         if effects is None:
             continue
-        for row in _lever_rows(t, effects):
+        for row in _lever_rows(t, effects, cost_bps):
             joined.per_lever.setdefault(row["lever_id"], []).append(row)
             joined.rows.append(row)
     return joined
@@ -393,17 +416,36 @@ _NOT_MEASURABLE: dict[str, Any] = {
 }
 
 
+def _baseline(
+    applied: list[dict[str, Any]],
+    complete: set[tuple[str, str]],
+    pool: dict[tuple[str, str], list[float]],
+    cfg: LeverValueConfig,
+) -> dict[str, Any]:
+    """The lever's cuts vs the same cuts on random trades of the same complete sessions (spec 0021)."""
+    cuts = [
+        (r["_net_per_share"], r["_shares_changed"])
+        for r in applied
+        if (r["environment"], r["session_date"]) in complete
+    ]
+    trades = [x for key in sorted(complete) for x in pool.get(key, [])]
+    return random_subset_test(trades, cuts, resamples=cfg.baseline_resamples, seed=cfg.seed)
+
+
 def _lever_value(
     rows: list[dict[str, Any]],
-    complete: set[tuple[str, str]],
+    joined: _TradeJoin,
     rep: dict[str, Any] | None,
     measurable: bool,
     cfg: LeverValueConfig,
 ) -> dict[str, Any]:
+    complete, pool = joined.complete, joined.pool
     if measurable:
         applied = [r for r in rows if r["applied"]]
         n_applied_complete = sum(1 for r in applied if (r["environment"], r["session_date"]) in complete)
-        return _verdict(_active_session_effects(rows, complete), n_applied_complete, cfg)
+        out = _verdict(_active_session_effects(rows, complete), n_applied_complete, cfg)
+        out["_baseline"] = _baseline(applied, complete, pool, cfg)
+        return out
     if rep is not None:
         return _verdict([float(e) for _, e in sorted(rep["sessions"].items())], rep["n"], cfg)
     return dict(_NOT_MEASURABLE)
@@ -443,17 +485,41 @@ def _lever_entry(lid: str, ctx: _LeverContext) -> dict[str, Any]:
         "n_skipped_signals": ctx.vetoed.get(lid, 0),
         "total_effect": _total_effect(rows, rep),
         "value_source": "replay" if rep is not None else ("realized" if measurable else "none"),
-        "value": _lever_value(rows, ctx.joined.complete, rep, measurable, ctx.cfg),
+        "value": _lever_value(rows, ctx.joined, rep, measurable, ctx.cfg),
     }
 
 
 def _levers(ctx: _LeverContext, lever_id: str | None) -> list[dict[str, Any]]:
     known_ids = [lv["lever_id"] for lv in LEVER_CATALOG]
     extra_ids = sorted(set(ctx.joined.per_lever) - set(known_ids))
-    levers_out = [_lever_entry(lid, ctx) for lid in known_ids + extra_ids]
+    levers_out = _corrected([_lever_entry(lid, ctx) for lid in known_ids + extra_ids], ctx.cfg)
     if lever_id is not None:
         levers_out = [lv for lv in levers_out if lv["lever_id"] == lever_id]
     return levers_out
+
+
+def _corrected(levers: list[dict[str, Any]], cfg: LeverValueConfig) -> list[dict[str, Any]]:
+    """Holm-correct the random-baseline p-values across levers; HELPS / HURTS stand only if the corrected
+    p-value is below ``alpha`` (spec 0021). Replay-valued (skip) levers keep the bootstrap verdict."""
+    base = {lv["lever_id"]: lv["value"].get("_baseline") for lv in levers if lv["value"].get("_baseline")}
+    helps = holm({k: b["p_helps"] for k, b in base.items()})
+    hurts = holm({k: b["p_hurts"] for k, b in base.items()})
+    for lv in levers:
+        b = lv["value"].pop("_baseline", None)
+        if not b:
+            continue
+        adj = {"HELPS": helps[lv["lever_id"]], "HURTS": hurts[lv["lever_id"]]}
+        verdict = lv["value"].get("verdict", "")
+        if verdict in adj:
+            p = adj[verdict]
+            if p is None or p >= cfg.alpha:
+                lv["value"]["verdict"] = "NO_DETECTABLE_EFFECT"
+                lv["value"]["reason"] += (
+                    f"; not distinguishable from cutting random trades (Holm-adjusted p={p}, need < {cfg.alpha})"
+                )
+            else:
+                lv["value"]["reason"] += f"; beats random cuts (Holm-adjusted p={p:.4f}, net of costs)"
+    return levers
 
 
 def _missing_data(decisions: dict[tuple[str, str, str], dict[str, Any]], joined: _TradeJoin) -> list[str]:
@@ -511,7 +577,7 @@ def evaluate(
     replays = skip_replay_effects(in_window(replay_snapshots, start, end))
     trades, skipped = normalize_trades(in_window(trade_snapshots, start, end))
     decisions = _decisions_with_levers(in_window(decision_snapshots, start, end))
-    joined = _join_trades(trades, decisions)
+    joined = _join_trades(trades, decisions, cfg.cost_bps_per_side)
     ctx = _LeverContext(joined, _observed_modes(decisions), blocked, vetoed, replays, cfg)
     return {
         "method_version": METHOD_VERSION,

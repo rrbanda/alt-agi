@@ -68,15 +68,18 @@ def test_partial_fill_scales_the_step():
 
 
 def test_hurts_verdict_when_lever_consistently_cuts_winners():
+    # spec 0021: the lever cuts the winner and leaves the loser of each session — worse than random cuts
     to_s, dec_s = [], []
     for i in range(25):
         sd = f"2030-02-{i + 1:02d}" if i < 28 else None
-        to, dec = _day(sd, [(f"W{i:03d}", 40.0, 20, _chain(40 + (i % 3), regime=20))])
+        to, dec = _day(sd, [(f"W{i:03d}", 40.0, 20, _chain(40 + (i % 3), regime=20)),
+                            (f"L{i:03d}", -40.0, 40, _chain(40))])
         to_s.append(to)
         dec_s.append(dec)
     r = lv.evaluate(to_s, dec_s)
     v = _lever(r, "regime_sizing")["value"]
     assert v["verdict"] == "HURTS" and v["evaluable_sessions"] == 25 and v["sessions_hurt"] == 25
+    assert "beats random cuts" in v["reason"]
 
 
 def test_off_lever_is_reported_and_never_credited():
