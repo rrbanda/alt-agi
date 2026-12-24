@@ -1,7 +1,7 @@
 ---
 id: "0021"
 title: "Agent value measured like strategies, and a surface freeze until there is evidence"
-status: draft
+status: approved
 areas:
   - alt_agi/agent_tier/**
   - alt_agi/analytics/**
