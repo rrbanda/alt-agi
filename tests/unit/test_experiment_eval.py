@@ -225,11 +225,11 @@ def test_plan_primary_is_last_n_years_split_70_30():
     assert 740 <= w["trading_days"] <= 760
 
 
-def test_plan_replication_is_earliest_years_without_overlap():
+def test_plan_replication_is_the_latest_unused_block_without_overlap():
+    # spec 0021: the block right before the primary window (not always the earliest years)
     p = _plan()
     r = p["replication"]
-    assert r["start"] == date(2016, 1, 4) and r["end"] <= date(2019, 1, 3)
-    assert r["end"] < p["primary"]["start"]
+    assert date(2017, 2, 27) <= r["start"] <= date(2017, 3, 3) and r["end"] < p["primary"]["start"]
     assert r["in_sample_end"] < r["out_of_sample_start"]
 
 

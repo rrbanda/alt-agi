@@ -252,7 +252,7 @@ attributed (not stored per decision); gross P&L only.
 
 ```json
 {
-  "method_version": "intel-gate-value-v1",
+  "method_version": "intel-gate-value-v2",
   "environment": "paper",
   "verdict": {"verdict": "COLLECTING", "reason": "...", "evaluable_sessions": 0, "gated_trades": 0,
               "significance": {"n": 0, "resamples": 5000, "seed": 1729, "mean": null,

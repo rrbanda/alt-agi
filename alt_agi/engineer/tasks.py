@@ -155,7 +155,9 @@ def fix_pr(deps: Deps, dry_run: bool = False) -> Outcome:
             out = Outcome(task, "declined", f"#{number}: {reason}")
         else:
             title = f"fix: {issue.get('title', '').strip()[:72]} (#{number})"
-            body = f"{result.final_text}\n\nFixes #{number}"
+            # Refs, not Fixes: merging the agents' own fix must not close (and so confirm) the finding; the
+            # owner confirms it after review (spec 0021).
+            body = f"{result.final_text}\n\nRefs #{number}"
             out = _publish(deps, repo, Change(task, branch, title, body), dry_run)
         status.post(_status_text(out))
         return out

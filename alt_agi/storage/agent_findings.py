@@ -498,10 +498,13 @@ class AgentFindingsRepo:
             if state == "closed":
                 new = ISSUE_CLOSED_STATUS.get(reason or "")
                 if new is not None:
+                    # never overwrite a person's review (spec 0021): only a finding nobody reviewed yet, or one
+                    # this same sync wrote, takes the GitHub close
                     db.execute(
                         "UPDATE agent_findings SET status=?, reviewed_at=?, review_note=?, reviewer=? "
-                        "WHERE finding_id=? AND status IN ('escalated', 'confirmed', 'rejected')",
-                        [new, now, f"GitHub issue closed ({reason})", updated_by, finding_id],
+                        "WHERE finding_id=? AND status IN ('escalated', 'confirmed', 'rejected') "
+                        "AND (reviewer IS NULL OR reviewer = ? OR review_note LIKE 'GitHub issue %')",
+                        [new, now, f"GitHub issue closed ({reason})", updated_by, finding_id, updated_by],
                     )
             else:
                 db.execute(

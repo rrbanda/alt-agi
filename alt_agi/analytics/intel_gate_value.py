@@ -39,7 +39,9 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
+from alt_agi.analytics.baseline import against_random, complete_session_rows, cost_caveat
 from alt_agi.analytics.value_common import (
+    net_per_share,
     TradeRow,
     _int,
     _latest_per_session,
@@ -52,7 +54,7 @@ from alt_agi.analytics.value_common import (
 TIERS = ("approved", "doubtful", "unranked", "unknown")
 GATED_TIERS = frozenset({"approved", "doubtful"})
 VERDICTS = ("COLLECTING", "HELPS", "HURTS", "NO_DETECTABLE_EFFECT")
-METHOD_VERSION = "intel-gate-value-v1"
+METHOD_VERSION = "intel-gate-value-v2"
 
 DEFINITIONS: dict[str, str] = {
     "trade": "one closed, filled position from a TRADE_OUTCOME snapshot (latest snapshot per "
@@ -118,6 +120,11 @@ class GateValueConfig:
     # Worker ALT_AGI_DOUBTFUL_SIZING_ENABLED (default False = observe-only). A DECISION
     # record carrying ``doubtful_sizing_applied`` overrides this per decision.
     doubtful_sizing_applied: bool = False
+    # spec 0021: effects net of costs (bps of the entry price, per side); HELPS / HURTS must beat the same size
+    # changes applied to random trades
+    cost_bps_per_side: float = 15.0
+    baseline_resamples: int = 2000
+    alpha: float = 0.05
 
 
 # ── normalisation ─────────────────────────────────────────────────────────────
@@ -278,7 +285,7 @@ def _traded_arm(cf: _Counterfactual, evaluable: bool) -> str | None:
 def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfig) -> dict[str, Any]:
     dec = decisions.get((t.environment, t.session_date, t.symbol))
     tier, tier_source = _tier_for(t, dec, rankings.get((t.environment, t.session_date)))
-    per_share = t.gross_pnl / Decimal(t.quantity)
+    per_share = net_per_share(t, cfg.cost_bps_per_side)
     cf = _counterfactual(t, tier, dec, cfg)
     evaluable = cf.q_with is not None and cf.q_without is not None
     pnl_with: Decimal | None = None
@@ -305,6 +312,7 @@ def join_trade(t: TradeRow, decisions: dict, rankings: dict, cfg: GateValueConfi
         "evaluable": evaluable,
         "note": cf.note,
         "_pnl": t.gross_pnl,
+        "_net_per_share": float(per_share),
         "_effect": effect,
         "_with": pnl_with,
         "_without": pnl_without,
@@ -493,7 +501,7 @@ def _missing_data(decisions: dict, totals: dict[str, Any]) -> list[str]:
 
 
 def _caveats(totals: dict[str, Any], cfg: GateValueConfig) -> list[str]:
-    caveats = list(CAVEATS)
+    caveats = [*CAVEATS, cost_caveat(cfg.cost_bps_per_side)]
     if totals["counterfactual_sources"].get("rule_derived"):
         caveats.append(
             "Some doubtful counterfactuals are rule_derived: the published ×0.5 rule applied to the traded "
@@ -529,8 +537,10 @@ def _config_dict(cfg: GateValueConfig) -> dict[str, Any]:
     }
 
 
-def _verdict_block(ev: _Evidence, boot: dict[str, Any], cfg: GateValueConfig) -> dict[str, Any]:
-    verdict, reason = _gate_verdict(ev, boot, cfg)
+def _verdict_block(
+    ev: _Evidence, boot: dict[str, Any], cfg: GateValueConfig, rows: list, sessions: list[dict[str, Any]]
+) -> dict[str, Any]:
+    verdict, reason = against_random(_gate_verdict(ev, boot, cfg), complete_session_rows(rows, sessions), cfg)
     return {
         "verdict": verdict,
         "reason": reason,
@@ -601,7 +611,7 @@ def evaluate(
         "strategy_id": strategy_id,
         "window": _window(start, end, rows),
         "config": _config_dict(cfg),
-        "verdict": _verdict_block(ev, boot, cfg),
+        "verdict": _verdict_block(ev, boot, cfg, rows, sessions),
         "per_tier": _tier_stats(rows),
         "gate_effect": totals,
         "by_environment": _by_environment(rows),

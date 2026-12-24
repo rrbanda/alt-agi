@@ -36,7 +36,41 @@ async def get_experiment(experiment_id: str, principal: Any) -> dict[str, Any]:
     if spec is None:
         raise NotFound(detail=f"Experiment {experiment_id!r} not found")
     results = [r for r in await repo().list_results(experiment_id) if result_visible(principal, r.get("source_type"))]
+    if _hides_replication(principal, spec):
+        results = [r for r in results if _phase(r) != "replication"]
     return {"spec": spec, "results": results}
+
+
+# The outcome has passed to people (a PR, a merge, a rejection, forward monitoring): the agent can no longer
+# iterate on this holdout, so its details may be shown.
+_DECIDED = frozenset(
+    {
+        "PR_OPENED",
+        "PROMOTED",
+        "REJECTED",
+        "MONITORING",
+        "FORWARD_CONFIRMED",
+        "REVERSAL_PROPOSED",
+        "REVERSAL_PR_OPENED",
+        "REVERTED",
+    }
+)
+
+
+def _phase(result: dict[str, Any]) -> str | None:
+    """A stored result's phase: in its ``result`` document (ExperimentResult), or at the top level."""
+    for doc in (result.get("result"), result.get("typed_output"), result):
+        if isinstance(doc, dict) and doc.get("phase"):
+            return str(doc["phase"])
+    return None
+
+
+def _hides_replication(principal: Any, spec: dict[str, Any]) -> bool:
+    """Spec 0021: until people have decided the outcome, an agent sees an experiment's replication verdict,
+    never its per-arm results (it would iterate on the holdout)."""
+    from alt_agi.services.provenance import is_agent_principal  # noqa: PLC0415
+
+    return is_agent_principal(getattr(principal, "name", None)) and str(spec.get("status")) not in _DECIDED
 
 
 async def _proposing_run(run_id: str | None) -> dict[str, Any] | None:
@@ -94,7 +128,8 @@ async def proof_card(
     exp = await exp_loop.get(experiment_id)
     if exp is None:
         raise NotFound(detail=f"Experiment {experiment_id!r} not found")
-    ids = [exp.get("primary_result_id"), exp.get("replication_result_id"), *forward_result_ids(exp)]
+    rep_id = None if _hides_replication(principal, exp) else exp.get("replication_result_id")
+    ids = [exp.get("primary_result_id"), rep_id, *forward_result_ids(exp)]
     results = {
         rid: r
         for rid, r in (await exp_loop.results([i for i in ids if i])).items()

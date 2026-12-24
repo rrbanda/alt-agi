@@ -12,7 +12,8 @@
   INCONCLUSIVE) from both arms' metrics and daily series, using the thresholds stamped in
   the experiment's evaluation plan.
 * ``build_evaluation_plan`` — primary window (last N years of the catalog data window)
-  and replication window (earliest N years, not overlapping), each split 70/30 by NYSE
+  and replication window (the latest unused N-year block before it for the variant's parameter family:
+  never reused, spec 0021), each split 70/30 by NYSE
   trading days into in-sample / out-of-sample.
 * ``validate_variant`` — variant overrides against the catalog.
 * ``variant_digest`` — canonical identity of a variant (dedupe).
@@ -346,21 +347,31 @@ def build_evaluation_plan(
     split_fraction: float,
     min_replication_days: int,
     thresholds: dict[str, Any],
+    used_replication_windows: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, Any] | None:
-    """The pre-registered plan, or None when the data window has < 2 trading days."""
+    """The pre-registered plan, or None when the data window has < 2 trading days. The replication window is
+    the latest block before the primary window that overlaps no window this parameter family already spent
+    (``used_replication_windows``, ISO (start, end); spec 0021): a holdout is never reused, even if the data
+    window moves."""
     primary_days = trading_days(max(data_start, shift_years(data_end, -window_years) + timedelta(days=1)), data_end)
     primary = split_window(primary_days, split_fraction)
     if primary is None:
         return None
-    rep_end = min(shift_years(data_start, window_years) - timedelta(days=1), primary["start"] - timedelta(days=1))
-    rep_days = trading_days(data_start, rep_end) if rep_end >= data_start else []
-    replication = split_window(rep_days, split_fraction) if len(rep_days) >= min_replication_days else None
+    replication, rep_days = None, []
+    for block_start, block_end in replication_blocks(data_start, primary["start"], window_years):
+        rep_days = trading_days(block_start, block_end)
+        if len(rep_days) < min_replication_days:
+            break
+        candidate = split_window(rep_days, split_fraction)
+        if candidate and not _overlaps(candidate, used_replication_windows):
+            replication = candidate
+            break
     note = (
         None
         if replication
         else (
-            f"no non-overlapping replication window with >= {min_replication_days} trading days "
-            f"({len(rep_days)} available) — this experiment cannot become PROMOTABLE"
+            f"no unused non-overlapping replication window with >= {min_replication_days} trading days for this "
+            "parameter family (no holdout left) — this experiment cannot become PROMOTABLE"
         )
     )
     return {
@@ -377,6 +388,22 @@ def build_evaluation_plan(
         "replication_note": note,
         "thresholds": dict(thresholds),
     }
+
+
+def _overlaps(window: dict[str, Any], used: tuple[tuple[str, str], ...]) -> bool:
+    start, end = window["start"].isoformat(), window["end"].isoformat()
+    return any(not (end < u_start or start > u_end) for u_start, u_end in used)
+
+
+def replication_blocks(data_start: date, primary_start: date, window_years: int) -> list[tuple[date, date]]:
+    """Non-overlapping blocks of ``window_years`` before the primary window, latest first (spec 0021)."""
+    out: list[tuple[date, date]] = []
+    end = primary_start - timedelta(days=1)
+    while end >= data_start:
+        start = max(data_start, shift_years(end, -window_years) + timedelta(days=1))
+        out.append((start, end))
+        end = start - timedelta(days=1)
+    return out
 
 
 # ── Variant validation / identity ────────────────────────────────────────────
