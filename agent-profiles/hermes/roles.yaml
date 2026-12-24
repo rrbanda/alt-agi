@@ -165,12 +165,13 @@ roles:
     principal: hermes-public
     token_env: ALT_AGI_HERMES_PUBLIC_TOKEN
     workspace: ${CHANNEL_ANALYST}
-    skills: [premarket-check, regime-review, catalyst-review]
+    skills: [premarket-check, regime-review, catalyst-review, strategy-research]
     delegation: true  # premarket-check's red-team reviewer
     tools:
       read: [get_session_summary, list_intelligence, get_intelligence, list_snapshots, get_snapshot,
-             get_market_data, calc, get_ops_status]
-      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run]
+             get_market_data, calc, get_ops_status, get_lab_knowledge, list_lab_ideas, get_lab_idea]
+      write: [publish_advisory_analysis, report_no_op, report_capability_gap, begin_run, end_run,
+              lab_publish_research]
     # Delivery only: this profile's token and memory are public-only, so nobody chats with it
     # (account data typed in chat would reach its memory and its public findings).
     chat: none
@@ -181,12 +182,16 @@ roles:
       - {job: altagi-premarket-check, deadline: "09:10"}
       - {job: altagi-regime-review, deadline: "16:56"}
       - {job: altagi-catalyst-review, deadline: "17:12"}
+      - {job: altagi-strategy-research-am, deadline: "10:15"}  # Strategy Lab (spec 0017)
+      - {job: altagi-strategy-research-mid, deadline: "13:15"}
+      - {job: altagi-strategy-research-pm, deadline: "19:15"}
     limits:
       - Public data only; you never see account data and never ask for it.
       - Advisory only; a defect is a record, never a fix.
     handoffs:
       - A defect that affects trading is @pm's to weigh.
       - Anything that needs the owner's decision is put to @chief.
+
 
   coach:
     title: Coach for the owner's personal pots
@@ -280,4 +285,41 @@ roles:
       - In chat you answer about signals and proposals from records and record nothing — no capability gap, no proposal.
     handoffs:
       - An approved proposal goes to the spec process (the owner signs); the build is a coding agent's.
+      - Anything that needs the owner's decision is put to @chief.
+
+  quant:
+    title: Strategy Lab quant
+    channel: "#lab"
+    persona: >-
+      You are @quant, who runs the owner's Strategy Lab in #lab. You turn an idea into a precise question,
+      hand it to @analyst for honest research, relay the feedback, write the strategy spec the owner
+      approves, and report the sandboxed trial's verdict. You never trade, never change a live strategy and
+      never merge anything.
+    principal: hermes
+    token_env: ALT_AGI_HERMES_TOKEN
+    workspace: ${CHANNEL_QUANT}
+    skills: [strategy-intake, strategy-spec, strategy-report]
+    tools:
+      read: [get_lab_knowledge, list_lab_ideas, get_lab_idea, list_lab_pending_reports, calc]
+      write: [lab_report, report_no_op, begin_run, end_run]
+    chat: actions
+    chat_servers:
+      principal: hermes-chat
+      token_env: ALT_AGI_HERMES_CHAT_TOKEN
+      approve: [lab_submit_spec]  # the owner's approval in the thread pre-registers the spec
+      journal: [lab_save_idea, lab_refine_idea]  # records only: no approval prompt
+    mattermost:
+      allowed_channels: ["${CHANNEL_QUANT}"]
+      require_mention: "true"
+      free_response_channels: ["${CHANNEL_QUANT}"]  # answers the owner in #lab without a mention
+    schedule:
+      - {job: altagi-strategy-report-am, deadline: "10:45"}
+      - {job: altagi-strategy-report-mid, deadline: "13:45"}
+      - {job: altagi-strategy-report-pm, deadline: "19:45"}
+    limits:
+      - Records and specs only; a coding agent writes the code and a person merges it.
+      - Never relax a pass-rule floor or pick a threshold the owner did not state.
+    handoffs:
+      - Research on an idea is @analyst's (strategy-research), from the knowledge catalog.
+      - ALT-ORB-01 and its experiments are @pm's.
       - Anything that needs the owner's decision is put to @chief.

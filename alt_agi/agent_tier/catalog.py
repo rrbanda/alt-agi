@@ -38,6 +38,11 @@ AGENT_SKILLS = frozenset(
         "product-discovery",  # @product (spec 0007): weekly proposals from the discovery signals
         "chief-brief",  # @chief's office skills (spec 0007), begun only by a chief principal
         "staff-review",
+        # Strategy Lab (spec 0017): @quant's chat intake / spec runs and report, @analyst's research
+        "strategy-intake",
+        "strategy-spec",
+        "strategy-research",
+        "strategy-report",
         *PROFILE_SKILLS,
     }
 )

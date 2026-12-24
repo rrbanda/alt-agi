@@ -911,6 +911,8 @@
     "get_habits",
     "get_intelligence",
     "get_intelligence_gate_value",
+    "get_lab_idea",
+    "get_lab_knowledge",
     "get_lever_registry",
     "get_market_data",
     "get_my_pots",
@@ -925,8 +927,15 @@
     "get_session_summary",
     "get_snapshot",
     "get_strategy",
+    "lab_publish_research",
+    "lab_refine_idea",
+    "lab_report",
+    "lab_save_idea",
+    "lab_submit_spec",
     "list_experiments",
     "list_intelligence",
+    "list_lab_ideas",
+    "list_lab_pending_reports",
     "list_my_changes",
     "list_product_proposals",
     "list_snapshots",
@@ -1026,7 +1035,10 @@
         "jobs": [
           "altagi-premarket-check",
           "altagi-regime-review",
-          "altagi-catalyst-review"
+          "altagi-catalyst-review",
+          "altagi-strategy-research-am",
+          "altagi-strategy-research-mid",
+          "altagi-strategy-research-pm"
         ],
         "pot_jobs": false
       },
@@ -1064,6 +1076,26 @@
           "altagi-product-discovery"
         ],
         "pot_jobs": false
+      },
+      "quant": {
+        "principal": "hermes",
+        "chat_principal": "hermes-chat",
+        "workspace_env": "CHANNEL_QUANT",
+        "profile_env": [
+          "ALT_AGI_HERMES_CHAT_TOKEN",
+          "ALT_AGI_HERMES_TOKEN",
+          "ALT_AGI_MCP_URL",
+          "API_SERVER_KEY",
+          "CHANNEL_QUANT",
+          "MATTERMOST_APPROVERS"
+        ],
+        "chat": "actions",
+        "jobs": [
+          "altagi-strategy-report-am",
+          "altagi-strategy-report-mid",
+          "altagi-strategy-report-pm"
+        ],
+        "pot_jobs": false
       }
     },
     "sync_env": [
@@ -1072,7 +1104,8 @@
       "CHANNEL_CHIEF",
       "CHANNEL_COACH",
       "CHANNEL_PM",
-      "CHANNEL_PRODUCT"
+      "CHANNEL_PRODUCT",
+      "CHANNEL_QUANT"
     ],
     "notes": {
       "ALT_AGI_CRON_SYNC_TOKEN": "a read-scoped principal with NO environments restriction (a restricted token silently sees fewer pots, and --prune would disable the others' jobs)",

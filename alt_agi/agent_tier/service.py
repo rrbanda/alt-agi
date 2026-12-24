@@ -192,7 +192,7 @@ def _refuse_unstartable(skill: str, trigger: str) -> None:
         raise InvalidRunArgs(_OFFICE_ONLY.format(skill=skill))
     if skill not in AGENT_SKILLS:
         raise UnknownSkill(f"unknown agent skill {skill!r}; allowed: {sorted(AGENT_SKILLS)}")
-    if skill == _agent_runs.CHAT_SKILL:
+    if skill in _agent_runs.CHAT_SKILLS:
         raise InvalidRunArgs(_CHAT_ONLY)
     if (skill in COPILOT_SKILLS) != (trigger == COPILOT_TRIGGER):
         raise InvalidRunArgs(

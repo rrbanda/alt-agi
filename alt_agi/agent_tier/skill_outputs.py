@@ -56,6 +56,8 @@ NO_OP_RULE_DESCRIPTIONS: dict[str, str] = {
         "cite this run's get_profile read for the run's session whose check is the deterministic "
         "pre-open (or event re-check) ProfileCheck of that session, clean"
     ),
+    "no_lab_research_waiting": "cite this run's list_lab_ideas(state=RESEARCHING) read returning no idea",
+    "no_lab_reports_due": "cite this run's list_lab_pending_reports read returning no idea",
     "no_activity": "cite this run's get_habits read for the run's pot showing no fills and no closed trips",
     "experiment_queue": (
         "cite the evidence_id of a create_experiment refusal (queue full / duplicate variant) "
@@ -75,8 +77,9 @@ class SkillSpec:
     no_op_rule: str | None = None
 
     @property
-    def default_kind(self) -> str:
-        return self.kinds[0]
+    def default_kind(self) -> str | None:
+        """None for a skill that publishes no advisory analysis (the Strategy Lab skills write lab records)."""
+        return self.kinds[0] if self.kinds else None
 
     def describe_no_op(self) -> str:
         if self.no_op_rule in NO_OP_RULE_DESCRIPTIONS:
@@ -172,6 +175,16 @@ SKILL_SPECS: dict[str, SkillSpec] = {
     "product-discovery": SkillSpec(kinds=("PRODUCT_PROPOSAL",), no_op_rule=NO_NEW_SIGNALS),
     # @coach's pre-open voice of one pot: speaks only when the session's pre-open check is not clean.
     "pot-preopen": SkillSpec(kinds=("PROFILE_REVIEW",), no_op_rule=CLEAN_PRE_OPEN),
+    # Strategy Lab (spec 0017). The expected output is the lab record the run wrote (agent_tier/lab_runs.py):
+    # @quant's chat runs (intake: a LabIdea; spec: an owner-approved StrategySpec), @analyst's research on the
+    # public principal (a LabResearchReport, or no idea waiting) and @quant's report (an idea's new state
+    # posted in #lab, or none due).
+    "strategy-intake": SkillSpec(kinds=(), typed=("LabIdea",)),
+    "strategy-spec": SkillSpec(kinds=(), typed=("StrategySpec",)),
+    "strategy-research": SkillSpec(
+        kinds=(), typed=("LabResearchReport",), scope="public", no_op_rule="no_lab_research_waiting"
+    ),
+    "strategy-report": SkillSpec(kinds=(), typed=("StrategyReport",), no_op_rule="no_lab_reports_due"),
 }
 
 

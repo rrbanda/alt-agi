@@ -64,7 +64,7 @@ from alt_agi.api.event_risk import router as event_risk_router
 from alt_agi.api.ops import router as ops_router
 from alt_agi.api.agent_runs import router as agent_runs_router
 from alt_agi.api.copilot import router as copilot_router
-from alt_agi.api import agent_value, briefing, onboarding, persons, profiles, signals, strategies
+from alt_agi.api import agent_value, briefing, lab, onboarding, persons, profiles, signals, strategies
 from alt_agi.api.auth import (
     LEGACY_PRINCIPAL,
     TokenConfigError,
@@ -528,6 +528,7 @@ app.include_router(intelligence_router)
 app.include_router(premarket_router)
 app.include_router(analytics_router, dependencies=[Depends(heavy_analytics_limit)])
 app.include_router(experiments_router)
+app.include_router(lab.router)
 app.include_router(imports_router)
 app.include_router(quarantine_router)
 app.include_router(market_data_router, dependencies=[Depends(market_data_limit)])

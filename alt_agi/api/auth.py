@@ -206,6 +206,12 @@ ROLE_ALLOWLISTS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] =
         (frozenset({"GET"}), re.compile(r"/v1/experiments(/.*)?")),
         # nightly drift replay of vetoed breakouts (skip-lever counterfactuals)
         (frozenset({"POST"}), re.compile(r"/v1/analytics/levers/skip-replays")),
+        # Strategy Lab (spec 0017): the knowledge catalog, the codegen handoff and the trial queue
+        (frozenset({"PUT", "GET"}), re.compile(r"/v1/lab/knowledge")),
+        (frozenset({"GET"}), re.compile(r"/v1/lab/specs")),
+        (frozenset({"POST"}), re.compile(rf"/v1/lab/specs/{_SEG}/(issue|build)")),
+        (frozenset({"POST"}), re.compile(r"/v1/lab/trials/claim")),
+        (frozenset({"POST"}), re.compile(rf"/v1/lab/trials/{_SEG}/results")),
     ),
     "experiment-promoter": (
         (frozenset({"GET"}), re.compile(rf"/v1/experiments/(promotions|reversals|{_SEG})")),

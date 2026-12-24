@@ -58,7 +58,7 @@ import yaml
 
 _HERMES_DIR = Path(__file__).resolve().parent.parent.parent / "agent-profiles" / "hermes"
 ROLES_FILE = _HERMES_DIR / "roles.yaml"
-ROLE_NAMES = ("chief", "pm", "analyst", "coach", "product")
+ROLE_NAMES = ("chief", "pm", "analyst", "coach", "product", "quant")
 # Chat never uses the role's cron principal: putting the cron read server on Mattermost would record
 # chat reads in an active cron run's evidence ledger and break its grounding. `actions` chats through a
 # chat-slot principal's servers (writes behind Hermes' approvals); `read` (spec 0011) through the role's
@@ -95,6 +95,10 @@ CHAT_ONLY_TOOLS = frozenset(
         "record_note",
         "confirm_rules",
         "undo_change",
+        # Strategy Lab (spec 0017): @quant's intake records (journal) and the owner-approved spec
+        "lab_save_idea",
+        "lab_refine_idea",
+        "lab_submit_spec",
     }
 )
 
