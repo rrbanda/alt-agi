@@ -85,3 +85,46 @@ async def test_public_principal_reads_paper_defaulting_endpoints_as_public(db, c
         await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
         res = await sess.call_tool("get_session_summary", {"session_date": SESSION})
         assert not res.is_error, res.content[0].text
+
+
+async def test_public_run_with_an_unknown_evidence_id_gets_the_grounding_error(db, client, public_principal):
+    """#175: one mistyped id made the data scope paper → a misleading 403 PAPER_ACTUAL."""
+    from tests.integration.test_pipeline_audit import REC, SESSION, _seed_regime
+
+    await _seed_regime(client)
+    async with mcp_session(PUBLIC_TOK) as sess:
+        await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "analysis_kind": "PREMARKET_CHECK",
+            "summary": "Premarket check: records present, nothing to flag.",
+            "checks": [{"check": "regime present", "record_ids": [REC], "outcome": "pass",
+                        "grounded_in": [ev, ev.rsplit("_", 1)[0]]}],  # the id without its nonce
+            "defects": [],
+        })
+        assert res.is_error
+        text = res.content[0].text
+        assert "unknown evidence id" in text and "ENVIRONMENT_FORBIDDEN" not in text, text
+
+
+async def test_public_run_citing_another_runs_evidence_is_refused(db, client, public_principal):
+    """#175 guard: an id from another run (here an account run's) is never judged public."""
+    from tests.integration.test_pipeline_audit import REC, SESSION, _seed_regime
+
+    await _seed_regime(client)
+    async with mcp_session(HERMES_TOK) as sess:
+        await sess.call_tool("begin_run", {"skill": "session-debrief", "session_date": SESSION})
+        foreign = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
+        await sess.call_tool("end_run", {})
+    async with mcp_session(PUBLIC_TOK) as sess:
+        await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
+        ev = (await sess.call_tool("get_intelligence", {"intelligence_id": REC})).structured_content["evidence_id"]
+        res = await sess.call_tool("publish_advisory_analysis", {
+            "analysis_kind": "PREMARKET_CHECK",
+            "summary": "Premarket check: records present, nothing to flag.",
+            "checks": [{"check": "regime present", "record_ids": [REC], "outcome": "pass",
+                        "grounded_in": [ev, foreign]}],
+            "defects": [],
+        })
+        text = res.content[0].text
+        assert res.is_error and "HTTP 422" in text and "another agent run" in text, text

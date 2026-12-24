@@ -107,12 +107,14 @@ async def own_closure(run_id: str, cited: list[str]) -> dict[str, dict[str, Any]
 
 async def data_scope(run_id: str, scope: RunScope, cited: list[str]) -> str:
     """``public`` for a public-review skill whose cited evidence is all public, else the
-    run's account environment."""
+    run's account environment. Ids not in the run's ledger are left to grounding, which
+    refuses them with "unknown evidence id": judging them here made one mistyped id a
+    misleading 403 on the account environment (#175)."""
     from alt_agi.agent_tier.skill_outputs import spec_for  # noqa: PLC0415
 
     spec = spec_for(scope.skill)
     if spec is not None and spec.scope == "public":
         own = await own_closure(run_id, cited)
-        if all_public(list(dict.fromkeys(cited)), own):
+        if all_public([i for i in dict.fromkeys(cited) if i in own], own):
             return "public"
     return scope.environment
