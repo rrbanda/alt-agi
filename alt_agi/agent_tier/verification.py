@@ -80,7 +80,7 @@ async def _own_entries(led: Any, run_id: str, evidence_ids: list[str]) -> tuple[
 
 def _no_op_rule_check(rule: str | None):
     """The named no-op rule's check (``SkillSpec.no_op_rule``), or None for the zero-row reads."""
-    from alt_agi.agent_tier import clean_no_op  # noqa: PLC0415
+    from alt_agi.agent_tier import clean_no_op, lab_runs  # noqa: PLC0415
     from alt_agi.agent_tier.experiment_no_op import experiment_queue_no_op_problems  # noqa: PLC0415
 
     return {
@@ -90,6 +90,8 @@ def _no_op_rule_check(rule: str | None):
         NOTHING_TO_REPORT: clean_no_op.nothing_to_report_no_op_problems,
         NO_NEW_SIGNALS: clean_no_op.no_new_signals_no_op_problems,
         CLEAN_PRE_OPEN: clean_no_op.clean_pre_open_no_op_problems,
+        lab_runs.NO_LAB_RESEARCH: lab_runs.no_lab_research_no_op_problems,
+        lab_runs.NO_LAB_REPORTS: lab_runs.no_lab_reports_no_op_problems,
     }.get(rule or "")
 
 
@@ -133,6 +135,13 @@ async def _pot_changes(skill: str | None, run_id: str) -> list[str]:
     from alt_agi.services.pot_changes import change_ids_for_run  # noqa: PLC0415
 
     return [f"change:{cid}" for cid in await change_ids_for_run(run_id)]
+
+
+async def _lab_records(skill: str | None, run_id: str) -> list[str]:
+    """Strategy Lab records the run wrote (spec 0017): its skill's expected output."""
+    from alt_agi.agent_tier.lab_runs import lab_records  # noqa: PLC0415
+
+    return await lab_records(skill, run_id)
 
 
 async def record_no_op(run_id: str, reason: str, evidence_ids: list[str]) -> None:
@@ -224,6 +233,7 @@ async def _outcome_problems(
     ]
     expected += await _runnable_experiments(skill, run_id)
     expected += await _pot_changes(skill, run_id)
+    expected += await _lab_records(skill, run_id)
     if expected:
         fields["outcome"] = "published"
         fields["runtime"]["expected_records"] = expected

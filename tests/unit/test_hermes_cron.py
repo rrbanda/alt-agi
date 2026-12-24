@@ -25,13 +25,15 @@ def test_repo_job_file_is_valid_and_spaced():
         "chief-brief",
         "staff-review",
         "product-discovery",
+        "strategy-research",
+        "strategy-report",
     }
     [event] = [j for j in all_jobs if j.event_only]
     assert event.skills[0] == "alert-investigation" and "paused" not in event.body()
     assert event.schedule == hc.EVENT_ONLY_SCHEDULE
     assert "subject=" in event.prompt
     public = {j.skills[0] for j in all_jobs if j.profile == "altagi-public"}
-    assert public == {"premarket-check", "regime-review", "catalyst-review"}
+    assert public == {"premarket-check", "regime-review", "catalyst-review", "strategy-research"}
     assert all(j.skills[1] == "altagi-context" and j.timezone == "America/New_York" for j in jobs)
     assert all("begin_run" in j.prompt and "end_run" in j.prompt for j in jobs)
     daily = [j for j in jobs if j.schedule.endswith("1-5")]
@@ -191,6 +193,7 @@ CHANNELS = {
     "CHANNEL_ANALYST": "a" * 26,
     "CHANNEL_COACH": "k" * 26,
     "CHANNEL_PRODUCT": "d" * 26,
+    "CHANNEL_QUANT": "q" * 26,
 }
 
 

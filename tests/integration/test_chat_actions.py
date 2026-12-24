@@ -73,7 +73,7 @@ async def test_chat_action_runs_beside_a_scheduled_run_and_is_verified(db, clien
 async def test_slots_are_not_interchangeable(db, client):
     await _seed_exec_snapshot(client)
     async with mcp_session(HERMES_TOK) as cron, mcp_session(CHAT_TOK) as chat:
-        assert "may begin only 'chat-action'" in (await _begin(chat, "session-debrief")).content[0].text
+        assert "may begin only [" in (await _begin(chat, "session-debrief")).content[0].text
         assert "begun only from chat" in (await _begin(cron, "chat-action")).content[0].text
         assert not (await _begin(cron, "session-debrief")).is_error
         cron_ev = (await cron.call_tool("get_snapshot", {"snapshot_id": "snap-exec-1"})).structured_content["evidence_id"]

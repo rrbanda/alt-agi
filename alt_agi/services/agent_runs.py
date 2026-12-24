@@ -37,6 +37,9 @@ COPILOT_TRIGGER = "copilot"
 # Begun from chat (Hermes' Mattermost platform) by an AGENT_CHAT_PRINCIPALS principal: one
 # human-approved action (an experiment proposal or an advisory note), in the chat slot.
 CHAT_SKILL = "chat-action"
+# Skills a chat principal may begin in the chat slot: chat-action, and @quant's Strategy Lab intake and
+# spec runs (spec 0017). Each run is one conversation step whose write the server attributes to it.
+CHAT_SKILLS = frozenset({CHAT_SKILL, "strategy-intake", "strategy-spec"})
 CHAT_TRIGGER = "chat"
 
 
@@ -131,6 +134,7 @@ def active_run_by_id(run_id: str | None) -> ActiveRun | None:
 
 __all__ = [
     "CHAT_SKILL",
+    "CHAT_SKILLS",
     "CHAT_TRIGGER",
     "COPILOT_SKILL",
     "COPILOT_SKILLS",

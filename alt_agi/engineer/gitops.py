@@ -58,12 +58,12 @@ class Repo:
         return self._run(["git", *args], self.path, self._env)
 
     @classmethod
-    def clone(cls, dest: Path, git_config: Path, run: Run | None = None) -> Repo:
+    def clone(cls, dest: Path, git_config: Path, run: Run | None = None, url: str = config.CLONE_URL) -> Repo:
         runner = run or _default_run
         if dest.exists():
             runner(["rm", "-rf", str(dest)], None, git_env(git_config))
         dest.parent.mkdir(parents=True, exist_ok=True)
-        runner(["git", "clone", "--depth", "50", config.CLONE_URL, str(dest)], None, git_env(git_config))
+        runner(["git", "clone", "--depth", "50", url, str(dest)], None, git_env(git_config))
         return cls(dest, git_config, runner)
 
     def new_branch(self, branch: str) -> None:
@@ -71,8 +71,9 @@ class Repo:
         self.git("checkout", "-b", branch)
 
     def changed_files(self) -> list[str]:
+        """Every path the change touches: both sides of a rename (a moved file is also a removed one)."""
         out = self.git("status", "--porcelain", "--untracked-files=all")
-        return sorted({line[3:].split(" -> ")[-1].strip() for line in out.splitlines() if line.strip()})
+        return sorted({p.strip() for line in out.splitlines() if line.strip() for p in line[3:].split(" -> ")})
 
     def forbidden_changes(self) -> list[str]:
         return [f for f in self.changed_files() if any(p.search(f) for p in FORBIDDEN_PATHS)]

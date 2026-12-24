@@ -52,6 +52,11 @@ class Deps:
     pi_run: pi.PromptRun | None = None
     tests: Callable[[Path, list[str]], tuple[bool, str]] = _default_tests
     now: Callable[[], datetime] = field(default=lambda: datetime.now(ET))
+    # Strategy Lab (spec 0017): the alt-backend client and clone for implement-strategy (None = not configured)
+    strategy_github: GitHub | None = None
+    clone_strategy: Callable[[Path], Repo] = field(
+        default=lambda dest: Repo.clone(dest, config.load().git_config, url=config.STRATEGY_CLONE_URL)
+    )
 
 
 @dataclass
@@ -96,7 +101,7 @@ class Change:
     body: str
 
 
-def _publish(deps: Deps, repo: Repo, change: Change, dry_run: bool) -> Outcome:
+def _publish(deps: Deps, repo: Repo, change: Change, dry_run: bool, github: GitHub | None = None) -> Outcome:
     """Shared tail: forbidden paths, runner tests, commit, push (agent/* only), PR + label."""
     task, branch, title, body = change.task, change.branch, change.title, change.body
     changed = repo.changed_files()
@@ -112,7 +117,7 @@ def _publish(deps: Deps, repo: Repo, change: Change, dry_run: bool) -> Outcome:
         return Outcome(task, "dry-run", f"would push {branch} and open a PR", data={"title": title, "files": changed})
     repo.commit(title)
     repo.push(branch)
-    pr = deps.github.open_pr(branch, title, full_body)
+    pr = (github or deps.github).open_pr(branch, title, full_body)
     State(deps.settings.work_dir / "state" / "engineer.json").bump(task, et_day(deps.now()))
     return Outcome(task, "opened", f"PR #{pr['number']}", pr_url=pr.get("html_url", ""))
 
@@ -251,4 +256,101 @@ def skill_graduation(deps: Deps, dry_run: bool = False) -> Outcome:
     return Outcome(task, "skipped", "no agent-authored public skills to graduate")
 
 
-TASKS: dict[str, Callable[[Deps, bool], Outcome]] = {"fix-pr": fix_pr, "skill-graduation": skill_graduation}
+# ── Strategy Lab: implement an approved StrategySpec on alt-backend (spec 0017) ─────────────────────────
+
+_SPEC_BLOCK = re.compile(r"```json\s*\n(\{.*?\})\s*\n```", re.S)
+_PACKAGE = re.compile(r"^[a-z][a-z0-9_]{2,48}$")
+RESERVED_PACKAGES = frozenset({"alt_swing_01", "d2_balanced_trend", "registry"})
+
+
+def spec_from_issue(issue: dict[str, Any]) -> dict[str, Any] | None:
+    """The StrategySpec JSON the alt-backend lab runner put in the handoff issue (first ```json block)."""
+    m = _SPEC_BLOCK.search(issue.get("body") or "")
+    if not m:
+        return None
+    try:
+        spec = json.loads(m.group(1))
+    except ValueError:
+        return None
+    pkg = spec.get("package") if isinstance(spec, dict) else None
+    if spec.get("schema") != "altoguarda.strategy-spec.v1" or not isinstance(pkg, str):
+        return None
+    return spec if _PACKAGE.fullmatch(pkg) and pkg not in RESERVED_PACKAGES else None
+
+
+def strategy_paths_problems(changed: list[str], package: str) -> list[str]:
+    """Only the strategy's own package and tests; strategy.py and test_vectors.json present (ADR-010 §3)."""
+    allowed = (f"app/strategies/{package}/", f"tests/strategies/{package}/")
+    problems = [f"{f}: outside {allowed[0]} and {allowed[1]}" for f in changed if not f.startswith(allowed)]
+    for need in ("strategy.py", "test_vectors.json", "spec.json"):
+        if f"app/strategies/{package}/{need}" not in changed:
+            problems.append(f"missing app/strategies/{package}/{need}")
+    return problems
+
+
+def _next_strategy_issue(gh: GitHub) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    open_prs = gh.open_agent_prs()
+    if len(open_prs) >= config.MAX_OPEN_STRATEGY_PRS:
+        return None
+    for issue in gh.open_issues((config.STRATEGY_LABEL,)):
+        spec = spec_from_issue(issue)
+        if spec is None:
+            continue
+        branch = f"agent/strategy-{spec['package'].replace('_', '-')}"
+        if gh.pulls_for_branch(branch):
+            continue  # one PR per spec, ever
+        return issue, spec, branch
+    return None
+
+
+def _strategy_change(
+    deps: Deps, repo: Repo, issue: dict[str, Any], spec: dict[str, Any], branch: str
+) -> Outcome | Change:
+    """Pi's edit of one spec checked: an Outcome when there is nothing to publish, else the Change."""
+    task, number, package = "implement-strategy", int(issue["number"]), str(spec["package"])
+    prompt = _fill(
+        (deps.prompts_dir / "implement-strategy.md").read_text(),
+        branch=branch,
+        number=str(number),
+        package=package,
+        spec=json.dumps(spec, indent=2, sort_keys=True),
+    )
+    result = _run_pi(deps, repo, prompt)
+    if result.timed_out:
+        return Outcome(task, "failed", f"Pi timed out after {deps.settings.pi_timeout}s on #{number} (no PR)")
+    if reason := result.declined:
+        return Outcome(task, "declined", f"#{number}: {reason}")
+    if problems := strategy_paths_problems(repo.changed_files(), package):
+        return Outcome(task, "failed", "strategy PR refused (no PR): " + "; ".join(problems[:10]))
+    title = f"strategy: {spec.get('strategy_id', package)} {spec.get('version', '')} (#{number})".strip()
+    body = (
+        f"{result.final_text}\n\nImplements the approved StrategySpec `{spec.get('strategy_id')}` "
+        f"(package `{package}`). The strategy PR gate and conformance kit judge it; the lab runner then runs "
+        f"the pre-registered trial. Closes #{number}"
+    )
+    return Change(task, branch, title, body)
+
+
+def implement_strategy(deps: Deps, dry_run: bool = False) -> Outcome:
+    task = "implement-strategy"
+    gh = deps.strategy_github
+    found = _next_strategy_issue(gh) if gh is not None and not _cap_reached(deps, task) else None
+    if gh is None or found is None:
+        why = (
+            "no strategy repository client configured"
+            if gh is None
+            else ("no agent-strategy issue to implement, a strategy PR awaits review, or the daily cap is reached")
+        )
+        return Outcome(task, "skipped", why)
+    issue, spec, branch = found
+    repo = deps.clone_strategy(deps.settings.work_dir / "clones" / f"strategy-{int(issue['number'])}")
+    repo.new_branch(branch)
+    change = _strategy_change(deps, repo, issue, spec, branch)
+    return change if isinstance(change, Outcome) else _publish(deps, repo, change, dry_run, github=gh)
+
+
+TASKS: dict[str, Callable[[Deps, bool], Outcome]] = {
+    "fix-pr": fix_pr,
+    "skill-graduation": skill_graduation,
+    "implement-strategy": implement_strategy,
+}

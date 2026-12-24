@@ -45,6 +45,11 @@
       "description": "mint containers write git-credentials + netrc here",
       "default": "/opt/engineer-secrets"
     },
+    "ENGINEER_STRATEGY_REPO": {
+      "source": "direct",
+      "description": "owner/name of the alt-backend repository implement-strategy opens strategy PRs on (spec 0017)",
+      "default": "rrbanda/alt-backend"
+    },
     "ENGINEER_WORK_DIR": {
       "source": "direct",
       "description": "work volume: clones, Pi agent dir, state",
@@ -118,7 +123,7 @@
   },
   "entrypoints": {
     "scheduler": "default: run the tasks on engineer/schedule.toml (ET), honouring the pause switch",
-    "run fix-pr|skill-graduation [--dry-run]": "one task now",
+    "run fix-pr|skill-graduation|implement-strategy [--dry-run]": "one task now",
     "mint-once": "mint one App installation token into /opt/engineer-secrets (init container)",
     "mint-loop": "re-mint every 30 min (sidecar)",
     "models-json": "write $ENGINEER_WORK_DIR/.pi/agent/models.json from env (no secrets) and exit"
@@ -143,6 +148,39 @@
           "sat"
         ],
         "at": "10:00"
+      },
+      {
+        "task": "implement-strategy",
+        "days": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ],
+        "at": "11:00"
+      },
+      {
+        "task": "implement-strategy",
+        "days": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ],
+        "at": "15:00"
+      },
+      {
+        "task": "implement-strategy",
+        "days": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri"
+        ],
+        "at": "20:30"
       }
     ]
   },

@@ -1,6 +1,6 @@
 """``python -m alt_agi.engineer <command>`` (the engineer image's entrypoint; stdlib only).
 
-Commands: ``scheduler`` | ``run fix-pr|skill-graduation [--dry-run]`` | ``mint-once`` |
+Commands: ``scheduler`` | ``run fix-pr|skill-graduation|implement-strategy [--dry-run]`` | ``mint-once`` |
 ``mint-loop`` | ``models-json`` | ``next-runs``.
 """
 
@@ -34,11 +34,13 @@ def run_task(task: str, dry_run: bool = False) -> int:
     settings = config.load()
     eng = _engineer_dir()
     try:
+        token = token_from_netrc(settings.netrc)
         deps = tasks.Deps(
             settings=settings,
-            github=GitHub(token_from_netrc(settings.netrc)),
+            github=GitHub(token),
             prompts_dir=eng / "prompts",
             app_engineer_dir=eng,
+            strategy_github=GitHub(token, repo=config.STRATEGY_REPO),
         )
         outcome = tasks.TASKS[task](deps, dry_run)
     except SafetyError as exc:
@@ -56,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("scheduler", help="run the tasks on engineer/schedule.toml")
     run = sub.add_parser("run", help="run one task now")
-    run.add_argument("task", choices=["fix-pr", "skill-graduation"])
+    run.add_argument("task", choices=["fix-pr", "skill-graduation", "implement-strategy"])
     run.add_argument("--dry-run", action="store_true", help="everything except push and PR")
     sub.add_parser("mint-once", help="mint one App token (init container)")
     sub.add_parser("mint-loop", help="re-mint every 30 min (sidecar)")

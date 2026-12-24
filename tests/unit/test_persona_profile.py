@@ -32,8 +32,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_orb_profile_matches_the_live_skill_and_lever_catalogs():
-    # office skills (@chief, spec 0009) are never on the ALT-ORB-01 profile
-    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - PROFILE_SKILLS - office_skills()
+    # office skills (@chief, spec 0009) and Strategy Lab skills (spec 0017: about a lab idea, never a strategy
+    # profile; harness_runs skips their profile check) are never on the ALT-ORB-01 profile
+    from alt_agi.agent_tier.lab_runs import LAB_SKILLS
+
+    assert set(ORB_PROFILE.skill_ids) == set(AGENT_SKILLS) - PROFILE_SKILLS - office_skills() - LAB_SKILLS
     assert PROFILE_SKILLS.isdisjoint(ORB_PROFILE.skill_ids) and set(ADVISE_SKILLS) == PROFILE_SKILLS
     assert list(ORB_PROFILE.lever_ids) == [lever["lever_id"] for lever in LEVER_CATALOG]
     assert set(ORB_PROFILE.evidence_types) <= set(OPERATIONAL_TYPED_OUTPUTS)

@@ -240,7 +240,8 @@ async def test_a_missed_deliverable_is_reported(client, db):  # noqa: F811
     brief = await _briefing(client)
     missed = brief["info"]["sre"]["deliverables_missed"]
     assert {f"altagi-catalyst-review:{DAY}", f"altagi-strategy-optimization:{DAY}"} <= set(missed)
-    assert brief["info"]["analyst"]["deliverables"]["missed"] == 1 and brief["deliverables_summary"]["missed"] >= 2
+    # the analyst's missed catalyst review, plus its three Strategy Lab research slots (spec 0017) that never ran
+    assert brief["info"]["analyst"]["deliverables"]["missed"] == 1 + 3 and brief["deliverables_summary"]["missed"] >= 2
     assert any(m.startswith("altagi-pot-") for m in missed)  # the whole office sees the pot's missed review
     # HolmesGPT (sre): the office jobs only — no pot row, no pot id, no run id
     sre = await _briefing(client, HOLMES_TOK)
@@ -329,7 +330,7 @@ async def test_role_scorecards_cover_timeliness_quality_and_spend(client, db):  
     r = await client.get("/v1/agent/roles/scorecard", params={"window_days": 10}, headers=H(CHIEF_TOK))
     assert r.status_code == 200, r.text
     cards = r.json()["roles"]
-    assert set(cards) == {"chief", "pm", "analyst", "coach", "product"}
+    assert set(cards) == {"chief", "pm", "analyst", "coach", "product", "quant"}
     pm, analyst, coach = cards["pm"], cards["analyst"], cards["coach"]
     assert pm["deliverables"]["late"] >= 1 and pm["deliverables"]["on_time"] >= 1
     assert 0 < pm["deliverables"]["on_time_rate"] < 1
