@@ -68,6 +68,7 @@ async def register_build(spec_id: str, body: dict[str, Any], principal: Any) -> 
     await lab.move(s["idea_id"], IdeaState.APPROVED, IdeaState.BUILDING)
     await lab._repo().set_build(spec_id, req.pr_url, req.commit)
     await lab._repo().insert_trial("trial_" + secrets.token_hex(8), spec_id, "development", lab._now())
+    lab._run_now("report", await lab.get_idea(s["idea_id"]))
     return await _spec(spec_id)
 
 
@@ -150,4 +151,6 @@ async def post_result(trial_id: str, body: dict[str, Any], principal: Any) -> di
         await repo.insert_trial("trial_" + secrets.token_hex(8), s["spec_id"], "holdout", lab._now())
     else:
         await lab.move(s["idea_id"], IdeaState.TESTING, IdeaState.PASSED if passed else IdeaState.FAILED)
-    return {"trial_id": trial_id, "passed": bool(passed), "why": why, "idea": await lab.get_idea(s["idea_id"])}
+    idea = await lab.get_idea(s["idea_id"])
+    lab._run_now("report", idea)
+    return {"trial_id": trial_id, "passed": bool(passed), "why": why, "idea": idea}

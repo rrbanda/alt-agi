@@ -31,6 +31,7 @@ from alt_agi.contracts.lab import (
     can_move,
 )
 from alt_agi.contracts.strategy_spec import StrategySpec, relaxed_overrides
+from alt_agi.ops import lab_bridge
 from alt_agi.services.agent_runs import current_run, is_chat_principal
 from alt_agi.services.experiments.common import require_runner
 from alt_agi.services.provenance import is_agent_principal
@@ -135,7 +136,9 @@ async def create_idea(body: dict[str, Any], principal: Any) -> dict[str, Any]:
         NewIdea(idea_id, IdeaState.DRAFT.value, idea.title, idea.model_dump(mode="json"), _name(principal), run_id, now)
     )
     await repo.move_idea(idea_id, IdeaState.DRAFT.value, IdeaState.RESEARCHING.value, now)
-    return await get_idea(idea_id)
+    out = await get_idea(idea_id)
+    _run_now("research", out)
+    return out
 
 
 async def refine_idea(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
@@ -145,7 +148,15 @@ async def refine_idea(idea_id: str, body: dict[str, Any], principal: Any) -> dic
     row = await _idea(idea_id)
     await move(idea_id, IdeaState(row["state"]), IdeaState.RESEARCHING)
     await _repo().update_idea(idea_id, idea.model_dump(mode="json"), run_id, _now())
-    return await get_idea(idea_id)
+    out = await get_idea(idea_id)
+    _run_now("research", out)
+    return out
+
+
+def _run_now(kind: str, idea: dict[str, Any]) -> None:
+    """Spec 0020: start the research / report for this idea's new state now (fire-and-forget)."""
+    key = f"{idea['state']}@{idea['updated_at']}"
+    (lab_bridge.research if kind == "research" else lab_bridge.report)(idea["idea_id"], key)
 
 
 async def _idea(idea_id: str) -> dict[str, Any]:
@@ -207,7 +218,9 @@ async def publish_research(idea_id: str, body: dict[str, Any], principal: Any) -
         raise Conflict(detail={"error": "IDEA_STATE", "detail": f"{idea_id} is {old.value}, not RESEARCHING"})
     if not await _repo().move_with_research(idea_id, old.value, report.model_dump(mode="json"), run_id, _now()):
         raise Conflict(detail={"error": "IDEA_STATE_STALE", "detail": f"{idea_id} is no longer {old.value}"})
-    return await get_idea(idea_id)
+    out = await get_idea(idea_id)
+    _run_now("report", out)
+    return out
 
 
 def _check_cost(report: LabResearchReport, catalog: dict[str, Any]) -> None:
@@ -277,7 +290,9 @@ async def submit_spec(idea_id: str, body: dict[str, Any], principal: Any) -> dic
     new = NewSpec(spec_id, idea_id, spec.digest(), spec.document(), name, run_id, _now())
     if not await _repo().approve(new, state.value, IdeaState.APPROVED.value):
         raise Conflict(detail={"error": "IDEA_STATE_STALE", "detail": f"{idea_id} is no longer {state.value}"})
-    return await get_idea(idea_id)
+    out = await get_idea(idea_id)
+    _run_now("report", out)
+    return out
 
 
 # ── reports ───────────────────────────────────────────────────────────────────

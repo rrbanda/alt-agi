@@ -112,13 +112,15 @@ jobs:
       then one line per proposal you published (its title and the signal it measures); last line —
       `run <run_id>`. If you published nothing (report_no_op: no new signals), reply exactly [SILENT].
   # Strategy Lab (spec 0017): @analyst researches the oldest idea waiting, @quant reports new states;
-  # three slots a day each, spaced from the other weekday jobs (one main slot, 870 s per run).
+  # three slots a day each, spaced from the other weekday jobs (one main slot, 870 s per run). alt-agi also
+  # runs the -am job now when there is work (spec 0020); each run labels itself by its minute, so a run-now
+  # never collides with the day's scheduled run.
   - name: altagi-strategy-research-am
     skill: strategy-research
     profile: altagi-public
     schedule: "0 10 * * 1-5"
     prompt: >-
-      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-am",
+      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-am-<HH:MM now in US/Eastern>",
       label="altagi-strategy-research-am"); if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and
       stop. Follow the `strategy-research` procedure and the `altagi-context` rules, then call end_run. Your
       final reply stays local (@quant reports in #lab); write only: line 1 — `strategy research`: a
@@ -128,7 +130,7 @@ jobs:
     skill: strategy-report
     schedule: "30 10 * * 1-5"
     prompt: >-
-      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-am", label="altagi-strategy-report-am");
+      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-am-<HH:MM now in US/Eastern>", label="altagi-strategy-report-am");
       if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and stop. Follow the
       `strategy-report` procedure and the `altagi-context` rules, then call end_run. Your final reply is
       posted to #lab; write only: line 1 — `strategy lab`: a one-sentence verdict; then one block per idea
@@ -138,7 +140,7 @@ jobs:
     profile: altagi-public
     schedule: "0 13 * * 1-5"
     prompt: >-
-      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-mid",
+      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-mid-<HH:MM now in US/Eastern>",
       label="altagi-strategy-research-mid"); if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and
       stop. Follow the `strategy-research` procedure and the `altagi-context` rules, then call end_run. Your
       final reply stays local (@quant reports in #lab); write only: line 1 — `strategy research`: a
@@ -148,7 +150,7 @@ jobs:
     skill: strategy-report
     schedule: "30 13 * * 1-5"
     prompt: >-
-      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-mid", label="altagi-strategy-report-mid");
+      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-mid-<HH:MM now in US/Eastern>", label="altagi-strategy-report-mid");
       if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and stop. Follow the
       `strategy-report` procedure and the `altagi-context` rules, then call end_run. Your final reply is
       posted to #lab; write only: line 1 — `strategy lab`: a one-sentence verdict; then one block per idea
@@ -158,7 +160,7 @@ jobs:
     profile: altagi-public
     schedule: "0 19 * * 1-5"
     prompt: >-
-      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-pm",
+      Strategy Lab research. First call begin_run(skill="strategy-research", subject="altagi-strategy-research-pm-<HH:MM now in US/Eastern>",
       label="altagi-strategy-research-pm"); if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and
       stop. Follow the `strategy-research` procedure and the `altagi-context` rules, then call end_run. Your
       final reply stays local (@quant reports in #lab); write only: line 1 — `strategy research`: a
@@ -168,7 +170,7 @@ jobs:
     skill: strategy-report
     schedule: "30 19 * * 1-5"
     prompt: >-
-      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-pm", label="altagi-strategy-report-pm");
+      Strategy Lab report. First call begin_run(skill="strategy-report", subject="altagi-strategy-report-pm-<HH:MM now in US/Eastern>", label="altagi-strategy-report-pm");
       if begin_run refuses (busy, duplicate, not a trading day), reply exactly [SILENT] and stop. Follow the
       `strategy-report` procedure and the `altagi-context` rules, then call end_run. Your final reply is
       posted to #lab; write only: line 1 — `strategy lab`: a one-sentence verdict; then one block per idea

@@ -19,11 +19,11 @@ their ideas stands.
 
 ## When to Use
 
-- The `altagi-strategy-report` job begins a run every half hour on weekdays.
+- The `altagi-strategy-report` job jobs run at 10:30, 13:30 and 19:30 ET on weekdays, and alt-agi runs one now whenever an idea reaches a new reportable state (spec 0020).
 
 ## Procedure
 
-1. `begin_run(skill="strategy-report", subject="<the job's slot label>")`.
+1. `begin_run(skill="strategy-report", subject="<the label the job gives, per minute>")`.
 2. `list_lab_pending_reports()`. If it returns no idea, call `report_no_op` citing that read, then
    `end_run` and reply exactly [SILENT].
 3. For each idea, `get_lab_idea(idea_id=...)` and write a block that starts with the idea's title and its
