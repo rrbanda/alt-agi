@@ -74,3 +74,14 @@ async def test_public_principal_reads_public_records_only(db, client, public_pri
         snaps = await sess.call_tool("list_snapshots", {"snapshot_type": "EXECUTIONS"})
         assert not snaps.is_error
         assert all(i.get("source_type") == "PUBLIC_OBSERVATION" for i in snaps.structured_content.get("items", []))
+
+
+async def test_public_principal_reads_paper_defaulting_endpoints_as_public(db, client, public_principal):
+    """#174: a dropped environment came back as the endpoint's paper default → 403."""
+    from tests.integration.test_pipeline_audit import SESSION, _seed_regime
+
+    await _seed_regime(client)
+    async with mcp_session(PUBLIC_TOK) as sess:
+        await sess.call_tool("begin_run", {"skill": "premarket-check", "session_date": SESSION})
+        res = await sess.call_tool("get_session_summary", {"session_date": SESSION})
+        assert not res.is_error, res.content[0].text

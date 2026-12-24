@@ -177,8 +177,10 @@ async def _call_raw(
 
 def _public_only_reads(ctx: Context, params: dict[str, Any]) -> dict[str, Any]:
     """A caller whose token cannot read the requested account environment (the public-only
-    principal of the altagi-public Hermes profile) reads without it: alt-agi then answers
-    with public records only (fail closed), instead of a 403 on every default-paper read."""
+    principal of the altagi-public Hermes profile) reads it as ``public``: alt-agi then answers
+    with public records only (fail closed), instead of a 403 on every default-paper read.
+    Sent as ``public``, not dropped: endpoints that default to paper would refuse their own
+    default (#174)."""
     env = params.get("environment")
     if env not in ("paper", "live"):
         return params
@@ -189,7 +191,7 @@ def _public_only_reads(ctx: Context, params: dict[str, Any]) -> dict[str, Any]:
     allowed = getattr(principal, "environments", None)
     if allowed is None or env in allowed:
         return params
-    return {k: v for k, v in params.items() if k != "environment"}
+    return {**params, "environment": "public"}
 
 
 async def _call(ctx: Context, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> Any:
