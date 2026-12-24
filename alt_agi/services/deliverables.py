@@ -227,8 +227,21 @@ async def _load_runs(days: list[date]) -> _Runs:
     return _Runs(r for r in rows if str(r.get("session_date")) in wanted)
 
 
+def _shared_skills(schedule: OfficeSchedule) -> set[str]:
+    """Skills owned by several subject-less jobs (the Lab's am / mid / pm slots)."""
+    skills = [j.skill for j in schedule.jobs if j.subject is None]
+    return {s for s in skills if skills.count(s) > 1}
+
+
+def _of_job(run: dict[str, Any], job: str) -> bool:
+    """The run was started by ``job``: its begin_run label, or a ``<job>-<HH:MM>`` subject (#182)."""
+    label = (run.get("runtime") or {}).get("label") or (run.get("args") or {}).get("label")
+    return label == job or str((run.get("args") or {}).get("subject") or "").startswith(f"{job}-")
+
+
 def _job_rows(schedule: OfficeSchedule, principal: Any, days: list[date], runs: _Runs, now: datetime) -> list[dict]:
     out = []
+    shared = _shared_skills(schedule)
     for day in days:
         for job in schedule.jobs:
             if day.weekday() not in job.weekdays or (job.first_session and not _first_of_month(day)):
@@ -236,7 +249,10 @@ def _job_rows(schedule: OfficeSchedule, principal: Any, days: list[date], runs: 
             deadline = _at(day, job.deadline)
             row = _row((job.job, job.skill, job.role), day, deadline)
             if _visible(principal, job.environment):
-                row |= judge(runs.attempts(day, job.skill, arg_subject=job.subject), deadline, now)
+                attempts = runs.attempts(day, job.skill, arg_subject=job.subject)
+                if job.skill in shared and job.subject is None:
+                    attempts = [r for r in attempts if _of_job(r, job.job)]
+                row |= judge(attempts, deadline, now)
             else:
                 row |= {"status": "not_visible", "run_id": None, "attempts": None}
             out.append(row)
