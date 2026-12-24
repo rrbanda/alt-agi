@@ -18,11 +18,13 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
-from alt_agi.contracts.errors import Conflict, NotFound
+from alt_agi.contracts.errors import Conflict, NotFound, ValidationFailed
 from alt_agi.contracts.lab import BuildIn, IdeaState, IssueIn, TrialResultIn
 from alt_agi.services import lab
 from alt_agi.services.experiments.common import require_runner
 from alt_agi.storage.repos.lab import MAX_ATTEMPTS
+
+STRATEGY_REPO_NAME = "alt-backend"  # strategies live there (ADR-010); the owner is the install's own
 
 
 async def list_specs(principal: Any) -> dict[str, Any]:
@@ -54,6 +56,10 @@ async def set_issue(spec_id: str, body: dict[str, Any], principal: Any) -> dict[
 async def register_build(spec_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
     require_runner(principal)
     req = lab.parse(BuildIn, body)
+    if req.repo().split("/")[1] != STRATEGY_REPO_NAME:
+        raise ValidationFailed(
+            detail=f"the PR must be on the install's {STRATEGY_REPO_NAME} repository, not {req.repo()}"
+        )
     s = await _spec(spec_id)
     if s["commit_sha"]:
         if s["commit_sha"] == req.commit:
@@ -65,8 +71,19 @@ async def register_build(spec_id: str, body: dict[str, Any], principal: Any) -> 
     return await _spec(spec_id)
 
 
+async def _fail_exhausted() -> None:
+    """A step whose claims ran out with no result fails its idea (it never hangs in TESTING)."""
+    for t in await lab._repo().expire_exhausted(lab._now()):
+        s = await _spec(t["spec_id"])
+        idea = await lab._repo().idea(s["idea_id"])
+        state = IdeaState((idea or {}).get("state", IdeaState.FAILED.value))
+        if state in (IdeaState.BUILDING, IdeaState.TESTING):
+            await lab.move(s["idea_id"], state, IdeaState.FAILED)
+
+
 async def claim(principal: Any) -> dict[str, Any] | None:
     name = require_runner(principal)
+    await _fail_exhausted()
     lease = "lease_" + secrets.token_hex(8)
     t = await lab._repo().claim(name, lease, lab._now())
     if t is None:
@@ -112,14 +129,23 @@ async def post_result(trial_id: str, body: dict[str, Any], principal: Any) -> di
     t = await repo.trial(trial_id)
     if t is None:
         raise NotFound(detail=f"no trial {trial_id!r}")
+    s = await _spec(t["spec_id"])
+    if req.result.get("commit") not in (None, s["commit_sha"]):
+        raise Conflict(
+            detail={
+                "error": "COMMIT_MISMATCH",
+                "detail": f"the result is for {req.result.get('commit')}, the trial is pinned to {s['commit_sha']}",
+            }
+        )
     passed, why = verdict(req.result)
+    if passed and req.result.get("commit") != s["commit_sha"]:
+        passed, why = False, "a passing result must name the pinned commit"
     if passed is None and t["attempts"] < MAX_ATTEMPTS:
         if not await repo.requeue(trial_id, req.lease_id):
             raise Conflict(detail={"error": "LEASE", "detail": "not claimed under this lease"})
         return {"trial_id": trial_id, "requeued": True, "why": why}
     if not await repo.finish(trial_id, req.lease_id, bool(passed), req.result, lab._now()):
         raise Conflict(detail={"error": "LEASE", "detail": "not claimed under this lease"})
-    s = await _spec(t["spec_id"])
     if passed and t["step"] == "development":
         await repo.insert_trial("trial_" + secrets.token_hex(8), s["spec_id"], "holdout", lab._now())
     else:

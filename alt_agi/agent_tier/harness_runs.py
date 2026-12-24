@@ -84,6 +84,17 @@ def run_timeout_seconds(skill: str) -> float:
     return SKILL_RUN_TIMEOUT_SECONDS.get(skill, settings.AGENT_RUN_TIMEOUT_SECONDS)
 
 
+class PublicOnlySkill(AgentToolRefused):
+    def __init__(self, skill: str) -> None:
+        super().__init__(f"begin_run: {skill} runs only on a public-only principal (spec 0017)")
+
+
+def _refuse_non_public_research(principal: str, skill: str) -> None:
+    """Strategy Lab research never sees account data: only a public-only principal may begin it."""
+    if skill == "strategy-research" and principal not in settings.agent_public_principals:
+        raise PublicOnlySkill(skill)
+
+
 class NotSchedulable(AgentToolRefused):
     def __init__(self, skill: str, allowed: frozenset[str]) -> None:
         super().__init__(f"begin_run: {skill!r} is not a schedulable alt-agi skill {sorted(allowed)}")
@@ -293,6 +304,7 @@ async def begin_harness_run(principal: str, req: BeginRequest) -> dict[str, Any]
     st = agent_tier_state()
     if skill not in schedulable_skills():
         raise NotSchedulable(skill, schedulable_skills())
+    _refuse_non_public_research(principal, skill)
     day = session_date or datetime.now(_ET).date().isoformat()
     if skill not in EVENT_SKILLS and not is_trading_day(datetime.fromisoformat(day)):
         raise NotATradingDay(day)

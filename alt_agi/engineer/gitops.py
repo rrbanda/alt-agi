@@ -71,8 +71,9 @@ class Repo:
         self.git("checkout", "-b", branch)
 
     def changed_files(self) -> list[str]:
+        """Every path the change touches: both sides of a rename (a moved file is also a removed one)."""
         out = self.git("status", "--porcelain", "--untracked-files=all")
-        return sorted({line[3:].split(" -> ")[-1].strip() for line in out.splitlines() if line.strip()})
+        return sorted({p.strip() for line in out.splitlines() if line.strip() for p in line[3:].split(" -> ")})
 
     def forbidden_changes(self) -> list[str]:
         return [f for f in self.changed_files() if any(p.search(f) for p in FORBIDDEN_PATHS)]

@@ -170,8 +170,66 @@ class LabRepo:
             row = db._db.execute("SELECT state FROM lab_ideas WHERE idea_id=?", [idea_id]).fetchone()
             if row is None or row[0] != old:
                 return False
-            db._db.execute("UPDATE lab_ideas SET state=?, updated_at=? WHERE idea_id=?", [new, at, idea_id])
+            db._db.execute(
+                "UPDATE lab_ideas SET state=?, reported_state=NULL, updated_at=? WHERE idea_id=?", [new, at, idea_id]
+            )
             return True
+
+        return await db.run_async(tx)
+
+    async def move_with_research(
+        self, idea_id: str, old: str, report: dict[str, Any], run_id: str | None, at: datetime
+    ) -> bool:
+        """The research report and FEEDBACK in one transaction (compare-and-set on the state)."""
+        db = self._db
+
+        def tx() -> bool:
+            db._db.execute("BEGIN TRANSACTION")
+            try:
+                row = db._db.execute("SELECT state FROM lab_ideas WHERE idea_id=?", [idea_id]).fetchone()
+                if row is None or row[0] != old:
+                    db._db.execute("ROLLBACK")
+                    return False
+                db._db.execute(
+                    "UPDATE lab_ideas SET state='FEEDBACK', reported_state=NULL, research=?, research_run_id=?, "
+                    "updated_at=? WHERE idea_id=?",
+                    [json.dumps(report), run_id, at, idea_id],
+                )
+                db._db.execute("COMMIT")
+            except Exception:
+                db._db.execute("ROLLBACK")
+                raise
+            else:
+                return True
+
+        return await db.run_async(tx)
+
+    async def approve(self, new: NewSpec, old_state: str, approved_state: str) -> bool:
+        """Store the approved spec and move the idea to APPROVED in one transaction (False: state moved on)."""
+        db = self._db
+
+        def tx() -> bool:
+            db._db.execute("BEGIN TRANSACTION")
+            try:
+                row = db._db.execute("SELECT state FROM lab_ideas WHERE idea_id=?", [new.idea_id]).fetchone()
+                if row is None or row[0] != old_state:
+                    db._db.execute("ROLLBACK")
+                    return False
+                db._db.execute(
+                    "INSERT INTO lab_specs (spec_id, idea_id, digest, spec, status, approved_by, approved_at, "
+                    "producer_run_id) VALUES (?, ?, ?, ?, 'APPROVED', ?, ?, ?)",
+                    [new.spec_id, new.idea_id, new.digest, json.dumps(new.spec), new.approved_by, new.at, new.run_id],
+                )
+                db._db.execute(
+                    "UPDATE lab_ideas SET state=?, reported_state=NULL, updated_at=? WHERE idea_id=?",
+                    [approved_state, new.at, new.idea_id],
+                )
+                db._db.execute("COMMIT")
+            except Exception:
+                db._db.execute("ROLLBACK")
+                raise
+            else:
+                return True
 
         return await db.run_async(tx)
 
@@ -276,6 +334,26 @@ class LabRepo:
             return db._db.execute(_SELECT_TRIAL + " WHERE trial_id=?", [row[0]]).fetchone()
 
         return _trial(await db.run_async(tx))
+
+    async def expire_exhausted(self, now: datetime) -> list[dict[str, Any]]:
+        """CLAIMED trials whose last lease expired with no claims left: DONE, failed (runner never reported)."""
+        db = self._db
+        expired = now - CLAIM_TTL
+        result = json.dumps({"status": "error", "reason": f"no result after {MAX_ATTEMPTS} claims"})
+
+        def tx() -> list[tuple[Any, ...] | None]:
+            rows = db._db.execute(
+                "SELECT trial_id FROM lab_trials WHERE status='CLAIMED' AND attempts >= ? AND claimed_at < ?",
+                [MAX_ATTEMPTS, expired],
+            ).fetchall()
+            for (trial_id,) in rows:
+                db._db.execute(
+                    "UPDATE lab_trials SET status='DONE', passed=false, result=?, finished_at=? WHERE trial_id=?",
+                    [result, now, trial_id],
+                )
+            return [db._db.execute(_SELECT_TRIAL + " WHERE trial_id=?", [r[0]]).fetchone() for r in rows]
+
+        return _some([_trial(r) for r in await db.run_async(tx)])
 
     async def requeue(self, trial_id: str, lease_id: str) -> bool:
         """A runner error: back to QUEUED under compare-and-set on the lease (attempts stay counted)."""

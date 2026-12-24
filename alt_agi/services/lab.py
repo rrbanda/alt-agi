@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from alt_agi.config import settings
 from alt_agi.contracts.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from alt_agi.contracts.lab import (
     IdeaState,
@@ -109,13 +110,15 @@ async def get_knowledge() -> dict[str, Any]:
 
 
 async def global_trials(latest: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Every recorded trial (the catalog's alt-data count) plus every spec approved after that catalog was
-    published (approved = pre-registered = counted, before any code exists)."""
+    """Every recorded trial (the catalog's alt-data count) plus every approved spec alt-data has not recorded
+    yet (approved = pre-registered = counted, before any code exists). The catalog lists the lab specs its
+    records already include (``global_trials.recorded_lab_specs``), so a newer catalog never lowers the count."""
     latest = latest if latest is not None else await _repo().latest_knowledge()
-    base = int(((latest or {}).get("catalog") or {}).get("global_trials", {}).get("n_trials", 0))
-    published = (latest or {}).get("published_at") or ""
-    since = sum(1 for s in await _repo().specs(limit=10_000) if str(s["approved_at"]) > str(published))
-    return {"n_trials": base + since, "recorded": base, "approved_since_catalog": since}
+    counts = ((latest or {}).get("catalog") or {}).get("global_trials") or {}
+    base = int(counts.get("n_trials", 0))
+    recorded = set(counts.get("recorded_lab_specs") or [])
+    pending = sum(1 for s in await _repo().specs(limit=10_000) if s["spec_id"] not in recorded)
+    return {"n_trials": base + pending, "recorded": base, "approved_not_recorded": pending}
 
 
 # ── ideas ─────────────────────────────────────────────────────────────────────
@@ -176,7 +179,12 @@ async def list_ideas(state: str | None = None, limit: int = 50) -> dict[str, Any
 
 
 async def publish_research(idea_id: str, body: dict[str, Any], principal: Any) -> dict[str, Any]:
-    """@analyst's report on a RESEARCHING idea; cites the published catalog version it used."""
+    """@analyst's report on a RESEARCHING idea; cites the published catalog version it used. Public principals
+    only: research never sees account data."""
+    if is_agent_principal(_name(principal)) and _name(principal) not in settings.agent_public_principals:
+        raise Forbidden(
+            detail={"error": "PUBLIC_PRINCIPAL_ONLY", "detail": "Strategy Lab research runs on a public-only principal"}
+        )
     run_id = _agent_run_for(principal, RESEARCH_SKILL)
     report = parse(LabResearchReport, {**body, "idea_id": idea_id})
     latest = await _repo().latest_knowledge()
@@ -194,8 +202,11 @@ async def publish_research(idea_id: str, body: dict[str, Any], principal: Any) -
     _check_cost(report, latest["catalog"])
     _check_findings(report, latest["catalog"])
     row = await _idea(idea_id)
-    await move(idea_id, IdeaState(row["state"]), IdeaState.FEEDBACK)
-    await _repo().set_research(idea_id, report.model_dump(mode="json"), run_id, _now())
+    old = IdeaState(row["state"])
+    if not can_move(old, IdeaState.FEEDBACK):
+        raise Conflict(detail={"error": "IDEA_STATE", "detail": f"{idea_id} is {old.value}, not RESEARCHING"})
+    if not await _repo().move_with_research(idea_id, old.value, report.model_dump(mode="json"), run_id, _now()):
+        raise Conflict(detail={"error": "IDEA_STATE_STALE", "detail": f"{idea_id} is no longer {old.value}"})
     return await get_idea(idea_id)
 
 
@@ -260,9 +271,12 @@ async def submit_spec(idea_id: str, body: dict[str, Any], principal: Any) -> dic
     if state == IdeaState.FEEDBACK:
         await move(idea_id, state, IdeaState.SPEC_READY)
         state = IdeaState.SPEC_READY
-    await move(idea_id, state, IdeaState.APPROVED)
+    if not can_move(state, IdeaState.APPROVED):
+        raise Conflict(detail={"error": "IDEA_STATE", "detail": f"{idea_id} is {state.value}: nothing to approve"})
     spec_id = "spec_" + secrets.token_hex(8)
-    await _repo().insert_spec(NewSpec(spec_id, idea_id, spec.digest(), spec.document(), name, run_id, _now()))
+    new = NewSpec(spec_id, idea_id, spec.digest(), spec.document(), name, run_id, _now())
+    if not await _repo().approve(new, state.value, IdeaState.APPROVED.value):
+        raise Conflict(detail={"error": "IDEA_STATE_STALE", "detail": f"{idea_id} is no longer {state.value}"})
     return await get_idea(idea_id)
 
 

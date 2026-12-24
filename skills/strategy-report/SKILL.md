@@ -26,7 +26,9 @@ their ideas stands.
 1. `begin_run(skill="strategy-report", subject="<the job's slot label>")`.
 2. `list_lab_pending_reports()`. If it returns no idea, call `report_no_op` citing that read, then
    `end_run` and reply exactly [SILENT].
-3. For each idea, `get_lab_idea(idea_id=...)` and write two to five plain sentences by state:
+3. For each idea, `get_lab_idea(idea_id=...)` and write a block that starts with the idea's title and its
+   thread (`idea.thread_ref`, the root post of its #lab thread) so the owner can find the conversation, then
+   two to five plain sentences by state:
    - **FEEDBACK**: the research verdict and its reasons, the cost line, any finding it matches; ask
      whether to refine it or test it;
    - **APPROVED**: the spec is approved and pre-registered; the coding agent will open a PR;

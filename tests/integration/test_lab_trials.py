@@ -34,8 +34,8 @@ async def claim(client, tok: str = RUNNER_TOK):  # noqa: F811
     return await client.post("/v1/lab/trials/claim", headers=H(tok))
 
 
-def done(passed: bool) -> dict[str, Any]:
-    return {"status": "completed", "result": {"pass": passed, "checks": {"cagr_vs_bil": passed}}}
+def done(passed: bool, commit: str = SHA) -> dict[str, Any]:
+    return {"status": "completed", "commit": commit, "result": {"pass": passed, "checks": {"cagr_vs_bil": passed}}}
 
 
 async def post(client, trial: dict[str, Any], doc: dict[str, Any], lease: str | None = None):  # noqa: F811
@@ -115,11 +115,50 @@ async def test_a_conformance_failure_fails_the_idea(client, db):  # noqa: F811
 async def test_trial_endpoints_are_runner_only(client, db):  # noqa: F811
     _, spec_id = await approved(client)
     build = {"commit": SHA, "pr_url": PR}
+    await client.post(f"/v1/lab/specs/{spec_id}/build", json=build, headers=H(RUNNER_TOK))
+    trial = (await claim(client)).json()
+    issue = {"issue_url": "https://github.com/rrbanda/alt-backend/issues/1"}
     for tok in (HERMES_TOK, CHAT_TOK, PUBLIC_TOK, ADMIN_TOK, READ_TOK):
         assert (await claim(client, tok)).status_code == 403, tok
+        r = await client.post(f"/v1/lab/trials/{trial['trial_id']}/results",
+                              json={"lease_id": trial["lease_id"], "result": done(True)}, headers=H(tok))
+        assert r.status_code == 403, tok
+        r = await client.post(f"/v1/lab/specs/{spec_id}/issue", json=issue, headers=H(tok))
+        assert r.status_code == 403, tok
         r = await client.post(f"/v1/lab/specs/{spec_id}/build", json=build, headers=H(tok))
         assert r.status_code == 403, tok
         assert (await client.get("/v1/lab/specs", headers=H(tok))).status_code == 403, tok
     # the runner itself is confined: no agent or idea writes
     r = await client.post("/v1/lab/ideas", json={}, headers=H(RUNNER_TOK))
     assert r.status_code == 403
+
+
+async def test_results_are_tied_to_the_pinned_commit_and_repo(client, db):  # noqa: F811
+    _, spec_id = await approved(client)
+    other_repo = {"commit": SHA, "pr_url": "https://github.com/someone/elsewhere/pull/1"}
+    r = await client.post(f"/v1/lab/specs/{spec_id}/build", json=other_repo, headers=H(RUNNER_TOK))
+    assert r.status_code == 422
+    await client.post(f"/v1/lab/specs/{spec_id}/build", json={"commit": SHA, "pr_url": PR}, headers=H(RUNNER_TOK))
+    dev = (await claim(client)).json()
+    assert (await post(client, dev, done(True, commit="c" * 40))).status_code == 409   # another commit's result
+    no_commit = {"status": "completed", "result": {"pass": True}}
+    r = await post(client, dev, no_commit)
+    assert r.json()["passed"] is False                                                # a pass must name the pin
+    assert (await claim(client)).status_code == 204                                   # no holdout queued
+
+
+async def test_a_trial_whose_claims_run_out_fails_the_idea(client, db, monkeypatch):  # noqa: F811
+    from datetime import timedelta
+
+    from alt_agi.services import lab as lab_svc
+
+    idea_id, spec_id = await approved(client)
+    await client.post(f"/v1/lab/specs/{spec_id}/build", json={"commit": SHA, "pr_url": PR}, headers=H(RUNNER_TOK))
+    real_now = lab_svc._now
+    for hours in (0, 7, 14):                                     # three claims, each lease left to expire
+        monkeypatch.setattr(lab_svc, "_now", lambda h=hours: real_now() + timedelta(hours=h))
+        assert (await claim(client)).status_code == 200
+    monkeypatch.setattr(lab_svc, "_now", lambda: real_now() + timedelta(hours=21))
+    assert (await claim(client)).status_code == 204
+    idea = (await client.get(f"/v1/lab/ideas/{idea_id}", headers=H(READ_TOK))).json()
+    assert idea["state"] == "FAILED" and idea["trials"][0]["result"]["status"] == "error"

@@ -11,6 +11,7 @@ from tests.integration.test_agent_tier import H, client, db, mcp_session  # noqa
 from tests.integration.test_lab import (  # noqa: F401 — fixtures
     CHAT_TOK,
     DAY,
+    KNOWLEDGE,
     HERMES_TOK,
     PUBLIC_TOK,
     READ_TOK,
@@ -93,11 +94,21 @@ async def test_spec_needs_the_owners_approval_and_is_frozen_after(client, db):  
 async def test_approval_counts_a_trial_before_any_code_exists(client, db):  # noqa: F811
     idea_id = await idea_in_feedback(client)
     before = (await client.get("/v1/lab/knowledge", headers=H(READ_TOK))).json()["global_trials"]
-    assert before == {"n_trials": 55, "recorded": 55, "approved_since_catalog": 0}
+    assert before == {"n_trials": 55, "recorded": 55, "approved_not_recorded": 0}
     res, _ = await submit(CHAT_TOK, spec_for(idea_id))
     assert not res.is_error, res.content
     after = (await client.get("/v1/lab/knowledge", headers=H(READ_TOK))).json()["global_trials"]
-    assert after["n_trials"] == 56 and after["approved_since_catalog"] == 1
+    assert after["n_trials"] == 56 and after["approved_not_recorded"] == 1
+    # a newer catalog that has not recorded the trial yet never lowers the count ...
+    newer = {**KNOWLEDGE, "version": "cccccccccccccccc", "global_trials": {"n_trials": 55}}
+    assert (await publish_knowledge(client, newer)).status_code == 201
+    assert (await client.get("/v1/lab/knowledge", headers=H(READ_TOK))).json()["global_trials"]["n_trials"] == 56
+    # ... and once alt-data records it, it is counted once
+    spec_id = res.structured_content["spec"]["spec_id"]
+    recorded = {**KNOWLEDGE, "version": "dddddddddddddddd",
+                "global_trials": {"n_trials": 56, "recorded_lab_specs": [spec_id]}}
+    assert (await publish_knowledge(client, recorded)).status_code == 201
+    assert (await client.get("/v1/lab/knowledge", headers=H(READ_TOK))).json()["global_trials"]["n_trials"] == 56
     spec = res.structured_content["spec"]
     assert spec["commit_sha"] is None and spec["pr_url"] is None   # no code yet
     runner_view = (await client.get("/v1/lab/specs", headers=H(RUNNER_TOK))).json()["specs"]

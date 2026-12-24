@@ -105,3 +105,15 @@ def test_strategy_repo_gets_the_same_allowlist_and_nothing_more():
 def test_no_strategy_client_is_a_skip(env):  # noqa: F811
     d = deps(env, FakeGitHub(), FakeGit())
     assert tasks.implement_strategy(d).status == "skipped"
+
+
+def test_a_rename_out_of_a_protected_file_is_caught(env):  # noqa: F811
+    class RenameGit(FakeGit):
+        def __call__(self, argv, cwd, env):
+            if argv[:2] == ["git", "status"]:
+                return "".join(f"?? {f}\n" for f in GOOD) + "R  app/strategies/registry.py -> app/strategies/spy_trend/x.py\n"
+            return super().__call__(argv, cwd, env)
+
+    gh = FakeGitHub(issues=[strategy_issue()])
+    out = tasks.implement_strategy(strategy_deps(env, gh, RenameGit()))
+    assert out.status == "failed" and "app/strategies/registry.py" in out.detail and not writes(gh)

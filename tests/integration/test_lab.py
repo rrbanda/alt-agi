@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import uuid
 from typing import Any
 
 import pytest
@@ -119,7 +120,7 @@ async def research(report: dict[str, Any]) -> Any:
     """@analyst's strategy-research run on the public principal."""
     async with mcp_session(PUBLIC_TOK) as pub:
         run = await pub.call_tool("begin_run", {"skill": "strategy-research", "session_date": DAY,
-                                                "subject": "slot-test", "label": "t"})
+                                                "subject": f"slot-{uuid.uuid4().hex[:8]}", "label": "t"})
         assert not run.is_error, run.content
         ideas = await pub.call_tool("list_lab_ideas", {"state": "RESEARCHING"})
         assert not ideas.is_error, ideas.content
@@ -148,6 +149,14 @@ async def test_an_idea_in_lab_gets_questions_then_a_research_report(client, db):
         assert not again.is_error, again.content
         assert (await chat.call_tool("end_run", {})).structured_content["verified"] is True
     assert again.structured_content["state"] == "RESEARCHING"
+    # the second report after the refinement is due again (reported_state resets on every state change)
+    from alt_agi.storage.repos.lab import LabRepo
+
+    await LabRepo(get_duck()).set_reported(idea["idea_id"], "FEEDBACK", None)
+    res, _ = await research(report_for(idea["idea_id"]))
+    assert not res.is_error, res.content
+    pending = (await client.get("/v1/lab/reports/pending", headers=H(READ_TOK))).json()["ideas"]
+    assert [p["idea_id"] for p in pending] == [idea["idea_id"]]
 
 
 async def test_research_cites_a_do_not_retry_finding_when_the_idea_matches_it(client, db):  # noqa: F811
@@ -204,10 +213,16 @@ async def test_knowledge_catalog_publish_is_runner_only_and_versioned(client, db
 async def test_research_runs_on_the_public_principal_and_reads_no_account_data(client, db):  # noqa: F811
     await publish_knowledge(client)
     idea = await intake()
-    # the account principal can't publish research: no strategy-research run of its own
+    # the account principal can neither begin a research run nor publish research
     async with mcp_session(HERMES_TOK) as cron:
+        begun = await cron.call_tool("begin_run", {"skill": "strategy-research", "session_date": DAY,
+                                                   "subject": "s", "label": "t"})
+        assert begun.is_error and "public-only principal" in begun.content[0].text
         res = await cron.call_tool("lab_publish_research", {"report": report_for(idea["idea_id"])})
         assert res.is_error
+    r = await client.post(f"/v1/lab/ideas/{idea['idea_id']}/research", json=report_for(idea["idea_id"]),
+                          headers=H(HERMES_TOK))
+    assert r.status_code == 403 and "PUBLIC_PRINCIPAL_ONLY" in r.text
     res, end = await research(report_for(idea["idea_id"]))
     assert not res.is_error and end["verified"] is True
     row = await AgentRunRepo(get_duck()).get(end["run_id"])

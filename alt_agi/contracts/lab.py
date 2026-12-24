@@ -132,6 +132,10 @@ class BuildIn(_Strict):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     pr_url: str = Field(pattern=r"^https://github\.com/[^/]+/[^/]+/pull/\d+$")
 
+    def repo(self) -> str:
+        """owner/name of the PR's repository."""
+        return "/".join(self.pr_url.split("/")[3:5])
+
 
 class IssueIn(_Strict):
     issue_url: str = Field(pattern=r"^https://github\.com/[^/]+/[^/]+/issues/\d+$")
