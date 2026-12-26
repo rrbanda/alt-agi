@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/rrbanda/alt-agi/security/advisories/new
+    about: Report a vulnerability in private. Do not open a public issue.
+  - name: How a person uses the product
+    url: https://github.com/rrbanda/alt-agi/blob/main/README.md
+    about: Journeys, where the agent helps, and what the worker is allowed to read.

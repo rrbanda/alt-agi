@@ -303,6 +303,8 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [How a person uses it](docs/concepts/personas.md#how-a-person-actually-uses-it) | The office, the pot, and the cadence of each approach |
 | [One evening in Mattermost](docs/guides/mattermost-scenarios.md) | The swing-pot journey that was walked, from the menu through a 15% breach |
 | [Backup and restore](docs/reference/backup-and-restore.md) | `EXPORT DATABASE` backups, offline restore |
+| [Contributing](CONTRIBUTING.md) | Setup, tests, and the labels every issue uses |
+| [Security](SECURITY.md) | How to report a vulnerability in private |
 | [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
 ## License

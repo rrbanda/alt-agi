@@ -1,0 +1,10 @@
+name: Documentation
+description: A guide, the README, or a reference page
+labels: ["documentation"]
+body:
+  - type: textarea
+    id: page
+    attributes:
+      label: Which page, and what a reader cannot do today
+    validations:
+      required: true

@@ -1,0 +1,29 @@
+name: Feature
+description: A behaviour change. Code waits for an approved spec.
+labels: ["enhancement", "status: needs-spec"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - area: gate
+        - area: pots
+        - area: office
+        - area: experiments
+        - area: ops
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem and the evidence
+      description: Who is hurt, and which session, record, or journey shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: out
+    attributes:
+      label: What this does not include
+    validations:
+      required: true
