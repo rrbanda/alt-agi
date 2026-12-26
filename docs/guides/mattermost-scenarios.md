@@ -39,7 +39,7 @@ The pot started when the person answered in their own words. The message named t
 
 The first approval card used rule names alt-agi does not store (`concentration`, `earnings_flat`). That card was denied. Nothing was created. The next card was approved. Its arguments were `template` `swing_trader`, label Fun money, `max_weight` at 15, and `flat_into_events` for earnings within 1 day. The plan carried the purpose, the loss scenario, and the drawdown trigger. A card is safe to approve only when those fields are the words already sent. The post in the thread truncates the arguments, so `template` can be hidden even when the call includes it.
 
-The stored pot is `FOUNDER-FUN-MONEY`, owner `founder`, paper, label Fun money. It sits next to ALT-ORB-01. It has no Mattermost channel. Questions stay in the `@coach` thread. The evening review of a pot with no channel falls back to the account home channel, which is `#trading`.
+The stored pot is `FOUNDER-FUN-MONEY`, owner `founder`, paper, label Fun money. It sits next to ALT-ORB-01. Questions stay in the `@coach` thread. The office sync later created the private channel `#pot-fun-money-nmoney` and recorded its id on the pot, so the evening review has its own room and does not fall back to `#trading`.
 
 ## The journal
 
@@ -59,4 +59,4 @@ A buy that costs more than the cash still makes the book value zero, and that ch
 
 ## What this evening did not do
 
-No order was sent anywhere. No AAPL idea was stored. The NVDA choice in `#lab` was not made. `@chief` and `@product` were not asked a new question. Fun money has no channel, so its unasked review does not yet have a room of its own.
+No order was sent anywhere. No AAPL idea was stored. The NVDA choice in `#lab` was not made. `@chief` and `@product` were not asked a new question. The first pot card used rule names alt-agi does not store; it was denied before the call ran. An approved card with an unknown kind already gets a 422 that lists the real kinds.
