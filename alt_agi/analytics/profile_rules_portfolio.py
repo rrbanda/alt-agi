@@ -17,6 +17,16 @@ def _max_weight(rule: p.MaxWeightRule, x: CheckInputs) -> list[RuleResult]:
     weights, missing = long_weights(x.book, x.facts, x.on)
     if missing:
         return [result(rule.kind, "unknown", f"No price for {', '.join(missing)}.", symbols=missing)]
+    if equity_longs(x.book) and not weights:
+        symbols = sorted({pos.symbol for pos in equity_longs(x.book)})
+        return [
+            result(
+                rule.kind,
+                "unknown",
+                "The book value is not positive, so a weight cannot be measured.",
+                symbols=symbols,
+            )
+        ]
     over = {s: w for s, w in weights.items() if w > rule.max_pct}
     values = {s: pct(w) for s, w in sorted(weights.items())}
     if over:

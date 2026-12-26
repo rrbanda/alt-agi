@@ -79,6 +79,9 @@ nav:
     - Pipeline Setup: guides/pipeline-setup.md
     - Skill Development: guides/skill-development.md
     - Your Own Install: guides/own-install.md
+    - Off-session curl: guides/off-session-curl.md
+    - Hermes endpoint curls: guides/hermes-endpoint-curl.md
+    - One evening in Mattermost: guides/mattermost-scenarios.md
   - Reference:
     - Overview: reference/index.md
     - Configuration: reference/configuration.md

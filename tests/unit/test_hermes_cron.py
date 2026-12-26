@@ -186,8 +186,9 @@ def test_account_jobs_post_results_and_failures_to_the_mattermost_home_channel()
 
 def test_sync_switches_live_local_jobs_to_mattermost_delivery():
     desired = [j for j in hc.load_jobs() if j.profile is None and not j.event_only][:1]
-    live = [{**desired[0].body(), "id": "j1", "schedule_display": desired[0].schedule, "enabled": True,
-             "deliver": "local"}]
+    live = [
+        {**desired[0].body(), "id": "j1", "schedule_display": desired[0].schedule, "enabled": True, "deliver": "local"}
+    ]
     assert hc.plan(desired, live, prune=False) == [("update", "j1", {"deliver": "mattermost"})]
 
 
