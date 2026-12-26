@@ -158,26 +158,68 @@ Only records with `model_id == "deterministic"` are consumed. Worker modes (`dis
 
 ---
 
-## Architecture at a glance
+## Where the agent is useful
 
-```
-            alt-backend (ORB worker, runner, promoter)
-              │ reads (fail open)        ▲ TRADE_OUTCOME, catalog, results
-              ▼                          │
-  ┌───────────────────────── alt-agi :8090 ─────────────────────────┐
-  │ deterministic pipeline ──▶ intelligence (DuckDB, point-in-time)  │
-  │ experiment loop · copilots · value reports · ops alerts · SSE     │
-  │ /mcp (typed tools) ◀──────────────┐                               │
-  └───────────────────────────────────┼───────────────────────────────┘
-                                      │ MCP streamable HTTP, own token
-                           Hermes agent gateway (:8642, post-close only)
+The deterministic pipeline is the decision of record. The worker reads only those records, and it fails open. The agent never sits on that path. Its usefulness is everything a person cannot see by staring at a ranking:
+
+- **Explain.** After the close, `@pm` says what the session did, in plain English, from the fills and the gate. Every number has to appear in the evidence of that run.
+- **Check.** Before the person clicks in their own brokerage, `@coach` runs their rules on the book as it would be after the trade and shows what would get worse. The decision stays theirs.
+- **Propose.** `@quant` turns an idea into one catalog-bounded experiment. Deterministic code verdicts it. A person merges the pull request, or the strategy does not change.
+- **Audit.** The public skills compare the morning records with public data and file a defect when they disagree. A host-side filer opens the GitHub issue. alt-agi holds no GitHub token.
+- **Prove.** Agent value and the intelligence gate stay `COLLECTING` until the evidence is enough. A quiet office is a successful day, not a missing one.
+
+Hermes owns when this runs: cron after the close, a webhook when a domain alert fires, and a reply when the person speaks. alt-agi owns the skills, the 56 typed tools, the evidence ledger, and the check that the run published the kind it was supposed to publish.
+
+```mermaid
+flowchart TB
+  subgraph people [Person]
+    person[Asks, approves a card, or journals what they did]
+  end
+
+  subgraph office [Hermes office, advisory]
+    chief["@chief — what is waiting"]
+    pm["@pm — explain the session"]
+    coach["@coach — rules and the check"]
+    quant["@quant — one experiment"]
+    analyst["@analyst — public research, posts only"]
+  end
+
+  subgraph agi [alt-agi]
+    mcp[Typed MCP tools and evidence ledger]
+    advice[Advisory records]
+    gate[Deterministic gate]
+    verdict[Experiment verdict and proof card]
+  end
+
+  subgraph execution [Orders]
+    worker[ALT-ORB-01 worker]
+    orbOrder[alt-backend order]
+    ownClick[The person's own brokerage click]
+  end
+
+  person --> chief
+  person --> pm
+  person --> coach
+  person --> quant
+  analyst --> person
+  chief --> mcp
+  pm --> mcp
+  coach --> mcp
+  quant --> mcp
+  analyst --> mcp
+  mcp --> advice
+  advice --> person
+  gate --> worker
+  worker --> orbOrder
+  worker -->|fills after the close| gate
+  quant --> verdict
+  verdict -->|a person merges the PR| worker
+  person --> ownClick
 ```
 
-One FastAPI process with an embedded DuckDB file on a named Podman volume and a single scheduler for
-every background job. The code is layered: `contracts`, `services`, `storage/repos`, `adapters`,
-`pipeline/skills`, `agent_tier`, then the `api` / `mcp_server` interfaces, and import-linter enforces
-the boundaries. Hermes is the agent harness. alt-agi supplies the skills, the typed tools, the evidence
-ledger and the verification.
+The arrow into the worker from the gate is the only one that can change a live decision, and it can only shrink or skip. The arrow from a verdict reaches the worker only after a human merges. `@coach`'s check ends at the person, who clicks in their own brokerage.
+
+One FastAPI process with an embedded DuckDB file on a named Podman volume and a single scheduler for every background job. The code is layered: `contracts`, `services`, `storage/repos`, `adapters`, `pipeline/skills`, `agent_tier`, then the `api` / `mcp_server` interfaces, and import-linter enforces the boundaries. Hermes is the agent harness. alt-agi supplies the skills, the typed tools, the evidence ledger and the verification.
 
 ## Security model
 
