@@ -83,6 +83,19 @@ def test_export_skills_copies_every_reviewed_skill(tmp_path: Path):
     ).read_text()
 
 
+def test_a_clock_job_stays_quiet_when_there_is_no_session_and_an_alert_still_says_why():
+    """A weekday holiday is not news. #trading and #research were posted the refusal line on
+    Christmas 2026 because the default prompt told the job to say why begin_run refused."""
+    jobs = {j.name: j for j in hc.load_jobs()}
+    debrief = jobs["altagi-session-debrief"]
+    assert debrief.deliver == "mattermost"
+    assert "reply exactly [SILENT]" in debrief.prompt
+    assert "saying why" not in debrief.prompt
+    alert = next(j for j in jobs.values() if j.event_only)
+    assert "saying why" in alert.prompt
+    assert "[SILENT]" not in alert.prompt
+
+
 def test_event_only_job_stays_enabled_on_a_never_due_interval():
     """Hermes refuses to fire a paused job from a webhook route (2026-12-19: the first alert
     forward was refused), so the event-only job is enabled on a ~10-year interval."""
