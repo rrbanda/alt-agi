@@ -1,11 +1,11 @@
 # alt-agi
 
-**An office that explains a trading day, checks the rules you wrote, and leaves the order to you or to one strategy.**
+**An investment team that explains a trading day, checks the rules you wrote, and leaves the order to you or to the desk.**
 
 [![check](https://github.com/rrbanda/alt-agi/actions/workflows/build.yml/badge.svg)](https://github.com/rrbanda/alt-agi/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-You talk to the office in a channel or a direct message. The office calls alt-agi. alt-agi never places an order. [alt-backend](https://github.com/rrbanda/alt-backend) trades one strategy, ALT-ORB-01, and only from a deterministic gate that can shrink or skip a trade. Every other approach is yours: you write the rules, you click in your own brokerage, and the office shows you what those rules say.
+You talk to the investment team in a channel or a direct message. The team calls alt-agi. alt-agi never places an order. The desk trades one strategy, ALT-ORB-01, through [alt-backend](https://github.com/rrbanda/alt-backend), and only from a deterministic gate that can shrink or skip a trade. Every other approach is your mandate: you write the rules, you click in your own brokerage, and the team shows you what those rules say.
 
 You touch the work in three places: ask, approve a card, decide.
 
@@ -23,23 +23,23 @@ That is one evening on one install. It is not a promise about every future quest
 
 **1. The agent cannot send an order.** ALT-ORB-01's worker reads only the deterministic gate, and it fails open. Advisory pots end at the person. A profile that says buy, sell, or how many shares is refused.
 
-**2. A small office you can watch.** `@chief`, `@pm`, `@analyst`, `@coach`, and `@quant` each have a name, a channel, and skills. They answer in the thread where you spoke. `@analyst` posts and does not chat.
+**2. An investment team you can watch.** The chief, the portfolio manager, research, the mandate, and the quant each have a name, a channel, and skills. They answer in the thread where you spoke. Research posts and does not chat.
 
 **3. A number has to come from a record.** An agent answer is checked against the evidence of that run. The 17.28% above is the service dividing the price by the cash, not the model guessing.
 
 **4. A proposal is not a change.** `@quant` may offer one experiment inside the published catalog. Deterministic code verdicts it. The strategy changes only when a person merges the pull request.
 
-**5. You own the rules.** Thresholds are numbers you typed. The book is what you report. The office drafts the card. You approve it.
+**5. You own the rules.** Thresholds are numbers you typed. The book is what you report. The team drafts the card. You approve it.
 
-## The office
+## The investment team
 
-| Who | Where | What they do |
+| Seat | Where | What they do |
 |---|---|---|
-| `@chief` | `#decisions` | Morning brief and evening wrap. Only what is waiting. Never a rule or a trade |
-| `@pm` | `#trading` | The ALT-ORB-01 session in plain English, after the close and when you ask |
-| `@analyst` | `#research` | Public checks: premarket, regime, catalysts. Posts only |
-| `@coach` | a direct message, or `#pot-<label>` | Every advisory approach. Rules, the check before you click, the journal |
-| `@quant` | `#lab` | An idea, a research note, a spec you approve, then a verdict |
+| Chief `@chief` | `#decisions` | Morning brief and evening wrap. Only what is waiting. Never a rule or a trade |
+| Portfolio manager `@pm` | `#trading` | The desk. The ALT-ORB-01 session in plain English, after the close and when you ask |
+| Research `@analyst` | `#research` | Public checks: premarket, regime, catalysts. Posts only |
+| Mandate `@coach` | a direct message, or `#pot-<label>` | Your own book. Rules, the check before you click, the journal |
+| Quant `@quant` | `#lab` | An idea, a research note, a spec you approve, then a verdict |
 
 One `@coach` covers the menu: day trader, swing trader, allocator, and the rest. The template sets the language and when a review is due. A clean check is silence.
 
@@ -72,7 +72,7 @@ flowchart TB
     person[Asks, approves a card, or journals what they did]
   end
 
-  subgraph office [The office, advisory]
+  subgraph team [Investment team, advisory]
     chief["@chief — what is waiting"]
     pm["@pm — explain the session"]
     coach["@coach — rules and the check"]
@@ -118,7 +118,7 @@ Each system has one job.
 | System | Responsible for |
 |---|---|
 | **Chat** | The conversation. A message does not approve a card. You approve it in the thread |
-| **The office** | When each role speaks, the skills it follows, and the approval card |
+| **Investment team** | When each seat speaks, the skills it follows, and the approval card |
 | **alt-agi** | The records, the 56 tools, the evidence check, and the gate |
 | **alt-backend** | ALT-ORB-01 orders, from the gate only |
 | **Your brokerage** | Every advisory order |

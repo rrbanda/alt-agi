@@ -16,7 +16,7 @@ Every issue and pull request gets one **type** and one **area**. Add a **status*
 | `help wanted` | Maintainer would like someone else to pick it up |
 | `area: gate` | The deterministic pipeline and what the ALT-ORB-01 worker reads |
 | `area: pots` | A person's pot, rules, book, journal, and the check before a click |
-| `area: office` | The office, its skills, and the copilots |
+| `area: office` | The investment team, its skills, and the copilots |
 | `area: experiments` | Catalog, verdicts, proof cards, promotion |
 | `area: ops` | Freshness, alerts, backups, metrics |
 | `status: needs-triage` | Not yet sorted into a type and an area |
