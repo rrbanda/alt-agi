@@ -107,6 +107,15 @@ def test_max_weight_marks_from_facts_or_the_book():
     assert _one(_run([p.MaxWeightRule(max_pct=D(40))], book), "max_weight")["status"] == "unknown"  # no MSFT price
 
 
+def test_max_weight_is_unknown_when_holdings_exist_and_book_value_is_not_positive():
+    """A buy larger than the cash makes book value 0. That is not a pass."""
+    book = _book(cash="-3456.70", positions=[_pos("AAPL", 10, mark="345.67")])
+    r = _one(_run([p.MaxWeightRule(max_pct=D(15))], book), "max_weight")
+    assert r["status"] == "unknown" and "AAPL" in r["symbols"]
+    cash_only = _one(_run([p.MaxWeightRule(max_pct=D(15))], _book(cash="2000")), "max_weight")
+    assert cash_only["status"] == "ok"
+
+
 def test_target_allocation_band():
     book = _book(cash="0", positions=[_pos("VTI", 70, mark=100), _pos("BND", 30, mark=100)])
     rule = p.TargetAllocationRule(targets={"VTI": D(60), "BND": D(40)}, band_pct=D(5))
