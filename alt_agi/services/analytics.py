@@ -157,13 +157,16 @@ def portfolio_metrics(body: dict[str, Any]) -> dict[str, Any]:
     sectors = body.get("sectors", {})
     result: dict[str, Any] = {}
     if positions and equity > 0:
-        result["gross_exposure"] = str(pfl.gross_exposure(positions))
-        result["net_exposure"] = str(pfl.net_exposure(positions))
-        weights = pfl.position_weights(positions, equity)
-        result["position_weights"] = {k: str(v) for k, v in weights.items()}
-        result["max_concentration"] = str(pfl.max_concentration(weights))
-        s_weights = pfl.sector_weights(positions, sectors, equity)
-        result["sector_weights"] = {k: str(v) for k, v in s_weights.items()}
+        try:
+            result["gross_exposure"] = str(pfl.gross_exposure(positions))
+            result["net_exposure"] = str(pfl.net_exposure(positions))
+            weights = pfl.position_weights(positions, equity)
+            result["position_weights"] = {k: str(v) for k, v in weights.items()}
+            result["max_concentration"] = str(pfl.max_concentration(weights))
+            s_weights = pfl.sector_weights(positions, sectors, equity)
+            result["sector_weights"] = {k: str(v) for k, v in s_weights.items()}
+        except (KeyError, ValueError, ArithmeticError) as exc:
+            raise ValidationFailed(detail=f"position value is missing or not a number: {exc}") from None
     else:
         result["note"] = "No positions or zero equity — no metrics computed"
     return result
