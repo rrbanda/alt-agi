@@ -88,6 +88,7 @@ nav:
     - Error Codes: reference/error-codes.md
     - Metrics and alerts: reference/metrics-and-alerts.md
     - Integrations: reference/integrations.md
+    - Machine catalog: reference/machine-catalog.md
     - Backup and restore: reference/backup-and-restore.md
     - API:
       - Intelligence: reference/api/intelligence.md
