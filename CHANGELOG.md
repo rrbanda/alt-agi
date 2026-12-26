@@ -5,6 +5,7 @@ All notable changes to alt-agi are documented here.
 ## [Unreleased]
 
 - A scheduled Hermes job replies exactly `[SILENT]` when `begin_run` refuses because it is not a trading day, busy, or a duplicate. An alert investigation still says why (#188).
+- `POST /v1/analytics/portfolio` accepts `market_value` (and a notional of 0) and returns 422 when a position has no value (#186).
 - A max-weight check is unknown when a holding is marked and the book value is not positive, so a buy larger than the cash is no longer reported as a pass (#187).
 - Guides for a closed session: what curl can exercise, the Hermes routes that were called, and the Mattermost journey that was walked (a swing pot, a journal entry, and a 15% check).
 - Small process and alert fixes (spec 0012): `.githooks/pre-push` and the CI scope-gate job judge against the full `refs/remotes/origin/main` (CI: `refs/remotes/origin/<base>`) ref, so a local branch or tag named `origin/main` never stands in for main (#132). The scheduled-run missing / failed alerts' descriptions say how to find an office job's runs (its label is the job name: `GET /v1/agent/runs?skill=<skill>&session_date=<today>`, `args.subject` from roles.yaml) (#129); expressions, `for`, labels and severity unchanged.

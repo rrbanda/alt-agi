@@ -26,16 +26,24 @@ def _qty(p: dict) -> Decimal:
     raise KeyError(f"position missing quantity field (tried quantity/qty): {list(p.keys())}")
 
 
+def _notional(p: dict) -> Decimal:
+    """Position value: ``notional`` or ``market_value`` when given, otherwise price times quantity."""
+    for key in ("notional", "market_value"):
+        if p.get(key) is not None:
+            return _d(p[key])
+    return _price(p) * _qty(p)
+
+
 def gross_exposure(positions: Sequence[dict]) -> Decimal:
     """Sum of |notional| for all positions. notional = price * qty."""
-    return sum((abs(_d(p.get("notional") or _price(p) * _qty(p))) for p in positions), Decimal(0))
+    return sum((abs(_notional(p)) for p in positions), Decimal(0))
 
 
 def net_exposure(positions: Sequence[dict]) -> Decimal:
     """Long notional minus short notional."""
     total = Decimal(0)
     for p in positions:
-        notional = _d(p.get("notional") or _price(p) * _qty(p))
+        notional = _notional(p)
         if p.get("side") == "short":
             total -= abs(notional)
         else:
@@ -47,7 +55,7 @@ def position_weights(positions: Sequence[dict], equity: Decimal) -> dict[str, De
     """Symbol → weight as fraction of equity. Returns {} if equity is 0."""
     if equity == 0:
         return {}
-    return {p["symbol"]: abs(_d(p.get("notional") or _price(p) * _qty(p))) / equity for p in positions}
+    return {p["symbol"]: abs(_notional(p)) / equity for p in positions}
 
 
 def sector_weights(positions: Sequence[dict], sectors: dict[str, str], equity: Decimal) -> dict[str, Decimal]:
@@ -57,7 +65,7 @@ def sector_weights(positions: Sequence[dict], sectors: dict[str, str], equity: D
         return weights
     for p in positions:
         sector = sectors.get(p["symbol"], "UNKNOWN")
-        notional = abs(_d(p.get("notional") or _price(p) * _qty(p)))
+        notional = abs(_notional(p))
         weights[sector] = weights.get(sector, Decimal(0)) + notional / equity
     return weights
 
