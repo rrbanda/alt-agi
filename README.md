@@ -25,7 +25,7 @@ That is one evening on one install. It is not a promise about every future quest
 
 **2. An investment team you can watch.** The chief, the portfolio manager, research, the mandate, and the quant each have a name, a channel, and skills. They answer in the thread where you spoke. Research posts and does not chat.
 
-**3. A number has to come from a record.** An agent answer is checked against the evidence of that run. The 17.28% above is the service dividing the price by the cash, not the model guessing.
+**3. A number has to come from a record, and a test locks it.** An agent answer is checked against the evidence of that run. The 17.28% above is the service dividing the price by the cash, not the model guessing. The same kind of case sits beside that function: a book, a price, and the answer that book must return. A change that breaks it fails the test run before it can ship. Those tests do not replay a market history, and they do not grade the model.
 
 **4. A proposal is not a change.** `@quant` may offer one experiment inside the published catalog. Deterministic code verdicts it. The strategy changes only when a person merges the pull request.
 
