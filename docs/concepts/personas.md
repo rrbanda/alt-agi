@@ -26,6 +26,68 @@ the execution.
 A person may run both: a core they manage themselves (advisory) and a systematic strategy
 alt-backend trades for them (autonomous), each its own profile.
 
+## How a person actually uses it
+
+The person never calls alt-agi, and never starts Hermes. They talk in Mattermost, in a channel or a
+direct message. Hermes calls alt-agi. The brokerage is where an advisory order is clicked. ALT-ORB-01
+is the one strategy that submits orders, and alt-backend owns that. One owner per install. Only
+`#decisions` and `#ops-critical` notify. A clean day is silence, and silence can be trusted.
+
+| They are trying to | Where they talk | Who answers | What they get |
+|---|---|---|---|
+| Know what is waiting on them | `#decisions`, or a DM with `@chief` | `@chief` | The morning brief and the evening wrap: decisions, missed work, nothing else. A card is approved with a reaction on the card. `@chief` never changes a rule or a trade |
+| Understand the strategy that trades for them | `#trading` | `@pm` | After the close, the session debrief: each fill and each skip, in plain language, from the recorded outcome. A question in the channel is answered there. A write waits for their approval in the thread |
+| See the public research behind that day | `#research` | `@analyst` | Posts only. Premarket check, regime review, catalyst review. They do not chat with `@analyst` |
+| Run their own money | `#pot-<label>`, or a DM with `@coach` | `@coach` | The interview, the rules in their words, the check against their book, and the journal of what they already did. `@coach` never says buy, sell, or how much |
+| Turn an idea into a tested strategy | `#lab` | `@quant`, with `@analyst` researching in the background | Questions until the idea is precise, an honest research note, a spec they approve in the thread, then a verdict. Nothing in `#lab` places an order |
+
+`@product` in `#product` answers questions about the product from recorded signals. That is not a
+trading journey. `@sre` in `#ops` is the operator's, not the trader's.
+
+### Starting a pot
+
+In the DM with `@coach` the person says what the money is for. The menu is the same for everyone,
+in a fixed order, with the time, the failure mode, and a sourced base rate. Nothing is ranked for
+them. They pick. They state the rules as if-then, including the loss they will tolerate and the
+drawdown plan, in their own words. A number `@coach` writes into a rule must be a number they
+typed. The pot is one approval card. After that, the pot has a private channel.
+
+### Before they click in the brokerage
+
+They say what they are considering, in the pot channel or the DM: the symbol, the side, the size
+if they have one, how long they mean to hold it, and why. `@coach` evaluates that pot's rules on
+the book as it would be after the trade, against fetched facts, and lists what would get worse.
+It asks for their read. It does not choose. They place or decline the order in the brokerage, then
+tell `@coach` what they did. That journal entry is recorded without an approval prompt and can be
+undone within 24 hours. A change to a rule, a holding, or an idea is a card they approve.
+
+### What arrives without them asking
+
+The check is computed whether or not they speak. `@coach` speaks only when that check is not
+clean, on the cadence of the template they picked.
+
+| Persona | Before the open | When they change the book or an idea | After the close | On a longer clock |
+|---|---|---|---|---|
+| Discretionary day trader, index futures day trader | `@coach` speaks by 09:28 ET only if the loss limit, a stand-down name, or a macro print is not clean. A clean morning is silence | The check runs again immediately | A review only if the day's check is not clean | Monthly feedback |
+| Swing trader, event-driven trader, short seller | Silence | The check runs again immediately | A review only if not clean | Weekly heartbeat, monthly feedback |
+| Directional options trader, premium seller | Silence | The check runs again immediately | A review only if not clean | Monthly feedback |
+| Fundamental investor, equity-income investor | Silence | Silence. A fill does not by itself re-check the pot | A review only if a filing, a dividend, or a weight is not clean | Monthly feedback |
+| Strategic asset allocator, tactical asset allocator, retirement investor | Silence | Silence | A review only if a band or the plan is not clean | Monthly contribution check, quarterly rebalance and re-confirmation of the rules |
+| Investment advisor (household) | Silence | Silence | A review only if the household check is not clean | Weekly, monthly, and quarterly across the member pots |
+
+The systematic day trader does not have this voice. Their session is `#trading`: `@pm` after the
+close, `@analyst` posting the public checks into `#research`, and a card in `#decisions` when a
+measured change to ALT-ORB-01 is ready for them to accept or leave.
+
+### A strategy that does not exist yet
+
+In `#lab` they say the idea in their own words. `@quant` asks until the universe, the cadence, the
+entries, the exits, the risk, and the goal are theirs. `@analyst` checks it against recorded
+findings and the published cost model and does not chat. `@quant` brings the verdict back into
+the thread: promising, doubtful, already failed, or infeasible. A spec is shown in the thread and
+runs only after they approve it. The trial verdict comes back as numbers. Live trading is not a
+step in this journey.
+
 **Paper → live for an autonomous strategy** is never automatic. It needs the evidence alt-agi
 already produces for ALT-ORB-01's experiments — backtest, out-of-sample and replication verdicts,
 fidelity, a forward paper record over a minimum window and its outcome versus the baseline — plus

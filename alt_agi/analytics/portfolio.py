@@ -27,7 +27,7 @@ def _qty(p: dict) -> Decimal:
 
 
 def _notional(p: dict) -> Decimal:
-    """Position value: ``notional`` or ``market_value`` when given, otherwise price × quantity."""
+    """Position value: ``notional`` or ``market_value`` when given, otherwise price times quantity."""
     for key in ("notional", "market_value"):
         if p.get(key) is not None:
             return _d(p[key])

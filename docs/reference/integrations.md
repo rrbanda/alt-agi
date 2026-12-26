@@ -1,6 +1,7 @@
 # Integrations: who calls alt-agi, and what alt-agi runs by itself
 
-Verified against the code of alt-agi, alt-backend and alt-ui on 2026-12-19. Every
+Verified against the code of alt-agi, alt-backend and alt-ui. Sections 5 and 6 were
+checked against `alt_agi/api/auth.py` and a live curl pass on 2026-12-25. Every
 `METHOD /path` row in the tables below is checked by `tests/contract/test_integrations_doc.py`
 to exist in alt-agi's API, so a renamed or removed endpoint fails CI. Scopes and role
 confinement for each endpoint are listed in AGENTS.md (API table, security model).
@@ -73,6 +74,13 @@ The worker does **not** read alt-agi's `/v1/risk/*` kill switch: it has its own 
 | POST | `/v1/experiments/{experiment_id}/runner-result` | runner |
 | POST | `/v1/experiments/{experiment_id}/runner-failure` | runner |
 | POST | `/v1/analytics/levers/skip-replays` | runner |
+| PUT | `/v1/lab/knowledge` | runner |
+| GET | `/v1/lab/knowledge` | runner |
+| GET | `/v1/lab/specs` | runner |
+| POST | `/v1/lab/specs/{spec_id}/issue` | runner |
+| POST | `/v1/lab/specs/{spec_id}/build` | runner |
+| POST | `/v1/lab/trials/claim` | runner |
+| POST | `/v1/lab/trials/{trial_id}/results` | runner |
 | GET | `/v1/experiments/promotions` | promoter |
 | GET | `/v1/experiments/reversals` | promoter |
 | POST | `/v1/experiments/{experiment_id}/promotion-pr` | promoter |
@@ -112,3 +120,60 @@ alt-ui reads most of its data from alt-backend's reader (`/api/v1/intelligence-e
 | POST | `/v1/product/proposals/{proposal_id}/decision` | the owner (UI principal or admin): approve / park / reject |
 | POST | `/v1/product/proposals/{proposal_id}/release` | the owner: the approved proposal shipped |
 | GET | `/health` | liveness probes (unauthenticated) |
+
+## 5. Product personas
+
+A person does not call these routes. They talk to Hermes in Mattermost. The journeys are
+[How a person actually uses it](../concepts/personas.md#how-a-person-actually-uses-it). The routes
+below are what Hermes calls on their behalf.
+
+A persona is a stored profile (`GET /v1/profiles/templates`). It does not get its own API.
+Fourteen templates share two doors. Only the systematic day trader's records are read by an
+execution system.
+
+| Persona | Door | What that door is |
+|---|---|---|
+| Systematic day trader (opening-range breakout), `ALT-ORB-01` | the worker, section 2 | Regime, scan, eligibility, ranking, catalyst vetoes, event calendar. The worker posts `TRADE_OUTCOME`. It does not read a profile check or an advisory note |
+| Discretionary day trader, swing trader, event-driven trader, short seller, index futures day trader, directional options trader, premium seller, fundamental investor, equity-income investor, strategic asset allocator, tactical asset allocator, retirement investor, investment advisor (household) | the person and `@coach`, through the routes below | Rules against the book and public facts, a journal, and a review. None of these records gate a trade |
+
+Advisory routes, for a person who owns the pot (or an admin). Agents reach the same facts through `POST /mcp`, not through a second HTTP API.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/v1/onboarding` | The notice, the questions, and the approach menu. The same menu for every caller |
+| GET | `/v1/profiles/templates` | The fourteen templates and their example rules |
+| GET | `/v1/profiles` | Stored profiles. A stock install has `ALT-ORB-01` only |
+| GET | `/v1/profiles/{strategy_id}` | One profile and its latest check |
+| PUT | `/v1/profiles/{strategy_id}` | Set the template, the rules, the owner, and the label. Not an agent |
+| GET | `/v1/profiles/reviews` | Which pots are due for a review |
+| POST | `/v1/profiles/{strategy_id}/check` | Run that pot's check now. Admin |
+| GET | `/v1/persons/me` | The person mapped to this token, and their pots. 404 when the token is not an owner login |
+| GET | `/v1/persons/me/decision-check` | The pot's rules on the book as it would be after a trade the person is considering |
+| GET | `/v1/persons/me/habits` | Holding time, turnover, and results while a rule was breached |
+| GET | `/v1/persons/me/overview` | All of the person's pots together |
+| GET | `/v1/persons/me/approvals` | Approved and declined change cards |
+| GET | `/v1/persons/me/changes` | The person's change cards |
+| POST | `/v1/persons/me/changes/pot` | Create an advisory pot from the menu |
+| POST | `/v1/copilot/requests` | `mode=ask` answers from the ORB record. `mode=profile` answers about one pot. `mode=propose` proposes catalog experiments. Needs write scope, so the deployed read-only `alt-ui` token cannot call it; an admin can |
+| GET | `/v1/strategies` | The strategy shelf |
+| GET | `/v1/strategies/{strategy_id}` | One strategy's tear sheet |
+
+## 6. Who may call, from the access rules and the 2026-12-25 curls
+
+A token's scope is `read`, `write`, or `admin`. A role principal is then confined to the allow-list in `ROLE_ALLOWLISTS`, whatever its scope. These rows are the callers exercised against the local container, plus the rule that refused or accepted them.
+
+| Caller | Scope in this install | What it could do |
+|---|---|---|
+| `cron-sync`, `reader`, `api` | read | Every non-admin GET, and `POST /v1/analytics/{market,ranking,portfolio,execution,performance}`. Not a person, so `GET /v1/persons/me` is 404 |
+| `chief` | read | The same reads, plus those five analytics POSTs. `POST /v1/intelligence` only while it holds its own office run |
+| `chief-chat`, `product-chat` | read | The same reads as chief. No office write |
+| `alt-ui` | read | The same reads. `POST /v1/copilot/requests` is 403 `INSUFFICIENT_SCOPE` because the route requires write |
+| `pipeline` | write, deterministic producer | Writes the operational records. `POST /v1/agent/runs` is 403 (admin). `POST /v1/copilot/requests` is 403 `COPILOT_FORBIDDEN` |
+| `orb-worker` | write | `POST /v1/snapshots` for trade evidence and `POST /v1/ops/alerts/worker`. An info alert is stored and is not forwarded to Hermes |
+| `operator` | admin | `POST /v1/agent/runs` and `POST /v1/copilot/requests`. Both reached Hermes and finished verified on 2026-12-25 |
+| `experiment-runner` | write, confined | The runner rows in section 2. `POST /v1/lab/trials/claim` on an empty queue is 204 |
+| `experiment-promoter` | write, confined | The promoter rows in section 2 |
+| `monitoring` | write, confined | `POST /v1/ops/alerts/webhook` and `GET /metrics`. An info alert with `team=infra` is stored and is not forwarded |
+| `issue-filer` | write, confined | Findings escalations and issue-state posts |
+| `hermes`, `hermes-public`, `hermes-chat` | write | `POST /mcp` only for the tools that principal's profile includes. They do not call the REST routes above as themselves |
+| `holmesgpt` | read, confined | `GET /v1/session/today`, `GET /v1/ops/freshness`, `GET /v1/ops/alerts`, `GET /v1/pipeline/status`, `GET /v1/agent/status`, `GET /v1/briefing` |
