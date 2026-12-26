@@ -1,6 +1,6 @@
 # Contributing to alt-agi
 
-The product a person uses is described in the [README](README.md): the Mattermost journeys, where the agent helps, and the machine catalog underneath. Read that before changing behaviour. [AGENTS.md](AGENTS.md) is the reference for the code. A feature needs an approved spec ([specs/README.md](specs/README.md)). A fix needs an issue and a regression test.
+The product a person uses is described in the [README](README.md): the journeys, where the agent helps, and the machine catalog underneath. Read that before changing behaviour. [AGENTS.md](AGENTS.md) is the reference for the code. A feature needs an approved spec ([specs/README.md](specs/README.md)). A fix needs an issue and a regression test.
 
 ## Labels
 
@@ -16,7 +16,7 @@ Every issue and pull request gets one **type** and one **area**. Add a **status*
 | `help wanted` | Maintainer would like someone else to pick it up |
 | `area: gate` | The deterministic pipeline and what the ALT-ORB-01 worker reads |
 | `area: pots` | A person's pot, rules, book, journal, and the check before a click |
-| `area: office` | Hermes, Mattermost, skills, and the copilots |
+| `area: office` | The office, its skills, and the copilots |
 | `area: experiments` | Catalog, verdicts, proof cards, promotion |
 | `area: ops` | Freshness, alerts, backups, metrics |
 | `status: needs-triage` | Not yet sorted into a type and an area |
