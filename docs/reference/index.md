@@ -7,6 +7,8 @@ description: Complete, accurate reference for every configuration option, API en
 
 Complete reference for every configuration option, endpoint, and error response. If you're looking up a specific value or behavior, you're in the right place.
 
+The [machine catalog](machine-catalog.md) is the endpoint list that used to live in the README. A person uses Mattermost. These routes are for the worker and for Hermes.
+
 > [!TIP]
 > The live Swagger UI at `http://localhost:8090/docs` lets you call every endpoint interactively. ReDoc at `/redoc` is cleaner for reading. This reference gives you human-written context and examples the auto-generated docs don't.
 
