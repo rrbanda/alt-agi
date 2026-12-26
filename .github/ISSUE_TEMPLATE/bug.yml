@@ -1,0 +1,30 @@
+name: Bug
+description: A result that does not match the records or the docs
+labels: ["bug", "status: needs-triage"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - area: gate
+        - area: pots
+        - area: office
+        - area: experiments
+        - area: ops
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The record, the screen, or the command, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: severity
+    attributes:
+      label: Who is affected
+      description: A person's check, the worker's gate, or a rare path.
+    validations:
+      required: true

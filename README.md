@@ -1,29 +1,51 @@
 # alt-agi
 
-**Evidence-backed intelligence for algorithmic trading strategies, with AI that has to prove itself.**
+**A record of what a trader or investor decided, checked against facts, with one strategy that can trade.**
 
-alt-agi tells a trading strategy what it should know before and during the session: the market
-regime, the premarket movers, which symbols are untradable today, which catalysts are real, and which
-candidates deserve full size. Every answer is a typed, schema-validated record that cites the data it
-was built from and can be replayed exactly as it looked at any past instant.
+A person uses alt-agi in Mattermost. They do not call this API. Hermes does. alt-agi never places, cancels, or sizes an order. The only strategy that submits orders is ALT-ORB-01, and [alt-backend](https://github.com/rrbanda/alt-backend) owns that worker. Every other approach is advisory: the person clicks in their own brokerage, and alt-agi holds them to rules they wrote.
 
-A deterministic pipeline makes the decisions. An AI agent tier (Hermes) works after the close and on
-demand. It reviews
-those decisions, explains each trade and proposes strategy experiments. Deterministic code then
-backtests the experiments and judges the results. Nothing the AI says reaches an order, and the
-system measures whether the AI is adding value at all.
+Two consumers:
 
-The person never calls this API to talk to the agent. They talk in Mattermost. `@pm` in
-`#trading` explains the ALT-ORB-01 session the worker traded. `@coach` in a pot channel or a
-direct message holds any other trader or investor to rules they wrote. `@quant` in `#lab` turns
-an idea into a tested strategy. `@chief` in `#decisions` brings only what is waiting on them.
-The journeys are [How a person actually uses it](docs/concepts/personas.md#how-a-person-actually-uses-it).
-One of them was walked in the running office, through a swing pot and a rule check:
-[One evening in Mattermost](docs/guides/mattermost-scenarios.md).
-Machines that do call the API are listed in [Who calls alt-agi](docs/reference/integrations.md).
+- **A person**, in a channel or a direct message. They ask, approve a card, or say what they already did.
+- **alt-backend**, which reads the deterministic gate before the open and posts fills after the close. Those reads fail open. The worker never reads the agent's advice.
 
-> [AGENTS.md](AGENTS.md) is the complete reference: every setting, endpoint, rule, migration and
-> invariant, generated from the code. This README is the product overview.
+> [AGENTS.md](AGENTS.md) is the complete reference for someone changing the code. This page is the product: the journeys, then the features, then the machine catalog.
+
+---
+
+## Use journeys
+
+The map of who speaks where is [How a person actually uses it](docs/concepts/personas.md#how-a-person-actually-uses-it). One evening of that map was walked and written down: [One evening in Mattermost](docs/guides/mattermost-scenarios.md).
+
+| They are trying to | Where they talk | Who answers | What they leave with |
+|---|---|---|---|
+| Know what is waiting on them | `#decisions`, or a DM with `@chief` | `@chief` | The morning brief and the evening wrap. A quiet office stays silent. `@chief` never changes a rule or a trade |
+| Understand the strategy that trades for them | `#trading` | `@pm` | A plain-English account of the session: regime, ranking, fills, and what was skipped. A write waits for approval in the thread |
+| See the public research behind that day | `#research` | `@analyst` | Posts only. Premarket check, regime review, catalyst review. They do not chat with `@analyst` |
+| Run their own money | `#pot-<label>`, or a DM with `@coach` | `@coach` | One advisory pot for every approach on the menu. The interview, the rules in their words, a check before they click, and a journal of what they did or declined. `@coach` does not say buy, sell, or how much |
+| Turn an idea into a tested strategy | `#lab` | `@quant`, with `@analyst` researching behind it | Questions until the idea is precise, an honest research note, a spec they approve, then a verdict. Nothing in `#lab` places an order |
+| Ask one plain-English question and decide themselves | the same thread | profile copilot for a pot, operator copilot for ALT-ORB-01 | An answer from recorded data, with every number cited. Read-only. The chat they type in today runs `@coach`'s chat action; the copilot is the separate request `POST /v1/copilot/requests` |
+
+The approaches on `@coach`'s menu share that one voice. The template sets the language and when it speaks: a day trader can be checked before the open; a swing trader is re-checked when the book changes; an allocator is reviewed on a longer clock. A clean check is silence. ALT-ORB-01 is not one of those pots. Its day is `#trading`.
+
+What a walked journey looks like, from the evening of 25 December 2026: ask `@coach` for the menu, state a swing pot in your own words, approve the card, journal a decline, record the cash, and ask for a check before a buy. The check quotes the rule and leaves the decision with you. The full transcript of what was stored is the guide linked above.
+
+---
+
+## What the product does
+
+| For | Feature | What it is |
+|---|---|---|
+| The person | Advisory pot | Rules, a plan, and a book they report. A card shows old → new and runs only after they approve it |
+| The person | Check before a click | Their rules on the book as it would be after a trade they are considering. Facts are fetched. Nothing is stored |
+| The person | Journal | A decision or a note in their words, written at once, undoable within 24 hours |
+| The person | Office | `@chief`, `@pm`, `@analyst`, `@coach`, `@quant`, `@product`. Each has skills and a channel. Unasked reviews go to the pot's own channel once that channel is recorded |
+| alt-backend | The gate | Premarket scan, regime, eligibility, catalyst vetoes, and an approved / doubtful ranking. Reduce-only. Fail open |
+| alt-backend | After the close | Fills and outcomes come back as snapshots. The debrief, the levers, and the gate-value check read those |
+| Both | Experiments | An agent may propose a parameter change. Deterministic code verdicts it. A person merges the pull request, or nothing changes |
+| Both | Proof it helps | Agent value and the intelligence gate stay `COLLECTING` until there is enough evidence. The screen does not invent a win |
+
+The machine catalog below is how those features are stored and read. A person does not call these routes.
 
 ---
 
@@ -46,7 +68,7 @@ Machines that do call the API are listed in [Who calls alt-agi](docs/reference/i
 
 ---
 
-## Features
+## Machine catalog
 
 ### Decision-grade intelligence (deterministic pipeline)
 
@@ -136,26 +158,68 @@ Only records with `model_id == "deterministic"` are consumed. Worker modes (`dis
 
 ---
 
-## Architecture at a glance
+## Where the agent is useful
 
-```
-            alt-backend (ORB worker, runner, promoter)
-              │ reads (fail open)        ▲ TRADE_OUTCOME, catalog, results
-              ▼                          │
-  ┌───────────────────────── alt-agi :8090 ─────────────────────────┐
-  │ deterministic pipeline ──▶ intelligence (DuckDB, point-in-time)  │
-  │ experiment loop · copilots · value reports · ops alerts · SSE     │
-  │ /mcp (typed tools) ◀──────────────┐                               │
-  └───────────────────────────────────┼───────────────────────────────┘
-                                      │ MCP streamable HTTP, own token
-                           Hermes agent gateway (:8642, post-close only)
+The deterministic pipeline is the decision of record. The worker reads only those records, and it fails open. The agent never sits on that path. Its usefulness is everything a person cannot see by staring at a ranking:
+
+- **Explain.** After the close, `@pm` says what the session did, in plain English, from the fills and the gate. Every number has to appear in the evidence of that run.
+- **Check.** Before the person clicks in their own brokerage, `@coach` runs their rules on the book as it would be after the trade and shows what would get worse. The decision stays theirs.
+- **Propose.** `@quant` turns an idea into one catalog-bounded experiment. Deterministic code verdicts it. A person merges the pull request, or the strategy does not change.
+- **Audit.** The public skills compare the morning records with public data and file a defect when they disagree. A host-side filer opens the GitHub issue. alt-agi holds no GitHub token.
+- **Prove.** Agent value and the intelligence gate stay `COLLECTING` until the evidence is enough. A quiet office is a successful day, not a missing one.
+
+Hermes owns when this runs: cron after the close, a webhook when a domain alert fires, and a reply when the person speaks. alt-agi owns the skills, the 56 typed tools, the evidence ledger, and the check that the run published the kind it was supposed to publish.
+
+```mermaid
+flowchart TB
+  subgraph people [Person]
+    person[Asks, approves a card, or journals what they did]
+  end
+
+  subgraph office [Hermes office, advisory]
+    chief["@chief — what is waiting"]
+    pm["@pm — explain the session"]
+    coach["@coach — rules and the check"]
+    quant["@quant — one experiment"]
+    analyst["@analyst — public research, posts only"]
+  end
+
+  subgraph agi [alt-agi]
+    mcp[Typed MCP tools and evidence ledger]
+    advice[Advisory records]
+    gate[Deterministic gate]
+    verdict[Experiment verdict and proof card]
+  end
+
+  subgraph execution [Orders]
+    worker[ALT-ORB-01 worker]
+    orbOrder[alt-backend order]
+    ownClick[The person's own brokerage click]
+  end
+
+  person --> chief
+  person --> pm
+  person --> coach
+  person --> quant
+  analyst --> person
+  chief --> mcp
+  pm --> mcp
+  coach --> mcp
+  quant --> mcp
+  analyst --> mcp
+  mcp --> advice
+  advice --> person
+  gate --> worker
+  worker --> orbOrder
+  worker -->|fills after the close| gate
+  quant --> verdict
+  verdict -->|a person merges the PR| worker
+  person --> ownClick
 ```
 
-One FastAPI process with an embedded DuckDB file on a named Podman volume and a single scheduler for
-every background job. The code is layered: `contracts`, `services`, `storage/repos`, `adapters`,
-`pipeline/skills`, `agent_tier`, then the `api` / `mcp_server` interfaces, and import-linter enforces
-the boundaries. Hermes is the agent harness. alt-agi supplies the skills, the typed tools, the evidence
-ledger and the verification.
+The arrow into the worker from the gate is the only one that can change a live decision, and it can only shrink or skip. The arrow from a verdict reaches the worker only after a human merges. `@coach`'s check ends at the person, who clicks in their own brokerage.
+
+One FastAPI process with an embedded DuckDB file on a named Podman volume and a single scheduler for every background job. The code is layered: `contracts`, `services`, `storage/repos`, `adapters`, `pipeline/skills`, `agent_tier`, then the `api` / `mcp_server` interfaces, and import-linter enforces the boundaries. Hermes is the agent harness. alt-agi supplies the skills, the typed tools, the evidence ledger and the verification.
 
 ## Security model
 
@@ -223,7 +287,7 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Experiment loop](docs/concepts/experiment-loop.md) | Catalog, verdicts, replication, promotion, reversal |
 | [Agent value](docs/concepts/agent-value.md) | How the agent tier must prove value |
 | [Agent learning](docs/concepts/agent-learning.md) | Hermes-native memory and skills, scoped by profile |
-| [Engineer agent](docs/concepts/agent-engineer.md) | Human-gated fix and skill-graduation PRs from a second Hermes instance |
+| [Engineer agent](docs/concepts/agent-engineer.md) | Human-gated fix and skill-graduation PRs from the Pi engineer. It never calls alt-agi |
 | [Strategy and Operator Copilot](docs/concepts/strategy-copilot.md) | Natural-language experiment requests and operator questions |
 | [Strategy integration](docs/guides/strategy-integration.md) | Wiring a strategy to alt-agi |
 | [Dashboard integration](docs/guides/dashboard-integration.md) | SSE stream and session endpoints |
@@ -236,8 +300,11 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Integrations](docs/reference/integrations.md) | Who calls alt-agi, which product persona each door serves, and what it runs by itself |
 | [Off-session curl](docs/guides/off-session-curl.md) | What a curl can exercise while the market is closed |
 | [Hermes endpoint curls](docs/guides/hermes-endpoint-curl.md) | Recorded responses from the routes that call Hermes |
+| [How a person uses it](docs/concepts/personas.md#how-a-person-actually-uses-it) | The office, the pot, and the cadence of each approach |
 | [One evening in Mattermost](docs/guides/mattermost-scenarios.md) | The swing-pot journey that was walked, from the menu through a 15% breach |
 | [Backup and restore](docs/reference/backup-and-restore.md) | `EXPORT DATABASE` backups, offline restore |
+| [Contributing](CONTRIBUTING.md) | Setup, tests, and the labels every issue uses |
+| [Security](SECURITY.md) | How to report a vulnerability in private |
 | [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
 ## License

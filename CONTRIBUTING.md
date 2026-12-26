@@ -1,5 +1,36 @@
 # Contributing to alt-agi
 
+The product a person uses is described in the [README](README.md): the Mattermost journeys, where the agent helps, and the machine catalog underneath. Read that before changing behaviour. [AGENTS.md](AGENTS.md) is the reference for the code. A feature needs an approved spec ([specs/README.md](specs/README.md)). A fix needs an issue and a regression test.
+
+## Labels
+
+Every issue and pull request gets one **type** and one **area**. Add a **status** when it is not ready to build, and a **severity** on a defect.
+
+| Label | Use it for |
+|---|---|
+| `bug` | Something that does not do what the records or the docs say |
+| `enhancement` | A change to behaviour. It needs a spec before code |
+| `documentation` | Docs, guides, or the README only |
+| `question` | A request for explanation, not a change |
+| `good first issue` | A small, well-bounded fix a newcomer can take |
+| `help wanted` | Maintainer would like someone else to pick it up |
+| `area: gate` | The deterministic pipeline and what the ALT-ORB-01 worker reads |
+| `area: pots` | A person's pot, rules, book, journal, and the check before a click |
+| `area: office` | Hermes, Mattermost, skills, and the copilots |
+| `area: experiments` | Catalog, verdicts, proof cards, promotion |
+| `area: ops` | Freshness, alerts, backups, metrics |
+| `status: needs-triage` | Not yet sorted into a type and an area |
+| `status: needs-spec` | A feature waiting for an approved spec |
+| `status: blocked` | Waiting on a decision or another change |
+| `severity:blocker` | The worker or a person's check is wrong in a way they cannot see |
+| `severity:high` | Wrong result on a path someone uses |
+| `severity:medium` | Wrong, with a workaround |
+| `severity:low` | Cosmetic or rare |
+
+`agent-finding`, `agent-fix`, `agent-pr`, and `severity:high` are also applied by the issue filer. Do not remove them from an escalated finding.
+
+Security reports do not get a public issue. See [SECURITY.md](SECURITY.md).
+
 ## Development environment setup
 
 ```bash
