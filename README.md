@@ -11,6 +11,18 @@ You touch the work in three places: ask, approve a card, decide.
 
 [Labels](https://github.com/rrbanda/alt-agi/labels) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [One evening](docs/guides/mattermost-scenarios.md) · [Machine catalog](docs/reference/machine-catalog.md)
 
+## What is distinct
+
+Three jobs that usually get mixed. Here they stay apart.
+
+| Job | What it does | What it will not do |
+|---|---|---|
+| Desk gate | The morning records can shrink or skip an ALT-ORB-01 entry. The worker reads only those deterministic records, and it fails open | Add a trade, increase a size, or read what the team wrote |
+| Mandate | Your rules, your numbers, your book. The check shows what a trade you have not made would do to them | Invent a threshold, or say buy, sell, or how many shares |
+| Experiment | One proposal inside the published catalog. Deterministic code scores the result that comes back | Trust the runner's own verdict, or change the strategy without a person merging the pull request |
+
+A journal that does not know the rule, a chat that recommends a trade, and a backtest that grades itself each exist as their own tools. This system does not let them stand in for each other. It also does not yet claim the gate made money: that study stays `COLLECTING` until the evidence is enough.
+
 ## What it feels like
 
 On the evening of 25 December 2026, a market holiday, the owner asked `@coach` for the approach menu and said not to create a pot yet. `@coach` returned the same menu everyone sees and stopped. The owner then stated a swing pot in their own words: purpose, horizon, a 15% concentration rule, and flat into earnings within one day.
