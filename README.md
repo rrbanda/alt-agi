@@ -13,9 +13,14 @@ those decisions, explains each trade and proposes strategy experiments. Determin
 backtests the experiments and judges the results. Nothing the AI says reaches an order, and the
 system measures whether the AI is adding value at all.
 
-Today it serves the ALT-ORB-01 opening-range-breakout **paper** worker in
-[alt-backend](https://github.com/rrbanda/alt-backend). Strategy and environment (paper / live) are
-runtime parameters, so other strategies can use it.
+The person never calls this API to talk to the agent. They talk in Mattermost. `@pm` in
+`#trading` explains the ALT-ORB-01 session the worker traded. `@coach` in a pot channel or a
+direct message holds any other trader or investor to rules they wrote. `@quant` in `#lab` turns
+an idea into a tested strategy. `@chief` in `#decisions` brings only what is waiting on them.
+The journeys are [How a person actually uses it](docs/concepts/personas.md#how-a-person-actually-uses-it).
+One of them was walked in the running office, through a swing pot and a rule check:
+[One evening in Mattermost](docs/guides/mattermost-scenarios.md).
+Machines that do call the API are listed in [Who calls alt-agi](docs/reference/integrations.md).
 
 > [AGENTS.md](AGENTS.md) is the complete reference: every setting, endpoint, rule, migration and
 > invariant, generated from the code. This README is the product overview.
@@ -64,11 +69,12 @@ runtime parameters, so other strategies can use it.
 | Explain my day | A plain-English reason for every entered or skipped trade, checked against the recorded outcome and P&L | `GET /v1/session/{date}/explanations` |
 | Pipeline audit → issues | High-severity public defects filed automatically as GitHub issues by a host-side filer; alt-agi holds no GitHub token | `GET /v1/agent/findings` |
 | Strategy Copilot | Turns a plain-English idea into at most 3 catalog-validated experiments | `POST /v1/copilot/requests` (`mode: "propose"`) |
-| Operator Copilot | Answers an operator question from recorded data only, citing every record (read-only) | `POST /v1/copilot/requests` (`mode: "ask"`) |
+| Operator Copilot | Answers an operator question from recorded data only, citing every record | `POST /v1/copilot/requests` (`mode: "ask"`) |
+| Profile Copilot | Answers one question about the caller's own advisory pot | `POST /v1/copilot/requests` (`mode: "profile"`) |
 | Value report | `COLLECTING` / `VALUE_SHOWN` / `NO_VALUE_YET`, from automatic signals only | `GET /v1/agent/value` |
 | Learning (Hermes-native) | Hermes memory, background review and its own skills, auto-applied, in an account profile and a public-only profile; alt-agi keeps public outputs clean (account-profile runs count as non-public) and tracks tool failures | `GET /v1/agent/value` (`tool_failures`) |
-| Engineer agent (second Hermes instance) | Human-gated PRs: a fix for each agent-finding issue a human labels `agent-fix`, and the public agent's self-written skills proposed as reviewed skills; never merges, no alt-agi access | PRs labelled `agent-pr` ([details](docs/concepts/agent-engineer.md)) |
-| Typed MCP tools | 25 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and run registration | `/mcp` (streamable HTTP) |
+| Engineer agent (Pi) | Human-gated PRs: a fix for each agent-finding issue a human labels `agent-fix`, and a public skill proposed for review. It never merges and it never calls alt-agi | PRs labelled `agent-pr` ([details](docs/concepts/agent-engineer.md)) |
+| Typed MCP tools | 56 tools: no raw SQL, no generic HTTP, writes limited to advisory outputs and run registration | `/mcp` (streamable HTTP) |
 
 ### Experiment loop (agent proposes, deterministic code decides)
 
@@ -176,7 +182,7 @@ git clone https://github.com/rrbanda/alt-agi.git && cd alt-agi
 uv sync
 ALT_AGI_ENVIRONMENT=test ALT_AGI_DB_PATH=:memory: uv run alt-agi serve
 curl -s http://127.0.0.1:8090/health
-# {"status":"ok","database":"ready","schema_version":18,...}
+# {"status":"ok","database":"ready","schema_version":26,...}
 ```
 
 `test` mode skips auth and uses an in-memory database. Interactive API docs are at `/docs`, `/redoc`
@@ -227,7 +233,10 @@ up with `POST /v1/db/backup`, never by copying the file.
 | [Error codes](docs/reference/error-codes.md) | API error codes |
 | [Deployment](https://github.com/rrbanda/alt-infra) | Runs from rrbanda/alt-infra (private): pinned images, deploy, host jobs, monitoring wiring |
 | [Monitoring](docs/reference/metrics-and-alerts.md) | Metrics and alert rules |
-| [Integrations](docs/reference/integrations.md) | Who calls alt-agi (worker, runner/promoter, alt-ui, Hermes, monitoring) and what it runs by itself |
+| [Integrations](docs/reference/integrations.md) | Who calls alt-agi, which product persona each door serves, and what it runs by itself |
+| [Off-session curl](docs/guides/off-session-curl.md) | What a curl can exercise while the market is closed |
+| [Hermes endpoint curls](docs/guides/hermes-endpoint-curl.md) | Recorded responses from the routes that call Hermes |
+| [One evening in Mattermost](docs/guides/mattermost-scenarios.md) | The swing-pot journey that was walked, from the menu through a 15% breach |
 | [Backup and restore](docs/reference/backup-and-restore.md) | `EXPORT DATABASE` backups, offline restore |
 | [Engineering quality](docs/engineering/quality.md) | Standards, gates and scorecard |
 
