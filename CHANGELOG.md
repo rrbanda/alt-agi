@@ -4,6 +4,7 @@ All notable changes to alt-agi are documented here.
 
 ## [Unreleased]
 
+- A scheduled Hermes job replies exactly `[SILENT]` when `begin_run` refuses because it is not a trading day, busy, or a duplicate. An alert investigation still says why (#188).
 - `POST /v1/analytics/portfolio` accepts `market_value` (and a notional of 0) and returns 422 when a position has no value (#186).
 - A max-weight check is unknown when a holding is marked and the book value is not positive, so a buy larger than the cash is no longer reported as a pass (#187).
 - Guides for a closed session: what curl can exercise, the Hermes routes that were called, and the Mattermost journey that was walked (a swing pot, a journal entry, and a 15% check).
